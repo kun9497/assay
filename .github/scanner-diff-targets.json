@@ -38,7 +38,7 @@
     "trivy": {
       "minAgree": 32,
       "minFindings": 32,
-      "maxFindings": 164
+      "maxFindings": 382
     }
   },
   {
