@@ -212,7 +212,9 @@ affected-no-fix 항목 108개를 담고 있고, grype는 우리 아카이브 슬
   ceiling이 native 수만으로 판정해야 하는지. 오늘 `maxFindings`는 타깃당 숫자 하나라서
   native 전용 판정은 자체 floors 의미론과 bridge되는 모든 타깃의 이력 재밴딩이 필요하기에
   정하지 않았습니다. **재검토 트리거:** `A_BRIDGED` 증가가 native 증가를 두 주 연속 넘는
-  `maxFindings` 위반, 또는 bridge 성장만이 원인인 재밴딩.
+  `maxFindings` 위반, 또는 bridge 성장만이 원인인 재밴딩. **D177 이후 해당 없음**(2026-11-30):
+  `maxFindings`는 더 이상 판정하지 않으므로 bridge로 인한 위반도 실행을 실패시키지 않고, 분리 수치와 함께
+  `info:` 줄로 출력됩니다.
 - **위 문단들은 수치가 흘러갔고**, 08-24 기록 그대로 남겨 둡니다: Ubuntu는 이제
   98건 일치에 assay-only 5건입니다(더 이상 집합 동등이 아니라 assay 우세; wont-fix는
   CVE 10건 기준 17/17), Debian은 171건 일치(6-구멍+1-논쟁 FP 구성은 변동 없음),

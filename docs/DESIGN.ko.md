@@ -1058,6 +1058,7 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Amazon Linux 2 빌드는 그 버전 라인을 발행하는 저장소가 판정함 (D174)
 - [x] RHEL 빌드는 자기 부 버전의 수정으로 판정함 (D175) — 지원 채널이 그 부 버전을 다시 고친 것도 포함
 - [x] epoch 없이 적힌 Hummingbird 수정 버전은 설치된 빌드의 epoch로 읽음 (D176)
+- [x] 전체 발견 수의 상한은 주간 differential에서도 정보로만 표시함 (D177)
 - [x] `components`와 subject에 함께 나열된 패키지는 명시된 소스 버전을 지킴 (D165) — 어느 기록이 먼저든;
       서로 어긋나는 두 소스 버전이나 소스 이름은 어느 쪽으로도 판정하지 않고, 둘을 이름 붙인 target 원인 skip
       하나로 남김(엄격 모드에서 종료 2); QA 2026-11-10
@@ -1525,7 +1526,8 @@ job을 실패시키고 아무것도 push되지 않습니다 — 다음 야간이
 움직이는 경우를 잡는데, `db push`의 커버리지 가드는 그것을 보지 못합니다.
 ceiling(`maxFindings`)은 거기서 `info:` 줄로만 출력되는데, 사람이 다시 band하는
 upstream 성장에 걸리기 때문입니다; 공개 아티팩트에 대한 주간 실행이 ceiling을 판정하는
-유일한 곳으로 남습니다. 같은 변경으로 타깃 목록이 첫 EOS 릴리스인 `debian:11`과
+유일한 곳으로 남습니다. D177 이후 주간 실행도 `maxFindings`와 `trivy.maxFindings`는 `info:` 줄로
+출력하고, 불일치를 세는 ceiling(`maxAssayOnlyFixed`, `maxGrypeOnlyApp`)만 판정합니다. 같은 변경으로 타깃 목록이 첫 EOS 릴리스인 `debian:11`과
 `amazonlinux:2`를 얻었으므로, `Debian:11`의 손실(D110) 같은 것에도 걸릴 floor가
 생겼습니다. 이들의 floor는 2026-10-02의 측정 실행 한 번(발행된 v9 아티팩트, grype
 v0.116.1, trivy v0.74.0)에서 D93의 85% / 2x로 나왔습니다: `debian11`은 assay tuple

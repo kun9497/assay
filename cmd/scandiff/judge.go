@@ -20,6 +20,13 @@ type breach struct {
 	// place that decides which floors a mode may skip (demoteCeilings) cannot
 	// drift from the place that produces them.
 	Ceiling bool
+	// Growth marks a ceiling on a total finding count (maxFindings,
+	// trivy.maxFindings), which no mode judges since D177: it trips when an
+	// upstream publishes fixes for a pinned image, which is what feeds do.
+	// Of the ceilings only those two count every finding; maxAssayOnlyFixed
+	// and maxGrypeOnlyApp count a disagreement, and the weekly run still
+	// judges them.
+	Growth bool
 }
 
 // String is the one stderr line a breach prints (D93's contract: "every
@@ -34,12 +41,17 @@ func (b breach) String() string {
 // but it never says "breach:" -- a grep for breaches in the gate's log must
 // find only what actually failed it.
 func (b breach) infoString() string {
-	return fmt.Sprintf("info: target=%s ceiling=%s want=%s got=%d (not judged: -regressions-only)", b.Target, b.Floor, b.Want, b.Got)
+	why := "-regressions-only"
+	if b.Growth {
+		why = "growth, D177"
+	}
+	return fmt.Sprintf("info: target=%s ceiling=%s want=%s got=%d (not judged: %s)", b.Target, b.Floor, b.Want, b.Got, why)
 }
 
 // demoteCeilings splits a target's breaches into those that are judged and
-// those only reported as information. Without regressionsOnly every breach is
-// judged -- the weekly differential's behaviour, unchanged.
+// those only reported as information. A growth ceiling is information in
+// every mode (D177); without regressionsOnly every other breach is judged --
+// the weekly differential's behaviour.
 //
 // With it (D114's publish gate), ceilings and only ceilings are demoted. A
 // floor on the low side (minAgree, minFindings, minComponents, a trivy
@@ -53,11 +65,8 @@ func (b breach) infoString() string {
 // explosion maxFindings guards against is still caught, a week later at
 // most, by a human.
 func demoteCeilings(bs []breach, regressionsOnly bool) (judged, info []breach) {
-	if !regressionsOnly {
-		return bs, nil
-	}
 	for _, b := range bs {
-		if b.Ceiling {
+		if b.Growth || (regressionsOnly && b.Ceiling) {
 			info = append(info, b)
 		} else {
 			judged = append(judged, b)
@@ -77,19 +86,19 @@ func demoteCeilings(bs []breach, regressionsOnly bool) (judged, info []breach) {
 func judge(t Target, agree, findings, notEvaluated, components int) []breach {
 	var out []breach
 	if components < t.MinComponents {
-		out = append(out, breach{t.Name, "minComponents", fmt.Sprintf(">=%d", t.MinComponents), components, false})
+		out = append(out, breach{t.Name, "minComponents", fmt.Sprintf(">=%d", t.MinComponents), components, false, false})
 	}
 	if agree < t.MinAgree {
-		out = append(out, breach{t.Name, "minAgree", fmt.Sprintf(">=%d", t.MinAgree), agree, false})
+		out = append(out, breach{t.Name, "minAgree", fmt.Sprintf(">=%d", t.MinAgree), agree, false, false})
 	}
 	if findings < t.MinFindings {
-		out = append(out, breach{t.Name, "minFindings", fmt.Sprintf(">=%d", t.MinFindings), findings, false})
+		out = append(out, breach{t.Name, "minFindings", fmt.Sprintf(">=%d", t.MinFindings), findings, false, false})
 	}
 	if findings > t.MaxFindings {
-		out = append(out, breach{t.Name, "maxFindings", fmt.Sprintf("<=%d", t.MaxFindings), findings, true})
+		out = append(out, breach{t.Name, "maxFindings", fmt.Sprintf("<=%d", t.MaxFindings), findings, true, true})
 	}
 	if notEvaluated > t.MaxNotEvaluated {
-		out = append(out, breach{t.Name, "maxNotEvaluated", fmt.Sprintf("<=%d", t.MaxNotEvaluated), notEvaluated, false})
+		out = append(out, breach{t.Name, "maxNotEvaluated", fmt.Sprintf("<=%d", t.MaxNotEvaluated), notEvaluated, false, false})
 	}
 	return out
 }
@@ -104,10 +113,10 @@ func judge(t Target, agree, findings, notEvaluated, components int) []breach {
 func judgeIncomplete(t Target, s assaySummary) []breach {
 	var out []breach
 	if s.IncompleteChecks > t.MaxIncompleteChecks {
-		out = append(out, breach{t.Name, "maxIncompleteChecks", fmt.Sprintf("<=%d", t.MaxIncompleteChecks), s.IncompleteChecks, false})
+		out = append(out, breach{t.Name, "maxIncompleteChecks", fmt.Sprintf("<=%d", t.MaxIncompleteChecks), s.IncompleteChecks, false, false})
 	}
 	if s.TargetIncomplete > t.MaxTargetIncomplete {
-		out = append(out, breach{t.Name, "maxTargetIncomplete", fmt.Sprintf("<=%d", t.MaxTargetIncomplete), s.TargetIncomplete, false})
+		out = append(out, breach{t.Name, "maxTargetIncomplete", fmt.Sprintf("<=%d", t.MaxTargetIncomplete), s.TargetIncomplete, false, false})
 	}
 	return out
 }
@@ -120,7 +129,7 @@ func judgeIncomplete(t Target, s assaySummary) []breach {
 // judges it.
 func judgeAssayOnlyFixed(t Target, n int) []breach {
 	if n > t.MaxAssayOnlyFixed {
-		return []breach{{t.Name, "maxAssayOnlyFixed", fmt.Sprintf("<=%d", t.MaxAssayOnlyFixed), n, true}}
+		return []breach{{t.Name, "maxAssayOnlyFixed", fmt.Sprintf("<=%d", t.MaxAssayOnlyFixed), n, true, false}}
 	}
 	return nil
 }
@@ -146,7 +155,7 @@ func judgeApplicationPackages(t Target, coverage []assayCoverage) []breach {
 			}
 		}
 		if floor := t.MinApplicationPackages[e]; got < floor {
-			out = append(out, breach{t.Name, "minApplicationPackages." + e, fmt.Sprintf(">=%d", floor), got, false})
+			out = append(out, breach{t.Name, "minApplicationPackages." + e, fmt.Sprintf(">=%d", floor), got, false, false})
 		}
 	}
 	return out
@@ -173,13 +182,13 @@ func judgeTrivy(t Target, agree, findings int) []breach {
 	f := *t.Trivy
 	var out []breach
 	if agree < f.MinAgree {
-		out = append(out, breach{t.Name, "trivy.minAgree", fmt.Sprintf(">=%d", f.MinAgree), agree, false})
+		out = append(out, breach{t.Name, "trivy.minAgree", fmt.Sprintf(">=%d", f.MinAgree), agree, false, false})
 	}
 	if findings < f.MinFindings {
-		out = append(out, breach{t.Name, "trivy.minFindings", fmt.Sprintf(">=%d", f.MinFindings), findings, false})
+		out = append(out, breach{t.Name, "trivy.minFindings", fmt.Sprintf(">=%d", f.MinFindings), findings, false, false})
 	}
 	if findings > f.MaxFindings {
-		out = append(out, breach{t.Name, "trivy.maxFindings", fmt.Sprintf("<=%d", f.MaxFindings), findings, true})
+		out = append(out, breach{t.Name, "trivy.maxFindings", fmt.Sprintf("<=%d", f.MaxFindings), findings, true, true})
 	}
 	return out
 }
@@ -214,7 +223,7 @@ func judgeGrypeOnlyApp(t Target, counts map[string]int) []breach {
 		if label == "" {
 			label = "(untyped)"
 		}
-		out = append(out, breach{t.Name, "maxGrypeOnlyApp." + label, fmt.Sprintf("<=%d", ceiling), got, true})
+		out = append(out, breach{t.Name, "maxGrypeOnlyApp." + label, fmt.Sprintf("<=%d", ceiling), got, true, false})
 	}
 	return out
 }

@@ -227,7 +227,8 @@ implementation that reproduced the run's table exactly:
   native-only reading would need its own floors semantics plus a re-band of every bridged
   target's history. **Revisit trigger:** a `maxFindings` breach whose `A_BRIDGED` growth
   exceeds the native growth on two consecutive weekly runs, or a re-band whose only cause is
-  bridged growth.
+  bridged growth. **Moot since D177** (2026-11-30): `maxFindings` is no longer judged, so a
+  bridged breach no longer fails a run; it prints as an `info:` line with the split beside it.
 - **The paragraphs above have drifted numerically** and are left as the 08-24 record:
   Ubuntu is now 98 agreed with 5 assay-only (no longer set-equal — assay ahead;
   wont-fix 17/17 over 10 CVEs), Debian 171 agreed (the 6-gaps+1-arguable-FP split

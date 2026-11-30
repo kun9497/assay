@@ -9131,6 +9131,29 @@ mod_ssl 과 mod_proxy_html 은 httpd 항목에서 22 개가 늘었다. nodejs24-
 **포기하는 것.** 수정의 epoch 가 정말 0 이었고 epoch 를 붙이면서 버전이 내려간 패키지는 고쳐진 빌드에서 보고된다. 위
 측정에는 그런 것이 없다.
 
+### D177 — 전체 발견 수의 상한은 정보이고 breach 가 아니다
+
+**결정 (2026-11-30).** `maxFindings` 와 `trivy.maxFindings` 는 주간 differential 을 포함한 모든 모드에서 `info:` 줄
+(`not judged: growth, D177`)로 출력되고 실행을 실패시키지 않는다. 불일치를 세는 상한인 `maxAssayOnlyFixed`(D146)와
+`maxGrypeOnlyApp`(D117)은 주간 실행에서 계속 판정하고, `-regressions-only`(D114)에서만 정보로 내린다. 모든 하한은 그대로다.
+월요일 리뷰 루틴은 01:30 이 아니라 05:30 UTC 에 돈다.
+
+**이유.** 두 상한은 digest 로 고정한 이미지의 발견을 모두 센다. 이 수는 피드가 이미지 안 패키지의 수정을 낼 때마다 는다.
+2026-09-01 이후 `.github/scanner-diff-targets.json` 변경 29 건 중 18 건이 re-band 였고, 그동안의 `maxFindings` breach 는
+모두 무해한 증가였다. `trivy.maxFindings` 는 trivy 자신의 발견을 세므로 assay 에 대해 말해 주는 것이 없다. 2026-11-30 에
+`ubuntu2204` 에서 126 에서 191 로 늘었고 그중 68 개가 USN-9202-1 이었으며, assay 와 grype 는 이미 보고하고 있었다.
+`maxFindings` 가 잡으려던 FP 폭증은 assay 에만 있는 수정 있는 튜플이고, 이것은 `maxAssayOnlyFixed` 가 센다. 루틴은
+2026-11-30 의 로그를 실행이 시작되기도 전에 읽었다. 주간 실행은 02:01 UTC 에 시작했고 루틴은 01:30 에 돈다.
+
+**다른 스캐너.** grype 의 릴리스 품질 게이트는 수를 붙잡지 않고 결과를 라벨이 붙은 매치(yardstick)와 비교하며, 품질이
+떨어지거나 라벨 없는 매치가 있으면 실패한다. 거기서도 수의 증가는 결함이 아니다.
+
+**상대 상한(assay 가 grype 의 k 배 이하)은 지금은 기각했다**: 대상마다 k 를 정하고 측정해야 하고, 2026-10-13 wolfi 사례처럼
+grype 의 증가가 bridge 를 거쳐 assay 열에 들어오므로 비율도 grype 의 피드를 따라 움직인다.
+
+**포기하는 것.** `maxAssayOnlyFixed` 가 빼는 수정 없는 assay 전용 발견(wont-fix, not-fixed)의 폭증은 이제 아무것도
+실패시키지 않는다. `info:` 줄과 표의 `ONLY_ASSAY` 열에 보이고, 루틴이 매주 그 열을 읽는다.
+
 ---
 
 ## 6. 벤치마킹 노트

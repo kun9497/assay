@@ -43,8 +43,12 @@ Usage:
       without a network call. Copy the entire capture directory, including
       its run records, tool state files and any failure markers, for replay.
 
+  maxFindings and trivy.maxFindings count every finding, which grows as
+      the feeds publish fixes, so no mode judges them: one over prints as
+      an "info:" line (D177).
+
   -regressions-only (either mode) is the nightly publish gate's mode (D114):
-      it skips the ceilings, maxFindings, trivy.maxFindings,
+      it also skips the ceilings that count a disagreement,
       maxGrypeOnlyApp (D117) and maxAssayOnlyFixed (D146), and prints any
       that would have breached as an "info:" line instead. A ceiling
       measures upstream growth, which must never stop a new database from
@@ -127,7 +131,7 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	// regressionsOnly is D114's publish-gate mode, valid live or offline.
 	// Off by default so the weekly differential keeps judging every floor;
 	// see demoteCeilings for which floors it skips and why only those.
-	regressionsOnly := fs.Bool("regressions-only", false, "judge every floor except the ceilings (maxFindings, trivy.maxFindings, maxGrypeOnlyApp, maxAssayOnlyFixed), which print as info")
+	regressionsOnly := fs.Bool("regressions-only", false, "judge every floor except the ceilings (maxGrypeOnlyApp, maxAssayOnlyFixed; maxFindings and trivy.maxFindings are never judged, D177), which print as info")
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)

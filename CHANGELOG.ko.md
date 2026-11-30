@@ -7,6 +7,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 주간 scanner differential은 `maxFindings`와 `trivy.maxFindings`에서 실패하지 않고 `info:` 줄로
+  출력합니다. 불일치를 세는 상한인 `maxAssayOnlyFixed`와 `maxGrypeOnlyApp`만 판정합니다(D177).
+  nightly의 Build 단계는 `GOMEMLIMIT=12GiB`로 실행되고 메모리 사용량을 로그에 남깁니다. 프로젝트 자체
+  CI와 nightly만 바뀌고 바이너리는 바뀌지 않습니다.
+
 ## [0.19.2] - 2026-11-25
 
 ### Fixed
