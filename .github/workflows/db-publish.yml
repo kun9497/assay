@@ -175,6 +175,12 @@ jobs:
           # published -- db push would refuse it, but a refused daily publish
           # is a worse way to find out than a line in this file.
           REDHAT_ENABLE: "1"
+          # The runner has ~15.7 GiB. memwatch measured the build at 14.4 and
+          # 14.9 GiB peak RSS (2026-11-27, 11-28), with 200 MiB left and 3 GiB
+          # swapped, during osv with the Ubuntu tracker loaded; three runners
+          # were lost there (11-24, 11-25, 11-29). The limit makes the GC
+          # collect before the heap reaches the machine. Output is unchanged.
+          GOMEMLIMIT: 12GiB
           # Both references reach the script as data (QA 2026-11-02 #16): the
           # input was shape-checked in the first step, and the resolved tag
           # is a step output, held non-empty on the first line below.
