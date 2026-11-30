@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The weekly scanner differential prints `maxFindings` and `trivy.maxFindings` as `info:` lines
+  instead of failing on them; it judges only the ceilings that count a disagreement,
+  `maxAssayOnlyFixed` and `maxGrypeOnlyApp` (D177). The nightly gates on the Build step's memory:
+  `GOMEMLIMIT=12GiB`, with its memory sampled into the log. These change only the project's own
+  CI and nightly, not the binary.
+
 ## [0.19.2] - 2026-11-25
 
 ### Fixed

@@ -230,7 +230,9 @@ func TestRun_FindingsBelowMinFindings_ExitFindings(t *testing.T) {
 	}
 }
 
-func TestRun_FindingsAboveMaxFindings_ExitFindings(t *testing.T) {
+// D177: maxFindings counts every finding, which grows as feeds publish fixes
+// for a pinned image, so the weekly run prints it as information and exits 0.
+func TestRun_FindingsAboveMaxFindings_IsInfoNotBreach(t *testing.T) {
 	target := Target{Name: "above-max", Ref: "ref-above-max", MinAgree: 0, MinFindings: 0, MaxFindings: 1}
 	targetsPath := writeTargetsFile(t, []Target{target})
 
@@ -247,13 +249,20 @@ func TestRun_FindingsAboveMaxFindings_ExitFindings(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	got := run([]string{"-targets", targetsPath, "-assay", "a", "-grype", "g", "-capture", t.TempDir()}, &stdout, &stderr, exec)
 
-	if got != exitFindings {
-		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitFindings, stderr.String())
+	if got != exitOK {
+		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitOK, stderr.String())
 	}
-	want := "target=above-max floor=maxFindings want=<=1 got=2"
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+	want := "info: target=above-max ceiling=maxFindings want=<=1 got=2 (not judged: growth, D177)"
+	if !slices.Contains(strings.Split(strings.TrimRight(stderr.String(), "\r\n"), "\n"), want) {
+		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}
+	if strings.Contains(stderr.String(), "breach:") {
+		t.Errorf("stderr = %q, want no breach: line", stderr.String())
+	}
+	if f := rowFields(t, stdout.String(), "above-max"); f[len(f)-1] != "ok" {
+		t.Errorf("row = %v, want verdict ok", f)
+	}
+	assertNoInfoOnStdout(t, stdout.String())
 }
 
 func TestRun_NotEvaluatedAppearsWhereFloorIsZero_ExitFindings(t *testing.T) {
@@ -1228,7 +1237,7 @@ func TestRun_RegressionsOnly_CeilingOverIsOKAndPrintedAsInfo(t *testing.T) {
 	if f := rowFields(t, stdout.String(), "ceil-over"); f[len(f)-1] != "ok" {
 		t.Errorf("row = %v, want verdict ok", f)
 	}
-	wantInfo := "info: target=ceil-over ceiling=maxFindings want=<=1 got=2 (not judged: -regressions-only)"
+	wantInfo := "info: target=ceil-over ceiling=maxFindings want=<=1 got=2 (not judged: growth, D177)"
 	if !slices.Contains(strings.Split(strings.TrimRight(stderr.String(), "\r\n"), "\n"), wantInfo) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), wantInfo)
 	}
@@ -1241,27 +1250,29 @@ func TestRun_RegressionsOnly_CeilingOverIsOKAndPrintedAsInfo(t *testing.T) {
 	assertNoInfoOnStdout(t, stdout.String())
 }
 
-// TestRun_DefaultMode_CeilingStillBreaches pins that the mode is opt-in: the
-// weekly differential runs without the flag and must keep judging ceilings,
-// because the weekly review is the place growth gets re-banded (D114).
-func TestRun_DefaultMode_CeilingStillBreaches(t *testing.T) {
+// TestRun_DefaultMode_GrowthCeilingIsInfo pins D177 for the weekly mode: a
+// maxFindings ceiling is information there too, worded as growth. The
+// ceilings that count a disagreement still breach weekly
+// (TestRun_GrypeOnlyApp_WeeklyModeBreachesNamingType,
+// TestRun_AssayOnlyFixedCountsOnlyUnsharedTuplesWithAFix).
+func TestRun_DefaultMode_GrowthCeilingIsInfo(t *testing.T) {
 	targetsPath, dir := ceilingOverFixture(t)
 
 	var stdout, stderr bytes.Buffer
 	got := run([]string{"-targets", targetsPath, "-offline", dir}, &stdout, &stderr, noExec(t))
 
-	if got != exitFindings {
-		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitFindings, stderr.String())
+	if got != exitOK {
+		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitOK, stderr.String())
 	}
-	want := "breach: target=ceil-over floor=maxFindings want=<=1 got=2"
-	if !strings.Contains(stderr.String(), want) {
-		t.Errorf("stderr = %q, want it to contain %q", stderr.String(), want)
+	want := "info: target=ceil-over ceiling=maxFindings want=<=1 got=2 (not judged: growth, D177)"
+	if !slices.Contains(strings.Split(strings.TrimRight(stderr.String(), "\r\n"), "\n"), want) {
+		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}
-	if strings.Contains(stderr.String(), "not judged") {
-		t.Errorf("stderr = %q, want no demotion notice outside -regressions-only", stderr.String())
+	if strings.Contains(stderr.String(), "breach:") {
+		t.Errorf("stderr = %q, want no breach: line", stderr.String())
 	}
-	if f := rowFields(t, stdout.String(), "ceil-over"); f[len(f)-1] != "BREACH" {
-		t.Errorf("row = %v, want verdict BREACH", f)
+	if f := rowFields(t, stdout.String(), "ceil-over"); f[len(f)-1] != "ok" {
+		t.Errorf("row = %v, want verdict ok", f)
 	}
 }
 
@@ -1374,7 +1385,7 @@ func TestRun_RegressionsOnly_TrivyCeilingOverIsOK_TrivyMinimumStillBreaches(t *t
 	if f := rowFields(t, stdout.String(), "tv-shrink"); f[len(f)-1] != "BREACH" {
 		t.Errorf("row = %v, want verdict BREACH", f)
 	}
-	wantInfo := "info: target=tv-growth ceiling=trivy.maxFindings want=<=1 got=2 (not judged: -regressions-only)"
+	wantInfo := "info: target=tv-growth ceiling=trivy.maxFindings want=<=1 got=2 (not judged: growth, D177)"
 	if !slices.Contains(strings.Split(strings.TrimRight(stderr.String(), "\r\n"), "\n"), wantInfo) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), wantInfo)
 	}
@@ -1437,7 +1448,7 @@ func TestRun_Usage_MentionsRegressionsOnly(t *testing.T) {
 	for _, want := range []string{
 		"-capture <dir> [-trivy <bin>] [-regressions-only]",
 		"-offline <dir> [-regressions-only]",
-		"skips the ceilings, maxFindings, trivy.maxFindings,",
+		"also skips the ceilings that count a disagreement,", "so no mode judges them: one over prints as",
 		"maxGrypeOnlyApp (D117) and maxAssayOnlyFixed (D146)",
 	} {
 		if !strings.Contains(stderr.String(), want) {

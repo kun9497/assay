@@ -153,8 +153,8 @@ func TestJudge_OnlyMaxFindingsIsTaggedCeiling(t *testing.T) {
 	low := judge(lowT, 0, 0, 5, 0)   // under every minimum, over maxNotEvaluated
 	high := judge(highT, 0, 4, 0, 0) // over maxFindings only
 	for _, b := range append(low, high...) {
-		if want := b.Floor == "maxFindings"; b.Ceiling != want {
-			t.Errorf("floor %s: Ceiling = %v, want %v", b.Floor, b.Ceiling, want)
+		if want := b.Floor == "maxFindings"; b.Ceiling != want || b.Growth != want {
+			t.Errorf("floor %s: Ceiling = %v, Growth = %v, want both %v", b.Floor, b.Ceiling, b.Growth, want)
 		}
 	}
 	if len(low) != 4 || len(high) != 1 {
@@ -170,31 +170,37 @@ func TestJudgeTrivy_OnlyMaxFindingsIsTaggedCeiling(t *testing.T) {
 		t.Fatalf("judgeTrivy = %v, want trivy.minAgree, trivy.minFindings and trivy.maxFindings", got)
 	}
 	for _, b := range got {
-		if want := b.Floor == "trivy.maxFindings"; b.Ceiling != want {
-			t.Errorf("floor %s: Ceiling = %v, want %v", b.Floor, b.Ceiling, want)
+		if want := b.Floor == "trivy.maxFindings"; b.Ceiling != want || b.Growth != want {
+			t.Errorf("floor %s: Ceiling = %v, Growth = %v, want both %v", b.Floor, b.Ceiling, b.Growth, want)
 		}
 	}
 }
 
 func TestDemoteCeilings(t *testing.T) {
 	floor := breach{Target: "x", Floor: "minAgree", Want: ">=3", Got: 1}
-	ceil := breach{Target: "x", Floor: "maxFindings", Want: "<=3", Got: 7, Ceiling: true}
-	all := []breach{floor, ceil}
+	ceil := breach{Target: "x", Floor: "maxAssayOnlyFixed", Want: "<=3", Got: 7, Ceiling: true}
+	growth := breach{Target: "x", Floor: "maxFindings", Want: "<=3", Got: 9, Ceiling: true, Growth: true}
+	all := []breach{floor, ceil, growth}
 
 	judged, info := demoteCeilings(all, false)
-	if !slices.Equal(judged, all) || len(info) != 0 {
-		t.Errorf("default mode: judged=%v info=%v, want every breach judged and none demoted", judged, info)
+	if !slices.Equal(judged, []breach{floor, ceil}) || !slices.Equal(info, []breach{growth}) {
+		t.Errorf("default mode: judged=%v info=%v, want the floor and the ceiling judged, growth demoted (D177)", judged, info)
 	}
 
 	judged, info = demoteCeilings(all, true)
-	if !slices.Equal(judged, []breach{floor}) || !slices.Equal(info, []breach{ceil}) {
-		t.Errorf("-regressions-only: judged=%v info=%v, want the floor judged and the ceiling demoted", judged, info)
+	if !slices.Equal(judged, []breach{floor}) || !slices.Equal(info, []breach{ceil, growth}) {
+		t.Errorf("-regressions-only: judged=%v info=%v, want the floor judged and both ceilings demoted", judged, info)
 	}
 }
 
 func TestBreach_InfoStringNamesCeilingAndMode(t *testing.T) {
-	b := breach{Target: "photon5", Floor: "trivy.maxFindings", Want: "<=40", Got: 51, Ceiling: true}
-	want := "info: target=photon5 ceiling=trivy.maxFindings want=<=40 got=51 (not judged: -regressions-only)"
+	b := breach{Target: "photon5", Floor: "maxAssayOnlyFixed", Want: "<=40", Got: 51, Ceiling: true}
+	want := "info: target=photon5 ceiling=maxAssayOnlyFixed want=<=40 got=51 (not judged: -regressions-only)"
+	if got := b.infoString(); got != want {
+		t.Errorf("infoString() = %q, want %q", got, want)
+	}
+	b = breach{Target: "photon5", Floor: "trivy.maxFindings", Want: "<=40", Got: 51, Ceiling: true, Growth: true}
+	want = "info: target=photon5 ceiling=trivy.maxFindings want=<=40 got=51 (not judged: growth, D177)"
 	if got := b.infoString(); got != want {
 		t.Errorf("infoString() = %q, want %q", got, want)
 	}
@@ -210,19 +216,19 @@ func TestJudgeGrypeOnlyApp(t *testing.T) {
 		{"nothing counted", nil, nil},
 		{"at the ceiling holds", map[string]int{"npm": 3}, nil},
 		{"one over trips, tagged ceiling", map[string]int{"npm": 4},
-			[]breach{{"tgt", "maxGrypeOnlyApp.npm", "<=3", 4, true}}},
+			[]breach{{"tgt", "maxGrypeOnlyApp.npm", "<=3", 4, true, false}}},
 		{"explicit zero trips on one", map[string]int{"go-module": 1},
-			[]breach{{"tgt", "maxGrypeOnlyApp.go-module", "<=0", 1, true}}},
+			[]breach{{"tgt", "maxGrypeOnlyApp.go-module", "<=0", 1, true, false}}},
 		{"unnamed type has ceiling zero", map[string]int{"python": 1},
-			[]breach{{"tgt", "maxGrypeOnlyApp.python", "<=0", 1, true}}},
+			[]breach{{"tgt", "maxGrypeOnlyApp.python", "<=0", 1, true, false}}},
 		{"a zero count for an unnamed type holds", map[string]int{"python": 0}, nil},
 		{"empty type is named untyped", map[string]int{"": 2},
-			[]breach{{"tgt", "maxGrypeOnlyApp.(untyped)", "<=0", 2, true}}},
+			[]breach{{"tgt", "maxGrypeOnlyApp.(untyped)", "<=0", 2, true, false}}},
 		{"sorted by type, held ones skipped", map[string]int{"python": 1, "npm": 3, "java-archive": 2, "go-module": 5},
 			[]breach{
-				{"tgt", "maxGrypeOnlyApp.go-module", "<=0", 5, true},
-				{"tgt", "maxGrypeOnlyApp.java-archive", "<=0", 2, true},
-				{"tgt", "maxGrypeOnlyApp.python", "<=0", 1, true},
+				{"tgt", "maxGrypeOnlyApp.go-module", "<=0", 5, true, false},
+				{"tgt", "maxGrypeOnlyApp.java-archive", "<=0", 2, true, false},
+				{"tgt", "maxGrypeOnlyApp.python", "<=0", 1, true, false},
 			}},
 	}
 	for _, c := range cases {
@@ -237,7 +243,7 @@ func TestJudgeGrypeOnlyApp(t *testing.T) {
 // A target with no map at all: every application type is at zero.
 func TestJudgeGrypeOnlyApp_NilMapIsAllZero(t *testing.T) {
 	got := judgeGrypeOnlyApp(Target{Name: "bare"}, map[string]int{"npm": 1})
-	want := []breach{{"bare", "maxGrypeOnlyApp.npm", "<=0", 1, true}}
+	want := []breach{{"bare", "maxGrypeOnlyApp.npm", "<=0", 1, true, false}}
 	if !slices.Equal(got, want) {
 		t.Errorf("judgeGrypeOnlyApp = %v, want %v", got, want)
 	}

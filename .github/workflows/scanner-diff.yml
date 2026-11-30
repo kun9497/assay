@@ -13,10 +13,10 @@
 # regression floors before `db push`, so a D90-class corruption that moves
 # these targets stops short of the tag. This run remains the check that the
 # PUBLIC artifact, pulled anonymously the way a user pulls it, still holds
-# those floors -- and the only place the ceilings (maxFindings,
-# trivy.maxFindings, maxGrypeOnlyApp, maxAssayOnlyFixed) are judged,
-# because the gate skips them: a ceiling measures upstream growth, which a
-# human re-bands here, by hand, on Monday.
+# those floors -- and the only place the ceilings that count a
+# disagreement (maxGrypeOnlyApp, maxAssayOnlyFixed) are judged, because the
+# gate skips them. maxFindings and trivy.maxFindings count every finding,
+# which grows with the feeds, and print as info: lines here too (D177).
 name: scanner differential
 
 on:
@@ -24,10 +24,12 @@ on:
   # the start: GitHub queues scheduled runs, and on minute 0 the weekly began
   # 2 to 3.5 hours late (22:57Z to 00:30Z on `0 21 * * 0`), so the old
   # comment's "Monday 06:00 KST" was hours wrong and the Monday review
-  # routine, which reads this run's log at 01:30 UTC, had about 50 minutes
-  # of margin on 2026-11-02. Off minute 0 (QA 2026-11-02 #18) the queue is
-  # shorter; expect the run between about 20:25Z and 00:00Z, and keep any
-  # reader of its log at least three hours after this cron. The nightly
+  # routine, then at 01:30 UTC, had about 50 minutes of margin on
+  # 2026-11-02. Off minute 0 (QA 2026-11-02 #18) the queue was shorter, but
+  # the run started at 00:57Z on 2026-11-23 and 02:01Z on 2026-11-30, after
+  # the routine had read the week before's log; the routine runs at 05:30
+  # UTC since D177. Keep any reader of its log at least nine hours after
+  # this cron. The nightly
   # (db-publish.yml, 05:17Z) stays well before it.
   schedule:
     - cron: "23 20 * * 0"

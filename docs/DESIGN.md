@@ -1122,6 +1122,7 @@ exited 0 while 24 findings went unmentioned.
 - [x] A RHEL build is judged by its own minor's fix (D175) — and by a support channel's second fix
       of that minor
 - [x] A Hummingbird fix stated without an epoch is read at the installed build's (D176)
+- [x] A ceiling on a total finding count is information in the weekly differential too (D177)
 - [x] A package listed in both `components` and the subject keeps its stated source version (D165)
       — whichever listing comes first; two stated versions or source names that contradict are judged
       on neither, as one target-cause skip naming both (exit 2 under the strict gate); QA 2026-11-10
@@ -1613,7 +1614,9 @@ scan is idempotent, so the retry can only produce a result that was missing, nev
 one; a second exit 2 is the same `ERROR`. That catches the D90 shape, matches moving while counts hold,
 which `db push`'s coverage guard cannot see. The ceilings (`maxFindings`) only print as
 `info:` lines there, because they trip on upstream growth that a human re-bands; the weekly
-run against the public artifact stays the one place they are judged. The same change gave the
+run against the public artifact stays the one place they are judged. Since D177 the weekly run
+prints `maxFindings` and `trivy.maxFindings` as `info:` lines too, and judges only the ceilings
+that count a disagreement (`maxAssayOnlyFixed`, `maxGrypeOnlyApp`). The same change gave the
 target list its first end-of-support releases, `debian:11` and `amazonlinux:2`, so a loss
 like `Debian:11`'s (D110) has a floor to trip. Their floors come from one measured run on
 2026-10-02 (the published v9 artifact, grype v0.116.1, trivy v0.74.0) at D93's 85% / 2x:

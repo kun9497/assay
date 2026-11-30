@@ -9846,6 +9846,35 @@ entries name builds the repositories no longer hold. This needs no new database.
 **Gives up.** A package whose fix truly had epoch 0 and whose version went down when the epoch was
 added is reported on a fixed build. The measurement above holds none.
 
+### D177 — A ceiling on a total finding count is information, not a breach
+
+**Decision (2026-11-30).** `maxFindings` and `trivy.maxFindings` are printed as an `info:` line
+(`not judged: growth, D177`) in every mode, the weekly differential's included, and never fail a
+run. The ceilings that count a disagreement, `maxAssayOnlyFixed` (D146) and `maxGrypeOnlyApp`
+(D117), are still judged weekly and demoted only under `-regressions-only` (D114). Every floor is
+unchanged. The Monday review routine runs at 05:30 UTC, not 01:30.
+
+**Why.** Both count every finding on a digest-pinned image, and that number grows whenever a feed
+publishes a fix for a package the image holds. 18 of the 29 changes to
+`.github/scanner-diff-targets.json` since 2026-09-01 were re-bands, and every `maxFindings` breach
+in that time was benign growth. `trivy.maxFindings` counts trivy's own findings and so says
+nothing about assay: on 2026-11-30 it went 126 to 191 on `ubuntu2204`, 68 of them USN-9202-1,
+which assay and grype already reported. The FP explosion `maxFindings` was meant to catch is an
+assay-only fixed tuple, which `maxAssayOnlyFixed` counts. The routine read the 2026-11-30 log
+before the run had started: the weekly began at 02:01 UTC and the routine fires at 01:30.
+
+**What other scanners do.** grype's release quality gate compares its results with labelled
+matches (yardstick) rather than holding a count, and fails on a drop in quality or on unlabelled
+matches. A count's growth is not a defect there either.
+
+**A relative ceiling (assay at most k times grype) was rejected for now**: it needs k chosen and
+measured per target, and the 2026-10-13 wolfi case shows grype's growth reaching assay's column
+through the bridge, so the ratio would move with grype's feed too.
+
+**Gives up.** An explosion of assay-only findings with no fix (wont-fix, not-fixed), which
+`maxAssayOnlyFixed` leaves out, now fails nothing; it shows as an `info:` line and in the table's
+`ONLY_ASSAY` column. The routine reads that column each week.
+
 ---
 
 ## 6. Benchmarking notes
