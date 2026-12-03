@@ -99,6 +99,22 @@ func TestParseOVAL_DisagreeingArchBranchesKeepTheirOwnFixes(t *testing.T) {
 	}
 }
 
+// An <arch> state on a PACKAGE object is that package's architecture, not
+// the system's: only the oraclelinux-release object's is a system gate.
+func TestParseOVAL_AnArchTestOfAPackageIsNoSystemGate(t *testing.T) {
+	o := &ovalBuilder{}
+	tst, obj, ste := o.id("tst"), o.id("obj"), o.id("ste")
+	o.testsXML = append(o.testsXML, fmt.Sprintf(`<rpminfo_test id=%q comment="LibRaw arch is x86_64"><object object_ref=%q/><state state_ref=%q/></rpminfo_test>`, tst, obj, ste))
+	o.objsXML = append(o.objsXML, fmt.Sprintf(`<rpminfo_object id=%q><name>LibRaw</name></rpminfo_object>`, obj))
+	o.statesXML = append(o.statesXML, fmt.Sprintf(`<rpminfo_state id=%q><arch operation="pattern match">x86_64</arch></rpminfo_state>`, ste))
+	crit := o.platformCriterion(8) + fmt.Sprintf(`<criterion test_ref=%q/>`, tst) + o.fixCriterion("LibRaw", "0:0.19.5-6.el8_10")
+	advs, _ := normalized(t, o.doc(definitionXML("ELSA-2026-0005", "elsa", "LibRaw", []cveFixture{{"CVE-2026-1005", ""}}, "LOW", crit)))
+	a, ok := findAdvisory(advs, "ELSA-2026-0005")
+	if !ok || len(a.Affected) != 1 || a.Affected[0].Arches != nil {
+		t.Errorf("entries %+v, want one with no system architecture", a.Affected)
+	}
+}
+
 // A fix stated both under an architecture and outside any applies
 // everywhere.
 func TestMergeArch_AnUngatedFixCoversEveryArchitecture(t *testing.T) {

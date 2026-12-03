@@ -64,6 +64,9 @@ func (r *revisions) admit(a advisory.Advisory) (bool, error) {
 		return false, nil
 	}
 	r.conflicts = append(r.conflicts, a.ID)
+	// Greater digest wins. The direction is arbitrary and a mutation that
+	// flips it survives by design: either direction keeps the same revision
+	// whichever archive arrives first, which is the property held.
 	if bytes.Compare(cur.digest[:], prev.digest[:]) > 0 {
 		r.seen[a.ID] = cur
 		return true, nil
