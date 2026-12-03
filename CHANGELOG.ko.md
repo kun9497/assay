@@ -28,6 +28,11 @@
   SHA-256이 지정한 값과 같을 때만 그 jar의 finding을 억제합니다. jar A에 발행한 진술이 같은 Maven 좌표의 jar B를
   면제했었습니다. 스캔이 해시를 계산하지 않은 패키지(중첩 jar, SBOM 구성요소, 이미지 패키지)는 해시로 한정한
   진술로 면제되지 않습니다.
+- 공지의 CVE 하나에 대한 면제(D171 개정, QA 2026-12-03 A1, K1, A4, I6): USN의 `UBUNTU-CVE-...` 표기와 Arch
+  AVG의 CVE 별칭을 공지가 묶은 CVE로 읽으므로, 하나를 면제해도 공지와 형제 CVE가 더 이상 억제되지 않습니다
+  (Arch에서 Medium 면제가 High를 숨겼었습니다). 면제한 CVE의 KEV 등재와 EPSS 점수는 `--fail-on-kev` /
+  `--fail-on-epss`를 발동하지 않고 `knownExploited`에도 세지 않습니다. 전부 면제된 결과의 SARIF 문구가 더 이상
+  "다른 묶음 CVE로 보고된다"고 말하지 않습니다.
 
 ## [0.19.2] - 2026-11-25
 

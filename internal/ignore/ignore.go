@@ -223,7 +223,7 @@ func firstMatch(rules []liveRule, f matcher.Finding) (liveRule, bool) {
 // CVEs f bundles, and whose other fields f satisfies.
 func firstBundledMatch(rules []liveRule, f matcher.Finding, cve string) (liveRule, bool) {
 	for _, r := range rules {
-		if strings.EqualFold(r.Vulnerability, cve) && r.matchesPackage(f) {
+		if (strings.EqualFold(r.Vulnerability, cve) || matcher.SameCVE(r.Vulnerability, cve)) && r.matchesPackage(f) {
 			return r, true
 		}
 	}

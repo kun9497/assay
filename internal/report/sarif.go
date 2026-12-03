@@ -587,7 +587,14 @@ func findingMessage(f matcher.Finding, target string) string {
 		for _, wv := range f.Waived {
 			cves = append(cves, wv.CVE)
 		}
-		fmt.Fprintf(&b, " (waived: %s; reported for the other CVEs it bundles)", strings.Join(cves, ", "))
+		// QA 2026-12-03 I6: "the rest" only when there is one. A result
+		// whose every CVE was waived one by one is a suppressed result, and
+		// its message had told the reader it still stood for others.
+		if f.FullyWaived() {
+			fmt.Fprintf(&b, " (waived: %s; every CVE it bundles is waived)", strings.Join(cves, ", "))
+		} else {
+			fmt.Fprintf(&b, " (waived: %s; reported for the other CVEs it bundles)", strings.Join(cves, ", "))
+		}
 	}
 	switch f.FixState() {
 	case advisory.FixStateFixed:

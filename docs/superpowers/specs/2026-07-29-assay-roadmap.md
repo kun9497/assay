@@ -9714,6 +9714,15 @@ what it does.
 document; the two mechanisms together; a CVE that names the finding; every renderer) and
 fourteen mutations.
 
+**Revised (2026-12-03, QA A1, K1, A4, I6).** Three shapes had kept a bundled CVE a name of the
+notice's own, so its waiver suppressed the notice: a USN's `UBUNTU-CVE-...` spelling (a
+distributor's per-CVE id is now read as the CVE it names, in the bundle and in a waiver), and a
+record that is no CVE itself but aliases several (Arch's AVG lists its group's CVEs as aliases;
+two or more distinct CVE aliases are now read as a bundle, one alone is still the record's own
+name). A waived CVE's KEV listing and EPSS score no longer trip `--fail-on-kev` or
+`--fail-on-epss`, nor count in `knownExploited`; the notice's severity is unchanged. SARIF says a
+result "is reported for the other CVEs it bundles" only when one is left.
+
 ### D172 — A distributor notice whose every CVE is reported is not a second finding
 
 **Decision (2026-11-23).** A finding that is only a USN, DSA or DLA is removed when every CVE its

@@ -93,9 +93,24 @@ func foldRollups(fs []Finding) []Finding {
 // reads them (D171). A notice IS its own id and stands for the CVEs in its
 // upstream; read as names of its own, one CVE's waiver suppressed the notice
 // and the CVEs beside it.
+//
+// A record that is no CVE itself and aliases more than one CVE stands for
+// several vulnerabilities as well (QA 2026-12-03 K1): Arch's AVG lists every
+// CVE of its group as an alias, and one Medium CVE's waiver had suppressed
+// the group, its High sibling included. Its CVE aliases are read as the CVEs
+// it bundles; one CVE aliased alone is still the record's own name.
 func selfOf(a advisory.Advisory) []string {
 	if isRollup(a.ID) {
 		return append([]string{a.ID}, a.Aliases...)
+	}
+	if bundlesAliases(a) {
+		out := []string{a.ID}
+		for _, id := range a.Aliases {
+			if cveOf(id) == "" {
+				out = append(out, id)
+			}
+		}
+		return append(out, a.Upstream...)
 	}
 	return selfIDs(a)
 }
@@ -104,5 +119,29 @@ func relatedOf(a advisory.Advisory) []string {
 	if isRollup(a.ID) {
 		return append(a.Related[:len(a.Related):len(a.Related)], a.Upstream...)
 	}
+	if bundlesAliases(a) {
+		out := a.Related[:len(a.Related):len(a.Related)]
+		for _, id := range a.Aliases {
+			if cveOf(id) != "" {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
 	return a.Related
+}
+
+// bundlesAliases reports whether a is a record that is not a CVE and aliases
+// more than one distinct CVE.
+func bundlesAliases(a advisory.Advisory) bool {
+	if cveOf(a.ID) != "" {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, id := range a.Aliases {
+		if c := cveOf(id); c != "" {
+			seen[c] = true
+		}
+	}
+	return len(seen) > 1
 }
