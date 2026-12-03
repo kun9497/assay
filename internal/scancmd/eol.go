@@ -213,7 +213,9 @@ func eolStatusFromRow(row store.EOLRelease, asOf, now time.Time) report.EOLStatu
 	// under extended support"; endoflife.date said by then that it was not).
 	maintainedPastEOL := false
 	if eolDate, perr := time.Parse(dateLayout, row.EOLFrom); perr == nil {
-		maintainedPastEOL = !asOf.IsZero() && !asOf.Before(eolDate.AddDate(0, 0, 1))
+		// An unrecorded asOf is the zero time, before every EOLFrom, so it
+		// proves nothing past one.
+		maintainedPastEOL = !asOf.Before(eolDate.AddDate(0, 0, 1))
 		// From the day after: endoflife.date's own isEol semantics are
 		// exclusive of the day EOLFrom itself names (measured against the
 		// live API 2026-08-21, which does not flip isEol until the day
@@ -233,8 +235,6 @@ func eolStatusFromRow(row store.EOLRelease, asOf, now time.Time) report.EOLStatu
 		// itself read as unmaintained).
 		eoesUnexpired = now.Before(eoesDate.AddDate(0, 0, 1))
 	}
-	// An unrecorded asOf proves nothing past EOLFrom, so only a stated,
-	// unexpired extended-support date says so then.
 	st.StillMaintained = eoesUnexpired || row.IsMaintained && (!st.EOL || maintainedPastEOL)
 	return st
 }

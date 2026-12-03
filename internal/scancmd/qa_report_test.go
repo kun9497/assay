@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/store"
 )
@@ -342,5 +343,34 @@ func TestRun_QA1202_G7_K5_SidecarAndPolicyRecordWhatTheRunWas(t *testing.T) {
 	}
 	if got := read(side)["reportSchemaVersion"]; got != float64(report.SchemaVersion) {
 		t.Errorf("refused run's sidecar reportSchemaVersion = %v, want %d", got, report.SchemaVersion)
+	}
+}
+
+// J1's guard: the unkeyed release is read only through a row of its own
+// distro. Another distro's row of the same name leaves it unrecognized, with
+// the reason that says so, not "no end-of-life data".
+func TestLookupEOL_QA1203_J1_AnotherDistrosRowDoesNotKeyTheRelease(t *testing.T) {
+	rows := []store.EOLRelease{{DistroID: "fedora", Release: "9.10", EOLFrom: "2011-01-01"}}
+	st := lookupEOL(&pkgmeta.Distro{ID: "ubuntu", VersionID: "9.10"}, rows, time.Time{}, time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	if st.Known || !strings.Contains(st.Reason, "not one this build recognizes") {
+		t.Errorf("lookupEOL = %+v, want unknown as an unrecognized release", st)
+	}
+}
+
+// C14 with no catalogue date at all: a maintained flag says nothing past the
+// end, and an unexpired extended-support date still does.
+func TestLookupEOL_QA1202_C14_UnrecordedAsOf(t *testing.T) {
+	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		row  store.EOLRelease
+		want bool
+	}{
+		{store.EOLRelease{DistroID: "fedora", Release: "43", EOLFrom: "2026-12-01", IsMaintained: true}, false},
+		{store.EOLRelease{DistroID: "fedora", Release: "43", EOLFrom: "2026-12-01", EOESFrom: "2027-01-01"}, true},
+	} {
+		st := lookupEOL(&pkgmeta.Distro{ID: "fedora", VersionID: "43"}, []store.EOLRelease{tc.row}, time.Time{}, now)
+		if !st.EOL || st.StillMaintained != tc.want {
+			t.Errorf("%+v: %+v, want EOL and stillMaintained %v", tc.row, st, tc.want)
+		}
 	}
 }
