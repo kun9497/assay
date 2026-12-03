@@ -455,18 +455,18 @@ func sourcePatternMatches(doc pkgmeta.PURL, s subject) (matched, versionless boo
 // the rpmdb cataloger records SOURCERPM (and, since QA 2026-11-02 #1, as the
 // SBOM catalogers copy the purl's upstream qualifier), else the qualifier
 // itself — and not from Source.Version, so an image's package and an SBOM's
-// are compared the same way. (Since A4 both carry the SRPM's EVR with the
-// main package's epoch in Source.Version; this comparison keeps the binary's
-// epoch deliberately, see below.) The binary and
+// are compared the same way. The binary and
 // source versions differ whenever a binary is versioned apart from its
 // source: device-mapper-libs 1.02.181 is built from lvm2 2.03.14, and Red
 // Hat's statement names lvm2@2.03.14-15.el8_10?arch=src.
 //
 // The file name carries no epoch, so the document's epoch is compared with
-// the binary's, a missing one on either side reading as 0 (syft writes
-// epoch=0 where the rpmdb holds an explicit zero). An epoch the source and
-// binary do not share therefore errs toward reporting. With no SOURCERPM the
-// binary is its own source and its full EVR is compared, as before.
+// the source's as the inventory established it (rpmSourceEpoch), a missing
+// one on either side reading as 0 (syft writes epoch=0 where the rpmdb holds
+// an explicit zero). Until QA 2026-12-02 B3 it was compared with the
+// binary's, which errs toward suppression, not reporting, for a subpackage
+// with an Epoch of its own. With no SOURCERPM the binary is its own source
+// and its full EVR is compared, as before.
 func rpmSourceVersions(doc pkgmeta.PURL, s subject) (want, got string) {
 	docEpoch := rpmEpoch(doc.Qualifiers["epoch"])
 	srpm := s.pkg.Upstream
@@ -474,11 +474,7 @@ func rpmSourceVersions(doc pkgmeta.PURL, s subject) (want, got string) {
 		srpm = s.parsed.Qualifiers["upstream"]
 	}
 	if vr := pkgmeta.SourceRPMVersion(srpm); vr != "" {
-		binEpoch := s.parsed.Qualifiers["epoch"]
-		if e, _, ok := strings.Cut(s.pkg.Version, ":"); ok {
-			binEpoch = e
-		}
-		return docEpoch + ":" + doc.Version, rpmEpoch(binEpoch) + ":" + vr
+		return docEpoch + ":" + doc.Version, rpmSourceEpoch(s, vr) + ":" + vr
 	}
 	want = doc.Version
 	if docEpoch != "0" {
@@ -489,6 +485,40 @@ func rpmSourceVersions(doc pkgmeta.PURL, s subject) (want, got string) {
 		got = s.pkg.Version
 	}
 	return want, got
+}
+
+// rpmSourceEpoch is the epoch of the SRPM whose version-release is vr, as
+// the inventory established it: rpmdb.ResolveSourceVersions (D153) writes
+// the source's EVR into Source.Version for an image's rpmdb and an SBOM
+// alike, taking the epoch from the installed main package built from the
+// same SRPM before any weaker evidence. mod_ssl carries an Epoch of its own
+// (1) that httpd, its source, does not (0): compared with the binary's
+// epoch, a statement about httpd 1:2.4.62 -- a build that is not installed
+// -- waived mod_ssl's finding and the statement about the installed 0:
+// build did not (QA 2026-12-02 B3).
+//
+// Where no main package is installed the resolver's weaker rungs decide
+// (the epoch shared by the SRPM's other subpackages, then the binary's own),
+// which on 19 measured images agreed with the main package's 710 times of
+// 710; a subpackage that alone carries an Epoch of its own is the case they
+// cannot see. When Source.Version is not the SRPM's version-release -- the
+// resolver did not run on this package -- the binary's epoch is all there
+// is, as before.
+func rpmSourceEpoch(s subject, vr string) string {
+	if src := s.pkg.Source; src != nil {
+		e, rest, ok := strings.Cut(src.Version, ":")
+		if !ok {
+			e, rest = "", src.Version
+		}
+		if rest == vr && !pkgmeta.EpochlessRPMFeed(s.pkg.Ecosystem) {
+			return rpmEpoch(e)
+		}
+	}
+	binEpoch := s.parsed.Qualifiers["epoch"]
+	if e, _, ok := strings.Cut(s.pkg.Version, ":"); ok {
+		binEpoch = e
+	}
+	return rpmEpoch(binEpoch)
 }
 
 // rpmEpoch spells an absent epoch as the zero it means.
@@ -518,7 +548,7 @@ func rpmEpoch(e string) string {
 // Ubuntu package's distro also answers to the release codename.
 func purlPatternMatches(doc pkgmeta.PURL, s *subject) (matched, versionless bool) {
 	pkg := s.parsed
-	if doc.Type != pkg.Type || !namespaceEqual(doc.Type, doc.Namespace, pkg.Namespace) || doc.Name != pkg.Name {
+	if doc.Type != pkg.Type || !namespaceEqual(doc.Type, doc.Namespace, pkg.Namespace) || !nameEqual(doc.Type, doc.Name, pkg.Name) {
 		return false, false
 	}
 	versionless = doc.Version == ""
@@ -543,6 +573,22 @@ func namespaceEqual(typ, a, b string) bool {
 	switch typ {
 	case "apk", "deb", "rpm":
 		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// nameEqual compares purl names by the name rule of the purl type's own
+// registry -- pkgmeta.NormalizeName, the one the store and the matcher key
+// on: PEP 503 for pypi (the purl spec's pypi definition lower-cases the
+// name and reads '_' as '-'), a case fold for nuget, composer and cargo, and
+// exact everywhere else, npm, golang, maven and gem included, whose names
+// are case-sensitive. syft 0.84.1 writes pkg:pypi/Jinja2 where a canonical
+// producer writes jinja2, so an exact comparison let a newer "affected"
+// statement in one spelling leave the older waiver in the other standing
+// (QA 2026-12-02 C4).
+func nameEqual(typ, a, b string) bool {
+	if eco, ok := pkgmeta.EcosystemForPURLType(typ); ok {
+		return pkgmeta.NormalizeName(eco, a) == pkgmeta.NormalizeName(eco, b)
 	}
 	return a == b
 }
@@ -704,6 +750,13 @@ func (d *Document) liveStatements(target Target, warn func(string)) ([]liveState
 			continue
 		}
 
+		// A reason of only white space states nothing (QA 2026-12-02 E10:
+		// an impact_statement of three spaces waived four findings an empty
+		// one could not). Trimmed on the copy kept below, so the reason a
+		// suppression prints is the one that was judged.
+		s.Justification = strings.TrimSpace(s.Justification)
+		s.ImpactStatement = strings.TrimSpace(s.ImpactStatement)
+
 		var suppresses bool
 		switch s.Status {
 		case "not_affected":
@@ -752,13 +805,24 @@ func (d *Document) liveStatements(target Target, warn func(string)) ([]liveState
 			inScope  bool // and one of them is the target
 		)
 		for _, p := range s.Products {
-			if lp, ok := buildLiveProduct(p, warn); ok {
-				products = append(products, lp)
-				if lp.image != nil {
-					scoped = true
-					inScope = inScope || lp.image.matches(target)
-				}
+			lp, ok := buildLiveProduct(p, warn)
+			if !ok {
+				continue
 			}
+			if lp.image != nil {
+				scoped = true
+				if !lp.image.matches(target) {
+					// Another image's subcomponents are that image's: a
+					// statement naming image A with busybox and image B with
+					// libssl3 says nothing about libssl3 in A (QA 2026-12-02
+					// B2). Only a matching image lends its subcomponents;
+					// the bare top-level products below still apply once
+					// any image of the statement is the target.
+					continue
+				}
+				inScope = true
+			}
+			products = append(products, lp)
 		}
 		// D121. A statement that names an image speaks for that image as a
 		// whole — every product it lists, top-level or subcomponent, is
@@ -832,6 +896,9 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 	if target.UbuntuCodenameKey != "" && f.Package.Ecosystem != "" && f.Package.Ecosystem != target.UbuntuCodenameKey {
 		s.codename = ""
 	}
+	if s.ok && s.parsed.Version == "" {
+		s.parsed.Version = inventoryPURLVersion(f.Package, pkgParsed)
+	}
 
 	var (
 		best     liveStatement
@@ -877,6 +944,35 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 		return result{}, false
 	}
 	return result{reason: reasonFor(best, bestVL, bestVia), doc: best.doc}, true
+}
+
+// inventoryPURLVersion is the version a version-less package purl stands
+// for: the one the inventory evaluated the package at. A CycloneDX component
+// may carry its version in component.version alone (pkg:pypi/requests beside
+// "version": "2.20.0"), and the cataloger judges it at that version, so a
+// statement about that version is about this package -- QA 2026-12-02 C5 had
+// a newer versioned "affected" retract nothing there, while the same
+// component with the version repeated in its purl was reinstated.
+//
+// It is spelled as the purl would spell it: rpm keeps its epoch in a
+// qualifier, so the epoch the cataloger folded into the version is taken
+// back out, and only when it is the qualifier's own -- an epoch in the
+// version that the purl's qualifier contradicts is conflicting evidence,
+// and the purl then stays version-less (no versioned statement applies). ""
+// when the inventory has no version either.
+func inventoryPURLVersion(pkg pkgmeta.Package, purl pkgmeta.PURL) string {
+	v := pkg.Version
+	if purl.Type != "rpm" {
+		return v
+	}
+	epoch, rest, ok := strings.Cut(v, ":")
+	if !ok {
+		epoch, rest = "", v
+	}
+	if rpmEpoch(epoch) != rpmEpoch(purl.Qualifiers["epoch"]) {
+		return ""
+	}
+	return rest
 }
 
 // result carries what resolve found, kept separate from liveStatement itself
