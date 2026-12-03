@@ -292,6 +292,10 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
 		// reads an identity from it: a counted skip, never the raw text.
+		// (Dropping this check is an equivalent mutation, verified: a
+		// refused file returns a nil map, so the missing-key skip below
+		// counts it the same. It is kept so the refusal does not rest on
+		// that.)
 		p.stats.SkippedNoVersion++
 		return nil
 	}

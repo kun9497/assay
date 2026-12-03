@@ -23,7 +23,10 @@ func TestParse_PomPropertiesIsReadAsTheJVMReadsIt(t *testing.T) {
 		{"continuation", "groupId=org.apache.logging.log4j\nartifactId=log4j-" + bs + "\n   core\nversion=2.14.1\n"},
 		{"unicode escape", "groupId=org.apache.logging.log4j\nartifactId=log4j" + bs + "u002dcore\nversion=2.14.1\n"},
 		{"colon separator and CR endings", "groupId:org.apache.logging.log4j\rartifactId : log4j-core\rversion 2.14.1\r"},
-		{"bang comment", "! groupId=wrong\ngroupId=org.apache.logging.log4j\nartifactId=log4j-core\nversion=2.14.1\n"},
+		// A comment never continues: read as data, this line would swallow
+		// the groupId line after it.
+		{"bang comment ending in a backslash", "! generated " + bs + "\ngroupId=org.apache.logging.log4j\nartifactId=log4j-core\nversion=2.14.1\n"},
+		{"hash comment ending in a backslash", "# generated " + bs + "\ngroupId=org.apache.logging.log4j\nartifactId=log4j-core\nversion=2.14.1\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			path := writeZip(t, "example.jar", []zipEntry{
