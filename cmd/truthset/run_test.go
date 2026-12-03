@@ -167,7 +167,7 @@ func TestRun_ValidFrom_FrozenKeyIsDatedByItsFreeze(t *testing.T) {
 	labels := heldLabels()
 	labels[3].ValidFrom = "2026-10-28"
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"Alpine:v3.19","dataAsOf":"2026-11-09","state":"frozen","frozenSince":"2026-08-19"}],"provenance":{"database":{"artifact":{"digest":"sha256:feed"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"Alpine:v3.19","dataAsOf":"2026-11-09","state":"frozen","frozenSince":"2026-08-19"}],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitOK {
@@ -187,7 +187,7 @@ func TestRun_ValidFrom_UndatedCoverageIsJudged(t *testing.T) {
 	labels := heldLabels()
 	labels[3].ValidFrom = "2026-12-01"
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"Alpine:v3.19","dataAsOf":"","state":"not-in-database"}],"provenance":{"database":{"artifact":{"digest":"sha256:feed"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"Alpine:v3.19","dataAsOf":"","state":"not-in-database"}],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitOK {
@@ -218,7 +218,7 @@ func TestRun_ValidFrom_NothingJudgedIsExitError(t *testing.T) {
 // by whichever came first.
 func TestRun_TwoCoverageKeys_ExitError(t *testing.T) {
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"A","dataAsOf":"2026-11-09"},{"ecosystem":"B","dataAsOf":"2026-01-01"}],"provenance":{"database":{"artifact":{"digest":"sha256:feed"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"A","dataAsOf":"2026-11-09"},{"ecosystem":"B","dataAsOf":"2026-01-01"}],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, heldLabels()), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitError {
@@ -235,7 +235,7 @@ func TestRun_ValidFromWithoutCoverage_IsJudged(t *testing.T) {
 	labels := heldLabels()
 	labels[3].ValidFrom = "2026-12-01"
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":16,"summary":{"components":1,"evaluated":1},"findings":[],"provenance":{"database":{"artifact":{"digest":"sha256:feed"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":16,"summary":{"components":1,"evaluated":1},"findings":[],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitOK {
@@ -425,7 +425,7 @@ func TestRun_MalformedJSON_ExitError(t *testing.T) {
 // A package the scan could not evaluate is neither clean nor affected.
 func TestRun_UnevaluatedPackageIsNeitherTNNorFN(t *testing.T) {
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":0},"findings":[],"provenance":{"database":{"artifact":{"digest":"sha256:feed"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":0},"findings":[],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, heldLabels()), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitFindings {
@@ -543,7 +543,7 @@ func TestRun_TwoFindingsForOneCVEDisagree_Mismatch(t *testing.T) {
 // Every case must be judged against one database.
 func TestRun_DatabaseDigestChangesMidRun_ExitError(t *testing.T) {
 	scans := heldScans()
-	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"provenance":{"database":{"artifact":{"digest":"sha256:other"}}}}`}
+	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:other"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
 	if code := run([]string{"-labels", writeLabels(t, heldLabels()), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitError {

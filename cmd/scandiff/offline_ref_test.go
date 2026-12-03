@@ -21,7 +21,7 @@ func TestRun_Offline_CaptureOfAnotherRefIsAnError(t *testing.T) {
 		if arg != "" {
 			prov = `,"provenance":{"target":{"argument":"` + arg + `","kind":"image"}}`
 		}
-		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5}` + prov + `}`)
+		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0}` + prov + `}`)
 	}
 	for _, tc := range []struct {
 		name    string
@@ -70,7 +70,7 @@ func TestRun_Offline_GrypeAndTrivyCapturesOfAnotherRefAreErrors(t *testing.T) {
 		alpine = "mirror.gcr.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913ac9f12bdf834811a3145eb11ca1"
 		bci    = "registry.suse.com/bci/bci-base@sha256:c4bd6f1a43a3d80e9345e75a0e115e9a34daee55120ad4ba2f14d71bd29ba1eb"
 	)
-	assay := []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5},"provenance":{"target":{"argument":"` + alpine + `","kind":"image"}}}`)
+	assay := []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0},"provenance":{"target":{"argument":"` + alpine + `","kind":"image"}}}`)
 	grype := func(input string) []byte {
 		return []byte(`{"matches":[],"source":{"target":{"userInput":"` + input + `"}}}`)
 	}

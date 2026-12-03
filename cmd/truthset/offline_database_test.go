@@ -21,7 +21,7 @@ func TestRun_OfflineCapturesFromTwoDatabases_EitherOrder(t *testing.T) {
 	// Two clean cases of the one fixed busybox, captured by a live run.
 	labels := []Label{
 		label("a-case", "alpine", busyboxFixedPURL, "busybox", "1.36.1-r21", "CVE-2024-58251", "clean", ""),
-		label("b-case", "alpine", busyboxFixedPURL, "busybox", "1.36.1-r21", "CVE-2024-58251", "clean", ""),
+		label("b-case", "alpine", busyboxFixedPURL, "busybox", "1.36.1-r21", "CVE-2024-99990", "clean", ""), // one CVE per purl: a second label for it is refused (F11)
 	}
 	keep := filepath.Join(t.TempDir(), "keep")
 	var out, errOut bytes.Buffer

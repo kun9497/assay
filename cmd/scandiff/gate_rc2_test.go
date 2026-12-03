@@ -122,7 +122,7 @@ func TestRun_RC2_FailedRunOutlivesALockedSuccessCapture(t *testing.T) {
 // pinned ref is refused; the pinned digest there is accepted.
 func TestRun_RC2_TopLevelImageDigestIdentifiesACapture(t *testing.T) {
 	assayWith := func(image string) []byte {
-		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5},"image":` + image + `}`)
+		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0},"image":` + image + `}`)
 	}
 	pinned := Target{Name: "t", Ref: rcPinned, MinComponents: 1}
 	grype := []byte(`{"matches":[],"source":{"type":"image","target":{"userInput":"` + rcPinned + `"}}}`)

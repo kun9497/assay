@@ -35,9 +35,11 @@ running assay, so a failing run can be read again locally.
 
 Exit 0: every matcher-class label held. 1: at least one did not (a false
 positive, a miss, a fixed version that differs, or a label the scan did
-not judge -- its package unevaluated, or its CVE's comparison skipped). 2: the run itself
-cannot be trusted -- labels did not load, a scan exited 2, or a file could
-not be written. Data-class labels (known data gaps) are printed and kept
+not judge -- its package unevaluated, its CVE's comparison skipped, or an
+-offline capture whose scan applied a waiver). 2: the run itself cannot be
+trusted -- labels did not load (a repeated or contradicting purl and CVE
+included), a scan exited 2, the scans came from different databases or
+assay builds, or a file could not be written. Data-class labels (known data gaps) are printed and kept
 out of both the metrics and the exit code, as is a label whose key the
 database dates before the label's validFrom (listed as not judged).
 `
@@ -114,20 +116,26 @@ type familyMetrics struct {
 // capture, versioned on its own so a reader can tell its shape; the
 // `truthset report` row of docs/compatibility.md follows this constant.
 type report struct {
-	SchemaVersion int             `json:"schemaVersion"`
-	Labels        string          `json:"labelsFile"`
-	Database      string          `json:"databaseDigest,omitempty"`
-	Tool          string          `json:"toolVersion,omitempty"`
-	Families      []familyMetrics `json:"families"`
-	Total         familyMetrics   `json:"total"`
-	Results       []result        `json:"results"`
-	DataClass     []result        `json:"dataClass"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Labels        string `json:"labelsFile"`
+	Database      string `json:"databaseDigest,omitempty"`
+	// BuiltAt and ToolCommit (schema 4) name the database and the build a
+	// run scored when no artifact digest does -- a locally built database
+	// records none (F10) -- and one release from another (J4).
+	BuiltAt    string          `json:"databaseBuiltAt,omitempty"`
+	Tool       string          `json:"toolVersion,omitempty"`
+	ToolCommit string          `json:"toolCommit,omitempty"`
+	Families   []familyMetrics `json:"families"`
+	Total      familyMetrics   `json:"total"`
+	Results    []result        `json:"results"`
+	DataClass  []result        `json:"dataClass"`
 }
 
 // 2: familyMetrics.predates and the PREDATES outcome (additive).
 // 3: the FIX-UNKNOWN outcome, counted in unevaluated (QA 2026-11-10): a new
 // value in results[].outcome, so a consumer switching on it must learn it.
-const reportSchemaVersion = 3
+// 4: databaseBuiltAt and toolCommit (additive, QA 2026-12-02/03 F10, J4).
+const reportSchemaVersion = 4
 
 func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	fs := flag.NewFlagSet("truthset", flag.ContinueOnError)
@@ -183,7 +191,7 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	// capture is chosen by case name alone, so a v2.0.0 scan kept under the
 	// name of a v1.0.0 label judged that label TN. Its labels are not judged.
 	unproven := map[string]string{}
-	var digest, tool string
+	var digest, tool, toolCommit, builtAt, dbRecord string
 	// digestKnown is set by the first document the run trusts, whatever its
 	// digest -- "" included: a scan against a locally built database records
 	// no artifact digest, and a capture of one must not be read as "no
@@ -264,18 +272,47 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		// into "differs from the run's first" database, exit 2, and named its
 		// own database in the report).
 		if *offlineDir != "" {
-			if why := targetMismatch(c.label, &doc); why != "" {
+			why := targetMismatch(c.label, &doc)
+			if why == "" {
+				why = policyApplied(&doc)
+			}
+			if why != "" {
 				unproven[c.name] = why
 				fmt.Fprintf(stderr, "warning: case=%s %s; its labels are not judged\n", c.name, why)
 				scans[c.name] = &doc
 				continue
 			}
 		}
+		// A capture that names no database cannot be shown to be one run's.
+		if databaseRecord(raw) == "" {
+			fatal[c.name] = "the scan records no database (provenance.database), so it cannot be shown to be one run's"
+			fmt.Fprintf(stderr, "error: case=%s %s\n", c.name, fatal[c.name])
+			continue
+		}
 		// Every case must have been judged against one database: a `db
 		// update` landing between two scans would attribute a label flip to
 		// the matcher. The first document's digest is the run's.
 		if d := doc.Provenance.Database.Artifact.Digest; digestKnown && d != digest {
 			fatal[c.name] = fmt.Sprintf("database digest %s differs from the run's first, %s", spellDigest(d), spellDigest(digest))
+			fmt.Fprintf(stderr, "error: case=%s %s\n", c.name, fatal[c.name])
+			continue
+		}
+		// A digest is the identity of a pulled database only; two locally
+		// built ones both record none, and captures of each were combined
+		// into one passing score (QA 2026-12-02, F10). The database record
+		// (D120) is the same every time one database is scanned -- schema,
+		// build time, every source's data date, frozen and renamed keys --
+		// so a record that differs is another database.
+		if rec := databaseRecord(raw); digestKnown && rec != dbRecord {
+			fatal[c.name] = fmt.Sprintf("database %s differs from the run's first, %s", spellDatabase(rec, doc.Provenance.Database.BuiltAt), spellDatabase(dbRecord, builtAt))
+			fmt.Fprintf(stderr, "error: case=%s %s\n", c.name, fatal[c.name])
+			continue
+		}
+		// One run is one build of assay: captures from two releases scored
+		// as the first one's (QA 2026-12-03, J4). The version and commit the
+		// report records (D120) are held to the first trusted capture's.
+		if v, cm := doc.Provenance.Tool.Version, doc.Provenance.Tool.Commit; digestKnown && (v != tool || cm != toolCommit) {
+			fatal[c.name] = fmt.Sprintf("assay %s differs from the run's first, %s; one run scores one build", spellTool(v, cm), spellTool(tool, toolCommit))
 			fmt.Fprintf(stderr, "error: case=%s %s\n", c.name, fatal[c.name])
 			continue
 		}
@@ -291,6 +328,7 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		if !digestKnown {
 			digestKnown = true
 			digest, tool = doc.Provenance.Database.Artifact.Digest, doc.Provenance.Tool.Version
+			toolCommit, builtAt, dbRecord = doc.Provenance.Tool.Commit, doc.Provenance.Database.BuiltAt, databaseRecord(raw)
 		}
 	}
 
@@ -315,7 +353,7 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	}
 
 	if *outPath != "" {
-		rep := report{SchemaVersion: reportSchemaVersion, Labels: *labelsPath, Database: digest, Tool: tool,
+		rep := report{SchemaVersion: reportSchemaVersion, Labels: *labelsPath, Database: digest, BuiltAt: builtAt, Tool: tool, ToolCommit: toolCommit,
 			Families: families, Total: total, Results: results, DataClass: dataClass}
 		b, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {
@@ -374,6 +412,7 @@ type scanDoc struct {
 	Summary       struct {
 		Components int `json:"components"`
 		Evaluated  int `json:"evaluated"`
+		Suppressed int `json:"suppressed"`
 	} `json:"summary"`
 	Findings []struct {
 		Package struct {
@@ -419,15 +458,28 @@ type scanDoc struct {
 		DataAsOf    string `json:"dataAsOf"`
 		FrozenSince string `json:"frozenSince"`
 	} `json:"coverage"`
+	// Suppressed is the report's waived findings, read for their presence
+	// alone (policyApplied): a capture with any is not the matcher's verdict.
+	Suppressed []json.RawMessage `json:"suppressed"`
 	Provenance struct {
 		Tool struct {
 			Version string `json:"version"`
+			Commit  string `json:"commit"`
 		} `json:"tool"`
 		Database struct {
+			BuiltAt  string `json:"builtAt"`
 			Artifact struct {
 				Digest string `json:"digest"`
 			} `json:"artifact"`
 		} `json:"database"`
+		// Waivers is every waiver input the scan read (D120): an ignore file's
+		// rules and each VEX document. Read by policyApplied.
+		Waivers struct {
+			IgnoreFile *struct {
+				Rules []json.RawMessage `json:"rules"`
+			} `json:"ignoreFile"`
+			VEX []json.RawMessage `json:"vex"`
+		} `json:"waivers"`
 		// Target is read for its sha256 alone: the digest of the bytes
 		// assay scanned, which -offline holds to the case's SBOM.
 		Target struct {

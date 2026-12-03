@@ -269,10 +269,24 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		// only its assay capture regenerated would be compared against the
 		// old image's grype tuples.
 		if !live {
-			if why := captureMismatch(t, gdoc.Source.Target.UserInput, gdoc.digests(), "grype", stderr); why != "" {
+			if why := captureMismatch(t, grypeArgument(t, gdoc, adoc), gdoc.digests(), "grype", stderr); why != "" {
 				errorRow(why)
 				continue
 			}
+		}
+		// Both captures name the target; they must also be scans of one
+		// image, live or offline, before anything is measured (G6: an index's
+		// amd64 and arm64 children compared as a regression).
+		why, note := childMismatch(adoc, gdoc)
+		if why != "" {
+			errorRow(why)
+			continue
+		}
+		// Said for a digest-pinned ref, every committed target's shape, and
+		// not for an unpinned one -- captureMismatch's convention, for its
+		// reason: this package's fixtures are that shape and record no image.
+		if note != "" && strings.Contains(t.Ref, "@") {
+			fmt.Fprintf(stderr, "warning: target=%s %s\n", t.Name, note)
 		}
 
 		aSet := assayTuples(adoc)
@@ -486,16 +500,18 @@ func trivyShape(raw []byte) string {
 }
 
 // assayShape is grypeShape for an assay report: `summary` is what every
-// `assay scan --output json` document has.
+// `assay scan --output json` document has, an object carrying every count
+// the gate judges (summaryShape).
 func assayShape(raw []byte) string {
 	var probe map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return err.Error()
 	}
-	if _, ok := probe["summary"]; !ok {
+	s, ok := probe["summary"]
+	if !ok {
 		return "no \"summary\" field: not an assay report"
 	}
-	return ""
+	return summaryShape(s)
 }
 
 // readOffline replays a previous capture instead of scanning. This is the

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -151,6 +152,12 @@ func loadLabels(path string) ([]Label, error) {
 	if err := dec.Decode(&f); err != nil {
 		return nil, fmt.Errorf("labels file %s: %w", path, err)
 	}
+	// The file is one JSON value: Decode stops after the first, so a broken
+	// or second value after a valid one was ignored and the run scored the
+	// first (QA 2026-12-02, F12). Whitespace after it is all that is allowed.
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("labels file %s: content after the labels object (offset %d)", path, dec.InputOffset())
+	}
 	if f.SchemaVersion != labelsSchemaVersion {
 		return nil, fmt.Errorf("labels file %s: schemaVersion %d, this tool reads %d", path, f.SchemaVersion, labelsSchemaVersion)
 	}
@@ -159,6 +166,13 @@ func loadLabels(path string) ([]Label, error) {
 	}
 	seen := map[string]bool{}
 	casePURL := map[string]string{}
+	// sample is the label already judging each (package, CVE): one scan of
+	// one purl answers a CVE once, so a second label for it is the same
+	// sample counted again -- sixteen copies of one TP moved the Wilson lower
+	// bound from 0.207 to 0.806 (QA 2026-12-02, F11) -- or, with another
+	// verdict, a contradiction. The purl is the target and its context (the
+	// distro qualifier keys the scan), compared with its qualifiers sorted.
+	sample := map[string]Label{}
 	for i, l := range f.Labels {
 		where := fmt.Sprintf("labels file %s: label %d (%q)", path, i, l.ID)
 		switch {
@@ -204,6 +218,14 @@ func loadLabels(path string) ([]Label, error) {
 			return nil, fmt.Errorf("%s: case %q names two purls (%s, %s); one case is one package at one version", where, l.Case, p, l.PURL)
 		}
 		casePURL[l.Case] = l.PURL
+		key := canonicalPURL(l.PURL) + " " + strings.ToUpper(l.CVE)
+		if prev, ok := sample[key]; ok {
+			if prev.Expect != l.Expect || prev.Class != l.Class {
+				return nil, fmt.Errorf("%s: contradicts label %q on the same purl and CVE (%s %s): expect %s/%s, class %s vs %s; one package and CVE has one truth", where, prev.ID, l.PURL, l.CVE, prev.Expect.State, l.Expect.State, prev.Class, l.Class)
+			}
+			return nil, fmt.Errorf("%s: repeats label %q (same purl and CVE, %s %s); one scan judges it once, and a copy would count the same sample twice", where, prev.ID, l.PURL, l.CVE)
+		}
+		sample[key] = l
 		seen[l.ID] = true
 	}
 	out := append([]Label(nil), f.Labels...)
@@ -214,6 +236,23 @@ func loadLabels(path string) ([]Label, error) {
 		return out[i].CVE < out[j].CVE
 	})
 	return out, nil
+}
+
+// canonicalPURL is purl with its qualifiers in sorted order, so two
+// spellings of one target compare equal; the rest is kept as written.
+func canonicalPURL(purl string) string {
+	head, q, ok := strings.Cut(purl, "?")
+	if !ok {
+		return purl
+	}
+	q, sub, hasSub := strings.Cut(q, "#")
+	parts := strings.Split(q, "&")
+	sort.Strings(parts)
+	out := head + "?" + strings.Join(parts, "&")
+	if hasSub {
+		out += "#" + sub
+	}
+	return out
 }
 
 // isPlainFileName is scandiff's rule for a name joined into a path: one path

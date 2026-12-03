@@ -129,7 +129,7 @@ func TestRun_RC1111_AssayJSONWithoutSummaryIsMalformed(t *testing.T) {
 // is accepted with a warning, and under a ref with no digest silently.
 func TestRun_RC1111_OfflineCaptureIdentifiedByDigests(t *testing.T) {
 	assayWith := func(prov string) []byte {
-		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5}` + prov + `}`)
+		return []byte(`{"schemaVersion":22,"findings":[],"summary":{"components":5,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0}` + prov + `}`)
 	}
 	grypeWith := func(target string) []byte {
 		return []byte(`{"matches":[],"source":{"type":"image","target":{` + target + `}}}`)

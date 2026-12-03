@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -154,9 +156,19 @@ func loadTargets(path string) ([]Target, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read targets file %s: %w", path, err)
 	}
+	// Unknown keys are refused, nested trivy blocks included: a floor's name
+	// missing one letter ("minApplicationPackage") decoded to no floor at all,
+	// and the gate passed the npm inventory it was written to hold (QA
+	// 2026-12-02, B9). The error names the key. A second value after the
+	// array is refused too, so a pasted fragment is not silently ignored.
 	var targets []Target
-	if err := json.Unmarshal(data, &targets); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&targets); err != nil {
 		return nil, fmt.Errorf("parse targets file %s: %w", path, err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("parse targets file %s: content after the targets array", path)
 	}
 	if len(targets) == 0 {
 		return nil, fmt.Errorf("targets file %s: no targets", path)
