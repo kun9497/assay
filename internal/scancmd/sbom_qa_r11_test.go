@@ -161,6 +161,15 @@ func TestScan_SPDXSourceOnEitherPURLOfAPackage(t *testing.T) {
 			t.Errorf("versioned source on one purl: exit %d findings %v; want the source version 1.11 (fixed) used, exit 0", v.exit, v.findings)
 		}
 	}
+	// One source at two versions contradicts as two names do.
+	for _, refs := range [][]string{
+		{spdxRef(base + "&upstream=openssl%403.0.2-0ubuntu1.9"), spdxRef(base + "&upstream=openssl%403.0.2-0ubuntu1.11")},
+		{spdxRef(base + "&upstream=openssl%403.0.2-0ubuntu1.11"), spdxRef(base + "&upstream=openssl%403.0.2-0ubuntu1.9")},
+	} {
+		if v := qaScan(t, db, doc(refs...)); v.exit != 2 || v.targetIncomplete != 1 || len(v.reasons) != 1 || !strings.Contains(v.reasons[0], "3.0.2-0ubuntu1.11 and 3.0.2-0ubuntu1.9") {
+			t.Errorf("two source versions: exit %d targetIncomplete %d reasons %v; want not evaluated, exit 2", v.exit, v.targetIncomplete, v.reasons)
+		}
+	}
 }
 
 // C3: a binary rpm two GENERATES edges give two different source rpms.
@@ -271,19 +280,31 @@ func TestScan_CycloneDXContradictingTrivySourceNames(t *testing.T) {
 	if reasons[0] != reasons[1] || !strings.Contains(reasons[0], "apt and qa-image") {
 		t.Errorf("reasons %q; want one reason naming both values", reasons)
 	}
-	// The same package listed twice, once plainly and once contradicting
-	// itself, stays unjudged whichever listing comes first.
+	// The same package listed twice -- as the document's subject and as a
+	// component, which the reader merges into one -- once plainly and once
+	// contradicting itself, stays unjudged whichever of the two is torn.
 	plain := `{"type":"library","name":"qa-binary","version":"2.6.1","purl":"pkg:deb/debian/qa-binary@2.6.1?distro=debian-12"}`
 	torn := `{"type":"library","name":"qa-binary","version":"2.6.1","purl":"pkg:deb/debian/qa-binary@2.6.1?distro=debian-12","properties":[{"name":"` + n + `","value":"apt"},{"name":"` + n + `","value":"qa-image"}]}`
-	for name, comps := range map[string]string{"plain first": plain + "," + torn, "contradiction first": torn + "," + plain} {
-		v := qaScan(t, db, writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[`+comps+`]}`))
-		if v.exit != 2 || v.targetIncomplete != 1 {
-			t.Errorf("duplicate listing, %s: exit %d targetIncomplete %d reasons %v; want not evaluated, exit 2", name, v.exit, v.targetIncomplete, v.reasons)
+	for name, pair := range map[string][2]string{"torn subject": {torn, plain}, "torn component": {plain, torn}} {
+		v := qaScan(t, db, writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":`+pair[0]+`},"components":[`+pair[1]+`]}`))
+		if v.exit != 2 || v.targetIncomplete != 1 || v.components != 1 {
+			t.Errorf("subject and component, %s: exit %d components %d targetIncomplete %d reasons %v; want one package, not evaluated, exit 2", name, v.exit, v.components, v.targetIncomplete, v.reasons)
 		}
 	}
-	// Two source versions contradict as well.
-	if v := qaScan(t, db, doc([2]string{n, "apt"}, [2]string{ver, "2.6.1"}, [2]string{ver, "2.6.3"})); v.exit != 2 || v.targetIncomplete != 1 {
-		t.Errorf("two SrcVersion values: exit %d targetIncomplete %d; want not evaluated, exit 2", v.exit, v.targetIncomplete)
+	// Every part of the source version is held: two SrcVersion, SrcRelease
+	// or SrcEpoch values contradict as two names do.
+	for _, props := range [][][2]string{
+		{{n, "apt"}, {ver, "2.6.1"}, {ver, "2.6.3"}},
+		{{n, "apt"}, {ver, "2.6.1"}, {"aquasecurity:trivy:SrcRelease", "1"}, {"aquasecurity:trivy:SrcRelease", "2"}},
+		{{n, "apt"}, {ver, "2.6.1"}, {"aquasecurity:trivy:SrcEpoch", "1"}, {"aquasecurity:trivy:SrcEpoch", "2"}},
+	} {
+		if v := qaScan(t, db, doc(props...)); v.exit != 2 || v.targetIncomplete != 1 {
+			t.Errorf("%v: exit %d targetIncomplete %d; want not evaluated, exit 2", props, v.exit, v.targetIncomplete)
+		}
+	}
+	// An empty value states nothing: beside SrcName apt it is no second name.
+	if v := qaScan(t, db, doc([2]string{n, ""}, [2]string{n, "apt"}, [2]string{ver, "2.6.1"})); v.exit != 1 || len(v.findings) != 1 {
+		t.Errorf("empty SrcName beside apt: exit %d findings %v reasons %v; want the apt advisory, exit 1", v.exit, v.findings, v.reasons)
 	}
 }
 

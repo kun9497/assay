@@ -482,12 +482,11 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 	case other.Source.Version != "" && other.Source.Version != kept.Source.Version:
 		markContradiction(kept, "source "+kept.Source.Name+" at", kept.Source.Version, other.Source.Version)
 	}
-	switch {
-	case other.Upstream == "":
-	case kept.Upstream == "":
+	// Two different SRPM file names already differ in the source they name
+	// (above), except a .src.rpm and a .nosrc.rpm of one build, which are
+	// one source; so the file name is only filled in, never compared.
+	if kept.Upstream == "" {
 		kept.Upstream = other.Upstream
-	case kept.Upstream != other.Upstream:
-		markContradiction(kept, "upstream", kept.Upstream, other.Upstream)
 	}
 	switch {
 	case other.ModuleStream == "":
@@ -500,7 +499,10 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 
 // markContradiction records, once, that two purls of one package state two
 // different values of one thing, sorted so the reason does not depend on
-// which purl the document listed first.
+// which purl the document listed first. "Once" decides only which
+// contradiction the reason names when there are several (the source's, read
+// first); the verdict is the same either way, so dropping the guard is a
+// reason-text change no verdict test can see.
 func markContradiction(kept *pkgmeta.Package, what, a, b string) {
 	if kept.Unevaluable != "" {
 		return

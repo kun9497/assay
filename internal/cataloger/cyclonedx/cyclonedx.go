@@ -1374,8 +1374,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // names them (sorted, so it reads the same in either order) for the caller
 // to report the package not evaluated rather than pick one.
 func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conflict string) {
+	// soleProp gives no value with a conflict, so this returns either.
 	name, conflict := soleProp(c, "aquasecurity:trivy:SrcName")
-	if conflict != "" || name == "" {
+	if name == "" {
 		return nil, conflict
 	}
 	if purlType != "deb" {
