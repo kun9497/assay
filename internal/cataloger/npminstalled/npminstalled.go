@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/cataloger/npmlock"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -89,7 +90,10 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		}
-		if err := json.Unmarshal(files[p], &pj); err != nil {
+		// npm and Node both strip a leading UTF-8 BOM before parsing a
+		// package.json; reading it raw made a BOM-saved install a counted
+		// skip the severity gate never saw (QA 2026-12-03 J2).
+		if err := json.Unmarshal(npmlock.StripBOM(files[p]), &pj); err != nil {
 			stats.SkippedNoVersion++
 			continue
 		}

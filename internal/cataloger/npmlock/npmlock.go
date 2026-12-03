@@ -11,6 +11,7 @@
 package npmlock
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -127,6 +128,23 @@ func SkipReason(c SourceClass) string {
 	return "resolves to a git or non-registry URL; its version is the fork's own, not a registry release"
 }
 
+// utf8BOM is the UTF-8 byte order mark, spelled as bytes so no escape
+// sequence has to survive an editor or a tool argument (CLAUDE.md).
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// StripBOM drops one leading UTF-8 byte order mark. npm reads every JSON
+// file it owns through a BOM strip (its parse-json helper), and so does
+// Node's require for a package.json, so a lockfile or an installed
+// package.json saved with a BOM is the same file to npm. encoding/json
+// rejects it as an invalid character instead, which turned a lockfile npm
+// installs from into an unread manifest (exit 2) and, in an image, an
+// installed package into a counted skip that --fail-on high did not see
+// (QA 2026-12-03 J2). Only the mark is removed: anything else malformed
+// still fails to parse.
+func StripBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, utf8BOM)
+}
+
 // Parse reads the package-lock.json at path and returns the packages it
 // resolves, alongside every entry it refused because its source is not a
 // registry. path is also what every returned Package's single Location
@@ -142,7 +160,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	}
 
 	var doc lockDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(StripBOM(data), &doc); err != nil {
 		// Unlike os.ReadFile's, encoding/json's error carries no file
 		// identity at all ("unexpected end of JSON input"), so the path must
 		// be added here. It must be the real path, not a hard-coded
