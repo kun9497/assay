@@ -302,21 +302,67 @@ func (b *Bolt) PutMany(as []advisory.Advisory) error {
 		byID := tx.Bucket(bucketByID)
 		idx := tx.Bucket(bucketAdvisories)
 		for i, a := range as {
-			if err := byID.Put([]byte(a.ID), blobs[i]); err != nil {
+			if err := putRecord(byID, idx, a, blobs[i]); err != nil {
 				return err
-			}
-			for _, aff := range a.Affected {
-				if aff.Ecosystem == "" || aff.Name == "" {
-					continue
-				}
-				key := advisoryIndexPrefix(aff.Ecosystem, aff.Name) + a.ID
-				if err := idx.Put([]byte(key), nil); err != nil {
-					return err
-				}
 			}
 		}
 		return nil
 	})
+}
+
+// putRecord replaces the record stored under a.ID and makes the index say
+// what the new record says: an entry the previous record under the same ID
+// held and this one does not is deleted, in the same transaction as the
+// write, before the new entries go in.
+//
+// A blind Put left them behind (QA 2026-12-01 A3). A provider that emits one
+// ID twice in a build -- an archive's revision, then the delta's correction,
+// which both CSAF providers and osv's family archives do -- stored the final
+// record and kept the first one's index entries, so IDsUnder still found a
+// record under Debian:11 that no longer named it. Carry-forward read the key
+// as live, did not restore it, and three frozen advisories and the freeze
+// itself were gone with exit 0. Only replacement reads the old record; a
+// first write costs one Get.
+func putRecord(byID, idx *bolt.Bucket, a advisory.Advisory, blob []byte) error {
+	keys := indexKeys(a)
+	if prev := byID.Get([]byte(a.ID)); prev != nil {
+		var old struct {
+			Affected []advisory.Affected `json:"affected"`
+		}
+		if err := json.Unmarshal(prev, &old); err != nil {
+			return fmt.Errorf("decode stored advisory %q: %w", a.ID, err)
+		}
+		for _, key := range indexKeys(advisory.Advisory{ID: a.ID, Affected: old.Affected}) {
+			if slices.Contains(keys, key) {
+				continue
+			}
+			if err := idx.Delete([]byte(key)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := byID.Put([]byte(a.ID), blob); err != nil {
+		return err
+	}
+	for _, key := range keys {
+		if err := idx.Put([]byte(key), nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// indexKeys is every composite index key a record owns, one per affected
+// (ecosystem, name) it names.
+func indexKeys(a advisory.Advisory) []string {
+	var keys []string
+	for _, aff := range a.Affected {
+		if aff.Ecosystem == "" || aff.Name == "" {
+			continue
+		}
+		keys = append(keys, advisoryIndexPrefix(aff.Ecosystem, aff.Name)+a.ID)
+	}
+	return keys
 }
 
 func (b *Bolt) Put(a advisory.Advisory) error {
@@ -325,20 +371,7 @@ func (b *Bolt) Put(a advisory.Advisory) error {
 		return fmt.Errorf("marshal %s: %w", a.ID, err)
 	}
 	return b.db.Update(func(tx *bolt.Tx) error {
-		if err := tx.Bucket(bucketByID).Put([]byte(a.ID), blob); err != nil {
-			return err
-		}
-		idx := tx.Bucket(bucketAdvisories)
-		for _, aff := range a.Affected {
-			if aff.Ecosystem == "" || aff.Name == "" {
-				continue
-			}
-			key := advisoryIndexPrefix(aff.Ecosystem, aff.Name) + a.ID
-			if err := idx.Put([]byte(key), nil); err != nil {
-				return err
-			}
-		}
-		return nil
+		return putRecord(tx.Bucket(bucketByID), tx.Bucket(bucketAdvisories), a, blob)
 	})
 }
 
