@@ -96,7 +96,10 @@ func Classify(target string) (TargetKind, string, error) {
 	}
 	// A ZIP past the limit is refused here rather than handed on to the SBOM
 	// sniffs: it starts with the zip magic, so it cannot be JSON, and they
-	// would read up to the limit of it only to say so.
+	// would read up to the limit of it only to say so. A file with a Java
+	// archive's name and another first four bytes (L6's launch-script prefix)
+	// past the limit is refused the same way: its structure could not be
+	// checked within the limit, and jar: reaches jar.Parse's same refusal.
 	if jarHitLimit {
 		return 0, "", FileLimitError(target)
 	}
@@ -160,13 +163,23 @@ func looksLikeJar(target string) (isJar, hitLimit bool) {
 	if _, err := io.ReadFull(f, head[:]); err != nil {
 		return false, false
 	}
-	if !bytes.Equal(head[:], jarMagic) {
+	named := IsJavaArchiveName(target)
+	prefixed := !bytes.Equal(head[:], jarMagic)
+	if prefixed && !named {
 		return false, false
 	}
-
-	if IsJavaArchiveName(target) {
+	if named && !prefixed {
 		return true, false
 	}
+
+	// QA 2026-12-03 L6: a Java archive's name with something other than the
+	// zip magic first -- a Spring Boot fully executable jar is a shell launch
+	// script followed by the archive, and `java -jar` runs it, because a zip
+	// is read from its end. The name alone cannot settle that one, since a
+	// text file can be called app.jar, so it takes the structural test below
+	// that an unnamed zip takes: a central directory (archive/zip finds it
+	// from the end and accounts for the prefix) holding a META-INF/ entry.
+	// Plain text and a damaged archive fail it and stay the input error.
 
 	// The name did not settle it — look for a META-INF/ entry in the central
 	// directory. Reading it puts every entry header in memory at once (D112's
@@ -175,9 +188,9 @@ func looksLikeJar(target string) (isJar, hitLimit bool) {
 	// read. The size is the open handle's, and the reader below reads through
 	// that handle too, so the file measured is the file read; a ReaderAt does
 	// not care that f has already consumed 4 bytes. This path is only reached
-	// for a file that already passed the magic-byte check above, so the stat
-	// is not paid by every random file on the classifier's most common
-	// (non-jar) inputs.
+	// for a file that passed the magic-byte check above or carries a Java
+	// archive's name, so the stat is not paid by every random file on the
+	// classifier's most common (non-jar) inputs.
 	info, err := f.Stat()
 	if err != nil {
 		return false, false
