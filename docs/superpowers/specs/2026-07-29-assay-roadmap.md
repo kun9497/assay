@@ -1580,6 +1580,12 @@ rather than a component, unusable lines counted but not named, options counted a
 requirements.txt returned to unread, cataloger skips dropped from the target scope, an
 unsupported ecosystem added to it, and the disclosure removed.
 
+**Revised (2026-12-03, QA C6 H2 H7 H11).** The parser follows pip's own reading in four more places:
+optparse's attached short-option values and unique long-option prefixes are recognized (so an
+include is still counted, never ignored); a line that is only a comment never continues, as in pip's
+join_lines; PEP 508's parentheses around a specifier set are removed before the single-clause rule
+applies; and the file is decoded by its BOM (UTF-8, UTF-16LE/BE), while UTF-32 and truncated UTF-16
+are reported not read. D38's rule itself is unchanged: an include is still not followed.
 
 ### D39 — There is no upstream vector file for semver or PEP 440, and the hand tables are stronger than the corpora that exist
 
@@ -2640,6 +2646,16 @@ and the defect that produces — a package that is never cataloged — is a fals
 
 **uv needs no database rebuild**, unlike crates.io: PyPI has been ingested since slice 1, so
 these findings work the moment the binary ships.
+
+**Revised (2026-12-03, QA E3).** "Anything outside the subset yields no field" was true of values
+and false of the structure: the scanner compared raw lines with "[[package]]", so a TOML comment
+after the header, or a spaced or quoted key, closed the block and its package was dropped with
+nothing counted. tomlblock.Lines now removes comments outside strings and skips lines inside
+multi-line strings, arrays and inline tables; tomlblock.Header normalizes a header's key; and
+poetry.lock reads through both. The subset stays the boundary for values, now including literal
+strings, and an escaped basic string still yields no field. A file the reader cannot follow (an
+unclosed string or bracket, or a header it cannot name) is an error and is reported not read, never
+a shorter inventory.
 
 ---
 
