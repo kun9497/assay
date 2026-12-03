@@ -5598,6 +5598,10 @@ the first page past the end was a Go runtime fault inside `store.Open`, with no 
 sidecar. The file's size is now compared with the extent its meta page records before a bucket is
 read. This catches a short file only; a page overwritten in place is not detected by it.
 
+**Revised (2026-12-03, QA B4).** --provenance is refused (exit 2, no sidecar) when its path is the
+same file as the target, the ignore file or a --vex document, compared with os.SameFile, not by
+spelling (QA 2026-12-02 B4).
+
 ---
 
 ### D121 — An image's OS packages carry purls, and a VEX statement that names an image applies only to that image
@@ -6637,6 +6641,17 @@ answered to the GET of the signature tag's own manifest, on the artifact's own r
 another host after a redirect is a fetch failure, not `ErrNotSigned`, so `--allow-unsigned`
 cannot reach it. Before this, any 404 during the signature fetch read as "not signed".
 
+**Revised (2026-12-03, QA F14 F15 H9).** Since QA 2026-12-02/03 (F14, F15, H9) the binary release is
+created as a GoReleaser draft. scripts/verify-release.sh reads README.md back out of every archive
+(written by a before hook, scripts/release-pins.py archive-readme, pinned to the release commit
+rather than the release before it). It then runs the tagged install.sh, taken with `git show
+<commit>:install.sh`, against dist/: signature, checksum, the binary, and the binary's commit. Only
+then is the draft published, with GitHub's latest marker computed from the tags. A signing secret
+rotated to a key the tagged installer does not carry fails before publication; a prepared rotation
+passes because that release's installer carries both keys. The README/CI-example pin on main goes
+through scripts/release-pins.py pin, which leaves a file whose pin names a newer release and
+re-plans after a rejected push, so an older release finishing late never rolls the pins back.
+
 ---
 
 ### D138 — A failing ops workflow pins an issue, and the nightly publishes status.json
@@ -7175,6 +7190,10 @@ redundant zero whatever the draw, the TLS restore). Run by hand against the real
 release, the script verified its cosign signature with the production key and installed
 `assay.exe` under 5.1 and 7. After the canonical-DER change, its own functions verified the
 same signature again under both editions.
+
+**Revised (2026-12-03, QA C13 H8).** Since QA 2026-12-02 C13 / 2026-12-03 H8 the extracted assay.exe
+must be a non-empty file and the destination must not be a directory. The copy is staged beside the
+destination and moved over it, so any refusal keeps the existing install.
 
 ---
 
