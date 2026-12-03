@@ -15,6 +15,8 @@ package jar
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -110,6 +112,22 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	}
 
 	sortPackages(p.pkgs)
+	// QA 2026-12-03 L3: the jar's own packages carry the jar's hash, so a
+	// VEX statement scoped to one build's bytes reaches that build only. A
+	// nested archive's packages carry none: their bytes are not the file's.
+	if len(p.pkgs) > 0 {
+		if _, err := f.Seek(0, io.SeekStart); err == nil {
+			h := sha256.New()
+			if _, err := io.Copy(h, f); err == nil {
+				sum := hex.EncodeToString(h.Sum(nil))
+				for i := range p.pkgs {
+					if len(p.pkgs[i].Locations) > 0 && p.pkgs[i].Locations[0].Path == path {
+						p.pkgs[i].Digests = map[string]string{"sha256": sum}
+					}
+				}
+			}
+		}
+	}
 	return p.pkgs, p.stats, nil
 }
 

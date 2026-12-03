@@ -107,6 +107,11 @@ type Product struct {
 	ID            string
 	PURLAttr      string
 	Subcomponents []Product
+	// Hashes are the product's own "hashes" (OpenVEX component field),
+	// algorithm normalised as normHashes spells it. A product carrying any
+	// names one build: it matches a package only when the scan computed the
+	// same hash for that package's bytes (QA 2026-12-03 L3).
+	Hashes map[string]string
 }
 
 // rawDocument is the union of both wire shapes' top-level fields that this
@@ -135,11 +140,13 @@ type rawStatementV2 struct {
 		Identifiers struct {
 			PURL string `json:"purl"`
 		} `json:"identifiers"`
+		Hashes        map[string]string `json:"hashes"`
 		Subcomponents []struct {
 			ID          string `json:"@id"`
 			Identifiers struct {
 				PURL string `json:"purl"`
 			} `json:"identifiers"`
+			Hashes map[string]string `json:"hashes"`
 		} `json:"subcomponents"`
 	} `json:"products"`
 	Status          string `json:"status"`
@@ -240,9 +247,9 @@ func normalizeV2(order int, s rawStatementV2) Statement {
 		st.Timestamp, st.HasTimestamp = ts, true
 	}
 	for _, p := range s.Products {
-		prod := Product{ID: p.ID, PURLAttr: p.Identifiers.PURL}
+		prod := Product{ID: p.ID, PURLAttr: p.Identifiers.PURL, Hashes: normHashes(p.Hashes)}
 		for _, sc := range p.Subcomponents {
-			prod.Subcomponents = append(prod.Subcomponents, Product{ID: sc.ID, PURLAttr: sc.Identifiers.PURL})
+			prod.Subcomponents = append(prod.Subcomponents, Product{ID: sc.ID, PURLAttr: sc.Identifiers.PURL, Hashes: normHashes(sc.Hashes)})
 		}
 		st.Products = append(st.Products, prod)
 	}
@@ -314,4 +321,24 @@ func parseVersion(raw json.RawMessage) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// normHashes spells a hashes map the way pkgmeta.Package.Digests does:
+// algorithm lowercased with its dashes and underscores removed ("sha-256"
+// is "sha256"), value lowercased and trimmed. Entries with an empty value
+// are dropped; nil when none is left.
+func normHashes(in map[string]string) map[string]string {
+	var out map[string]string
+	for k, v := range in {
+		algo := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(k)))
+		v = strings.ToLower(strings.TrimSpace(v))
+		if algo == "" || v == "" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[algo] = v
+	}
+	return out
 }

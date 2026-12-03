@@ -4418,6 +4418,12 @@ named on stderr and its statements match nothing. Two revisions equal on both an
 content conflict: their statements still take part, but none suppresses, so the order the files
 were given in cannot decide it. Documents without both an `@id` and an author, and documents of
 different authors, keep the rule above.
+**Revised (2026-12-03, QA L3).** A product's `hashes` scope it to one build. It matches a package
+only when the scan computed a hash of that package's own bytes under an algorithm the product
+names, and every such algorithm agrees; with none in common it matches nothing. The scan computes
+one only for a jar's own packages (SHA-256 of the jar file); a nested archive's packages, an
+SBOM's components and an image's packages have none, so a hash-scoped statement never reaches
+them. Two jars of one Maven coordinate had each suppressed the other's Critical.
 
 ### D105 — trivy joins the weekly differential, and the tool stops lying about its name
 

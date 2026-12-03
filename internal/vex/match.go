@@ -199,6 +199,9 @@ type liveProduct struct {
 	// (D121): it never matches a finding itself, it scopes its statement.
 	image         *imageRef
 	subcomponents []liveProduct
+	// hashes are the product's (QA 2026-12-03 L3): when set, the product and
+	// its subcomponents match only a package whose own digests agree.
+	hashes map[string]string
 }
 
 // buildLiveProduct resolves one Product into its matchable form. A product
@@ -256,7 +259,28 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 			lp.subcomponents = append(lp.subcomponents, built)
 		}
 	}
+	lp.hashes = p.Hashes
 	return lp, true
+}
+
+// hashesAgree reports whether a package's digests identify the build a
+// product's hashes name: at least one algorithm both carry, and every such
+// algorithm equal. A package whose hash the scan did not compute agrees
+// with nothing -- a statement about one build is never read as being about
+// a build that could not be told apart from it.
+func hashesAgree(want, have map[string]string) bool {
+	common := 0
+	for algo, v := range want {
+		h, ok := have[algo]
+		if !ok {
+			continue
+		}
+		if h != v {
+			return false
+		}
+		common++
+	}
+	return common > 0
 }
 
 // matches reports whether this product (or, failing that, one of its
@@ -282,6 +306,9 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 // statement's (D121), so the reason can say the binary was exonerated
 // through its source rather than by its own name.
 func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource string) {
+	if len(lp.hashes) > 0 && !hashesAgree(lp.hashes, s.pkg.Digests) {
+		return false, false, ""
+	}
 	switch {
 	case lp.image != nil:
 		// An image is not a package; it scoped the statement instead.
