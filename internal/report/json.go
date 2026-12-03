@@ -58,7 +58,13 @@ import (
 // what it does mean is that a consumer reading 2 or later can rely on every
 // field below being present, which is the guarantee the constant exists to
 // give.
-const schemaVersion = 24
+//
+// 25: provenance.policy gained `verifyDb` (QA 2026-12-02 G7).
+const schemaVersion = 25
+
+// SchemaVersion is schemaVersion for the provenance sidecar, which names the
+// report schema its embedded provenance object follows (QA 2026-12-03 K5).
+const SchemaVersion = schemaVersion
 
 // Document is the stable shape of `assay scan --output json` (design goal
 // #3). It carries what Table shows plus what Table cannot: the full

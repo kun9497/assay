@@ -87,6 +87,17 @@ func identifiesFinding(f matcher.Finding, id string) bool {
 			return true
 		}
 	}
+	// D172's notices, which the table and JSON print beside the finding: a
+	// DSA or DLA is no alias of the record (a USN usually is, which is why
+	// only Ubuntu's answered), so a reader handing --explain the notice id
+	// the report showed was told nothing matched (QA 2026-12-02 F13). This
+	// is a lookup and nothing more -- otherIDs, and with it a waiver's reach
+	// and finding grouping, never learns the notice.
+	for _, n := range f.Notices {
+		if n == id {
+			return true
+		}
+	}
 	return false
 }
 
@@ -199,7 +210,11 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	// Structuring it as one line plus a loop means the zero-Ratings case is
 	// just that same loop running zero times, not a different branch.
 	sevLine := fmt.Sprintf("severity: %s", formatSeverity(f.Severity, f.Score))
-	if n := len(f.Ratings); n > 0 {
+	// Counted over the severity sources alone: an EPSS or KEV row carries no
+	// severity opinion (isExploitSignal), and counting it made curl's
+	// CVE-2023-38545 "highest of 3 sources" over the two that rated it (QA
+	// 2026-12-03 H12).
+	if n := severitySources(f.Ratings); n > 0 {
 		source := "source"
 		if n != 1 {
 			source = "sources"
@@ -347,6 +362,18 @@ func ratingLine(r matcher.Rating) string {
 // package.
 func isExploitSignal(r matcher.Rating) bool {
 	return r.EPSSModel != "" || r.KEV
+}
+
+// severitySources is how many of rs state a severity opinion: every rating
+// but D86's exploit-signal rows.
+func severitySources(rs []matcher.Rating) int {
+	n := 0
+	for _, r := range rs {
+		if !isExploitSignal(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // epssKevLines renders D86's exploit-likelihood/known-exploitation rows as

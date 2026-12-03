@@ -210,6 +210,12 @@ type PolicyProvenance struct {
 	DBMaxRatingAge         *string        `json:"dbMaxRatingAge"`
 	Timeout                *string        `json:"timeout"`
 	Platform               PlatformPolicy `json:"platform"`
+	// VerifyDB is whether --verify-db was asked for (D173). A request, not a
+	// result: a database that failed the check ends the scan with exit 2
+	// before any report, so a report that carries true is one whose database
+	// passed it, and the sidecar of a refused run carries the cause (QA
+	// 2026-12-02 G7: the two runs had recorded the same policy).
+	VerifyDB bool `json:"verifyDb"`
 }
 
 // PlatformPolicy is --platform's value and whether it was given. Defaulted, an

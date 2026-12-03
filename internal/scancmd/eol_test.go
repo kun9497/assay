@@ -317,7 +317,7 @@ func TestLookupEOL_DebianLTSShape(t *testing.T) {
 		EOESFrom: "2020-01-01", EOESLabel: "Debian LTS", IsMaintained: true,
 	}}
 	distro := &pkgmeta.Distro{ID: "debian", VersionID: "12"}
-	st := lookupEOL(distro, rows, time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC))
+	st := lookupEOL(distro, rows, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC))
 	if !st.Known || !st.EOL {
 		t.Fatalf("lookupEOL = %+v, want Known and EOL", st)
 	}
@@ -341,7 +341,7 @@ func TestLookupEOL_UnexpiredEOESAloneAlsoCountsAsMaintained(t *testing.T) {
 		EOESFrom: "2099-01-01", IsMaintained: false,
 	}}
 	distro := &pkgmeta.Distro{ID: "alpine", VersionID: "3.18.0"}
-	st := lookupEOL(distro, rows, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	st := lookupEOL(distro, rows, time.Time{}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if !st.StillMaintained {
 		t.Errorf("lookupEOL = %+v, want StillMaintained from the unexpired EOES date alone", st)
 	}
@@ -363,7 +363,7 @@ func TestLookupEOL_DistroIDDisambiguatesSameRelease(t *testing.T) {
 		{DistroID: "rhel", Release: "9", EOLFrom: "2032-05-31"},
 	}
 	distro := &pkgmeta.Distro{ID: "rhel", VersionID: "9.4"}
-	st := lookupEOL(distro, rows, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	st := lookupEOL(distro, rows, time.Time{}, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	if !st.Known {
 		t.Fatalf("lookupEOL = %+v, want Known true (the rhel row matches)", st)
 	}
@@ -378,7 +378,7 @@ func TestLookupEOL_DistroIDDisambiguatesSameRelease(t *testing.T) {
 func TestLookupEOL_NoRowMatches(t *testing.T) {
 	rows := []store.EOLRelease{{DistroID: "alpine", Release: "3.18"}}
 	distro := &pkgmeta.Distro{ID: "alpine", VersionID: "3.19.9"}
-	st := lookupEOL(distro, rows, time.Now())
+	st := lookupEOL(distro, rows, time.Time{}, time.Now())
 	if st.Known {
 		t.Fatalf("lookupEOL = %+v, want Known false: no row for 3.19", st)
 	}
@@ -437,7 +437,7 @@ func TestLookupEOL_A9_TheWholeEOESFromDayIsStillMaintained(t *testing.T) {
 		{time.Date(2026, 1, 1, 23, 59, 59, 999999999, time.UTC), true},
 		{time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), false},
 	} {
-		if got := lookupEOL(distro, rows, tc.now).StillMaintained; got != tc.want {
+		if got := lookupEOL(distro, rows, time.Time{}, tc.now).StillMaintained; got != tc.want {
 			t.Errorf("StillMaintained at %s = %v, want %v", tc.now.Format(time.RFC3339Nano), got, tc.want)
 		}
 	}

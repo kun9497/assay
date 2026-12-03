@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -48,6 +49,10 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		groups[ruleID(s.Finding)] = append(groups[ruleID(s.Finding)], s.Finding)
 	}
 	seen := map[string]bool{}
+	// instances[i] is result i's install identity (installIdentity) when it
+	// is a finding or a suppressed one, and "" for every other result; see
+	// separateInstalls.
+	var instances []string
 
 	for _, f := range res.Findings {
 		id := ruleID(f)
@@ -70,6 +75,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// would make every alert new again the moment a package moved.
 			PartialFingerprints: map[string]string{fingerprintKey: fingerprint(f)},
 		})
+		instances = append(instances, installIdentity(f))
 	}
 
 	// Suppressed findings become results too, marked with SARIF suppressions
@@ -86,7 +92,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			RuleID:       id,
 			Level:        sarifLevel(f.Severity),
 			Message:      sarifText{Text: findingMessage(f, target)},
-			Suppressions: []sarifSuppression{{Kind: "external", Justification: s.Reason}},
+			Suppressions: &[]sarifSuppression{{Kind: "external", Justification: s.Reason}},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
 					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
@@ -95,6 +101,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			}},
 			PartialFingerprints: map[string]string{fingerprintKey: fingerprint(f)},
 		})
+		instances = append(instances, installIdentity(f))
 	}
 
 	var notes []sarifNotification
@@ -189,7 +196,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				// that is not there.
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
-						ArtifactLocation: sarifArtifact{URI: u.Path},
+						ArtifactLocation: sarifArtifact{URI: pathURI(u.Path)},
 					},
 				}},
 				// Keyed on the path alone, not the reason: the OS or parser
@@ -291,6 +298,10 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		notes = append(notes, sarifNotification{Level: "note", Message: sarifText{Text: msg}})
 	}
 
+	separateInstalls(results, instances)
+	addPrimaryLocationLineHash(results)
+	markUnsuppressed(results)
+
 	run := sarifRun{
 		Tool: sarifTool{Driver: sarifDriver{
 			Name:            "assay",
@@ -349,6 +360,9 @@ const (
 	// is made of can ship as a new key rather than silently re-identifying
 	// every existing alert.
 	fingerprintKey = "assay/pkg-advisory/v1"
+	// primaryLocationLineHashKey is GitHub code scanning's own key, the only
+	// one it matches alerts by (addPrimaryLocationLineHash).
+	primaryLocationLineHashKey = "primaryLocationLineHash"
 )
 
 func ruleID(f matcher.Finding) string {
@@ -682,7 +696,7 @@ func fixSentence(f matcher.Finding) string {
 
 func locationURI(f matcher.Finding) string {
 	if len(f.Package.Locations) > 0 && f.Package.Locations[0].Path != "" {
-		return f.Package.Locations[0].Path
+		return pathURI(f.Package.Locations[0].Path)
 	}
 	// Every result needs a location or GitHub drops it, and a package with no
 	// recorded path still has an identity worth pointing at.
@@ -691,7 +705,7 @@ func locationURI(f matcher.Finding) string {
 
 func skipURI(s matcher.Skipped) string {
 	if len(s.Package.Locations) > 0 && s.Package.Locations[0].Path != "" {
-		return s.Package.Locations[0].Path
+		return pathURI(s.Package.Locations[0].Path)
 	}
 	if s.Package.Ecosystem != "" {
 		return s.Package.Ecosystem + "/" + s.Package.Name
@@ -710,6 +724,111 @@ func fingerprint(f matcher.Finding) string {
 func hash(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:])
+}
+
+// pathURI is a file path as a URI reference (QA 2026-12-02 C12): each path
+// segment percent-encoded, the "/" between them kept. Written raw, a
+// directory named "#legacy" made `services/#legacy/package-lock.json` parse
+// as the path `services/` and a fragment, so the result pointed at a
+// directory; "?", "%" and a space break the same way. A relative path whose
+// first segment holds a colon would parse as a scheme (RFC 3986 section 4.2),
+// so the colon is encoded there too; an ecosystem fallback such as
+// "Debian:12/curl" is one. Only paths go through here: the run-level results
+// that name the scanned target keep the target as the caller typed it.
+func pathURI(p string) string {
+	segs := strings.Split(p, "/")
+	for i, s := range segs {
+		e := url.PathEscape(s)
+		if i == 0 {
+			e = strings.ReplaceAll(e, ":", "%3A")
+		}
+		segs[i] = e
+	}
+	return strings.Join(segs, "/")
+}
+
+// installIdentity is what tells two installs of one package apart when the
+// same advisory affects both: the installed version and where it was found.
+func installIdentity(f matcher.Finding) string {
+	path := ""
+	if len(f.Package.Locations) > 0 {
+		path = f.Package.Locations[0].Path
+	}
+	return f.Package.Version + "\x00" + path
+}
+
+// separateInstalls gives each install its own fingerprint where two results
+// of one rule would otherwise share one (QA 2026-12-02 E13). The fingerprint
+// leaves the version out on purpose (D55: an upgrade must not close the alert
+// and open an identical one), which made requests 2.19.0 and 2.20.0 in one
+// SBOM the same alert -- and with only one of them waived, an active result
+// and a suppressed one carried the same rule, location and fingerprint, so a
+// consumer that merges by fingerprint could show the waived state for the
+// install that is still affected. Only such a collision changes anything: the
+// colliding results' fingerprints are rehashed with their install identity,
+// and a package installed once keeps the fingerprint D55 describes.
+//
+// instances is parallel to results; "" marks a result that is not a finding,
+// which keeps the fingerprint it was given.
+func separateInstalls(results []sarifResult, instances []string) {
+	type key struct{ rule, fp string }
+	installs := map[key]map[string]bool{}
+	for i, inst := range instances {
+		if inst == "" {
+			continue
+		}
+		k := key{results[i].RuleID, results[i].PartialFingerprints[fingerprintKey]}
+		if installs[k] == nil {
+			installs[k] = map[string]bool{}
+		}
+		installs[k][inst] = true
+	}
+	for i, inst := range instances {
+		if inst == "" {
+			continue
+		}
+		base := results[i].PartialFingerprints[fingerprintKey]
+		if len(installs[key{results[i].RuleID, base}]) > 1 {
+			results[i].PartialFingerprints[fingerprintKey] = hash(base, inst)
+		}
+	}
+}
+
+// addPrimaryLocationLineHash carries assay's fingerprint under the one key
+// GitHub code scanning matches alerts by (QA 2026-12-03 J3). GitHub ignores
+// every other partialFingerprints key; its upload action computes
+// primaryLocationLineHash itself only for a location it can open in the
+// checkout, and an image's /var/lib/dpkg/status, an SBOM's components and a
+// directory scanned below the checkout root are none of those, so those
+// alerts had no identity GitHub reads. The action keeps a value that is
+// already present (it logs a warning when its own hash of a checkout file
+// differs), so the value is the same for a result wherever it was scanned.
+func addPrimaryLocationLineHash(results []sarifResult) {
+	for i := range results {
+		results[i].PartialFingerprints[primaryLocationLineHashKey] = results[i].PartialFingerprints[fingerprintKey]
+	}
+}
+
+// markUnsuppressed gives every unsuppressed result an empty suppressions
+// array in a run where any result carries one (QA 2026-12-03 L7). SARIF 2.1.0
+// section 3.27.23 has the property null on every result of a run or an array
+// on every one; a run with one waived finding had it on that result alone.
+func markUnsuppressed(results []sarifResult) {
+	recorded := false
+	for _, r := range results {
+		if r.Suppressions != nil {
+			recorded = true
+			break
+		}
+	}
+	if !recorded {
+		return
+	}
+	for i := range results {
+		if results[i].Suppressions == nil {
+			results[i].Suppressions = &[]sarifSuppression{}
+		}
+	}
 }
 
 // The SARIF subset this renderer writes. A hand-rolled struct rather than a
@@ -766,10 +885,15 @@ type sarifResult struct {
 	// (the VEX/ignore feature): GitHub code scanning reads it and shows the
 	// alert as dismissed rather than active, so a suppressed finding stays in
 	// the SARIF — visible, with its justification — instead of vanishing.
-	// omitempty so an ordinary active finding carries no suppressions key.
-	Suppressions        []sarifSuppression `json:"suppressions,omitempty"`
-	Locations           []sarifLocation    `json:"locations"`
-	PartialFingerprints map[string]string  `json:"partialFingerprints"`
+	//
+	// A pointer, so that "absent" and "an empty array" are two values: SARIF
+	// 2.1.0 section 3.27.23 has every result of a run carry the property or
+	// none of them, and an empty array is how a result says "not
+	// suppressed" in a run that records suppressions (markUnsuppressed).
+	// Absent on every result of a run with no suppressed finding, as before.
+	Suppressions        *[]sarifSuppression `json:"suppressions,omitempty"`
+	Locations           []sarifLocation     `json:"locations"`
+	PartialFingerprints map[string]string   `json:"partialFingerprints"`
 }
 
 // sarifSuppression is one entry of a result's suppressions array. Kind

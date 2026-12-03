@@ -2400,6 +2400,17 @@ command, where "libssl3 is affected by an openssl advisory" is otherwise unverif
 **Hand-rolled structs rather than a SARIF library.** The format is large, this uses a corner of
 it, and a third direct dependency is a real decision this does not justify.
 
+**Revised (2026-12-03, QA C12 E13 J3 L7).** Fingerprints identify the finding, never its version —
+except where two installs of one package that one advisory affects appear in the same run. There
+each colliding result's fingerprint is rehashed with its installed version and location, so a waiver
+on one install cannot share an identity with the other, still active one (QA 2026-12-02 E13); a
+package installed once keeps the version-free fingerprint. Every result also carries the value under
+`primaryLocationLineHash`, because GitHub code scanning matches alerts by that key alone and its
+upload action cannot compute it for an image or SBOM location (QA 2026-12-03 J3). In a run that
+records a suppression, every unsuppressed result carries an empty `suppressions` array (SARIF 2.1.0
+§3.27.23, QA 2026-12-03 L7), and a file path in `artifactLocation.uri` is percent-encoded per
+segment (QA 2026-12-02 C12).
+
 ### D56 — `db build` says where it spent its time
 
 **Decision.** Every provider, annotator and enricher is timed, and `db build` prints a summary
@@ -3780,6 +3791,12 @@ EOLFrom day as past EOL; it now begins the day after too, held by a test of the 
 One renamed slug, or one product with no releases, built green, and `--fail-on-eol` then
 answered that distribution with a warning and exit 0. Each wanted product must now yield at
 least one release, or the build fails naming it.
+
+**Revised (2026-12-03, QA C14 J1).** IsMaintained is trusted as published for the day the catalogue
+was current (EOLProvenance.DataAsOf). Past EOLFrom it means extended support only if that day is
+itself past EOLFrom; a snapshot taken before is the ordinary support that has since ended (QA
+2026-12-02 C14). An unexpired EOESFrom still means maintained. A release with no advisory key is
+read through an EOL row of its own distro that names its VERSION_ID exactly (QA 2026-12-03 J1).
 
 ---
 

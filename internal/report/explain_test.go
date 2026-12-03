@@ -676,11 +676,12 @@ func TestExplain_EPSSAndKEVRenderAsSeparateLinesNotRatingRows(t *testing.T) {
 	}
 	out := buf.String()
 
-	// The severity line's own source count still counts every Ratings entry
-	// (explainOne does not filter it) -- pinned here so a future change to
-	// that count is a deliberate edit, not a silent one.
+	// The severity line counts the sources that rated it, never the EPSS and
+	// KEV rows beside them: "highest of 3 sources" over one rating source was
+	// QA 2026-12-03 H12. Adding the two signal rows leaves the count where the
+	// one GHSA rating puts it.
 	if got, want := explainLine(t, out, "severity:"),
-		"severity: high (7.5)   [highest of 3 sources]"; got != want {
+		"severity: high (7.5)   [highest of 1 source]"; got != want {
 		t.Errorf("severity line = %q, want %q", got, want)
 	}
 	if got, want := explainLine(t, out, "  GHSA"),

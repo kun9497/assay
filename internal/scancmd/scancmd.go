@@ -823,7 +823,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// it whether or not --fail-on-kev was ever passed). clockNow(), not
 	// time.Now() directly, is the seam a test pins to drive both sides of
 	// the EOLFrom boundary without waiting for a real date to pass.
-	eolStatus := lookupEOL(inventory.Distro, m.EOL, clockNow())
+	eolStatus := lookupEOL(inventory.Distro, m.EOL, eolDataAsOf(m), clockNow())
 
 	// D111. Computed here, from what Run already holds — the inventory, the
 	// Meta read above for --db-max-age, and the matcher's skips — and threaded
