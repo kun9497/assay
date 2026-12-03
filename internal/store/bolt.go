@@ -322,7 +322,10 @@ func (b *Bolt) PutMany(as []advisory.Advisory) error {
 // record under Debian:11 that no longer named it. Carry-forward read the key
 // as live, did not restore it, and three frozen advisories and the freeze
 // itself were gone with exit 0. Only replacement reads the old record; a
-// first write costs one Get.
+// first write costs one Get. Skipping the delete of a key the new record
+// keeps is a saving, not a guard: deleting it too would be undone by the Put
+// below in the same transaction, so a mutation that drops the skip survives
+// as an equivalent.
 func putRecord(byID, idx *bolt.Bucket, a advisory.Advisory, blob []byte) error {
 	keys := indexKeys(a)
 	if prev := byID.Get([]byte(a.ID)); prev != nil {

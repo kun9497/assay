@@ -517,15 +517,17 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 // build is not older, and --force is the deliberate rollback. A side that
 // records no build time orders nothing, as D169 has it on the pull.
 //
-// Not truncated to the second, unlike the RatingsSince comparison above:
-// that one asks whether the candidate is LATER, which the annotation's lost
-// fraction makes every republish look. Here the question is EARLIER, and the
-// annotation only ever rounds the published side down, so a republish reads
-// equal or later either way; truncating the candidate instead would make a
-// republish compared with a baseline unpacked from a layer, which keeps its
-// nanoseconds, read as older.
+// A published side with no build time needs no test of its own: nothing is
+// before the zero time. Not truncated to the second, unlike the
+// RatingsSince comparison above: that one asks whether the candidate is
+// LATER, which the annotation's lost fraction makes every republish look.
+// Here the question is EARLIER, and cur.BuiltAt always comes from the
+// annotation, which only rounds the published side down -- so truncating
+// would change nothing here (a mutation adding it survives as an
+// equivalent), and ratingsUntilRegression, whose published side can come
+// from an unpacked layer with its nanoseconds, shares the rule.
 func builtBefore(cur, incoming dbartifact.Meta) string {
-	if cur.BuiltAt.IsZero() || incoming.BuiltAt.IsZero() || !incoming.BuiltAt.Before(cur.BuiltAt) {
+	if incoming.BuiltAt.IsZero() || !incoming.BuiltAt.Before(cur.BuiltAt) {
 		return ""
 	}
 	return fmt.Sprintf("the published artifact was built %s and this one %s, earlier; a first install would take the older database while every client holding the newer one refuses it",

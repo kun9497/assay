@@ -28,6 +28,14 @@ func nov(day int) time.Time { return time.Date(2026, 11, day, 0, 0, 0, 0, time.U
 // given end-of-life rows.
 func historyDB(t *testing.T, builtAt, until time.Time, eol ...store.EOLRelease) string {
 	t.Helper()
+	return historyDBEnd(t, builtAt, until, !until.IsZero(), eol...)
+}
+
+// historyDBEnd is historyDB with the window end's Known flag set apart from
+// its value: a known zero end ran to the moment of its build, an unknown
+// non-zero one is a date nothing vouches for.
+func historyDBEnd(t *testing.T, builtAt, until time.Time, known bool, eol ...store.EOLRelease) string {
+	t.Helper()
 	p := filepath.Join(t.TempDir(), "vulnerability.db")
 	w, err := store.Create(p)
 	if err != nil {
@@ -42,8 +50,8 @@ func historyDB(t *testing.T, builtAt, until time.Time, eol ...store.EOLRelease) 
 		t.Fatal(err)
 	}
 	nvd := store.Provenance{CoversSinceKnown: true, CoversSince: nov(1), DataAsOf: builtAt, Records: 1}
+	nvd.CoversUntil, nvd.CoversUntilKnown = until, known
 	if !until.IsZero() {
-		nvd.CoversUntil, nvd.CoversUntilKnown = until, true
 		nvd.Window = fmt.Sprintf("modified 2026-11-01..%s", until.Format("2006-01-02"))
 	}
 	if err := w.SetMeta(store.Meta{BuiltAt: builtAt, EOL: eol,
@@ -213,6 +221,14 @@ func TestPush_RefusesARatingWindowThatEndsEarlier(t *testing.T) {
 	if code, msg := pushTo(t, historyDB(t, nov(22), time.Time{}), recorded, false); code != 0 {
 		t.Errorf("an unrecorded end over a recorded one = %d, want 0: %s", code, msg)
 	}
+	// A known zero end ran to its build: not shorter. An unknown end is not
+	// compared whatever date it holds.
+	if code, msg := pushTo(t, historyDBEnd(t, nov(23), time.Time{}, true), recorded, false); code != 0 {
+		t.Errorf("a known open end over a recorded one = %d, want 0: %s", code, msg)
+	}
+	if code, msg := pushTo(t, historyDBEnd(t, nov(24), nov(10), false), recorded, false); code != 0 {
+		t.Errorf("an unknown Nov 10 end over a recorded one = %d, want 0: %s", code, msg)
+	}
 }
 
 // A database's own times carry nanoseconds and the annotations do not. A
@@ -226,7 +242,9 @@ func TestPush_RepublishAgainstAnUnpackedBaselineIsNotOlder(t *testing.T) {
 	if code, msg := pushTo(t, same, ref, false); code != 0 {
 		t.Fatalf("first push = %d: %s", code, msg)
 	}
-	stripAnnotations(t, ref, dbartifact.AnnotationEOLReleases) // forces the unpacked baseline
+	// Both stripped: the window end then comes from the layer, nanoseconds
+	// and all, while the build time always comes from its annotation.
+	stripAnnotations(t, ref, dbartifact.AnnotationEOLReleases, dbartifact.AnnotationRatingsUntil)
 	code, msg := pushTo(t, same, ref, false)
 	if code != 0 || !strings.Contains(msg, "baseline unpacked from its layer") {
 		t.Errorf("republish against an unpacked baseline = %d, want 0 from the unpacked baseline: %s", code, msg)
