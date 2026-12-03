@@ -232,6 +232,19 @@ func emitRows(r io.Reader, model string, emit func(advisory.Rating) error) (reco
 		if perr != nil {
 			return records, skipped, fmt.Errorf("epss: %s: parse percentile %q: %w", id, row[2], perr)
 		}
+		// Both columns are probabilities by FIRST's own definition, so a value
+		// outside [0, 1] -- or NaN or an infinity, which ParseFloat accepts as
+		// spelled -- is a feed that cannot be read, refused exactly as an
+		// unparseable one is. Stored, -0.8 passed the build and `db verify`
+		// and kept --fail-on-epss=0.5 quiet (QA 2026-12-02 E8). Written as
+		// "inside" rather than "outside" so NaN, which compares false either
+		// way, lands on the refusing side.
+		if !(score >= 0 && score <= 1) {
+			return records, skipped, fmt.Errorf("epss: %s: score %q is not a probability in [0, 1]", id, row[1])
+		}
+		if !(pct >= 0 && pct <= 1) {
+			return records, skipped, fmt.Errorf("epss: %s: percentile %q is not in [0, 1]", id, row[2])
+		}
 		if err := emit(advisory.Rating{
 			CVE:            id,
 			Source:         SourceName,
