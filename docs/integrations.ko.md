@@ -126,9 +126,28 @@ pull-through 캐시는 assay 가 그 태그를 이름으로 요청하므로 필�
 - `lastSuccess.finishedAt`: 마지막으로 발행에 성공한 나이틀리. 나이틀리는 24시간마다 돌므로
   약 36시간보다 오래되면 경보하세요.
 - `lastRun`: 결과와 무관하게 가장 최근 나이틀리.
-- `published`: `db update`가 지금 받아 갈 것 — `digest`, `builtAt`, `dataAsOf`(`dataAsOfSource`
-  포함), `signed`/`signedBy`. `signed: false`는 발행자가 digest 에 서명할 때까지 모든
-  `db update`가 거부되고 있다는 뜻입니다.
+- `published`: **마지막으로 읽었을 때**(`published.observedAt`) 태그가 내주던 것 — `digest`,
+  `builtAt`, `dataAsOf`(`dataAsOfSource` 포함), `signed`/`signedBy`. 실시간 관측이 아니라
+  마지막 관측입니다: 어떤 런이 태그나 그 서명을 읽지 못하면 이전 `published`를 이전
+  `observedAt`과 함께 그대로 두고 `publishedError`를 기록합니다.
+- `publishedError`: 이번 런이 태그를 읽지 못한 이유. 읽기가 실패하는 동안에만 있습니다.
+
+`signed`를 믿기 전에 두 필드를, `publishedError`부터 함께 읽으세요:
+
+| `publishedError` | `published` | 뜻 |
+|---|---|---|
+| 없음 | 있음, `observedAt` ≈ `generatedAt` | 현재 관측. `signed: true`면 `db update`가 이 digest를 설치하고, `signed: false`면 발행자가 서명할 때까지 모든 `db update`가 거부됩니다. |
+| 있음 | 있음, `observedAt`이 `generatedAt`보다 오래됨 | 이전 관측. 그 사이 태그가 서명 없는 digest나 다른 digest로 옮겨 갔을 수 있습니다: 현재 서명 상태를 보고하지 말고 "`observedAt` 이후 알 수 없음"으로 보고하며, 길어지면 경보하세요. |
+| 있음 | 없음 | 관측 없음. 태그에 대해 알려진 것이 없습니다. |
+
+```sh
+curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json | jq -r '
+  if .publishedError then
+    if .published then "unknown since \(.published.observedAt) (last seen signed=\(.published.signed)): \(.publishedError)"
+    else "never observed: \(.publishedError)" end
+  elif .published.signed then "signed \(.published.digest) at \(.published.observedAt)"
+  else "UNSIGNED \(.published.digest) at \(.published.observedAt): db update refuses it" end'
+```
 
 실패한 운영 워크플로는 복구될 때까지 이 저장소에 고정 이슈 하나를 열어 둡니다.
 
@@ -221,10 +240,30 @@ ignore:
 필수입니다; 매칭 필드가 없는 규칙은 모든 것을 waive하게 되므로 거부됩니다).
 waive된 finding은 **보여지지, 결코 숨겨지지 않습니다**: 리포트가 그것들을
 세고("N suppressed"), 각각을 이유와 함께 이름 붙이며, `--fail-on`을 걸지
-않습니다 — 하지만 출력에는 남습니다(SARIF는 그것들을 표준 `suppressions`로
-표시하고, GitHub는 이를 기각된 것으로 보여줍니다). 만료된 규칙은 waive를
-멈추고 경고하므로, waiver는 눈에 띄지 않게 자신의 정당화보다 오래 살 수
-없습니다.
+않습니다 — 하지만 출력에는 남습니다. 만료된 규칙은 waive를 멈추고 경고하므로,
+waiver는 눈에 띄지 않게 자신의 정당화보다 오래 살 수 없습니다.
+
+waiver가 무엇을, 어디서 바꾸는지:
+
+- **CI 판정.** waive된 finding은 `--fail-on*`을 걸지 않으므로 그것만으로 잡을 실패시키지
+  않습니다. 종료 코드는 활성 finding만으로 정해집니다.
+- **SARIF 파일.** waive된 finding도 결과로 남습니다. 심각도에 따른 `level`(High면
+  `error`)을 유지하고, 표준 SARIF `suppressions` 항목 — `kind: external`, waiver의 사유를
+  담은 `justification` — 이 붙습니다. 파일에서 지워지는 것은 없습니다.
+- **GitHub 경고 상태.** 업로드한 파일을 보고 GitHub가 정하는 것이지 assay가 정하는 것이
+  아닙니다. GitHub는 code scanning이 `suppressions`가 붙은 결과의 경고를 dismissed로
+  처리한다고 문서화하지 않았고, GitHub가 작성한 CodeQL 매뉴얼([deviation
+  records](https://github.com/github/codeql-coding-standards/blob/main/docs/user_manual.md#deviation-records))은
+  code scanning이 이 속성을 지원하지 않아 경고가 표시된다고 명시합니다. 자신의 저장소에서
+  업로드한 결과의 경고 상태를 확인하기 전에는 waive된 finding이 **열린** 경고로 보인다고
+  예상하세요. assay의 테스트는 SARIF 파일만 확인하며 Security 탭은 확인하지 않습니다.
+
+waive된 finding을 Security 탭에서 빼려면 GitHub에서 직접 그 경고를 dismiss하거나, 그것들을
+뺀 사본을 업로드하고 전체 파일은 기록으로 보관하세요:
+
+```sh
+jq 'del(.runs[].results[] | select((.suppressions // []) | length > 0))' assay.sarif > assay-active.sarif
+```
 
 finding 하나가 여러 CVE를 대표할 수 있습니다: Amazon, Oracle, Rocky, AlmaLinux, Fedora의
 errata는 CVE 여러 개를 한꺼번에 고치며 errata의 id로 한 번 보고됩니다. 그중 CVE '하나'를
