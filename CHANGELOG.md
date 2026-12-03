@@ -58,16 +58,6 @@ All notable changes to this project are documented here. The format follows
 - The ignore file (`--config`, `.assay.yaml`) must be a single YAML document. A valid document
   followed by a second document, broken or not, is now exit 2 instead of a partly applied waiver
   list (QA 2026-12-02 E11).
-- OSV ranges: a finite `limit` event is an exclusive upper bound, as OSV's evaluation reads it, and
-  is never shown as a fix; `limit: "*"` is no bound (QA 2026-12-03 G8). A `limit=2.0.0` range had
-  reported 2.0.0 and 2.0.1 affected.
-- OSV ranges typed `SEMVER` in PyPI, RubyGems, Maven, NuGet and Packagist records are compared as
-  SemVer, the order the type names (QA 2026-12-03 G9). A PyPI `SEMVER` `fixed=1.0.0` had cleared
-  `1.0.0-1`, a SemVer prerelease of it. An installed version SemVer cannot read is reported not
-  evaluated for that range.
-- An enumerated `versions` list is read to the end even after it names the installed version, so its
-  unreadable entries are reported whether they precede or follow the match (QA 2026-12-03 C10).
-  `incompleteChecks` and `--fail-on-incomplete` had followed the list's order on PYSEC-2017-102.
 
 ## [0.19.2] - 2026-11-25
 
