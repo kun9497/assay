@@ -186,7 +186,11 @@ func (o *fileOwners) listAt(s string) (listOwner, bool) {
 	if from, isTo := o.divertedTo[s]; isTo {
 		// The one non-diverting package whose list names the original. Two
 		// such lists are two packages' files sent to one path -- which of
-		// them is there cannot be told, so neither is claimed.
+		// them is there cannot be told, so neither is claimed, and the path
+		// is answered as any other: by a list that names it as it is, which
+		// none ordinarily does. (Dropping the len > 1 return is therefore
+		// equivalent on every image without such a list, verified by
+		// mutation 2026-12-03; it is kept so the rule is stated.)
 		by := o.divertedFrom[from].By
 		var found []listOwner
 		for _, l := range o.debLists[from] {
