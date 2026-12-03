@@ -16,6 +16,13 @@ type Package struct {
 	Version   string
 	Type      string // purl type: golang | npm | pypi | apk | deb
 	Ecosystem string // OSV ecosystem key, resolved at catalog time
+	// Digests are hashes of the package's own bytes, as this scan computed
+	// them: algorithm (lowercase, no dash: "sha256") to lowercase hex. Set
+	// only where the scan read the artifact itself -- a jar's packages read
+	// from the jar file -- so a VEX product scoped to one build's hash
+	// applies to that build alone (QA 2026-12-03 L3). Never an SBOM's or a
+	// container's own hash.
+	Digests map[string]string `json:"-"`
 	// PURL is the package's purl: an SBOM's own, verbatim, or a Bitnami
 	// marker's, or — for an image's OS packages, which carry none of their
 	// own — the one OSPackagePURL spells in syft's form (D121), so a VEX
