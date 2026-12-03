@@ -666,6 +666,13 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		fmt.Fprintf(stderr, "error: write metadata: %v\n", err)
 		return 2
 	}
+	// The summary counts what the database holds, read from it before it
+	// closes. Summing the providers' emit counts was the build's own claim:
+	// a ratings-only build reports the seed's provider counts and so left out
+	// every record the seed had carried forward (QA 2026-12-02 B10: "3
+	// advisories" over a database of 5), and an ID emitted twice counted
+	// twice.
+	total := w.RecordCount()
 	// Close before renaming: on Windows a rename over an open file fails, and
 	// assuming POSIX semantics here leaves a half-built database in place.
 	if err := w.Close(); err != nil {
@@ -695,13 +702,6 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		return 2
 	}
 
-	// Records carried from the seed that this run did not emit at all are
-	// part of the database too (D110), so they count; a record carry-forward
-	// only merged entries into was already counted by its provider.
-	total := carry.added
-	for _, p := range meta.Providers {
-		total += p.Records
-	}
 	// Before the stdout line, so a reader watching a terminal sees the timing
 	// attached to the run that produced it rather than after the result.
 	reportTimings(stderr, timings, buildStarted)
