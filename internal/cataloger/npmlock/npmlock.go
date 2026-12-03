@@ -324,10 +324,10 @@ func requestedSources(entries map[string]packageEntry) map[string]SourceClass {
 				if c == SourceRegistry {
 					continue
 				}
+				// Any non-registry class refuses the copy; which one is
+				// kept (the last in sorted order) only picks the wording.
 				if to, ok := resolveFrom(entries, from, dep); ok {
-					if _, seen := out[to]; !seen {
-						out[to] = c
-					}
+					out[to] = c
 				}
 			}
 		}
