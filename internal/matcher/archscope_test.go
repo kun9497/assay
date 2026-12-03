@@ -34,7 +34,9 @@ func TestMatch_AnArchScopedEntryJudgesItsArchitectureOnly(t *testing.T) {
 		"i686 multilib on an x86_64 system": {[]pkgmeta.Package{libraw("i686", ""), other("x86_64")}, 1},
 		"i686 with no system named":         {[]pkgmeta.Package{libraw("i686", "")}, 1},
 		"noarch, system unknown":            {[]pkgmeta.Package{libraw("noarch", "")}, 1},
-		"noarch, two systems named":         {[]pkgmeta.Package{libraw("noarch", ""), other("aarch64"), other("x86_64")}, 1},
+		// The aarch64 one last: a fold that kept the last word it saw would
+		// call this an aarch64 system and drop the entry.
+		"noarch, two systems named": {[]pkgmeta.Package{libraw("noarch", ""), other("x86_64"), other("aarch64")}, 1},
 	} {
 		res, err := New(st).Match(pkgmeta.Target{Packages: tc.pkgs})
 		if err != nil {
