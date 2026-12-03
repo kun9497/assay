@@ -68,6 +68,8 @@ func TestGoStdlibVersion(t *testing.T) {
 		{"pkg:golang/stdlib@devel", "devel", "devel"},
 		{"pkg:golang/example.com/stdlib@1.21rc1", "1.21rc1", "1.21rc1"},
 		{"pkg:golang/example.com/mod@1.21rc1", "1.21rc1", "1.21rc1"},
+		// a namespace-less module that is not the toolchain
+		{"pkg:golang/gopkg@1.21rc1", "1.21rc1", "1.21rc1"},
 		{"pkg:npm/stdlib@1.21rc1", "1.21rc1", "1.21rc1"},
 	} {
 		p, err := ParsePURL(tt.purl)
