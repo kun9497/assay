@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"strings"
 	"time"
 
@@ -269,6 +270,9 @@ const (
 	// is not a shape anything ships, and preferring the file keeps the
 	// ordinary Debian path exactly as it was.
 	dpkgStatusDir = "var/lib/dpkg/status.d"
+	// dpkgUpdatesDir is dpkg's journal: each change is written to a numbered
+	// file here before it is folded into status (QA 2026-12-03 L1).
+	dpkgUpdatesDir = "var/lib/dpkg/updates"
 	// apkDBPathUsrLib is where Wolfi and Chainguard images physically store
 	// the apk database (D88), behind a `lib -> usr/lib` symlink. Image.Files
 	// follows a symlink that IS the requested tar entry and, since the
@@ -1758,12 +1762,32 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s file list: %w", apkPath, err)
 		}
 	case dbDpkg:
+		// QA 2026-12-03 L1: dpkg's journal, applied over status as dpkg
+		// reads its own database. A second layer pass, paid on dpkg images
+		// only.
 		f := files[dpkgDBPath]
-		p, err := dpkgdb.Parse(bytes.NewReader(f.Data), ecosystem)
+		journal, journalLinks, err := img.FilesUnder(ctx, dpkgUpdatesDir)
+		if err != nil {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		}
+		updates := make([]dpkgdb.File, 0, len(journal))
+		for name, u := range journal {
+			updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
+		}
+		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, ecosystem)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
 		}
-		pkgs, diffID = p, f.DiffID
+		pkgs, diffID = res.Packages, f.DiffID
+		// A journal dpkg would refuse, or a link where an entry should be,
+		// is a database this scan did not read as dpkg does: the image's own
+		// incompleteness (--fail-on-incomplete=target), with the reason.
+		if res.Refused != "" {
+			img.NoteUnresolved("/"+dpkgUpdatesDir, res.Refused)
+		}
+		if journalLinks > 0 {
+			img.NoteUnresolved("/"+dpkgUpdatesDir, fmt.Sprintf("%d dpkg journal entr(y/ies) are links, which this build does not follow; the journal was read without them", journalLinks))
+		}
 	case dbStatusD:
 		// D54. One stanza per file, parsed in sorted order so two scans of one
 		// image agree — FilesUnder returns a map, and a map's iteration order

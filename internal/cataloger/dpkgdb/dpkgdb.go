@@ -73,25 +73,37 @@ func ParseStanza(r io.Reader, ecosystem, path string) ([]pkgmeta.Package, error)
 }
 
 func parseStanzas(r io.Reader, ecosystem, path string) ([]pkgmeta.Package, error) {
-	var (
-		out    []pkgmeta.Package
-		fields = map[string]string{}
-		last   string
-	)
-	flush := func() error {
-		if len(fields) == 0 {
-			return nil
-		}
-		p, ok, err := toPackage(fields, ecosystem, path)
-		fields = map[string]string{}
-		last = ""
+	recs, err := readRecords(r, path)
+	if err != nil {
+		return nil, err
+	}
+	var out []pkgmeta.Package
+	for _, f := range recs {
+		p, ok, err := toPackage(f, ecosystem, path)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if ok {
 			out = append(out, p)
 		}
-		return nil
+	}
+	return out, nil
+}
+
+// readRecords splits a deb822 file into its stanzas, each a map of lowercased
+// field name to value.
+func readRecords(r io.Reader, path string) ([]map[string]string, error) {
+	var (
+		out    []map[string]string
+		fields = map[string]string{}
+		last   string
+	)
+	flush := func() {
+		if len(fields) != 0 {
+			out = append(out, fields)
+		}
+		fields = map[string]string{}
+		last = ""
 	}
 
 	sc := bufio.NewScanner(r)
@@ -104,9 +116,7 @@ func parseStanzas(r io.Reader, ecosystem, path string) ([]pkgmeta.Package, error
 	for sc.Scan() {
 		line := strings.TrimRight(sc.Text(), " \t\r")
 		if line == "" {
-			if err := flush(); err != nil {
-				return nil, err
-			}
+			flush()
 			continue
 		}
 		// Continuation: ANY leading whitespace, not just a space. The value is
@@ -135,9 +145,7 @@ func parseStanzas(r io.Reader, ecosystem, path string) ([]pkgmeta.Package, error
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	if err := flush(); err != nil {
-		return nil, err
-	}
+	flush()
 	return out, nil
 }
 
