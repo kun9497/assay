@@ -16,7 +16,7 @@
 package tomlblock
 
 import (
-	"bytes"
+	"fmt"
 	"strings"
 )
 
@@ -36,8 +36,15 @@ type Block struct {
 	Source string
 }
 
-// Scan returns one Block per [[package]] table, in file order.
-func Scan(data []byte) []Block {
+// Scan returns one Block per [[package]] table, in file order. An error means
+// the file could not be followed (Lines) or holds a table header this subset
+// does not read: either way, which blocks it holds is not known, and a
+// shorter list would be reported as the whole file.
+func Scan(data []byte) ([]Block, error) {
+	lines, err := Lines(data)
+	if err != nil {
+		return nil, err
+	}
 	var (
 		blocks []Block
 		open   bool
@@ -52,29 +59,30 @@ func Scan(data []byte) []Block {
 		open, cur = false, Block{}
 	}
 
-	// Split in memory rather than through bufio.Scanner. A Scanner stops at
-	// its first line over 64 KiB, and the stop is a truncation: every block
-	// after the long line is gone, and the caller, which gets no error, counts
-	// what is left as the whole file (QA 2026-10-30: a 70 KiB comment in a
-	// Cargo.lock hid the critical package below it). The caller already holds
-	// the whole file, so there is no line too long to read.
-	for raw := range bytes.Lines(data) {
-		line := strings.TrimSpace(string(raw))
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		if line == "[[package]]" {
-			closeBlock()
-			open = true
-			continue
-		}
-		// Any other table header ends the block. Cargo.lock v1 closes with a
-		// [metadata] table whose keys name every package again, and uv.lock
-		// writes [package.metadata] and [package.dev-dependencies] sub-tables
-		// - reading on past either lets a stray assignment complete a block
-		// whose own version never arrived.
+	// Lines splits in memory rather than through bufio.Scanner. A Scanner
+	// stops at its first line over 64 KiB, and the stop is a truncation:
+	// every block after the long line is gone, and the caller, which gets no
+	// error, counts what is left as the whole file (QA 2026-10-30: a 70 KiB
+	// comment in a Cargo.lock hid the critical package below it). The caller
+	// already holds the whole file, so there is no line too long to read.
+	// Lines also drops comments, so no comment line reaches this loop.
+	for _, line := range lines {
 		if strings.HasPrefix(line, "[") {
+			key, array, ok := Header(line)
+			if !ok {
+				return nil, fmt.Errorf("table header %q is not one this reader can name", line)
+			}
+			if array && key == "package" {
+				closeBlock()
+				open = true
+				continue
+			}
+			// Any other table header ends the block. Cargo.lock v1 closes
+			// with a [metadata] table whose keys name every package again,
+			// and uv.lock writes [package.metadata] and
+			// [package.dev-dependencies] sub-tables - reading on past either
+			// lets a stray assignment complete a block whose own version
+			// never arrived.
 			closeBlock()
 			continue
 		}
@@ -115,7 +123,7 @@ func Scan(data []byte) []Block {
 	// The last block has no header after it to close it.
 	closeBlock()
 
-	return blocks
+	return blocks, nil
 }
 
 // rawField matches `key = <value>` and returns the value: unquoted when it is
@@ -148,11 +156,16 @@ func stringField(line, key string) (string, bool) {
 		return "", false
 	}
 	v := strings.TrimSpace(line[eq+1:])
-	if len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+	// A literal string ('...') names the same value as a basic one; a basic
+	// string holding a backslash carries an escape this reader does not
+	// decode, and is refused rather than returned undecoded. The line has
+	// been through Lines, so a trailing comment is already gone.
+	if len(v) < 2 || (v[0] != '"' && v[0] != '\'') || v[len(v)-1] != v[0] {
 		return "", false
 	}
+	quote := v[0]
 	v = v[1 : len(v)-1]
-	if v == "" {
+	if v == "" || strings.IndexByte(v, quote) >= 0 || (quote == '"' && strings.ContainsRune(v, '\\')) {
 		return "", false
 	}
 	return v, true

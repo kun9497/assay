@@ -3,6 +3,7 @@ package requirements
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,6 +83,35 @@ func TestClassify(t *testing.T) {
 		{"local path", "./vendor/pkg", kindUnusable, "", "", ""},
 		{"wheel filename", "Django-3.2.12-py3-none-any.whl", kindUnusable, "", "", ""},
 
+		// --- spellings optparse accepts (QA C6) ------------------------------
+		{"include attached", "-rbase.txt", kindUnusable, "", "",
+			"optparse takes a short option's value attached; ignoring it scanned an include-only file clean"},
+		{"include long form with =", "--requirement=base.txt", kindUnusable, "", "", ""},
+		{"include abbreviated", "--requirem base.txt", kindUnusable, "", "",
+			"optparse expands a unique prefix of a long option"},
+		{"constraint attached", "-cconstraints.txt", kindUnusable, "", "", ""},
+		{"constraint abbreviated", "--cons=constraints.txt", kindUnusable, "", "", ""},
+		{"editable attached", "-e.", kindUnusable, "", "", ""},
+		{"editable abbreviated", "--ed .", kindUnusable, "", "", ""},
+		{"ambiguous prefix is not an include", "--req base.txt", kindIgnorable, "", "",
+			"--req is --requirement or --require-hashes; pip refuses it, and it names no file this scan could follow"},
+		{"require-hashes is not an include", "--require-hashes", kindIgnorable, "", "", ""},
+		{"index url attached", "-ihttps://pypi.org/simple", kindIgnorable, "", "", ""},
+		{"config settings short form", "-Ckey=value", kindIgnorable, "", "",
+			"-C is --config-settings, not -c"},
+
+		// --- PEP 508 parentheses (QA H7) -------------------------------------
+		{"parenthesized pin", "requests (==2.20.0)", kindPinned, "requests", "2.20.0",
+			"pip reads the parenthesized set as the bare one"},
+		{"parenthesized pin without a space", "requests(==2.20.0)", kindPinned, "requests", "2.20.0", ""},
+		{"parenthesized pin, padded", "requests ( == 2.20.0 )", kindPinned, "requests", "2.20.0", ""},
+		{"parenthesized pin with extras and marker", `requests[security] (==2.20.0) ; python_version >= "3"`, kindPinned, "requests", "2.20.0", ""},
+		{"parenthesized range", "requests (>=2.20.0)", kindUnusable, "", "", ""},
+		{"parenthesized compound", "requests (==2.20.0,!=2.19.0)", kindUnusable, "", "", ""},
+		{"parenthesized wildcard", "requests (==2.20.*)", kindUnusable, "", "", ""},
+		{"unbalanced parenthesis", "requests (==2.20.0", kindUnusable, "", "", ""},
+		{"empty parentheses", "requests ()", kindUnusable, "", "", ""},
+
 		// --- pip expands these; this parser must not -------------------------
 		{"environment variable", "Django==${DJANGO_VERSION}", kindUnusable, "", "",
 			"expanding from this process's environment would invent a version the file never stated"},
@@ -117,7 +147,7 @@ func TestLogicalLines_CommentsFollowPip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := logicalLines(data)
+	got := logicalLines(string(data))
 	want := []string{
 		"Django==3.2.12",
 		// No whitespace before '#', so it is part of the requirement, not a
@@ -141,9 +171,73 @@ func TestLogicalLines_CommentsFollowPip(t *testing.T) {
 func TestLogicalLines_ContinuationBeforeComment(t *testing.T) {
 	p := write(t, "Django==\\\n3.2.12\nflask==2.0.0\n")
 	data, _ := os.ReadFile(p)
-	got := logicalLines(data)
+	got := logicalLines(string(data))
 	if len(got) != 2 || got[0] != "Django==3.2.12" {
 		t.Errorf("logicalLines = %q, want the continued line joined into one requirement", got)
+	}
+}
+
+// pip's join_lines: a comment line never continues, whatever it ends with,
+// and one that ends a continuation is stripped, not glued on (QA H2). The
+// inline-comment row is pip's too: that line is a requirement, so its
+// trailing backslash does continue, and the comment then swallows the next
+// line - pip 22.3.1 installs requests alone from it.
+func TestLogicalLines_CommentLinesDoNotContinue(t *testing.T) {
+	bs := string(rune(92))
+	for _, tc := range []struct {
+		name, in string
+		want     []string
+	}{
+		{"comment ending in a backslash", "# C:" + bs + "build" + bs + "\nrequests==2.20.0\n", []string{"requests==2.20.0"}},
+		{"indented comment ending in a backslash", "  # x" + bs + "\nrequests==2.20.0\n", []string{"requests==2.20.0"}},
+		{"comment ending a continuation", "requests==" + bs + "\n# note\n", []string{"requests=="}},
+		{"continued pin", "requests==" + bs + "\n2.20.0\n", []string{"requests==2.20.0"}},
+		{"inline comment ending in a backslash", "requests==2.20.0 # x" + bs + "\nurllib3==1.24.1\n", []string{"requests==2.20.0"}},
+		{"every edge backslash goes", "requests==" + bs + bs + "\n2.20.0\n", []string{"requests==2.20.0"}},
+		{"backslash on the last line", "requests==2.20.0" + bs, []string{"requests==2.20.0"}},
+	} {
+		if got := logicalLines(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: logicalLines = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// pip's auto_decode: the BOM names the encoding (QA H11). A UTF-32 file and a
+// truncated UTF-16 one are refused, as pip refuses them; bytes with no BOM are
+// read as they are, so an invalid UTF-8 byte still reaches classify, where it
+// is counted as an unusable line rather than dropped.
+func TestDecode(t *testing.T) {
+	le := []byte{0xFF, 0xFE, 'a', 0, '=', 0, '=', 0, '1', 0, '\n', 0}
+	be := []byte{0xFE, 0xFF, 0, 'a', 0, '=', 0, '=', 0, '1', 0, '\n'}
+	for _, tc := range []struct {
+		name string
+		in   []byte
+		want string
+		err  bool
+	}{
+		{"utf-8", []byte("a==1\n"), "a==1\n", false},
+		{"utf-8 bom", append([]byte{0xEF, 0xBB, 0xBF}, "a==1\n"...), "a==1\n", false},
+		{"utf-16le bom", le, "a==1\n", false},
+		{"utf-16be bom", be, "a==1\n", false},
+		{"utf-16 non-ASCII", []byte{0xFF, 0xFE, 0xE9, 0x00}, string(rune(0xE9)), false},
+		{"utf-16 odd length", append(le, 'x'), "", true},
+		{"utf-32le bom", []byte{0xFF, 0xFE, 0, 0, 'a', 0, 0, 0}, "", true},
+		{"utf-32be bom", []byte{0, 0, 0xFE, 0xFF, 0, 0, 0, 'a'}, "", true},
+		{"invalid utf-8 is passed through", []byte{'a', 0xC3, 0x28}, string([]byte{'a', 0xC3, 0x28}), false},
+	} {
+		got, err := decode(tc.in)
+		if (err != nil) != tc.err || got != tc.want {
+			t.Errorf("%s: decode = %q, %v; want %q, error %v", tc.name, got, err, tc.want, tc.err)
+		}
+	}
+}
+
+// What decode refuses, Parse reports as an error naming the file, which the
+// directory scan turns into an unread manifest.
+func TestParse_UndecodableFileIsAnError(t *testing.T) {
+	p := write(t, string([]byte{0xFF, 0xFE, 0, 0, 'a', 0, 0, 0}))
+	if _, _, _, err := Parse(p); err == nil || !strings.Contains(err.Error(), "UTF-32") {
+		t.Errorf("Parse error = %v, want the UTF-32 refusal", err)
 	}
 }
 
@@ -152,7 +246,11 @@ func TestLogicalLines_ContinuationBeforeComment(t *testing.T) {
 func TestLogicalLines_BOMIsNotPartOfTheName(t *testing.T) {
 	p := write(t, string(rune(0xFEFF))+"Django==3.2.12\n")
 	data, _ := os.ReadFile(p)
-	got := logicalLines(data)
+	text, err := decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := logicalLines(text)
 	if len(got) != 1 || got[0] != "Django==3.2.12" {
 		t.Errorf("logicalLines = %q, want the BOM stripped from the first line", got)
 	}

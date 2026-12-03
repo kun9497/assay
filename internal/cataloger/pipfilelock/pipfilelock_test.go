@@ -32,8 +32,14 @@ func TestPinnedVersion(t *testing.T) {
 		{"==3.2.19", "3.2.19", true},
 		{"==1.0.0b1", "1.0.0b1", true},
 		{"==2.0.0.post1", "2.0.0.post1", true},
+		// A PEP 440 epoch is part of the version, not an operator (QA K3):
+		// pipenv writes the zero epoch as resolved, and pip installs
+		// requests 2.20.0 from it.
+		{"==0!2.20.0", "0!2.20.0", true},
+		{"==1!2.20.0", "1!2.20.0", true},
 		// A range expression pins nothing, however it came to be in the file.
 		{"==3.2,!=3.2.1", "", false},
+		{"==1!2.0!=2", "", false},
 		{">=3.2", "", false},
 		{"~=3.2.0", "", false},
 		{"<4.0", "", false},

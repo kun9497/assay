@@ -10,6 +10,7 @@
 package cargolock
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -41,7 +42,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		stats   cyclonedx.Stats
 		skipped []Skipped
 	)
-	for _, b := range tomlblock.Scan(data) {
+	blocks, err := tomlblock.Scan(data)
+	if err != nil {
+		// Reported unread by the caller: a file whose blocks are not known
+		// is not a shorter inventory.
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	for _, b := range blocks {
 		stats.Components++
 		if b.Name == "" || b.Version == "" {
 			// Counted, then skipped. cyclonedx.Stats has no separate
