@@ -93,13 +93,16 @@ func TestFileOwners_DiversionsDecideDpkgOwnership(t *testing.T) {
 		{Name: "orig", Version: "1", Type: "deb"},
 		{Name: "diverter", Version: "2", Type: "deb"},
 	}
+	// The diverter's list is read FIRST, as sorted names put it ("diverter"
+	// < "orig"), so the diverted-to path cannot be answered by whichever
+	// list happened to come first.
 	build := func(diversions string) *fileOwners {
 		o := newFileOwners(nil)
 		if diversions != "-" {
 			o.fromDiversions([]byte(diversions))
 		}
-		o.addList("var/lib/dpkg/info/orig.list", sourceFile("/usr/bin/tool\n/usr/bin/plain\n"), pkgs)
 		o.addList("var/lib/dpkg/info/diverter.list", sourceFile("/usr/bin/tool\n"), pkgs)
+		o.addList("var/lib/dpkg/info/orig.list", sourceFile("/usr/bin/tool\n/usr/bin/plain\n"), pkgs)
 		return o
 	}
 	owner := func(o *fileOwners, p string) string {
@@ -115,10 +118,23 @@ func TestFileOwners_DiversionsDecideDpkgOwnership(t *testing.T) {
 		}
 	}
 	local := build("/usr/bin/tool\n/usr/bin/tool.distrib\n:\n")
-	for p, want := range map[string]string{"usr/bin/tool": "", "usr/bin/tool.distrib": "orig", "usr/bin/plain": "orig"} {
+	// Under a local diversion both packages' copies of tool go to
+	// tool.distrib: which one is there cannot be told, so neither owns it.
+	for p, want := range map[string]string{"usr/bin/tool": "", "usr/bin/tool.distrib": "", "usr/bin/plain": "orig"} {
 		if got := owner(local, p); got != want {
 			t.Errorf("local diversion: %s owned by %q, want %q", p, got, want)
 		}
+	}
+	// One listing package under a local diversion: its file is the one at
+	// tool.distrib.
+	single := newFileOwners(nil)
+	single.fromDiversions([]byte("/usr/bin/tool\n/usr/bin/tool.distrib\n:\n"))
+	single.addList("var/lib/dpkg/info/orig.list", sourceFile("/usr/bin/tool\n"), pkgs)
+	if got, want := owner(single, "usr/bin/tool.distrib"), "orig"; got != want {
+		t.Errorf("local diversion, one lister: tool.distrib owned by %q, want %q", got, want)
+	}
+	if got := owner(single, "usr/bin/tool"); got != "" {
+		t.Errorf("local diversion, one lister: tool owned by %q, want none", got)
 	}
 	none := build("-")
 	if got := owner(none, "usr/bin/tool"); got == "" {

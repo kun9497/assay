@@ -184,11 +184,21 @@ func (o *fileOwners) listAt(s string) (listOwner, bool) {
 		return listOwner{}, false
 	}
 	if from, isTo := o.divertedTo[s]; isTo {
+		// The one non-diverting package whose list names the original. Two
+		// such lists are two packages' files sent to one path -- which of
+		// them is there cannot be told, so neither is claimed.
 		by := o.divertedFrom[from].By
+		var found []listOwner
 		for _, l := range o.debLists[from] {
 			if l.owner.Name != by {
-				return l, true
+				found = append(found, l)
 			}
+		}
+		if len(found) == 1 {
+			return found[0], true
+		}
+		if len(found) > 1 {
+			return listOwner{}, false
 		}
 	}
 	return lo, ok

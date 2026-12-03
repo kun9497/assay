@@ -43,6 +43,12 @@ func TestRun_BitnamiVersionlessProductsGateAlikeInBothMarkers(t *testing.T) {
 			bitnamiLegacyPath: `{"postgresql":{"type":"NAMI"}}`,
 			"opt/bitnami/postgresql/.spdx-postgresql.spdx": bitnamiMarkerWith("pkg:bitnami/postgresql@17.5.0-14"),
 		}, 0, 0},
+		// A marker named for another component that lists the product (a
+		// common/ marker naming postgresql) speaks for it too.
+		{"legacy unversioned beside another marker that versions it", map[string]string{
+			bitnamiLegacyPath:                      `{"postgresql":{"type":"NAMI"}}`,
+			"opt/bitnami/common/.spdx-common.spdx": bitnamiMarkerWith("pkg:bitnami/postgresql@17.5.0-14"),
+		}, 0, 0},
 		{"legacy and marker both unversioned: one product, one skip", map[string]string{
 			bitnamiLegacyPath: `{"postgresql":{"type":"NAMI"}}`,
 			"opt/bitnami/postgresql/.spdx-postgresql.spdx": bitnamiMarkerWith("pkg:bitnami/postgresql"),
