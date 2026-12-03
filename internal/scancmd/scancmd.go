@@ -1255,6 +1255,9 @@ func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord,
 		// it: a statement naming the outer index of a nested one was skipped
 		// (QA 2026-10-30).
 		t.Digests = append([]string{image.ManifestDigest, image.IndexDigest}, outer...)
+		// The platform the scan selected, so an index digest beside an arch
+		// qualifier names one of the index's images, not all (QA B1).
+		t.Platform = image.Platform
 	}
 	return t
 }

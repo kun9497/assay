@@ -216,7 +216,10 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 	}
 	var lp liveProduct
 	if docPurlStr != "" {
-		parsed, err := pkgmeta.ParsePURL(docPurlStr)
+		// Strict: a repeated qualifier key is not a purl (ECMA-427 §5.6.6),
+		// and read first-value-wins it waived or kept the package by the
+		// order the values were written in (QA 2026-12-02 E9).
+		parsed, err := pkgmeta.ParsePURLStrict(docPurlStr)
 		if err != nil {
 			if isImagePURLType(docPurlStr) {
 				// D121: an image product that cannot be read still names an
@@ -240,6 +243,9 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 		lp.isPURL = true
 		lp.purl = parsed
 		if img, ok := imageFromPURL(parsed); ok {
+			if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
+				img = imageAlsoNamedByID(img, p.ID, warn)
+			}
 			lp.image = &img
 		}
 		lp.isSource = isSourcePURL(parsed)
@@ -281,6 +287,38 @@ func hashesAgree(want, have map[string]string) bool {
 		common++
 	}
 	return common > 0
+}
+
+// imageAlsoNamedByID folds a product's @id into the image its
+// identifiers.purl names (combineImageRefs says why). An @id that is not an
+// image at all -- a document IRI, a plain name -- adds nothing. One that is
+// image-shaped and cannot be read scopes the product to no target, the D124
+// rule: it might have been the digest that narrows the purl's tag, and when
+// in doubt the statement is skipped, never applied.
+func imageAlsoNamedByID(img imageRef, id string, warn func(string)) imageRef {
+	var (
+		other imageRef
+		isImg bool
+		err   error
+	)
+	if strings.HasPrefix(id, "pkg:") {
+		var parsed pkgmeta.PURL
+		if parsed, err = pkgmeta.ParsePURLStrict(id); err == nil {
+			other, isImg = imageFromPURL(parsed)
+		} else {
+			isImg = isImagePURLType(id)
+		}
+	} else {
+		other, isImg, err = imageFromReference(id)
+	}
+	if !isImg {
+		return img
+	}
+	if err != nil {
+		warn(fmt.Sprintf("vex product %q names its image beside identifiers.purl but could not be parsed; its statement applies to no target: %v", id, err))
+		return imageRef{}
+	}
+	return combineImageRefs(img, other)
 }
 
 // matches reports whether this product (or, failing that, one of its
@@ -784,7 +822,9 @@ func (d *Document) liveStatements(target Target, warn func(string)) ([]liveState
 // own, or one CVE it bundles (D171).
 func resolve(live []liveStatement, f matcher.Finding, identifiers []string, target Target, matched []bool) (result, bool) {
 	pkgPURL := f.Package.PURL
-	pkgParsed, pkgErr := pkgmeta.ParsePURL(pkgPURL)
+	// Strict on this side too: a package purl repeating a qualifier key
+	// answers to neither of its values rather than to whichever came first.
+	pkgParsed, pkgErr := pkgmeta.ParsePURLStrict(pkgPURL)
 	s := subject{
 		raw: pkgPURL, parsed: pkgParsed, ok: pkgPURL != "" && pkgErr == nil,
 		pkg: f.Package, codename: target.UbuntuCodename,

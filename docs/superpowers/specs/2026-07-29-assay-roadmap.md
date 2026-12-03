@@ -5659,6 +5659,18 @@ registry by digest and by tag (descriptors with platforms):
   unrelated digest.
 - **Mutation.** Seven mutations, all caught.
 
+**Revised (2026-12-03, QA B1 E5 E9 H3 I1).** Four changes. (1) An image product's arch, os and
+platform qualifiers are kept and held to the platform the scan selected (ImageRecord.Platform,
+containerd-normalised). The earlier reading, that a digest fixes the platform, held only for a
+manifest digest; an index digest names every platform it lists. A product that names a platform
+matches no target whose platform is unknown, and none when its qualifiers contradict each other. (2)
+A product that names its image by both @id and identifiers.purl is judged by the digest if either
+identifier carries one; two different digests must both be present; a tag or repository beside a
+digest adds nothing. A document-IRI @id is not an image and leaves the purl's reading unchanged. (3)
+After a transport (docker://, oci://, docker-daemon:), a bare name is a repository-only reference:
+docker://alpine is docker.io/library/alpine. (4) VEX purls are parsed strictly: a repeated qualifier
+key makes the product unreadable, and pkg:// is read as pkg: (ECMA-427 §5.6.1 and §5.6.6).
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path

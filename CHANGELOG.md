@@ -38,6 +38,26 @@ All notable changes to this project are documented here. The format follows
   a High). A waived CVE's KEV listing and EPSS score no longer trip `--fail-on-kev` /
   `--fail-on-epss` or count in `knownExploited`. SARIF no longer says a fully waived result is
   "reported for the other CVEs it bundles".
+- An image-scoped OpenVEX statement now waives only the image it names. An image product's `arch`,
+  `os` and `platform` qualifiers are held to the platform the scan selected, so a statement that
+  scopes an index digest to `arch=arm64` no longer waives that index's amd64 image (QA 2026-12-02
+  B1).
+- An image product that names a digest in either its `@id` or its `identifiers.purl` is judged by
+  that digest. A tag written beside the digest no longer carries the waiver to the next image pushed
+  under that tag (QA 2026-12-03 I1).
+- `pkg://type/...` is read as `pkg:type/...` (ECMA-427 §5.6.1), both in SBOM purls and in VEX
+  products. An image product spelled that way had stopped scoping its statement, and a package
+  product spelled that way never retracted an older waiver (QA 2026-12-02 E5).
+- A VEX product purl that repeats a qualifier key is refused with a warning, and so is a finding
+  purl that does. Such a purl is invalid (ECMA-427 §5.6.6), and it had waived or kept a package
+  depending on the order of its values. An image product refused this way still scopes its
+  statement, to no target (QA 2026-12-02 E9).
+- A VEX product written as `docker://alpine` names `docker.io/library/alpine`, the same image as
+  `docker://library/alpine`. It used to be refused, which left the retraction it carried unapplied
+  (QA 2026-12-03 H3).
+- The ignore file (`--config`, `.assay.yaml`) must be a single YAML document. A valid document
+  followed by a second document, broken or not, is now exit 2 instead of a partly applied waiver
+  list (QA 2026-12-02 E11).
 
 ## [0.19.2] - 2026-11-25
 
