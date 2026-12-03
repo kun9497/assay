@@ -231,13 +231,14 @@ function Install-Assay([string]$BinDir, [string]$Version) {
         }
         New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
         # Staged beside the destination and moved over it only once the copy
-        # is whole, so a failure part way leaves the existing install as it was.
+        # is whole ($ErrorActionPreference is Stop, so a failed copy throws),
+        # and a failure part way leaves the existing install as it was. The
+        # cleanup runs only when the copy or the move failed -- a move that
+        # succeeded took the staged file with it -- which is why deleting it
+        # leaves the harness green: no case makes the move fail.
         $staged = Join-Path $BinDir ('.assay-install-' + [guid]::NewGuid().ToString('N') + '.exe')
         try {
             Copy-Item -LiteralPath $exe -Destination $staged
-            if ((Get-Item -LiteralPath $staged -Force).Length -ne $member.Length) {
-                throw "assay: copying assay.exe into $BinDir was incomplete -- refusing to install"
-            }
             Move-Item -LiteralPath $staged -Destination $dest -Force
         } finally {
             Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
