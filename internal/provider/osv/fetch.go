@@ -292,9 +292,21 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		}
 	}
 
+	// QA 2026-12-03 I2: one revision per id across every archive, the newest
+	// by `modified` -- revisions' own comment has why archive order decided
+	// it before.
+	revs := newRevisions()
+	emitNewest := func(a advisory.Advisory) error {
+		ok, err := revs.admit(a)
+		if err != nil || !ok {
+			return err
+		}
+		return emit(a)
+	}
+
 	for _, eco := range p.ecosystems {
 		u := fmt.Sprintf("%s/%s/all.zip", p.baseURL, url.PathEscape(eco))
-		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emit, &st, tracker)
+		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker)
 		if err != nil {
 			return store.Provenance{}, fmt.Errorf("fetch %s: %w", eco, err)
 		}
@@ -390,6 +402,10 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	// enabled prints an honest all-zero line rather than staying silent,
 	// which is indistinguishable from "this counter does not exist".
 	fmt.Fprintln(p.progress, "osv: "+st.String())
+	fmt.Fprintln(p.progress, revs.String())
+	if line := revs.conflictLine(); line != "" {
+		fmt.Fprintln(p.progress, line)
+	}
 	if tracker != nil {
 		// D157: tuples that stamp nothing are the same loss as no tuples,
 		// one step later -- the tracker read, its keys no longer meeting
