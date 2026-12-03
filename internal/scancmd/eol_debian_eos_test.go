@@ -42,7 +42,7 @@ func TestLookupEOL_DebianTwoPartKeysReachTheirCycle(t *testing.T) {
 		{"5.0", false, false}, // no row for lenny in this fixture: unknown, never a false trip
 	} {
 		t.Run(tc.versionID, func(t *testing.T) {
-			got := lookupEOL(&pkgmeta.Distro{ID: "debian", VersionID: tc.versionID}, rows, now)
+			got := lookupEOL(&pkgmeta.Distro{ID: "debian", VersionID: tc.versionID}, rows, time.Time{}, now)
 			if got.Known != tc.known || got.EOL != tc.eol {
 				t.Fatalf("Debian %s: known %v, EOL %v (%s); want known %v, EOL %v", tc.versionID, got.Known, got.EOL, got.Reason, tc.known, tc.eol)
 			}

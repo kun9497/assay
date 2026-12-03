@@ -9,8 +9,8 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 24 |
-| `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 1 |
+| `report` | `assay scan --output json` | `schemaVersion` | 25 |
+| `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 1 |
 | `truthset labels` | `cmd/truthset`가 읽는 정답 라벨 `testdata/groundtruth/labels.json`(D161) | `schemaVersion` | 1 |
@@ -101,13 +101,21 @@
 - 스키마 24 (추가; 동작 변경 하나): `findings[].notices` — finding의 수정을 알렸고 그 CVE가 모두 이
   패키지에 대해 보고된 USN, DSA, DLA id입니다. 그런 공지는 전에는 등급 없는 별도 finding이었으므로
   Ubuntu와 Debian에서 finding 수와 unknown 수가 줄어듭니다. 보고에서 빠지는 취약점은 없습니다. (D172)
+- 스키마 25 (추가): `provenance.policy.verifyDb` — `--verify-db`를 주었는지입니다. 요청을 기록합니다.
+  검사에 실패한 데이터베이스는 리포트를 쓰기 전에 종료 2로 스캔을 끝내므로, `true`를 담은 리포트는
+  데이터베이스가 검사를 통과한 것이고, 거부된 실행의 sidecar는 `run.error`에 원인을 적습니다.
 
 ## provenance sidecar, status.json, `db status`
 
 셋 다 자기 `schemaVersion`을 가지고 리포트와 같은 규칙을 따릅니다. 두 가지를 덧붙입니다.
 
 - sidecar는 리포트의 `provenance` 객체를 담습니다. 그 객체는 sidecar가 아니라 리포트의
-  `schemaVersion`에 따라 바뀌므로, 두 숫자를 모두 읽으십시오.
+  `schemaVersion`에 따라 바뀝니다. sidecar 스키마 2부터 sidecar가 그 번호를 `reportSchemaVersion`에
+  모든 실행에서 적습니다. 표, SARIF, explain 실행과 출력 전에 거부된 실행도 JSON 리포트를 쓰지
+  않았지만 이 값을 담습니다. 스키마 1 sidecar에는 이 필드가 없어 provenance의 리포트 스키마를 그
+  파일에서 알 수 없습니다. 같은 실행이 쓴 JSON 리포트의 `schemaVersion`이나
+  `provenance.tool.version` 버전의 릴리스 노트에서 확인하십시오. `provenance.database.schema`의
+  데이터베이스 스키마는 이와 무관한 세 번째 번호입니다.
 - `status.json`의 `published.schemaVersion`은 태그에 있는 아티팩트의 데이터베이스 스키마이지,
   `status.json` 자체의 버전이 아닙니다.
 
@@ -130,9 +138,19 @@
 - 규칙 `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data`, `assay/inventory-scope`는 id와
   의미를 유지합니다.
 - `partialFingerprints`의 `assay/pkg-advisory/v1`은 Assay의 지문 계산 방식입니다.
-  계산 방식이 바뀌면 새 키를 사용합니다. GitHub 코드 스캔은 지문을 대조할 때
-  `primaryLocationLineHash`를 사용합니다. 업로드 액션은 보고된 소스 줄이 체크아웃에 있으면
-  그 해시를 계산할 수 있습니다. [GitHub의 SARIF 지원 문서](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+  계산 방식이 바뀌면 새 키를 사용합니다. 설치 버전은 넣지 않으므로 업그레이드해도 경고가 유지됩니다.
+  한 실행에서 같은 공지가 한 패키지의 두 설치(한 SBOM의 두 버전)에 해당하면 그 결과들은 버전과
+  위치를 함께 해시하므로 서로 다른 경고가 되고, 한쪽의 면제가 다른 쪽의 면제로 읽히지 않습니다.
+- GitHub 코드 스캔은 `primaryLocationLineHash`만으로 경고를 대조하고 다른 키는 무시합니다. 업로드
+  액션은 체크아웃에서 읽을 수 있는 줄에 대해서만 이 해시를 계산하는데, `/var/lib/dpkg/status` 같은
+  이미지 경로나 SBOM 구성요소는 그렇지 않으므로 모든 결과가 Assay 자체 키와 같은 값의
+  `primaryLocationLineHash`를 함께 담습니다. 액션은 이미 있는 값을 유지합니다. 읽을 수 있는 위치라면
+  자신이 계산한 해시와 다르다는 경고를 남기고 Assay의 값을 유지합니다. [GitHub의 SARIF 지원 문서](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+- 파일 경로를 가리키는 결과의 `artifactLocation.uri`는 경로의 각 요소를 퍼센트 인코딩한 값입니다
+  (`services/%23legacy/package-lock.json`). 따라서 원래 파일로 해석됩니다. 스캔 대상을 가리키는
+  결과는 입력한 대상 문자열을 그대로 담습니다.
+- 한 실행에서 면제된 결과가 하나라도 있으면 다른 모든 결과도 빈 `suppressions` 배열을 담습니다
+  (SARIF 2.1.0 §3.27.23). 면제된 결과가 없는 실행에서는 어느 결과에도 이 속성이 없습니다.
 
 ## 메이저 버전 없이는 바뀌지 않는 것
 

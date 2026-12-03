@@ -9,8 +9,8 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 24 |
-| `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 1 |
+| `report` | `assay scan --output json` | `schemaVersion` | 25 |
+| `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 1 |
 | `truthset labels` | `testdata/groundtruth/labels.json`, the ground-truth labels `cmd/truthset` reads (D161) | `schemaVersion` | 1 |
@@ -111,13 +111,23 @@ it relied on:
   announced the finding's fix and whose every CVE is reported for the package. Such a notice used
   to be a finding of its own, unrated, so finding and unknown counts fall on Ubuntu and Debian;
   no vulnerability leaves the report. (D172)
+- Schema 25 (additive): `provenance.policy.verifyDb` — whether `--verify-db` was given. It records
+  the request: a database that fails the check ends the scan with exit 2 before any report is
+  written, so a report carrying `true` is one whose database passed, and the sidecar of a refused
+  run names the cause in `run.error`.
 
 ## The provenance sidecar, status.json and `db status`
 
 All three follow the report's rules with their own `schemaVersion`. Two notes:
 
 - The sidecar embeds the report's `provenance` object. That object changes under the
-  report's `schemaVersion`, not the sidecar's, so read both numbers.
+  report's `schemaVersion`, not the sidecar's. Since sidecar schema 2 the sidecar says which
+  one in `reportSchemaVersion`, on every run: a table, SARIF or explain run and a run refused
+  before any output carry it too, although none of them wrote a JSON report. A schema 1 sidecar
+  has no such field, and the report schema of its provenance cannot be read from it; take it
+  from the `schemaVersion` of a JSON report the same run wrote, or from the release notes of the
+  version in `provenance.tool.version`. The database schema in `provenance.database.schema` is a
+  third, unrelated number.
 - `status.json`'s `published.schemaVersion` is the database schema of the artifact on the
   tag, not the version of `status.json` itself.
 
@@ -141,9 +151,21 @@ here:
 - The rules `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data` and
   `assay/inventory-scope` keep their ids and meanings.
 - The `partialFingerprints` key `assay/pkg-advisory/v1` identifies Assay’s fingerprint
-  scheme. A change to its calculation gets a new key. GitHub code scanning uses
-  `primaryLocationLineHash` for fingerprint matching. Its upload action can compute that
-  hash when the reported source line is available in the checkout. [GitHub SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+  scheme. A change to its calculation gets a new key. It leaves the installed version out, so an
+  upgrade keeps the alert; when one advisory affects two installs of a package in one run (two
+  versions in one SBOM), each of those results is hashed with its version and location as well,
+  so the two are separate alerts and a waiver on one cannot read as a waiver on the other.
+- GitHub code scanning matches alerts by `primaryLocationLineHash` alone and ignores other keys.
+  Its upload action computes that hash only for a line it can read in the checkout, which an
+  image path such as `/var/lib/dpkg/status` or an SBOM component never is, so every result also
+  carries `primaryLocationLineHash` with the same value as Assay’s own key. The action keeps a
+  value that is present; for a location it can read it logs a warning that its own hash differs,
+  and keeps Assay’s. [GitHub SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+- A result's `artifactLocation.uri` for a file path is the path with each segment
+  percent-encoded (`services/%23legacy/package-lock.json`), so it resolves to the file. A result
+  that names the scanned target carries the target as it was typed.
+- In a run where any result is suppressed, every other result carries an empty `suppressions`
+  array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 
 ## What does not change without a major version
 

@@ -20,16 +20,23 @@ import (
 
 // sidecarSchemaVersion is the --provenance file's own contract version, apart
 // from the report's: the two documents change for different reasons.
-const sidecarSchemaVersion = 1
+// 2: reportSchemaVersion (QA 2026-12-03 K5).
+const sidecarSchemaVersion = 2
 
 // Sidecar is what --provenance writes (D120): the report's provenance object
 // plus the facts that differ between two runs of the same inputs. Those are
 // kept out of the report so it stays byte-deterministic, and they live here
 // so a run that ended before any report existed still leaves a record.
+//
+// ReportSchemaVersion is the report schema the provenance object follows,
+// whatever the run rendered and whether it rendered anything: a table, SARIF
+// or an early refusal has no JSON report whose schemaVersion a reader could
+// look up, and the sidecar's own schemaVersion is not that number.
 type Sidecar struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	Provenance    *report.Provenance `json:"provenance"`
-	Run           SidecarRun         `json:"run"`
+	SchemaVersion       int                `json:"schemaVersion"`
+	ReportSchemaVersion int                `json:"reportSchemaVersion"`
+	Provenance          *report.Provenance `json:"provenance"`
+	Run                 SidecarRun         `json:"run"`
 }
 
 // SidecarRun is the run itself. Error is the first error line of an exit 2,
@@ -97,7 +104,10 @@ func (r *recorder) finish(code int) int {
 		s := hex.EncodeToString(r.stdout.h.Sum(nil))
 		run.ReportSHA256 = &s
 	}
-	data, err := json.MarshalIndent(Sidecar{SchemaVersion: sidecarSchemaVersion, Provenance: r.prov, Run: run}, "", "  ")
+	data, err := json.MarshalIndent(Sidecar{
+		SchemaVersion: sidecarSchemaVersion, ReportSchemaVersion: report.SchemaVersion,
+		Provenance: r.prov, Run: run,
+	}, "", "  ")
 	if err == nil {
 		err = os.WriteFile(r.opts.ProvenanceFile, append(data, '\n'), 0o644)
 	}
@@ -279,6 +289,7 @@ func policyOf(opts Options) report.PolicyProvenance {
 		FailOnUnfixableWontFix: opts.FailOnUnfixableWontFix,
 		FailOnKEV:              opts.FailOnKEV,
 		FailOnEOL:              opts.FailOnEOL,
+		VerifyDB:               opts.VerifyDB,
 		DBMaxAge:               report.DurationPolicy(opts.DBMaxAge),
 		DBMaxRatingAge:         report.DurationPolicy(opts.DBMaxRatingAge),
 		Timeout:                report.DurationPolicy(opts.Timeout),

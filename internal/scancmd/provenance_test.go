@@ -435,8 +435,8 @@ func TestRun_D120_SidecarIsWrittenOnAnExit2WithNoReport(t *testing.T) {
 		t.Fatalf("Run = %d with stdout %q, want 2 and no report", code, out)
 	}
 	sc := readSidecar(t, side)
-	if at(t, sc, "schemaVersion") != 1.0 {
-		t.Errorf("sidecar schemaVersion = %v, want 1", at(t, sc, "schemaVersion"))
+	if at(t, sc, "schemaVersion") != float64(sidecarSchemaVersion) {
+		t.Errorf("sidecar schemaVersion = %v, want %d", at(t, sc, "schemaVersion"), sidecarSchemaVersion)
 	}
 	if at(t, sc, "run", "exitCode") != 2.0 {
 		t.Errorf("run.exitCode = %v, want 2", at(t, sc, "run", "exitCode"))
