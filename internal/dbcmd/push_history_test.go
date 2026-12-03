@@ -213,21 +213,22 @@ func TestPush_RefusesARatingWindowThatEndsEarlier(t *testing.T) {
 	if code, msg := pushTo(t, historyDB(t, nov(22), nov(10)), unrecorded, false); code != 0 {
 		t.Errorf("a recorded end over an unrecorded one = %d, want 0: %s", code, msg)
 	}
-	// And a candidate that does not record its end is not judged shorter.
-	recorded := liveRegistry(t)
-	if code, msg := pushTo(t, historyDB(t, nov(21), nov(20)), recorded, false); code != 0 {
-		t.Fatalf("recorded baseline push = %d: %s", code, msg)
-	}
-	if code, msg := pushTo(t, historyDB(t, nov(22), time.Time{}), recorded, false); code != 0 {
-		t.Errorf("an unrecorded end over a recorded one = %d, want 0: %s", code, msg)
-	}
-	// A known zero end ran to its build: not shorter. An unknown end is not
-	// compared whatever date it holds.
-	if code, msg := pushTo(t, historyDBEnd(t, nov(23), time.Time{}, true), recorded, false); code != 0 {
-		t.Errorf("a known open end over a recorded one = %d, want 0: %s", code, msg)
-	}
-	if code, msg := pushTo(t, historyDBEnd(t, nov(24), nov(10), false), recorded, false); code != 0 {
-		t.Errorf("an unknown Nov 10 end over a recorded one = %d, want 0: %s", code, msg)
+	// And a candidate that does not record its end is not judged shorter: no
+	// end at all, a known zero end (it ran to its build), or an unknown end
+	// whatever date it holds. Each against its own tag still holding Nov 20,
+	// since an accepted push replaces the baseline.
+	for name, candidate := range map[string]string{
+		"no recorded end":    historyDB(t, nov(22), time.Time{}),
+		"known open end":     historyDBEnd(t, nov(22), time.Time{}, true),
+		"unknown Nov 10 end": historyDBEnd(t, nov(22), nov(10), false),
+	} {
+		recorded := liveRegistry(t)
+		if code, msg := pushTo(t, historyDB(t, nov(21), nov(20)), recorded, false); code != 0 {
+			t.Fatalf("recorded baseline push = %d: %s", code, msg)
+		}
+		if code, msg := pushTo(t, candidate, recorded, false); code != 0 {
+			t.Errorf("%s over a recorded one = %d, want 0: %s", name, code, msg)
+		}
 	}
 }
 
