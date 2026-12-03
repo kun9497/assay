@@ -159,6 +159,8 @@ func TestRun_G6_CapturesOfDifferentChildImagesAreAnError(t *testing.T) {
 		want         string
 	}{
 		{"same child by manifest", assay(amd, "linux/amd64"), grype(amd, grypeConfig("linux", "amd64", "")), exitOK, ""},
+		// The manifest decides on its own: no platform is needed when it agrees.
+		{"same child by manifest, grype records no config", assay(amd, "linux/amd64"), grype(amd, ""), exitOK, ""},
 		{"amd64 against arm64", assay(amd, "linux/amd64"), grype(arm, grypeConfig("linux", "arm64", "")), exitError, "different images, not one target's"},
 		{"arm64 against amd64", assay(arm, "linux/arm64"), grype(amd, grypeConfig("linux", "amd64", "")), exitError, "different images, not one target's"},
 		{"daemon re-serialised manifest, same platform", assay(amd, "linux/amd64"), grype(other, grypeConfig("linux", "amd64", "")), exitOK, ""},

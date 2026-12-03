@@ -109,16 +109,13 @@ func grypePlatform(b64 string) string {
 }
 
 // samePlatform compares two "os/arch[/variant]" strings: os and
-// architecture always, the variant only when both name one. arm64's v8 is
-// its default variant and is dropped first, as containerd's normaliser does.
+// architecture always, the variant only when both name one -- which also
+// lets arm64's default v8 on one side meet none on the other.
 func samePlatform(a, b string) bool {
 	split := func(s string) (os, arch, variant string) {
 		parts := strings.SplitN(strings.ToLower(s), "/", 3)
 		for len(parts) < 3 {
 			parts = append(parts, "")
-		}
-		if parts[1] == "arm64" && parts[2] == "v8" {
-			parts[2] = ""
 		}
 		return parts[0], parts[1], parts[2]
 	}
