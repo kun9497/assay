@@ -632,7 +632,7 @@ reasons slice 5 records. The mechanism works today with the sources already in h
 accepts a new one without redesign, which is the point of building it this way rather than
 special-casing two names.
 
-**Revised (2026-12-03, QA ).** An OSV affected[].severity is stored on that Affected entry
+**Revised (2026-12-03, QA C9).** An OSV affected[].severity is stored on that Affected entry
 (Affected.Severity) and rates findings on that entry only. Advisory.Severity carries it only when
 every entry states the same rating.
 
