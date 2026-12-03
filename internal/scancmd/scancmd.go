@@ -600,7 +600,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 
 	case source.TargetGoBinary:
 		prov.Target.SHA256 = fileSHA256(path)
-		t, stats, err := gobinary.Parse(path)
+		t, stats, unread, err := gobinary.Parse(path)
 		if err != nil {
 			// gobinary.Parse's own error already names path (buildinfo's own
 			// message does), so no extra wrapper here either.
@@ -608,6 +608,15 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			return 2
 		}
 		inventory, cat = t, stats
+		// QA 2026-12-03 I3: a universal binary's CPU slice that would not
+		// read while another did is the target's own incompleteness, and it
+		// goes where an image's unresolved path goes (D109's unread[],
+		// SARIF's assay/not-read, the table, --fail-on-incomplete in both
+		// scopes: the binary is the caller's to rebuild, D36).
+		for _, u := range unread {
+			manifests.Unread = append(manifests.Unread, dirscan.Unread{Path: path, Reason: u.Reason(), Failed: true})
+			fmt.Fprintf(stderr, "not read: %s (%s)\n", report.Text(path), report.Text(u.Reason()))
+		}
 
 	case source.TargetJar:
 		// jar.Parse returns the raw package slice, not a pkgmeta.Target

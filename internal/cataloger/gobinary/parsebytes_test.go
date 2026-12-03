@@ -18,7 +18,7 @@ func TestParseBytes_MatchesParseAndLocatesAtTheGivenPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromPath, statsPath, err := Parse(bin)
+	fromPath, statsPath, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}

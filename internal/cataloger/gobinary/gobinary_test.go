@@ -273,7 +273,7 @@ func TestParse_AddsTheToolchainAsStdlib(t *testing.T) {
 	bin := buildFixtureNoVCS(t, "module example.test/app\n\ngo 1.26\n",
 		"package main\n\nfunc main() {}\n")
 
-	tgt, _, err := Parse(bin)
+	tgt, _, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,7 +373,7 @@ func TestParse_SkipsUnstampedMainModule(t *testing.T) {
 	bin := buildFixtureNoVCS(t, "module example.test/app\n\ngo 1.26\n",
 		"package main\n\nfunc main() {}\n")
 
-	tgt, stats, err := Parse(bin)
+	tgt, stats, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestParse_IncludesTheMainModule(t *testing.T) {
 	bin := buildFixture(t, "module example.test/app\n\ngo 1.26\n",
 		"package main\n\nfunc main() {}\n")
 
-	tgt, stats, err := Parse(bin)
+	tgt, stats, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +458,7 @@ func TestParse_ReportsLinkedDependencies(t *testing.T) {
 		"module example.test/app\n\ngo 1.26\n\nrequire go.etcd.io/bbolt v1.5.0\n",
 		"package main\n\nimport _ \"go.etcd.io/bbolt\"\n\nfunc main() {}\n")
 
-	tgt, stats, err := Parse(bin)
+	tgt, stats, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestParse_FollowsReplaceDirectives(t *testing.T) {
 			"replace golang.org/x/sync => golang.org/x/sync v0.21.0\n",
 		"package main\n\nimport _ \"golang.org/x/sync/errgroup\"\n\nfunc main() {}\n")
 
-	tgt, _, err := Parse(bin)
+	tgt, _, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func TestParse_FollowsReplaceDirectives_DifferentModulePath(t *testing.T) {
 		t.Fatalf("go build failed (%v):\n%s", err, out)
 	}
 
-	tgt, _, err := Parse(bin)
+	tgt, _, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,7 +697,7 @@ func TestParse_ReportsModulePathNotPackagePath(t *testing.T) {
 	// in the shared module cache either.
 	bin := runGoBuild(t, dir, "./cmd/foo", "-buildvcs=true", modCacheEnv(t))
 
-	tgt, _, err := Parse(bin)
+	tgt, _, _, err := Parse(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +732,7 @@ func TestParse_Rejects(t *testing.T) {
 		{"a path that does not exist", filepath.Join(dir, "absent")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, _, err := Parse(tt.path)
+			_, _, _, err := Parse(tt.path)
 			if err == nil {
 				t.Fatalf("Parse(%q) succeeded", tt.path)
 			}
@@ -856,7 +856,7 @@ func TestParse_A12_AGOEXPERIMENTDoesNotChangeTheStdlibVersion(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		writeModule(t, dir, "module example.test/app\n\ngo 1.26\n", "package main\n\nfunc main() {}\n")
-		tgt, _, err := Parse(runGoBuild(t, dir, ".", "-buildvcs=false", env...))
+		tgt, _, _, err := Parse(runGoBuild(t, dir, ".", "-buildvcs=false", env...))
 		if err != nil {
 			t.Fatal(err)
 		}
