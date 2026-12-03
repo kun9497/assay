@@ -278,13 +278,24 @@ type Rating struct {
 // KnownExploited returns the KEV-carrying rating, if any source attached one
 // (D86). One accessor rather than renderers walking Ratings, so the gate and
 // every renderer agree on what "on the KEV list" means.
+//
+// A rating attached for a bundled CVE that a waiver has exonerated is not
+// counted (QA 2026-12-03 A4): the errata is still reported for its other
+// CVEs, but the waived one's KEV listing no longer speaks for it.
 func (f Finding) KnownExploited() (Rating, bool) {
 	for _, r := range f.Ratings {
-		if r.KEV {
+		if r.KEV && !f.waivedRating(r) {
 			return r, true
 		}
 	}
 	return Rating{}, false
+}
+
+// waivedRating reports whether r was attached for a bundled CVE a waiver
+// has exonerated on this finding.
+func (f Finding) waivedRating(r Rating) bool {
+	c := cveOf(r.AdvisoryID)
+	return c != "" && f.IsWaived(c)
 }
 
 // MaxEPSS returns the highest EPSS probability any source attached, and
@@ -294,7 +305,7 @@ func (f Finding) KnownExploited() (Rating, bool) {
 func (f Finding) MaxEPSS() (float64, bool) {
 	best, ok := 0.0, false
 	for _, r := range f.Ratings {
-		if r.EPSSModel != "" && (!ok || r.EPSS > best) {
+		if r.EPSSModel != "" && !f.waivedRating(r) && (!ok || r.EPSS > best) {
 			best, ok = r.EPSS, true
 		}
 	}
@@ -1477,18 +1488,46 @@ func selfIDs(a advisory.Advisory) []string {
 // also one of the finding's own names, upper-cased, deduplicated and sorted.
 // A related id that is not a CVE (an RHSA an ALSA points back to) is not a
 // vulnerability the finding stands for and stays out.
+//
+// A distributor's per-CVE spelling (UBUNTU-CVE-..., DEBIAN-CVE-...) is the
+// CVE it names (QA 2026-12-03 A1): a USN's upstream lists both, and read as
+// a name of the notice's own, a waiver of UBUNTU-CVE-A had suppressed the
+// notice, its sibling CVE-B included.
 func bundledCVEs(self, related []string) []string {
 	own := make(map[string]bool, len(self))
 	for _, id := range self {
 		own[strings.ToUpper(id)] = true
+		if c := cveOf(id); c != "" {
+			own[c] = true
+		}
 	}
 	var out []string
 	for _, id := range related {
-		if u := strings.ToUpper(id); strings.HasPrefix(u, "CVE-") && !own[u] {
-			out = append(out, u)
+		if c := cveOf(id); c != "" && !own[c] {
+			out = append(out, c)
 		}
 	}
 	return dedupSorted(out)
+}
+
+// SameCVE reports whether a and b name one CVE, reading a distributor's
+// per-CVE id (UBUNTU-CVE-..., DEBIAN-CVE-...) as the CVE it names.
+func SameCVE(a, b string) bool {
+	ca, cb := cveOf(a), cveOf(b)
+	return ca != "" && ca == cb
+}
+
+// BundledNames is every spelling of the bundled CVE cve the finding carries
+// -- the CVE itself and a distributor's per-CVE id for it -- which is what a
+// waiver of that one CVE may name (QA 2026-12-03 A1).
+func (f Finding) BundledNames(cve string) []string {
+	out := []string{cve}
+	for _, id := range f.Identifiers {
+		if !strings.EqualFold(id, cve) && SameCVE(id, cve) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // Waived is one bundled CVE a waiver exonerated on a finding that is still
@@ -1505,7 +1544,7 @@ type Waived struct {
 // finding's own names, or no name of the finding at all.
 func (f Finding) BundledCVE(id string) (string, bool) {
 	for _, c := range f.Bundled {
-		if strings.EqualFold(c, id) {
+		if strings.EqualFold(c, id) || SameCVE(c, id) {
 			return c, true
 		}
 	}

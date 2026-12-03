@@ -115,7 +115,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 			if f.IsWaived(cve) {
 				continue
 			}
-			if st, ok := resolve(live, f, []string{cve}, target, matched); ok {
+			if st, ok := resolve(live, f, f.BundledNames(cve), target, matched); ok {
 				f = f.WithWaived(matcher.Waived{CVE: cve, Reason: st.reason, Source: "vex"})
 				stats[st.doc].Waived++
 				waived[st.doc]++

@@ -9011,6 +9011,13 @@ grype 식 opt-in 은 제공하지 않는다. errata id 를 지목하면 같은 �
 **지키는 것은** `Run` 을 통한 테스트 다섯(ignore 규칙; 섞인 문서의 네 가지 순서를 포함한 VEX; 두
 메커니즘 함께; finding 을 지목하는 CVE; 모든 렌더러)과 mutation 열네 개다.
 
+**개정 (2026-12-03, QA A1, K1, A4, I6).** 세 가지 형태에서 묶음 CVE 가 공지 자신의 이름으로 남아, 그 CVE 의
+waiver 가 공지를 억제했다. USN 의 `UBUNTU-CVE-...` 표기(배포판의 CVE 별 id 는 이제 묶음과 waiver 모두에서 그것이
+가리키는 CVE 로 읽는다)와, 자신은 CVE 가 아닌데 여러 CVE 를 alias 로 가진 레코드(Arch 의 AVG 는 그룹의 CVE 를
+alias 로 적는다. 서로 다른 CVE alias 가 둘 이상이면 이제 묶음으로 읽고, 하나뿐이면 여전히 레코드 자신의 이름이다)다.
+waive 된 CVE 의 KEV 등재와 EPSS 점수는 더 이상 `--fail-on-kev`, `--fail-on-epss` 를 발동하지 않고 `knownExploited` 에도
+세지 않는다. 공지의 등급은 그대로다. SARIF 는 남은 CVE 가 있을 때만 결과가 "다른 묶음 CVE 로 보고된다"고 말한다.
+
 ### D172 — CVE가 모두 보고된 배포판 공지는 두 번째 finding이 아니다
 
 **결정 (2026-11-23).** USN, DSA, DLA 뿐인 finding 은 그 `upstream` 이 지목한 CVE 가 같은 패키지에 대해 모두

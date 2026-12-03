@@ -32,6 +32,12 @@ All notable changes to this project are documented here. The format follows
   issued for jar A had waived jar B of the same Maven coordinate. A package whose hash the scan
   did not compute (a nested jar, an SBOM component, an image package) is not waived by a
   hash-scoped statement.
+- Waivers of one CVE of a notice (D171 revised, QA 2026-12-03 A1, K1, A4, I6): a USN's
+  `UBUNTU-CVE-...` spelling and an Arch AVG's CVE aliases are read as the CVEs the notice bundles,
+  so waiving one no longer suppresses the notice and its siblings (an Arch Medium waiver had hidden
+  a High). A waived CVE's KEV listing and EPSS score no longer trip `--fail-on-kev` /
+  `--fail-on-epss` or count in `knownExploited`. SARIF no longer says a fully waived result is
+  "reported for the other CVEs it bundles".
 
 ## [0.19.2] - 2026-11-25
 
