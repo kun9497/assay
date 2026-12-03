@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"debug/buildinfo"
 	"fmt"
+	"os"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -26,7 +27,25 @@ func isUnversioned(version string) bool {
 // Parse reads path as a Go executable and returns its module inventory: the
 // main module plus every dependency the linker actually kept. Distro stays
 // nil — a binary is not a distro (D7).
-func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, error) {
+//
+// A Mach-O universal binary is read slice by slice (QA 2026-12-03 I3): its
+// inventory is every slice's, and a slice whose build info cannot be read
+// while another's can is returned in unread for the caller to report.
+func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) {
+	if f, err := os.Open(path); err == nil {
+		var size int64
+		if info, serr := f.Stat(); serr == nil {
+			size = info.Size()
+		}
+		t, s, unread, ok, uerr := parseUniversal(f, size, path, true)
+		f.Close()
+		if ok {
+			if uerr != nil {
+				return pkgmeta.Target{}, cyclonedx.Stats{}, nil, uerr
+			}
+			return t, s, unread, nil
+		}
+	}
 	bi, err := buildinfo.ReadFile(path)
 	if err != nil {
 		// No %s for path here: buildinfo.ReadFile's own message already
@@ -36,10 +55,10 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, error) {
 		// build info from X: ...from X: ..."). TestParse_Rejects still
 		// fails if a future standard library version ever stops mentioning
 		// the path in its own error.
-		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read Go build info: %w", err)
+		return pkgmeta.Target{}, cyclonedx.Stats{}, nil, fmt.Errorf("read Go build info: %w", err)
 	}
 	t, s := inventory(bi, path, true)
-	return t, s, nil
+	return t, s, nil, nil
 }
 
 // ParseBytes is Parse for a binary already in memory -- an executable read
@@ -59,6 +78,10 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, error) {
 // Go binary to every image that ships one (measured: container-suseconnect,
 // gosu, captree -- all unstamped), tripping `--fail-on-incomplete=target`
 // and the nightly D114 gate for a version nobody could supply.
+//
+// It reads a thin binary only: the probe admits ELF alone at its sniff, so a
+// Mach-O universal binary never reaches here, and Parse's slice-by-slice read
+// (QA 2026-12-03 I3) is not repeated for bytes nothing hands it.
 func ParseBytes(data []byte, path string) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi, err := buildinfo.Read(bytes.NewReader(data))
 	if err != nil {
@@ -72,20 +95,31 @@ func ParseBytes(data []byte, path string) (pkgmeta.Target, cyclonedx.Stats, erro
 // binary's module list becomes, however the bytes arrived.
 // countUnversionedMain is the one place they differ (see ParseBytes).
 func inventory(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool) (pkgmeta.Target, cyclonedx.Stats) {
+	t, skipped := inventoryOf(bi, path, countUnversionedMain)
+	stats := cyclonedx.Stats{
+		Components:       len(t.Packages) + len(skipped),
+		Cataloged:        len(t.Packages),
+		SkippedNoVersion: len(skipped),
+	}
+	return t, stats
+}
+
+// inventoryOf is inventory's body, returning the names it skipped rather
+// than their count, so a universal binary's slices can be merged without
+// counting one unstamped module twice.
+func inventoryOf(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool) (pkgmeta.Target, []string) {
 	var (
-		pkgs  []pkgmeta.Package
-		stats cyclonedx.Stats
+		pkgs    []pkgmeta.Package
+		skipped []string
 	)
 	add := func(name, version string) {
-		stats.Components++
 		if isUnversioned(version) {
 			// Not a version any advisory range can be compared against, so
 			// it is a counted skip rather than a package with a version
 			// that looks real.
-			stats.SkippedNoVersion++
+			skipped = append(skipped, name)
 			return
 		}
-		stats.Cataloged++
 		pkgs = append(pkgs, pkgmeta.Package{
 			Name:      name,
 			Version:   version,
@@ -109,8 +143,12 @@ func inventory(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool) 
 		}
 		add(d.Path, d.Version)
 	}
-	addStdlib(&pkgs, &stats, bi.GoVersion, path)
-	return pkgmeta.Target{Packages: pkgs}, stats
+	var stdStats cyclonedx.Stats
+	addStdlib(&pkgs, &stdStats, bi.GoVersion, path)
+	if stdStats.SkippedNoVersion > 0 {
+		skipped = append(skipped, stdlibName)
+	}
+	return pkgmeta.Target{Packages: pkgs}, skipped
 }
 
 // stdlibName is the name the Go vulnerability database files standard-library
