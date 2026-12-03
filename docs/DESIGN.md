@@ -259,7 +259,15 @@ package actually on disk. Workspace/link entries are shown but do not gate; git 
 malformed entries are genuine incompleteness and do. A `yarn.lock` that is neither the v1
 grammar nor berry is refused as an unknown dialect — the v1 parser does not fail on
 unfamiliar input, it succeeds and finds nothing, which is the confusion this project
-refuses everywhere.
+refuses everywhere. A `packages:` map written as a YAML alias is read as the map it names; a
+`packages:` that is not a map is refused.
+
+Local code is never matched as the public package whose name it borrows: an npm v2/v3 entry
+keyed by a project directory (a workspace member, a `file:` target), and a Composer package
+from a `path` repository, are shown and not counted, like pnpm's workspace members. An npm
+dependency some entry asked for by URL is refused in v2/v3 as it already was in v1 — the
+requesting entry's spec, found by Node's resolution, is the only place v2/v3 records it.
+npm lockfiles and installed `package.json` files may start with a UTF-8 BOM, as npm accepts.
 
 That disclosure is the point. A manifest that is never read produces no package, so the
 summary's "not evaluated" count has nothing to count — the omission is invisible to the very
