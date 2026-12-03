@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -346,6 +347,9 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain))
 	compared := target.String()
+	// sameTag is false only when the baseline is the previous schema's tag
+	// (D60): its build time orders nothing about this tag's history.
+	sameTag := true
 	if err != nil {
 		if !missingArtifact(err) {
 			return coverageCheckFailed(err, force, stderr)
@@ -376,6 +380,7 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 			return 0
 		}
 		compared = prev.String()
+		sameTag = false
 		fmt.Fprintf(stderr, "%s does not exist yet; comparing against %s, the previous schema\n",
 			target, prev)
 	}
@@ -383,7 +388,7 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 	if err != nil {
 		return coverageCheckFailed(err, force, stderr)
 	}
-	if cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil {
+	if cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil || cur.RatingsUntil == nil || cur.EOLReleases == nil {
 		// Existing schema tags predate these annotations. Read their bytes
 		// once so the first upgraded publisher has a real baseline too.
 		dir, err := os.MkdirTemp("", "assay-coverage-")
@@ -403,8 +408,8 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// not otherwise prove ran, and the first publish after the
 		// annotations landed is exactly when a reader wants to know the
 		// baseline came from real bytes rather than a missing field.
-		fmt.Fprintf(stderr, "%s lacks a coverage annotation; comparing against a baseline unpacked from its layer (%d advisories, %d rating source(s), %d Ubuntu key(s) with fix states)\n",
-			compared, baseline.Advisories.Total, len(baseline.RatingCounts), len(baseline.UbuntuFixStates))
+		fmt.Fprintf(stderr, "%s lacks a coverage annotation; comparing against a baseline unpacked from its layer (%d advisories, %d rating source(s), %d Ubuntu key(s) with fix states, %d rating window end(s), %d end-of-life release(s))\n",
+			compared, baseline.Advisories.Total, len(baseline.RatingCounts), len(baseline.UbuntuFixStates), len(baseline.RatingsUntil), len(baseline.EOLReleases))
 		if cur.Advisories == nil {
 			cur.Advisories = baseline.Advisories
 		}
@@ -414,10 +419,18 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		if cur.UbuntuFixStates == nil {
 			cur.UbuntuFixStates = baseline.UbuntuFixStates
 		}
+		if cur.RatingsUntil == nil {
+			cur.RatingsUntil = baseline.RatingsUntil
+		}
+		if cur.EOLReleases == nil {
+			cur.EOLReleases = baseline.EOLReleases
+		}
 	}
 
 	var why string
 	switch {
+	case sameTag && builtBefore(cur, incoming) != "":
+		why = builtBefore(cur, incoming)
 	case advisoryRegression(cur.Advisories, incoming.Advisories) != "":
 		why = advisoryRegression(cur.Advisories, incoming.Advisories)
 	case ratingCountRegression(cur, incoming) != "":
@@ -438,6 +451,10 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		why = ratingCountRegression(cur, incoming)
 	case ubuntuFixStateRegression(cur, incoming) != "":
 		why = ubuntuFixStateRegression(cur, incoming)
+	case eolReleaseRegression(cur, incoming) != "":
+		why = eolReleaseRegression(cur, incoming)
+	case ratingsUntilRegression(cur, incoming) != "":
+		why = ratingsUntilRegression(cur, incoming)
 	case cur.RatingCount == 0:
 		// A published artifact with NO ratings has no coverage window to
 		// narrow, whatever its RatingsSince says. Zero means "no lower
@@ -490,6 +507,67 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 	fmt.Fprintln(stderr, "  so what it drops is not recovered by the next run")
 	fmt.Fprintln(stderr, "  pass --force if you mean to replace it")
 	return 2
+}
+
+// builtBefore refuses a candidate built before the artifact the tag holds
+// (QA 2026-12-02 E7). A tag is followed forward (D169), so a client that
+// already has the newer database refuses the older one -- but a first
+// install takes it, and the tag now serves it to everyone: the two clients
+// disagree, and the newer data is gone from the tag. A republish of the same
+// build is not older, and --force is the deliberate rollback. Compared to the
+// second, the precision the BuiltAt annotation carries; a side that records
+// no build time orders nothing, as D169 has it on the pull.
+func builtBefore(cur, incoming dbartifact.Meta) string {
+	if cur.BuiltAt.IsZero() || incoming.BuiltAt.IsZero() || !incoming.BuiltAt.Truncate(time.Second).Before(cur.BuiltAt) {
+		return ""
+	}
+	return fmt.Sprintf("the published artifact was built %s and this one %s, earlier; a first install would take the older database while every client holding the newer one refuses it",
+		cur.BuiltAt.UTC().Format(time.RFC3339), incoming.BuiltAt.UTC().Format(time.RFC3339))
+}
+
+// eolReleaseRegression refuses a candidate whose end-of-life catalog lacks a
+// release the published one holds a row for (QA 2026-12-02 G4). The scan
+// reads a missing row as "EOL unknown", a warning, so a policy that failed on
+// an ended release passes once the row is gone -- whether one release went
+// missing or the whole catalog did. A release added, or a row whose dates
+// moved, is not a loss. Removing a release on purpose is --force, whose
+// warning names what was removed.
+func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
+	var lost []string
+	for _, key := range cur.EOLReleases {
+		if !slices.Contains(incoming.EOLReleases, key) {
+			lost = append(lost, key)
+		}
+	}
+	if len(lost) == 0 {
+		return ""
+	}
+	if len(incoming.EOLReleases) == 0 {
+		return fmt.Sprintf("the published artifact holds end-of-life rows for %d release(s) and this one holds none (built with EOL_ENABLE=0?): %s",
+			len(cur.EOLReleases), strings.Join(lost, ", "))
+	}
+	return fmt.Sprintf("the published artifact holds end-of-life rows this one lacks: %s", strings.Join(lost, ", "))
+}
+
+// ratingsUntilRegression refuses a candidate whose rating window, for any
+// source the published artifact recorded an end for, stops earlier than the
+// published one did (QA 2026-12-02 B8). RatingsSince guards the start; a
+// window that kept its start and lost its last ten days passed it, and the
+// ratings those days carried left the tag. A source whose end the candidate
+// does not record is not compared: the count check covers losing it, and an
+// end not recorded is not a narrower one. Compared to the second, as the
+// start is.
+func ratingsUntilRegression(cur, incoming dbartifact.Meta) string {
+	for _, name := range sortedKeys(cur.RatingsUntil) {
+		before := cur.RatingsUntil[name]
+		after, ok := incoming.RatingsUntil[name]
+		if !ok || !after.Truncate(time.Second).Before(before) {
+			continue
+		}
+		return fmt.Sprintf("the published artifact's %s ratings run to %s and this one's only to %s",
+			name, before.UTC().Format("2006-01-02"), after.UTC().Format("2006-01-02"))
+	}
+	return ""
 }
 
 func missingArtifact(err error) bool {
@@ -566,7 +644,36 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		RatingWithdrawals: withdrawals,
 		Advisories:        &dbartifact.AdvisoryCoverage{Total: total, Counts: coveredCounts, Ecosystems: m.Ecosystems, Providers: sortedKeys(m.Providers), Renamed: renamed},
 		UbuntuFixStates:   fixStates,
+		RatingsUntil:      ratingsUntil(m),
+		EOLReleases:       eolReleases(m.EOL),
 	}, nil
+}
+
+// ratingsUntil is, per rating source whose window records an end, that end
+// (B8). A source with CoversUntilKnown false recorded none, and one with a
+// zero end ran to the moment of its build; neither has anything to compare.
+func ratingsUntil(m store.Meta) map[string]time.Time {
+	out := map[string]time.Time{}
+	for name, p := range m.Ratings {
+		if p.CoversUntilKnown && !p.CoversUntil.IsZero() {
+			out[name] = p.CoversUntil
+		}
+	}
+	return out
+}
+
+// eolReleases is the end-of-life catalog's rows as sorted "distro:release"
+// keys (G4), never nil.
+func eolReleases(rows []store.EOLRelease) []string {
+	out := []string{}
+	for _, r := range rows {
+		key := r.DistroID + ":" + r.Release
+		if !slices.Contains(out, key) {
+			out = append(out, key)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // ubuntuFixStates counts, per covered Ubuntu key, the ranges this database

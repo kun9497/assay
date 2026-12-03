@@ -461,7 +461,9 @@ found" against an old tag rather than a database it would misinterpret.
   publish (`.github/workflows/db-publish.yml`) fit inside GitHub Actions' six-hour job cap: it
   seeds from the previous artifact and layers three days of fresh NVD changes on top. A
   `--seed` reference that cannot be read fails the build outright — exit 2, never a silent
-  fall-through to building from empty.
+  fall-through to building from empty. Since 2026-12-03 so does a seed whose entries are not
+  what its build recorded (D173; `--ratings-only` checks its copy); a seed without digests is
+  carried with a warning.
 - **`assay db push <ref>`** — publishes the local database as an OCI artifact. Prints
   `<name>@<digest>` on success.
 
@@ -578,6 +580,15 @@ Smaller withdrawals and shrinking EPSS/KEV snapshots are allowed; losing a ratin
 or reducing NVD ratings is refused. Legacy artifacts without counts are downloaded for
 comparison. Registry read/metadata errors stop publication unless `--force` explicitly
 overrides the check. These counts detect large losses, not every semantic regression.
+Since 2026-12-03 three more losses need `--force`: a candidate built before the artifact the
+same tag holds (a republish of that build is not older; the first push to a new schema's tag
+is not ordered against the previous schema's), a rating window whose recorded end stops
+earlier than the published one's for the same source (`dev.assay.ratings-until`), and an
+end-of-life release the published catalog held a row for (`dev.assay.eol-releases`). A tag
+published before either annotation is compared from its layer; a window whose end was never
+recorded is not compared. And `db push` holds the snapshot it packs to the digests its build
+recorded (D173), as `db update` holds the download before installing it — that refusal is not
+waived by `--force`; a database built before digests were recorded passes with a warning.
 The nightly workflow passes `--force` only when dispatched with its boolean `force` input
 (2026-11-05, after D157 refused two nights over a real Canonical batch); a schedule run never
 does, and the D114 regression gate runs either way.
