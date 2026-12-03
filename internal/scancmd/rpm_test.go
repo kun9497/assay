@@ -442,6 +442,31 @@ func TestCatalogFromImage_LiveWALIsRefused(t *testing.T) {
 		t.Fatal("an image carrying a live write-ahead log was catalogued from the main file alone")
 	} else if !strings.Contains(err.Error(), "write-ahead log") {
 		t.Errorf("error = %v, want one naming the write-ahead log", err)
+	} else if msg := err.Error(); strings.Contains(msg, "copy the -wal") ||
+		!strings.Contains(msg, "sqlite3 /var/lib/rpm/rpmdb.sqlite 'PRAGMA wal_checkpoint(TRUNCATE)'") {
+		// QA 2026-12-03 L9: the advice names a step that makes the image
+		// readable, at the path the image holds the database, and not the
+		// copy that cannot help.
+		t.Errorf("error = %v, want the checkpoint command for this database and no copy advice", err)
+	}
+
+	// L9: the -shm beside the log changes nothing -- the advice it replaced
+	// said it would.
+	files["var/lib/rpm/rpmdb.sqlite-shm"] = string(make([]byte, 32768))
+	if _, _, _, err := catalogFromImage(context.Background(), "test-image", rpmImage(t, files)); err == nil {
+		t.Fatal("a -shm beside the live log made the main file alone readable")
+	}
+	delete(files, "var/lib/rpm/rpmdb.sqlite-shm")
+
+	// L9: what the advice produces -- the database checkpointed by real
+	// SQLite and an empty log -- is read, all three packages.
+	ckpt := map[string]string{
+		osReleasePath:                  osReleaseRHEL9,
+		"var/lib/rpm/rpmdb.sqlite":     fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-wal-checkpointed.sqlite"),
+		"var/lib/rpm/rpmdb.sqlite-wal": "",
+	}
+	if _, stats, _, err := catalogFromImage(context.Background(), "test-image", rpmImage(t, ckpt)); err != nil || stats.Cataloged != 3 {
+		t.Errorf("checkpointed copy: cataloged %d, %v; want the three packages the log held", stats.Cataloged, err)
 	}
 
 	// The same image WITHOUT the log is read normally, so the refusal above is

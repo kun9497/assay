@@ -59,6 +59,19 @@ type fileOwners struct {
 
 	lists map[string]listOwner // dpkg and pacman: path (no leading slash) -> owner
 
+	// QA 2026-12-03 I5: dpkg's diversions. A path a diversion moves is not
+	// owned by every package whose list names it: dpkg writes another
+	// package's file to the diverted-to path, and at the original keeps only
+	// the diverting package's -- or, for a local diversion, nobody's. So for
+	// those paths every dpkg list that names them is kept (debLists), and
+	// listAt decides. divertUnknown is a diversions file that did not read:
+	// no dpkg list owns anything then, because which of them a diversion
+	// moved cannot be told.
+	debLists      map[string][]listOwner
+	divertedFrom  map[string]dpkgdb.Diversion // From (no leading slash) -> record
+	divertedTo    map[string]string           // To -> From
+	divertUnknown bool
+
 	// links maps each top-level directory this image makes a symlink to the
 	// directory it resolves to (topLevelLinks): bin -> usr/bin, sbin ->
 	// usr/bin, lib64 -> usr/lib. A path is spelled through these and nothing
@@ -81,6 +94,7 @@ type fileOwners struct {
 type listOwner struct {
 	owner pkgmeta.Owner
 	layer int
+	deb   bool // a dpkg list, which a diversion can move
 }
 
 // topLink is one top-level directory link: where it resolves and the layer
@@ -130,6 +144,68 @@ func (o *fileOwners) fromAPK(installed []byte, pkgs []pkgmeta.Package, diffID st
 		o.apkByName[p.Name] = p
 	}
 	return nil
+}
+
+// fromDiversions reads the final image's dpkg diversions (I5). Called before
+// the probe pass reads the lists, so every list is seen against them.
+func (o *fileOwners) fromDiversions(data []byte) {
+	ds, err := dpkgdb.ParseDiversions(bytes.NewReader(data))
+	if err != nil {
+		o.divertUnknown = true
+		return
+	}
+	o.divertedFrom, o.divertedTo = map[string]dpkgdb.Diversion{}, map[string]string{}
+	for _, d := range ds {
+		from, to := strings.TrimPrefix(d.From, "/"), strings.TrimPrefix(d.To, "/")
+		o.divertedFrom[from] = d
+		o.divertedTo[to] = from
+	}
+}
+
+// listAt is the list owner of one spelling of a path, diversions applied.
+// A path no diversion touches is answered as before; at a diversion's
+// original path only the diverting package owns its file (a local
+// diversion: none does); at the diverted-to path the file is the one
+// another package's list names at the original.
+func (o *fileOwners) listAt(s string) (listOwner, bool) {
+	lo, ok := o.lists[s]
+	if ok && lo.deb && o.divertUnknown {
+		return listOwner{}, false
+	}
+	if d, diverted := o.divertedFrom[s]; diverted {
+		for _, l := range o.debLists[s] {
+			if d.By != "" && l.owner.Name == d.By {
+				return l, true
+			}
+		}
+		if ok && !lo.deb {
+			return lo, true
+		}
+		return listOwner{}, false
+	}
+	if from, isTo := o.divertedTo[s]; isTo {
+		// The one non-diverting package whose list names the original. Two
+		// such lists are two packages' files sent to one path -- which of
+		// them is there cannot be told, so neither is claimed, and the path
+		// is answered as any other: by a list that names it as it is, which
+		// none ordinarily does. (Dropping the len > 1 return is therefore
+		// equivalent on every image without such a list, verified by
+		// mutation 2026-12-03; it is kept so the rule is stated.)
+		by := o.divertedFrom[from].By
+		var found []listOwner
+		for _, l := range o.debLists[from] {
+			if l.owner.Name != by {
+				found = append(found, l)
+			}
+		}
+		if len(found) == 1 {
+			return found[0], true
+		}
+		if len(found) > 1 {
+			return listOwner{}, false
+		}
+	}
+	return lo, ok
 }
 
 // isOwnershipList says whether a probed path is a dpkg `.list` or a pacman
@@ -207,9 +283,18 @@ func (o *fileOwners) addList(name string, f source.FileFromLayer, osPkgs []pkgme
 	if err != nil {
 		return
 	}
-	lo := listOwner{owner: pkgmeta.Owner{Name: owner.Name, Version: owner.Version}, layer: o.layerOf(f.DiffID)}
+	lo := listOwner{owner: pkgmeta.Owner{Name: owner.Name, Version: owner.Version}, layer: o.layerOf(f.DiffID), deb: owner.Type == "deb"}
 	for _, p := range files {
-		o.lists[strings.TrimPrefix(p, "/")] = lo
+		p = strings.TrimPrefix(p, "/")
+		o.lists[p] = lo
+		if lo.deb {
+			if _, diverted := o.divertedFrom[p]; diverted {
+				if o.debLists == nil {
+					o.debLists = map[string][]listOwner{}
+				}
+				o.debLists[p] = append(o.debLists[p], lo)
+			}
+		}
 	}
 }
 
@@ -308,7 +393,7 @@ func (o *fileOwners) lookup(p string, diffID string) (pkgmeta.Owner, bool) {
 				}
 			}
 		}
-		if lo, ok := o.lists[s]; ok && lo.layer >= fileLayer && lo.layer >= sp.via {
+		if lo, ok := o.listAt(s); ok && lo.layer >= fileLayer && lo.layer >= sp.via {
 			return lo.owner, true
 		}
 	}

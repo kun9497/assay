@@ -71,10 +71,24 @@ var osPURLNamespace = map[string]string{
 // Returns "" — no purl — for a package type outside those four, for a
 // distro with no measured namespace row, and for a distro with no
 // VERSION_ID, whose distro qualifier syft's spelling has no measured form
-// for. A package that already has a purl is the caller's to leave alone:
-// this function does not look at p.PURL.
+// for. One exception (QA 2026-12-02 F7): Arch, a rolling distro whose own
+// os-release carries no VERSION_ID and BUILD_ID=rolling. syft spells the
+// release from BUILD_ID when VERSION_ID is absent, so its pacman packages are
+// pkg:alpm/arch/...?distro=arch-rolling -- the same purl an image that writes
+// VERSION_ID=rolling already got. Arch alone: its advisories are keyed on no
+// release at all (Arch:rolling, D97), so the qualifier names nothing the
+// match did not, and no other distro's missing release is filled in. A
+// package that already has a purl is the caller's to leave alone: this
+// function does not look at p.PURL.
 func OSPackagePURL(d *Distro, p Package) string {
-	if d == nil || d.VersionID == "" || p.Name == "" || p.Version == "" {
+	if d == nil || p.Name == "" || p.Version == "" {
+		return ""
+	}
+	release := d.VersionID
+	if release == "" && d.ID == "arch" {
+		release = d.BuildID
+	}
+	if release == "" {
 		return ""
 	}
 	ns, ok := osPURLNamespace[d.ID]
@@ -84,7 +98,6 @@ func OSPackagePURL(d *Distro, p Package) string {
 	version := p.Version
 	// syft spells Debian's point release (from /etc/debian_version) where
 	// os-release carries only the major: debian-12.11, not debian-12.
-	release := d.VersionID
 	if d.PointRelease != "" {
 		release = d.PointRelease
 	}

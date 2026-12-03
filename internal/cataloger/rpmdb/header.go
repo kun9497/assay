@@ -426,32 +426,43 @@ func isPubkey(h header) bool {
 // wf_8d3f5559-cf7).
 //
 // A SOURCERPM that does not parse leaves the binary's EVR in place.
+//
+// Every candidate is drawn from the package's own ecosystem key -- one
+// distro release (QA 2026-12-03 H1). An image's rpmdb is one release, so
+// this changes nothing there; an SBOM may list several, and a Rocky 9
+// openssl of epoch 2 built from the same SRPM file name had lent its epoch
+// to Rocky 8's source, which then sorted above every Rocky 8 fix: twelve
+// findings gone, exit 0, with no VEX involved. Two releases' builds of one
+// SRPM name are two builds; nothing about one says what the other's spec
+// carried.
 func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 	// First seen per key. Packages sharing a name come from one spec
 	// (multilib pairs, several kernels) and so share its epoch: keeping the
 	// first rather than the last is an equivalent mutation on any real
 	// rpmdb (verified 2026-10-27), kept only so the result never depends on
 	// which copy came last.
-	type build struct{ name, srpm string }
+	type build struct{ eco, name, srpm string }
+	type named struct{ eco, name string }
 	epochOfBuild := make(map[build]string, len(pkgs))
-	epochOfName := make(map[string]string, len(pkgs))
-	siblings := make(map[string]map[string]int) // SOURCERPM -> epoch -> count
+	epochOfName := make(map[named]string, len(pkgs))
+	siblings := make(map[named]map[string]int) // (ecosystem, SOURCERPM) -> epoch -> count
 	for _, p := range pkgs {
 		e := epochPart(p.Version)
-		if _, seen := epochOfName[p.Name]; !seen {
-			epochOfName[p.Name] = e
+		if _, seen := epochOfName[named{p.Ecosystem, p.Name}]; !seen {
+			epochOfName[named{p.Ecosystem, p.Name}] = e
 		}
-		if _, seen := epochOfBuild[build{p.Name, p.Upstream}]; !seen {
-			epochOfBuild[build{p.Name, p.Upstream}] = e
+		if _, seen := epochOfBuild[build{p.Ecosystem, p.Name, p.Upstream}]; !seen {
+			epochOfBuild[build{p.Ecosystem, p.Name, p.Upstream}] = e
 		}
 		vr := pkgmeta.SourceRPMVersion(p.Upstream)
 		if vr == "" || strings.TrimPrefix(p.Version, e+":") != vr {
 			continue
 		}
-		if siblings[p.Upstream] == nil {
-			siblings[p.Upstream] = map[string]int{}
+		srpm := named{p.Ecosystem, p.Upstream}
+		if siblings[srpm] == nil {
+			siblings[srpm] = map[string]int{}
 		}
-		siblings[p.Upstream][e]++
+		siblings[srpm][e]++
 	}
 	for i := range pkgs {
 		p := &pkgs[i]
@@ -466,12 +477,12 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 			p.Source.Version = vr
 			continue
 		}
-		e, ok := epochOfBuild[build{p.Source.Name, p.Upstream}]
+		e, ok := epochOfBuild[build{p.Ecosystem, p.Source.Name, p.Upstream}]
 		if !ok {
-			e, ok = mostCommonEpoch(siblings[p.Upstream])
+			e, ok = mostCommonEpoch(siblings[named{p.Ecosystem, p.Upstream}])
 		}
 		if !ok {
-			e, ok = epochOfName[p.Source.Name]
+			e, ok = epochOfName[named{p.Ecosystem, p.Source.Name}]
 		}
 		if !ok {
 			e = epochPart(p.Version)

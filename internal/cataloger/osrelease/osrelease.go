@@ -64,6 +64,10 @@ func Parse(r io.Reader) (pkgmeta.Distro, error) {
 		case "VERSION_CODENAME":
 			// D121: the spelling Canonical's OpenVEX uses for distro=.
 			d.VersionCodename = unquote(value)
+		case "BUILD_ID":
+			// Arch's purl release when it has no VERSION_ID (QA 2026-12-02
+			// F7, pkgmeta.Distro.BuildID).
+			d.BuildID = unquote(value)
 		}
 	}
 	if err := sc.Err(); err != nil {

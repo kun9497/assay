@@ -251,6 +251,14 @@ const IgnoreNone = "none"
 // keys to, so a lookup with a leading slash would just miss.
 const (
 	osReleasePath = "etc/os-release"
+	// osReleaseFallbackPath is os-release's vendor location. os-release(5):
+	// "/etc/os-release takes precedence over /usr/lib/os-release ...
+	// applications should check for the former, and exclusively use its
+	// data if it exists, and only fall back to /usr/lib/os-release if that
+	// is missing." An image that ships only this file had read as having no
+	// distro, so its OS packages went unkeyed and, beside one evaluated npm
+	// package, the scan passed every gate (QA 2026-12-02 C1).
+	osReleaseFallbackPath = "usr/lib/os-release"
 	// debianVersionPath holds Debian's point release ("12.11"); os-release's
 	// VERSION_ID is the bare major. Read for the purl's distro qualifier
 	// only, as syft reads it (D121; pkgmeta.Distro.PointRelease).
@@ -1500,6 +1508,45 @@ func packageFormatOf(d *pkgmeta.Distro, ecosystem string) string {
 	return ""
 }
 
+// formatOfDB is the package format a database lists: databasesOf inverted.
+func formatOfDB(db string) string {
+	switch db {
+	case dbAPK:
+		return formatAPK
+	case dbDpkg, dbStatusD:
+		return formatDeb
+	case dbRPM:
+		return formatRPM
+	case dbPacman:
+		return formatALPM
+	}
+	return ""
+}
+
+// nativeDBPath is where a format's database is looked for first, named when
+// an image of that format carries none (QA 2026-12-02 C2).
+func nativeDBPath(format string) string {
+	switch format {
+	case formatAPK:
+		return apkDBPath
+	case formatDeb:
+		return dpkgDBPath
+	case formatRPM:
+		return rpmDBDirs[0]
+	case formatALPM:
+		return pacmanLocalDir
+	}
+	return ""
+}
+
+// keyOrNone names an ecosystem key for a message, or says there is none.
+func keyOrNone(eco string) string {
+	if eco == "" {
+		return "any advisory key"
+	}
+	return eco
+}
+
 // databasesOf is the databases a format's packages are listed in, in the
 // order they are looked for.
 func databasesOf(format string) []string {
@@ -1601,7 +1648,7 @@ func reportPlatform(ref string, c source.PlatformChoice, stderr io.Writer) *repo
 // stops at the next tar entry of whichever pass it is in, and its error comes
 // back unchanged for Run to name.
 func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgmeta.Target, cyclonedx.Stats, report.InventoryScopeRecord, error) {
-	wantPaths := append([]string{osReleasePath, dpkgDBPath}, apkDBPaths...)
+	wantPaths := append([]string{osReleasePath, osReleaseFallbackPath, dpkgDBPath}, apkDBPaths...)
 	files, err := img.Files(ctx, append(wantPaths, rpmDBPaths()...))
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
@@ -1633,10 +1680,19 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		target    pkgmeta.Target
 		ecosystem string
 	)
-	if f, ok := files[osReleasePath]; ok {
+	// The file the image's identity is read from: /etc's when the image has
+	// one there, else the vendor copy (os-release(5)'s order). Both were
+	// asked for in the one pass above, so the fallback costs no extra read.
+	osReleaseAt := osReleasePath
+	f, ok := files[osReleasePath]
+	if !ok {
+		osReleaseAt = osReleaseFallbackPath
+		f, ok = files[osReleaseFallbackPath]
+	}
+	if ok {
 		d, err := osrelease.Parse(bytes.NewReader(f.Data))
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", osReleasePath, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", osReleaseAt, err)
 		}
 		target.Distro = &d
 		if eco, err := d.Ecosystem(); err == nil {
@@ -1742,6 +1798,25 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			"a second package database; the %s database was read as this image's inventory and this one was not", use))
 	}
 
+	// QA 2026-12-02 C2. When the image's identity implies a format and its
+	// database is absent, what is there is still read (D170's old order) --
+	// but as what it is: packages of another format, NOT keyed by the
+	// image's ecosystem. Keyed, a lone apk record in a Debian 12 image was
+	// looked up under Debian:12 and ordered by the deb comparer, which is
+	// the wrong answer D170 refused to merge for, and the scan passed every
+	// gate with Debian's own inventory never read. Unkeyed, the matcher
+	// reports each package not evaluated, and the missing database is the
+	// image's own incompleteness (--fail-on-incomplete=target), named here.
+	osEco := ecosystem
+	foreign := prefer != "" && use != "" && formatOfDB(use) != prefer
+	if foreign {
+		osEco = ""
+		img.NoteUnresolved(nativeDBPath(prefer), fmt.Sprintf(
+			"the image reports itself as %q, whose %s package database is not in the image; "+
+				"the %s database was read instead and its packages were not evaluated against %s",
+			target.Distro.ID, prefer, use, keyOrNone(ecosystem)))
+	}
+
 	// An image may have no database at all, and one that has a database whose
 	// distro has no ecosystem is still worth cataloging unkeyed — the matcher
 	// reports those as skipped rather than clean.
@@ -1754,9 +1829,16 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	owned := newFileOwners(img)
 	switch use {
 	case dbAPK:
-		p, err := apkdb.Parse(bytes.NewReader(apkFound.Data), ecosystem)
+		p, err := apkdb.Parse(bytes.NewReader(apkFound.Data), osEco)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", apkPath, err)
+		}
+		// QA 2026-12-02 F8: located at the path the database was read from.
+		// apkdb.Parse sees a reader, not a path, and spelled every package
+		// /lib/apk/db/installed -- a file a Wolfi or Alpaquita image does not
+		// have.
+		for i := range p {
+			p[i].Locations = []pkgmeta.Location{{Path: "/" + apkPath}}
 		}
 		pkgs, diffID = p, apkFound.DiffID
 		// D162: the database's own F:/R: lines say which package put
@@ -1777,7 +1859,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		for name, u := range journal {
 			updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
 		}
-		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, ecosystem)
+		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, osEco)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
 		}
@@ -1805,7 +1887,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// base-files' (main QA of ef0bc1a, 2026-11-13).
 		for _, name := range source.SortedNames(statusD) {
 			f := statusD[name]
-			p, err := dpkgdb.ParseStanza(bytes.NewReader(f.Data), ecosystem, name)
+			p, err := dpkgdb.ParseStanza(bytes.NewReader(f.Data), osEco, name)
 			if err != nil {
 				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", name, err)
 			}
@@ -1854,15 +1936,15 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		case rpmFound.bdbPath != "":
 			path = rpmFound.bdbPath
 			f = files[path]
-			res, err = rpmdb.ReadBDB(f.Data, ecosystem, path)
+			res, err = rpmdb.ReadBDB(f.Data, osEco, path)
 		case rpmFound.ndbPath != "":
 			path = rpmFound.ndbPath
 			f = files[path]
-			res, err = rpmdb.ReadNDB(f.Data, ecosystem, path)
+			res, err = rpmdb.ReadNDB(f.Data, osEco, path)
 		default:
 			path = rpmFound.sqlitePath
 			f = files[path]
-			res, err = rpmdb.ReadSQLite(f.Data, rpmFound.walSize, ecosystem, path)
+			res, err = rpmdb.ReadSQLite(f.Data, rpmFound.walSize, osEco, path)
 		}
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
@@ -1885,7 +1967,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// layer had been applied to all of them.
 		for _, name := range source.SortedNames(pacmanFiles) {
 			f := pacmanFiles[name]
-			p, err := pacmandb.ParseDesc(bytes.NewReader(f.Data), ecosystem, name)
+			p, err := pacmandb.ParseDesc(bytes.NewReader(f.Data), osEco, name)
 			if err != nil {
 				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", name, err)
 			}
@@ -1948,14 +2030,27 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	if debian {
 		exact = append(exact, debianVersionPath)
 	}
+	// QA 2026-12-03 I5: dpkg's diversions, for D162's ownership, on the pass
+	// already made -- only where dpkg's own lists are what owns files.
+	if use == dbDpkg {
+		exact = append(exact, dpkgdb.DiversionsPath)
+	}
 	exactFiles, err := img.Files(ctx, exact)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
 	}
+	if f, ok := exactFiles[dpkgdb.DiversionsPath]; use == dbDpkg && ok {
+		owned.fromDiversions(f.Data)
+	}
 	if f, ok := exactFiles[debianVersionPath]; debian && ok && f.Data != nil {
 		target.Distro.PointRelease = pkgmeta.DebianPointRelease(string(f.Data), target.Distro.VersionID)
 	}
-	assignOSPURLs(target.Distro, pkgs)
+	// A foreign database's packages get no purl: OSPackagePURL would spell
+	// them in the image distro's namespace (pkg:apk/debian/...), a name a
+	// VEX statement about the distro's own packages could reach.
+	if !foreign {
+		assignOSPURLs(target.Distro, pkgs)
+	}
 	target.Packages = pkgs
 
 	// D99: Bitnami app packages are catalogued ALONGSIDE the distro
@@ -2098,9 +2193,27 @@ func catalogBitnami(ctx context.Context, img *source.Image, exactFiles map[strin
 	}
 	if f, ok := legacyFiles[bitnamiLegacyPath]; ok {
 		scope = report.ScopeRead
-		legacyPkgs, err = bitnamidb.ParseLegacyComponents(bytes.NewReader(f.Data), bitnamiLegacyPath)
+		var versionless []string
+		legacyPkgs, versionless, err = bitnamidb.ParseLegacyComponents(bytes.NewReader(f.Data), bitnamiLegacyPath)
 		if err != nil {
 			return nil, 0, "", fmt.Errorf("parse %s: %w", bitnamiLegacyPath, err)
+		}
+		// QA 2026-12-02 C7: a component the legacy file names without a
+		// version is a component whose version is unknown -- unless the
+		// SPDX side already speaks for it: a marker of its own (versioned,
+		// or versionless and counted above) or a package of that name.
+		spoken := map[string]bool{}
+		for _, p := range spdxPkgs {
+			spoken[p.Name] = true
+		}
+		for name := range markerFiles {
+			base := path.Base(name)
+			spoken[strings.TrimSuffix(strings.TrimPrefix(base, bitnamiSPDXPrefix), bitnamiSPDXSuffix)] = true
+		}
+		for _, name := range versionless {
+			if !spoken[name] {
+				markerLinks++
+			}
 		}
 		for i := range legacyPkgs {
 			for j := range legacyPkgs[i].Locations {

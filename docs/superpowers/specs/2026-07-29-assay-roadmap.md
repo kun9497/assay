@@ -5704,6 +5704,9 @@ same SRPM first), not with the binary's; the binary's epoch is used only on epoc
 (Azure Linux, Photon) or where the source version is not the SRPM's version-release (B3: mod_ssl's
 epoch 1 had matched a statement about httpd 1:2.4.62, a build that is not installed).
 
+**Revised (2026-12-03, QA F7).** Arch with no VERSION_ID spells distro=arch-<BUILD_ID> (QA
+2026-12-02 F7), syft's BUILD_ID fallback as recalled, not re-measured; Arch only.
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
@@ -7487,6 +7490,11 @@ way: httpd's. The residual is this decision's own: a document holding mod_ssl an
 from its SRPM keeps the binary's epoch (step 4) and the httpd fix stays hidden, pinned by
 `TestRun_SBOMLoneRPMSubpackageKeepsItsOwnEpoch`; an SPDX `GENERATES` edge states the source's
 epoch and has no such gap (D152).
+
+**Revised (2026-12-03, QA H1).** every candidate (same build, siblings, same name) is drawn from the
+package's own ecosystem key, one release. An SBOM listing several releases built from one SRPM file
+name no longer lends one release's epoch to another. Image rpmdbs are one release and are
+unaffected.
 
 ---
 
@@ -9603,6 +9611,11 @@ rewrites every record into its own layer. A file the image's author replaced bet
 then labelled as owned by the package. JSON only; no verdict reads it. Closing it means comparing
 the file with the digest the record holds.
 
+**Revised (2026-12-03, QA I5).** dpkg diversions apply (QA 2026-12-03 I5): a locally diverted path
+is owned by no package; a path diverted by a package is owned by that package alone; the diverted-to
+path is owned by the single non-diverting package whose list names the original; an unreadable
+diversions file leaves no dpkg list owning anything.
+
 ---
 
 ### D168 — Contradictory or ambiguous OS evidence in an SBOM is reported, not resolved (extends D166)
@@ -9729,6 +9742,15 @@ already exists.
 
 **Held by** two tests through `Run` (the Debian shape, and the gate), a table of seven images
 through `catalogFromImage`, the Fedora shape in two spellings, and eight mutations.
+
+**Revised (2026-12-03, QA C1 C2).** When the identity implies a format and its database is absent, the
+old order still decides which database is read, but that database's packages are not keyed by the
+image's ecosystem: they are reported not evaluated and get no purl in the distro's namespace, which
+is the 'Not merged' reasoning applied to the fallback. The missing native database is reported not
+read (unread[], stderr, SARIF assay/not-read, --fail-on-incomplete in both scopes) with the image's
+ID and the database read instead. An image with no identity keeps the old order with its packages
+keyed as before. No schema change. In the same pass, the identity is read from usr/lib/os-release
+when etc/os-release is absent (os-release(5) order, C1).
 
 ---
 

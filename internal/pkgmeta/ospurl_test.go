@@ -108,7 +108,18 @@ func TestOSPackagePURL_MatchesMeasuredSyft(t *testing.T) {
 			Package{Name: "libelf", Version: "0.196-1", Type: "alpm", Arch: "x86_64", Upstream: "elfutils", Source: src("elfutils", "")},
 			"pkg:alpm/arch/libelf@0.196-1?arch=x86_64&distro=arch-20260823.0.578598&upstream=elfutils"},
 
+		{"arch: no VERSION_ID, BUILD_ID=rolling (QA 2026-12-02 F7)", Distro{ID: "arch", BuildID: "rolling"},
+			Package{Name: "libxml2", Version: "2.15.3-1", Type: "alpm", Arch: "x86_64", Upstream: "libxml2"},
+			"pkg:alpm/arch/libxml2@2.15.3-1?arch=x86_64&distro=arch-rolling&upstream=libxml2"},
+		{"arch: VERSION_ID wins over BUILD_ID", Distro{ID: "arch", VersionID: "20260823.0.578598", BuildID: "rolling"},
+			Package{Name: "bash", Version: "5.3.15-1", Type: "alpm", Arch: "x86_64", Upstream: "bash"},
+			"pkg:alpm/arch/bash@5.3.15-1?arch=x86_64&distro=arch-20260823.0.578598&upstream=bash"},
+
 		// No purl: no measured row, no release, no package type.
+		{"arch: neither VERSION_ID nor BUILD_ID", Distro{ID: "arch"},
+			Package{Name: "bash", Version: "5.3.15-1", Type: "alpm", Arch: "x86_64", Upstream: "bash"}, ""},
+		{"debian with a BUILD_ID only: the fallback is Arch's alone", Distro{ID: "debian", BuildID: "rolling"},
+			Package{Name: "bash", Version: "5.2.37-1", Type: "deb", Arch: "amd64"}, ""},
 		{"chainguard: no measured row", Distro{ID: "chainguard", VersionID: "20230214"},
 			Package{Name: "busybox", Version: "1.38.0-r1", Type: "apk", Arch: "x86_64"}, ""},
 		{"cleanstart: syft calls it busybox, not aliased", Distro{ID: "cleanstart"},
