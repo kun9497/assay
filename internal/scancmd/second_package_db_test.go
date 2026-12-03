@@ -187,13 +187,10 @@ func TestCatalogFromImage_TheImagesOwnFormatIsItsInventory(t *testing.T) {
 			files:    map[string]string{"var/lib/rpm/rpmdb.sqlite": rpm, dpkgDBPath: ""},
 			wantType: "rpm", wantN: 6,
 		},
-		{
-			// The identity's own database is absent: what is there is read,
-			// and nothing is reported, because nothing was passed over.
-			name:     "debian identity, only an apk database",
-			files:    map[string]string{osReleasePath: osReleaseDebian12Bookworm, apkDBPath: apkOneRecord},
-			wantType: "apk", wantN: 1,
-		},
+		// "debian identity, only an apk database" lived here, asserting that
+		// nothing was reported. It is now the defect QA 2026-12-02 C2 found:
+		// the identity's own database is absent and is named, and the apk
+		// record is not keyed Debian:12 -- held in image_identity_qa1202_test.go.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img := archImage(t, tc.files)
