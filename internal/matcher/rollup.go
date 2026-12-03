@@ -4,6 +4,8 @@ import (
 	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/severity"
+	"github.com/kun9497/assay/internal/version"
 )
 
 // isRollup reports whether id is a distributor's notice that announces an
@@ -37,6 +39,14 @@ func cveOf(id string) string {
 // CVE it names is not reported for this package, which includes one whose
 // record could not be evaluated; or it states a fix and one of its CVEs'
 // findings states none.
+//
+// Nor a band or a fix of its own (QA 2026-12-03 F4): a High notice fixed in
+// 3.0 had folded into its CVE's Low finding fixed in 2.0, the scan said
+// Low and 2.0, and 2.0 was still vulnerable to the notice. The notice
+// stays when it is rated above a CVE finding it would fold into, or states
+// a fix above that finding's (by the package's comparer; a pair it cannot
+// order keeps the notice). An unrated notice that says nothing else folds
+// as before.
 func foldRollups(fs []Finding) []Finding {
 	type key struct {
 		pkg int
@@ -54,6 +64,30 @@ func foldRollups(fs []Finding) []Finding {
 			}
 		}
 	}
+	// says reports whether the notice n carries a band or a fix that the
+	// finding m it would fold into does not.
+	says := func(n Rating, m Finding) bool {
+		if n.Severity != severity.Unknown && (m.Severity == severity.Unknown || n.Severity > m.Severity) {
+			return true
+		}
+		if n.Fixed == "" {
+			return false
+		}
+		cmp, ok := version.For(m.Package.Ecosystem)
+		if !ok {
+			return true
+		}
+		for _, r := range m.Ratings {
+			if r.Fixed == "" || cveOf(r.AdvisoryID) == "" {
+				continue
+			}
+			c, err := cmp.Compare(n.Fixed, r.Fixed)
+			if err != nil || c > 0 {
+				return true
+			}
+		}
+		return false
+	}
 	drop := make([]bool, len(fs))
 	for i, f := range fs {
 		if len(f.Ratings) != 1 || !isRollup(f.Ratings[0].AdvisoryID) || len(f.Advisory.Upstream) == 0 {
@@ -69,6 +103,11 @@ func foldRollups(fs []Finding) []Finding {
 				break
 			}
 			members = append(members, reports[k]...)
+		}
+		for _, m := range members {
+			if covered && says(f.Ratings[0], fs[m]) {
+				covered = false
+			}
 		}
 		if !covered {
 			continue

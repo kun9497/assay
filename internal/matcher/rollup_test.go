@@ -85,8 +85,45 @@ func TestMatch_ANoticeIsFoldedPerPackage(t *testing.T) {
 	for _, f := range res.Findings {
 		got = append(got, f.Package.Version+":"+f.Advisory.ID)
 	}
-	if s := strings.Join(dedupSorted(got), " "); s != "0.5:UBUNTU-CVE-2023-1 1.0:USN-1-1" {
+	// On 0.5 the notice stays beside the CVE's finding as well: it fixes in
+	// 2.0 and the CVE's record in 0.9, so folding would lose its fix (F4).
+	if s := strings.Join(dedupSorted(got), " "); s != "0.5:UBUNTU-CVE-2023-1 0.5:USN-1-1 1.0:USN-1-1" {
 		t.Errorf("findings %s", s)
+	}
+}
+
+// QA 2026-12-03 F4: a notice rated above, or fixed above, the CVE finding it
+// would fold into stays; an unrated one that says nothing more folds.
+func TestMatch_ANoticeWithABandOrFixOfItsOwnStays(t *testing.T) {
+	rated := func(a advisory.Advisory, vec string) advisory.Advisory {
+		a.Severity = []advisory.Severity{{Type: "CVSS_V3", Score: vec}}
+		return a
+	}
+	const high = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
+	const low = "CVSS:3.1/AV:N/AC:H/PR:H/UI:R/S:U/C:L/I:N/A:N"
+	for _, tc := range []struct {
+		name string
+		advs []advisory.Advisory
+		want string
+	}{
+		{"higher band", []advisory.Advisory{rated(rollRec("USN-1-1", "2.0", "CVE-2023-1"), high), rated(rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1"), low)}, "UBUNTU-CVE-2023-1[] USN-1-1[]"},
+		{"higher fix", []advisory.Advisory{rollRec("USN-1-1", "3.0", "CVE-2023-1"), rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1")}, "UBUNTU-CVE-2023-1[] USN-1-1[]"},
+		{"both", []advisory.Advisory{rated(rollRec("USN-1-1", "3.0", "CVE-2023-1"), high), rated(rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1"), low)}, "UBUNTU-CVE-2023-1[] USN-1-1[]"},
+		{"lower band, same fix folds", []advisory.Advisory{rated(rollRec("USN-1-1", "2.0", "CVE-2023-1"), low), rated(rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1"), high)}, "UBUNTU-CVE-2023-1[USN-1-1]"},
+		{"same band, same fix folds", []advisory.Advisory{rated(rollRec("USN-1-1", "2.0", "CVE-2023-1"), high), rated(rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1"), high)}, "UBUNTU-CVE-2023-1[USN-1-1]"},
+		{"unrated, lower fix folds", []advisory.Advisory{rollRec("USN-1-1", "1.5", "CVE-2023-1"), rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1")}, "UBUNTU-CVE-2023-1[USN-1-1]"},
+	} {
+		res, err := New(fakeStore{byKey: keyed(tc.advs)}).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "openssl", Version: "1.0", Type: "deb", Ecosystem: rollEco}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, f := range res.Findings {
+			got = append(got, f.Advisory.ID+"["+strings.Join(f.Notices, " ")+"]")
+		}
+		if s := strings.Join(dedupSorted(got), " "); s != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, s, tc.want)
+		}
 	}
 }
 
@@ -99,5 +136,70 @@ func TestMatch_AKeptNoticeBundlesItsCVEs(t *testing.T) {
 	}
 	if got := strings.Join(res.Findings[0].Bundled, " "); got != "CVE-2023-1 CVE-2023-2" {
 		t.Errorf("Bundled = %q, want both CVEs", got)
+	}
+}
+
+// QA 2026-12-03 C8: an advisory's entries for one package are judged as one,
+// so the order they are written in changes neither the advised fix nor
+// whether the finding is unfixable.
+func TestMatch_EntriesOfOnePackageAreJudgedTogether(t *testing.T) {
+	entry := func(events ...advisory.Event) advisory.Affected {
+		return advisory.Affected{Ecosystem: "npm", Name: "demo-order", Ranges: []advisory.Range{{Type: advisory.RangeSemver, Events: events}}}
+	}
+	two := entry(advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "2.0.0"})
+	three := entry(advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "3.0.0"})
+	open := entry(advisory.Event{Introduced: "0"})
+	for _, tc := range []struct {
+		name  string
+		a, b  advisory.Affected
+		ver   string
+		fixed string
+		hits  bool
+	}{
+		{"two fixes", two, three, "1.0.0", "3.0.0", true},
+		{"two fixes, at the lower one", two, three, "2.0.0", "3.0.0", true},
+		{"a fix and an open window", two, open, "1.0.0", "2.0.0", true},
+	} {
+		var got []string
+		for _, order := range [][]advisory.Affected{{tc.a, tc.b}, {tc.b, tc.a}} {
+			adv := advisory.Advisory{ID: "GHSA-order", Kind: advisory.KindVulnerability, Affected: order}
+			st := fakeStore{byKey: map[string][]advisory.Advisory{"npm" + string(rune(0)) + "demo-order": {adv}}}
+			res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "demo-order", Version: tc.ver, Type: "npm", Ecosystem: "npm"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (len(res.Findings) == 1) != tc.hits {
+				t.Fatalf("%s: %d findings", tc.name, len(res.Findings))
+			}
+			f := res.Findings[0]
+			got = append(got, f.Evidence.Fixed+"/"+string(f.FixState()))
+		}
+		if got[0] != got[1] || got[0] != tc.fixed+"/fixed" {
+			t.Errorf("%s: %v in the two orders, want %s/fixed both", tc.name, got, tc.fixed)
+		}
+	}
+}
+
+// Only entries nothing else tells apart are merged: a module stream's entry
+// stays its own, and a later entry's enumerated versions still count.
+func TestMatch_EntriesMergeOnlyWhenNothingTellsThemApart(t *testing.T) {
+	const eco = "Rocky Linux:9"
+	mk := func(affs ...advisory.Affected) *Result {
+		st := fakeStore{byKey: map[string][]advisory.Advisory{eco + string(rune(0)) + "nodejs": {{ID: "RLSA-order", Kind: advisory.KindVulnerability, Affected: affs}}}}
+		res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "nodejs", Version: "1:16.0.0-1.el9", Type: "rpm", Ecosystem: eco}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &res
+	}
+	plain := advisory.Affected{Ecosystem: eco, Name: "nodejs", Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:16.1.0-1.el9"}}}}}
+	stream := advisory.Affected{Ecosystem: eco, Name: "nodejs", ModuleStream: "nodejs:18", Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:18.9.0-1.el9"}}}}}
+	if res := mk(plain, stream); len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "1:16.1.0-1.el9" {
+		t.Errorf("stream entry merged into the mainline one: %+v", res.Findings)
+	}
+	listed := advisory.Affected{Ecosystem: eco, Name: "nodejs", Versions: []string{"1:16.0.0-1.el9"}}
+	none := advisory.Affected{Ecosystem: eco, Name: "nodejs", Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:15.0.0-1.el9"}}}}}
+	if res := mk(none, listed); len(res.Findings) != 1 {
+		t.Errorf("a later entry's listed version did not count: %d findings", len(res.Findings))
 	}
 }

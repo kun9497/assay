@@ -431,3 +431,41 @@ func TestAffectsVersion_UnreadableEntriesDoNotFollowListOrder(t *testing.T) {
 		}
 	}
 }
+
+// QA 2026-12-03 G2: the advised fix is walked through windows that meet, to
+// the first version no range holds; one that cannot be shown is not named.
+func TestAffectsVersion_TheAdvisedFixClearsTheWholeAdvisory(t *testing.T) {
+	drupal := advisory.Affected{Ecosystem: "Packagist", Name: "drupal/persistent_login", Ranges: []advisory.Range{
+		rng(advisory.RangeEcosystem, intro("0"), fixed("1.8.0")),
+		rng(advisory.RangeEcosystem, intro("2.2.0"), fixed("2.2.2")),
+		rng(advisory.RangeEcosystem, intro("2.0.0"), fixed("2.1.0")),
+		rng(advisory.RangeEcosystem, intro("2.1.0"), fixed("2.2.0")),
+	}}
+	for _, tc := range []struct {
+		v, fix string
+		hit    bool
+	}{{"2.0.0", "2.2.2", true}, {"2.1.0", "2.2.2", true}, {"2.2.0", "2.2.2", true}, {"2.2.2", "", false}, {"1.7.0", "1.8.0", true}} {
+		hit, ev, _, err := AffectsVersion(Composer{}, tc.v, drupal)
+		if err != nil || hit != tc.hit || ev.Fixed != tc.fix {
+			t.Errorf("%s: hit %v fixed %q err %v; want %v, %q", tc.v, hit, ev.Fixed, err, tc.hit, tc.fix)
+		}
+	}
+	// The next window ends at a last_affected bound: no later version is known.
+	held := advisory.Affected{Ranges: []advisory.Range{
+		rng(advisory.RangeSemver, intro("1.0.0"), fixed("2.0.0")),
+		rng(advisory.RangeSemver, intro("2.0.0"), advisory.Event{LastAffected: "2.5.0"}),
+	}}
+	if hit, ev, _, _ := AffectsVersion(SemVer{}, "1.5.0", held); !hit || ev.Fixed != "" || !strings.Contains(ev.Reason, "does not clear the advisory") {
+		t.Errorf("last_affected beyond the fix: hit %v fixed %q reason %q; want no fix named", hit, ev.Fixed, ev.Reason)
+	}
+	// The fix is listed as affected.
+	listed := advisory.Affected{Ranges: []advisory.Range{rng(advisory.RangeSemver, intro("1.0.0"), fixed("2.0.0"))}, Versions: []string{"2.0.0"}}
+	if _, ev, _, _ := AffectsVersion(SemVer{}, "1.5.0", listed); ev.Fixed != "" {
+		t.Errorf("fix listed as affected: fixed %q, want none", ev.Fixed)
+	}
+	// An open window beside the fix keeps the fix (D163's CSAF shape).
+	open := advisory.Affected{Ranges: []advisory.Range{rng(advisory.RangeSemver, intro("0"), fixed("2.0.0")), rng(advisory.RangeSemver, intro("0"))}}
+	if _, ev, _, _ := AffectsVersion(SemVer{}, "1.5.0", open); ev.Fixed != "2.0.0" {
+		t.Errorf("open window beside the fix: fixed %q, want 2.0.0", ev.Fixed)
+	}
+}
