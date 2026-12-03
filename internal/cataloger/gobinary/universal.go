@@ -115,10 +115,6 @@ type fatArch struct {
 	offset, size int64
 }
 
-// maxFatArches bounds the header's slice count. Apple's tools write a
-// handful; a count past this is not a universal binary's header.
-const maxFatArches = 64
-
 // magicFat64 is FAT_MAGIC_64, the universal header with 64-bit offsets,
 // which debug/macho does not name.
 const magicFat64 = 0xcafebabf
@@ -143,10 +139,14 @@ func fatArches(r io.ReaderAt, size int64) (arches []fatArch, isFat bool) {
 	default:
 		return nil, false
 	}
-	if n == 0 || n > maxFatArches {
+	// The entries must fit in the file before they are allocated: n is the
+	// file's own word, and a Java class file's version sits here. (Without
+	// this the read below fails on the same headers, so the outcome is the
+	// same; what the check bounds is the allocation, by the file's size.)
+	headerEnd := 8 + entry*int64(n)
+	if n == 0 || headerEnd > size {
 		return nil, false
 	}
-	headerEnd := 8 + entry*int64(n)
 	buf := make([]byte, headerEnd-8)
 	if _, err := r.ReadAt(buf, 8); err != nil {
 		return nil, false

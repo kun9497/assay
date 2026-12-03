@@ -172,7 +172,7 @@ func TestFatArches_RefusesHeadersThatAreNotUniversal(t *testing.T) {
 	}{
 		{"thin magic", func(b []byte) []byte { be.PutUint32(b[0:], 0xfeedfacf); return b }},
 		{"no slices", func(b []byte) []byte { be.PutUint32(b[4:], 0); return b }},
-		{"too many slices (a class file's version)", func(b []byte) []byte { be.PutUint32(b[4:], 65); return b }},
+		{"more entries than the file holds (a class file's version)", func(b []byte) []byte { be.PutUint32(b[4:], 0xffffffff); return b }},
 		{"slice past the end", func(b []byte) []byte { be.PutUint32(b[8+12:], 1<<20); return b }},
 		{"slice inside the header", func(b []byte) []byte { be.PutUint32(b[8+8:], 4); return b }},
 		{"empty slice", func(b []byte) []byte { be.PutUint32(b[8+12:], 0); return b }},
