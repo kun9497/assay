@@ -50,11 +50,32 @@ func (p PURL) String() string {
 	return b.String()
 }
 
-func ParsePURL(s string) (PURL, error) {
+func ParsePURL(s string) (PURL, error) { return parsePURL(s, false) }
+
+// ParsePURLStrict is ParsePURL that also refuses a qualifier key given more
+// than once. ECMA-427 §5.6.6 makes the keys unique, so such a purl is not a
+// purl at all, and the first-value-wins reading ParsePURL keeps for SBOM
+// input makes the meaning depend on the order the values were written in:
+// "arch=amd64&arch=arm64" and "arch=arm64&arch=amd64" named different
+// packages. A VEX product is a waiver's scope, where an order-dependent
+// reading turns into an order-dependent suppression (QA 2026-12-02 E9), so
+// the VEX reader parses with this one and refuses the product instead.
+func ParsePURLStrict(s string) (PURL, error) { return parsePURL(s, true) }
+
+// ErrDuplicateQualifier is ParsePURLStrict's refusal of a repeated key.
+var ErrDuplicateQualifier = errors.New("qualifier key given more than once")
+
+func parsePURL(s string, strict bool) (PURL, error) {
 	rest, ok := strings.CutPrefix(s, "pkg:")
 	if !ok {
 		return PURL{}, fmt.Errorf("parse purl %q: %w", s, errNotPURL)
 	}
+	// ECMA-427 §5.6.1: a parser accepts and ignores slashes after the
+	// scheme, so "pkg://oci/app" is "pkg:oci/app". Without this the
+	// "//" spelling failed to parse: a VEX image product spelled that way
+	// stopped scoping its statement, and a package product spelled that way
+	// matched nothing, so its retraction never retracted (QA 2026-12-02 E5).
+	rest = strings.TrimLeft(rest, "/")
 	if i := strings.IndexByte(rest, '#'); i >= 0 {
 		rest = rest[:i]
 	}
@@ -80,6 +101,9 @@ func ParsePURL(s string) (PURL, error) {
 			}
 			key = strings.ToLower(key)
 			if _, dup := p.Qualifiers[key]; dup {
+				if strict {
+					return PURL{}, fmt.Errorf("parse purl %q qualifier %q: %w", s, key, ErrDuplicateQualifier)
+				}
 				// First value wins, matching url.Values' v[0] semantics — the
 				// behavior this replaces.
 				continue

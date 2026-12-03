@@ -18,7 +18,9 @@ package ignore
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,6 +110,20 @@ func Load(path string) (*Config, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("parse ignore config %s: %w", path, err)
+	}
+	// The config is one document. Decode reads only the first, so a second
+	// one -- even one that does not parse -- was never looked at: a valid
+	// waiver followed by "---" and broken YAML applied the waiver and
+	// reported nothing wrong, where the broken half alone was exit 2 (QA
+	// 2026-12-02 E11). Read to the end, and refuse anything after the first
+	// document rather than apply part of a file.
+	var rest yaml.Node
+	switch err := dec.Decode(&rest); {
+	case errors.Is(err, io.EOF):
+	case err != nil:
+		return nil, fmt.Errorf("parse ignore config %s: after the first document: %w", path, err)
+	default:
+		return nil, fmt.Errorf("parse ignore config %s: holds more than one YAML document; the ignore file is a single document", path)
 	}
 	for i, r := range c.Ignore {
 		if strings.TrimSpace(r.Reason) == "" {

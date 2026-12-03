@@ -28,6 +28,12 @@ type Target struct {
 	// the index it was listed in (D119's ImageRecord). Either identifies the
 	// image; a digest the reference was typed with is always one of them.
 	Digests []string
+	// Platform is the platform of the manifest that was scanned, as D119's
+	// ImageRecord spells it ("linux/arm64", "linux/arm/v6"), "" when the
+	// image declared none. An index digest names every platform it lists,
+	// so a product's arch, os or platform qualifier is held to this rather
+	// than read as implied by the digest (QA 2026-12-02 B1).
+	Platform string
 	// UbuntuCodename is os-release VERSION_CODENAME on an Ubuntu target --
 	// read from the image, or from an SBOM's operating-system component
 	// (syft:distro:versionCodename) -- "" otherwise. Canonical's OpenVEX
@@ -65,19 +71,23 @@ type imageRef struct {
 	repository string
 	tag        string
 	digest     string
+	// alsoDigest is a second digest the same product named through its other
+	// identifier (combineImageRefs): the target must hold both.
+	alsoDigest string
+	// platform is what the product's arch, os and platform qualifiers say
+	// about the image's platform; the zero value says nothing.
+	platform platformScope
 }
 
 func (r imageRef) matches(t Target) bool {
 	if !t.Image {
 		return false
 	}
-	if r.digest != "" {
-		for _, d := range t.Digests {
-			if d != "" && strings.EqualFold(d, r.digest) {
-				return true
-			}
-		}
+	if !r.platform.matches(t.Platform) {
 		return false
+	}
+	if r.digest != "" {
+		return holdsDigest(t, r.digest) && (r.alsoDigest == "" || holdsDigest(t, r.alsoDigest))
 	}
 	if r.repository == "" || t.Repository == "" || r.repository != t.Repository {
 		return false
@@ -86,6 +96,147 @@ func (r imageRef) matches(t Target) bool {
 		return r.tag == t.Tag
 	}
 	return true
+}
+
+func holdsDigest(t Target, want string) bool {
+	for _, d := range t.Digests {
+		if d != "" && strings.EqualFold(d, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// platformScope is a product's statement about the platform of its image:
+// the os, architecture and variant its qualifiers named, each "" when not
+// named. contradictory is set when two of them disagree (arch=arm64 beside
+// platform=linux/amd64, or two identifiers of one product naming different
+// architectures), and then no target matches.
+type platformScope struct {
+	os, arch, variant string
+	contradictory     bool
+}
+
+func (p platformScope) named() bool {
+	return p.contradictory || p.os != "" || p.arch != "" || p.variant != ""
+}
+
+// matches holds the target's scanned platform to what the product named.
+// A product that names a platform against a target whose platform is unknown
+// does not match: the scan cannot confirm the statement is about it, and an
+// unconfirmed scope is never widened (QA 2026-12-02 B1).
+func (p platformScope) matches(scanned string) bool {
+	if !p.named() {
+		return true
+	}
+	if p.contradictory || scanned == "" {
+		return false
+	}
+	got := parsePlatformScope(scanned)
+	return (p.os == "" || p.os == got.os) &&
+		(p.arch == "" || p.arch == got.arch) &&
+		(p.variant == "" || p.variant == got.variant)
+}
+
+// with folds a second statement about the same image into p: a field both
+// name must agree, or the scope is contradictory.
+func (p platformScope) with(q platformScope) platformScope {
+	merge := func(a, b string) string {
+		if a == "" {
+			return b
+		}
+		if b != "" && a != b {
+			p.contradictory = true
+		}
+		return a
+	}
+	p.os = merge(p.os, q.os)
+	p.arch = merge(p.arch, q.arch)
+	p.variant = merge(p.variant, q.variant)
+	p.contradictory = p.contradictory || q.contradictory
+	return p
+}
+
+// platformFromQualifiers reads an image purl's arch, os and platform
+// qualifiers. platform is "os/arch[/variant]", the way docker and the OCI
+// index spell it; arch is the purl-spec qualifier, which producers write in
+// either the OCI spelling (amd64, arm64) or the kernel's (x86_64, aarch64).
+func platformFromQualifiers(q map[string]string) platformScope {
+	var p platformScope
+	if v := q["platform"]; v != "" {
+		p = p.with(parsePlatformScope(v))
+	}
+	if v := q["os"]; v != "" {
+		p = p.with(platformScope{os: strings.ToLower(v)})
+	}
+	if v := q["arch"]; v != "" {
+		arch, variant := normalizeArch(v)
+		p = p.with(platformScope{arch: arch, variant: variant})
+	}
+	return p
+}
+
+func parsePlatformScope(s string) platformScope {
+	parts := strings.Split(strings.ToLower(s), "/")
+	var p platformScope
+	p.os = parts[0]
+	if len(parts) > 1 {
+		p.arch, p.variant = normalizeArch(parts[1])
+	}
+	if len(parts) > 2 {
+		p = p.with(platformScope{variant: parts[2]})
+	}
+	if p.arch == "arm64" && p.variant == "v8" {
+		// containerd's normalisation, which D119's recorded platform
+		// already went through: arm64 is v8 unless it says otherwise.
+		p.variant = ""
+	}
+	return p
+}
+
+// normalizeArch maps an architecture's other spellings onto the OCI one the
+// scan records, the subset of containerd's normalisation a qualifier meets.
+// A spelling that implies a variant (armhf is arm/v7) returns it.
+func normalizeArch(a string) (arch, variant string) {
+	switch a = strings.ToLower(a); a {
+	case "x86_64", "x86-64", "x64":
+		return "amd64", ""
+	case "aarch64":
+		return "arm64", ""
+	case "i386", "i686", "x86":
+		return "386", ""
+	case "armhf", "armv7l", "armv7":
+		return "arm", "v7"
+	case "armel", "armv6l", "armv6":
+		return "arm", "v6"
+	}
+	return a, ""
+}
+
+// combineImageRefs reads one product that names its image twice, by its
+// @id and by identifiers.purl (QA 2026-12-03 I1). OpenVEX allows both, and
+// before this only identifiers.purl was read: "@id" holding image A's digest
+// beside a purl holding the tag A had been pushed under scoped the statement
+// to the tag, and the next image pushed to that tag inherited A's waiver.
+// A digest is the image's content and a tag is only where it was found
+// (D121), so when either identifier carries a digest, the digests decide --
+// both of them, so two identifiers naming different digests narrow rather
+// than widen -- and a tag or repository beside them adds nothing.
+// Without a digest the purl's reading stands, as before. Platform qualifiers
+// from both are held together.
+func combineImageRefs(fromPURL, fromID imageRef) imageRef {
+	out := fromPURL
+	switch {
+	case fromID.digest == "":
+	case out.digest == "":
+		out = fromID
+	case !strings.EqualFold(out.digest, fromID.digest):
+		// Each side read one identifier, so neither carries an alsoDigest
+		// of its own yet.
+		out.alsoDigest = fromID.digest
+	}
+	out.platform = fromPURL.platform.with(fromID.platform)
+	return out
 }
 
 // imageFromPURL reads a pkg:docker or pkg:oci product. ok is false for any
@@ -102,9 +253,20 @@ func (r imageRef) matches(t Target) bool {
 // repository path. Without repository_url the name alone does not say which
 // registry, so only the digest can identify the image.
 //
-// Other qualifiers (arch, platform, os) are not compared: a digest already
-// fixes the platform, and a tag names one index for every platform.
+// The arch, os and platform qualifiers are kept and held to the platform the
+// scan selected (platformScope). They were once ignored, on the reading that
+// a digest fixes the platform -- but an index digest does not: it names every
+// platform it lists, and "pkg:oci/app@<index digest>?arch=arm64" waived the
+// amd64 image of that index too (QA 2026-12-02 B1).
 func imageFromPURL(p pkgmeta.PURL) (imageRef, bool) {
+	r, ok := imageFromPURLName(p)
+	if ok {
+		r.platform = platformFromQualifiers(p.Qualifiers)
+	}
+	return r, ok
+}
+
+func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 	switch p.Type {
 	case "docker":
 		var r imageRef
@@ -179,11 +341,24 @@ func imageFromReference(s string) (imageRef, bool, error) {
 	lower := strings.ToLower(s)
 	for _, tr := range referenceTransports {
 		if strings.HasPrefix(lower, tr) {
-			r, ok, err := imageFromReference(s[len(tr):])
+			rest := s[len(tr):]
+			r, ok, err := imageFromReference(rest)
 			if ok {
 				return r, true, err
 			}
-			return imageRef{}, true, fmt.Errorf("%q after %s is not an image reference", s[len(tr):], tr)
+			// A bare name is a plain identifier on its own (the D104
+			// table's "nginx"), but after a transport it can only be an
+			// image: docker://alpine is the repository docker.io/library/
+			// alpine, the same image as docker://library/alpine. Refused,
+			// it scoped a retraction to no target, and the waiver it
+			// retracted stood (QA 2026-12-03 H3). Repository-only, as any
+			// reference written without a tag is.
+			if isBareName(rest) {
+				if repo, err := name.NewRepository(rest); err == nil {
+					return imageRef{repository: repo.Name()}, true, nil
+				}
+			}
+			return imageRef{}, true, fmt.Errorf("%q after %s is not an image reference", rest, tr)
 		}
 	}
 	for _, tr := range fileTransports {
@@ -243,12 +418,25 @@ var (
 	fileTransports      = []string{"docker-archive:", "oci-archive:", "oci-dir:", "oci:"}
 )
 
+// isBareName reports whether s is a single path component with nothing a
+// reference parser would read as a registry, tag or digest.
+func isBareName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "/:@ \t\n")
+}
+
 // isImagePURLType reports whether s is spelled as a pkg:docker or pkg:oci
 // purl, in any case — true even when it does not parse, which is the point:
-// an unreadable image product must still scope its statement.
+// an unreadable image product must still scope its statement. Slashes after
+// the scheme are skipped as ParsePURL skips them (ECMA-427 §5.6.1), so
+// "pkg://oci/app" is an image product here too (QA 2026-12-02 E5).
 func isImagePURLType(s string) bool {
 	lower := strings.ToLower(s)
-	return strings.HasPrefix(lower, "pkg:docker/") || strings.HasPrefix(lower, "pkg:oci/")
+	rest, ok := strings.CutPrefix(lower, "pkg:")
+	if !ok {
+		return false
+	}
+	rest = strings.TrimLeft(rest, "/")
+	return strings.HasPrefix(rest, "docker/") || strings.HasPrefix(rest, "oci/")
 }
 
 // TargetFromReference builds the registry half of a Target from a reference
