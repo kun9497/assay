@@ -14,6 +14,14 @@
   nightly의 Build 단계는 `GOMEMLIMIT=12GiB`로 실행되고 메모리 사용량을 로그에 남깁니다. 프로젝트 자체
   CI와 nightly만 바뀌고 바이너리는 바뀌지 않습니다.
 
+### Fixed
+
+- Debian·Ubuntu 이미지: dpkg의 저널(`/var/lib/dpkg/updates/NNNN`)을 dpkg가 자기 데이터베이스를 읽는
+  방식대로 `status` 위에 반영합니다. 마지막 체크포인트 이후에 설치하거나 제거한 패키지가 실제 상태대로
+  보고됩니다(QA 2026-12-03 L1). 저널에만 있던 curl이 깨끗하다고 나왔었습니다. dpkg가 거부할 저널은
+  사유와 함께 읽지 못한 것으로 보고하고(`--fail-on-incomplete=target`은 종료 2), `tmp.i` 등 숫자가 아닌
+  항목은 dpkg처럼 무시합니다.
+
 ## [0.19.2] - 2026-11-25
 
 ### Fixed

@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
   `GOMEMLIMIT=12GiB`, with its memory sampled into the log. These change only the project's own
   CI and nightly, not the binary.
 
+### Fixed
+
+- Debian and Ubuntu images: dpkg's journal (`/var/lib/dpkg/updates/NNNN`) is applied over
+  `status` as dpkg reads its own database, so a package installed or removed after the last
+  checkpoint is reported as it is (QA 2026-12-03 L1). A curl held only in the journal had scanned
+  clean. A journal dpkg would refuse is reported not read, with the reason
+  (`--fail-on-incomplete=target` exits 2); `tmp.i` and other non-numeric entries are ignored, as
+  dpkg ignores them.
+
 ## [0.19.2] - 2026-11-25
 
 ### Fixed
