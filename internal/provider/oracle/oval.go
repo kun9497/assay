@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,7 +355,7 @@ func parseOVAL(r io.Reader, st *stats) ([]resolvedDef, time.Time, error) {
 			continue
 		}
 		d.perMajor = map[int]map[string]map[string]map[string]bool{}
-		walkCriteria(raw.Criteria, 0, "", tests, objects, states, tfcTests, tfcObjects, tfcStates, d.perMajor, st)
+		walkCriteria(raw.Criteria, 0, "", "", tests, objects, states, tfcTests, tfcObjects, tfcStates, d.perMajor, st)
 		defs = append(defs, d)
 	}
 	return defs, asOf, nil
@@ -510,6 +511,89 @@ func parseMajorPattern(s string) (int, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+// archOfCriterion reads an architecture gate: an rpminfo test of the
+// oraclelinux-release object whose state carries <arch> -- "Oracle Linux
+// arch is x86_64". The value is the system's architecture, not a package's:
+// the test reads the release package, so an i686 multilib package on an
+// x86_64 system is under the x86_64 branch. Every definition of the
+// 2026-12-03 archive carries one or more (x86_64, aarch64, i686, i386,
+// ia64, sparc64), each a plain word under operation "pattern match".
+func archOfCriterion(testRef string, tests map[string]rawTest, objects map[string]string, states map[string]rawState) (string, bool) {
+	t, ok := tests[testRef]
+	if !ok {
+		return "", false
+	}
+	s, ok := states[t.State.Ref]
+	if !ok || s.Arch == nil || objects[t.Object.Ref] != "oraclelinux-release" {
+		return "", false
+	}
+	a := strings.TrimSpace(s.Arch.Text)
+	if a == "" {
+		return "", false
+	}
+	return a, true
+}
+
+// scopeSep joins a fix's module stream and system architecture into the
+// one scope key perMajor's fourth level holds. Neither a stream
+// ("container-tools:ol8") nor an architecture word carries it.
+const scopeSep = "|"
+
+func scopeKey(stream, arch string) string { return stream + scopeSep + arch }
+
+func splitScope(key string) (stream, arch string) {
+	i := strings.LastIndex(key, scopeSep)
+	if i < 0 {
+		return key, ""
+	}
+	return key[:i], key[i+len(scopeSep):]
+}
+
+// scopedEntry is an entry being assembled from its architectures' fixes;
+// all marks one a fix no architecture gated has joined, which applies to
+// every architecture and so leaves Arches empty.
+type scopedEntry struct {
+	aff advisory.Affected
+	all bool
+}
+
+// mergeArch adds aff, the entry for one architecture (arch, or "" for a fix
+// no architecture gated), to entries: into an entry of the same stream and
+// the same events by naming arch too, or as a new entry.
+func mergeArch(entries []scopedEntry, aff advisory.Affected, arch string) []scopedEntry {
+	for i := range entries {
+		e := &entries[i]
+		if e.aff.ModuleStream != aff.ModuleStream || !sameEvents(e.aff.Ranges[0].Events, aff.Ranges[0].Events) {
+			continue
+		}
+		if arch == "" {
+			e.all = true
+		} else if !slices.Contains(e.aff.Arches, arch) {
+			e.aff.Arches = append(e.aff.Arches, arch)
+		}
+		return entries
+	}
+	e := scopedEntry{aff: aff, all: arch == ""}
+	if arch != "" {
+		e.aff.Arches = []string{arch}
+	}
+	return append(entries, e)
+}
+
+// entriesOf is entries' Affected, each naming its architectures in order,
+// or none when every architecture is covered.
+func entriesOf(entries []scopedEntry) []advisory.Affected {
+	out := make([]advisory.Affected, 0, len(entries))
+	for _, e := range entries {
+		if e.all {
+			e.aff.Arches = nil
+		}
+		slices.Sort(e.aff.Arches)
+		out = append(out, e.aff)
+	}
+	return out
 }
 
 // oracleLineageMarker duplicates internal/matcher's oracleLineageMarker
@@ -699,9 +783,10 @@ func moduleGateStream(cr rawCriterion, tfcTests map[string]rawTFC54Test, tfcObje
 // that branch's own subtree, because each recursive call below carries its
 // own local effModule downward and siblings never share a stack frame's
 // mutation.
-func walkCriteria(c rawCriteria, major int, moduleStream string, tests map[string]rawTest, objects map[string]string, states map[string]rawState, tfcTests map[string]rawTFC54Test, tfcObjects map[string]string, tfcStates map[string]string, perMajor map[int]map[string]map[string]map[string]bool, st *stats) {
+func walkCriteria(c rawCriteria, major int, moduleStream, arch string, tests map[string]rawTest, objects map[string]string, states map[string]rawState, tfcTests map[string]rawTFC54Test, tfcObjects map[string]string, tfcStates map[string]string, perMajor map[int]map[string]map[string]map[string]bool, st *stats) {
 	effMajor := major
 	effModule := moduleStream
+	effArch := arch
 	for _, cr := range c.Criterion {
 		kind, _, m, _ := classifyCriterion(cr.TestRef, tests, objects, states)
 		if kind == factMajor {
@@ -709,6 +794,9 @@ func walkCriteria(c rawCriteria, major int, moduleStream string, tests map[strin
 		}
 		if ns, isGate := moduleGateStream(cr, tfcTests, tfcObjects, tfcStates, st); isGate {
 			effModule = ns
+		}
+		if a, ok := archOfCriterion(cr.TestRef, tests, objects, states); ok {
+			effArch = a
 		}
 	}
 	for _, cr := range c.Criterion {
@@ -763,7 +851,12 @@ func walkCriteria(c rawCriteria, major int, moduleStream string, tests map[strin
 		// package, evr) tuples, all four contributing definitions
 		// (ELSA-2026-50239, ELSA-2020-5500, ELSA-2021-1809,
 		// ELSA-2019-2925) carrying arch-duplicated fix criteria.
-		stream := effModule
+		// QA 2026-12-03 L4: the system architecture gating this fix rides
+		// in the scope key beside the stream, so each architecture's fixes
+		// group, window and supersede among themselves (dropAmbiguous): a
+		// fix stated for x86_64 alone must not carry the window an aarch64
+		// fix of the same train would otherwise have been given.
+		stream := scopeKey(effModule, effArch)
 		if perMajor[effMajor] == nil {
 			perMajor[effMajor] = map[string]map[string]map[string]bool{}
 		}
@@ -776,7 +869,7 @@ func walkCriteria(c rawCriteria, major int, moduleStream string, tests map[strin
 		perMajor[effMajor][pkg][stream][evr] = true
 	}
 	for _, child := range c.Criteria {
-		walkCriteria(child, effMajor, effModule, tests, objects, states, tfcTests, tfcObjects, tfcStates, perMajor, st)
+		walkCriteria(child, effMajor, effModule, effArch, tests, objects, states, tfcTests, tfcObjects, tfcStates, perMajor, st)
 	}
 }
 
@@ -1203,31 +1296,45 @@ func normalize(defs []resolvedDef, st *stats) []advisory.Advisory {
 				}
 				sort.Strings(streamKeys)
 
-				for _, stream := range streamKeys {
-					if dropped[dropKey{di, major, name, stream}] {
-						st.SkippedAmbiguousFixes++
+				// The scope keys are (stream, arch) pairs (L4). An
+				// architecture's entry whose events equal another
+				// architecture's of the same stream is one entry naming
+				// both, so an arch-duplicated definition stores what it
+				// stored before, and a counter below counts it once.
+				var scoped []scopedEntry
+				droppedStream := map[string]bool{}
+				for _, key := range streamKeys {
+					stream, arch := splitScope(key)
+					if dropped[dropKey{di, major, name, key}] {
+						if !droppedStream[stream] {
+							droppedStream[stream] = true
+							st.SkippedAmbiguousFixes++
+						}
 						continue
 					}
 					// dropAmbiguous gave every surviving entry its events:
 					// [0, fix) for a single fix, one window per train when
 					// its group carried several (D144).
-					events, ok := eventsOf[dropKey{di, major, name, stream}]
+					events, ok := eventsOf[dropKey{di, major, name, key}]
 					if !ok {
 						continue // superseded, counted by dropAmbiguous
 					}
-					// The module-build check below reads one fix; every fix
-					// of one entry is under one stream, so any will do.
-					evr := events[1].Fixed
-					aff := advisory.Affected{
-						Ecosystem: "Oracle Linux:" + strconv.Itoa(major),
-						Name:      name,
+					scoped = mergeArch(scoped, advisory.Affected{
+						Ecosystem:    "Oracle Linux:" + strconv.Itoa(major),
+						Name:         name,
+						ModuleStream: stream,
 						Ranges: []advisory.Range{{
 							Type:   advisory.RangeEcosystem,
 							Events: events,
 						}},
-					}
+					}, arch)
+				}
+				for _, aff := range entriesOf(scoped) {
+					stream := aff.ModuleStream
+					// The module-build check below reads one fix; every fix
+					// of one entry is under one stream, so any will do.
+					evr := aff.Ranges[0].Events[1].Fixed
 					if stream != "" {
-						aff.ModuleStream = stream
 						st.ModuleGatedFixesKept++
 						streamsSeen[stream] = true
 					} else if isModuleBuildEVR(evr) {

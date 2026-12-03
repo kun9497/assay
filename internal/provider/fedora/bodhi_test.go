@@ -25,7 +25,7 @@ func TestExtractCVEs(t *testing.T) {
 		{"CVE-shaped but too short a sequence is not matched", "CVE-2026-1 update", "", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractCVEs(tt.title, tt.notes)
+			got := extractCVEs(tt.title, tt.notes, nil)
 			if len(got) != len(tt.want) {
 				t.Fatalf("extractCVEs(%q, %q) = %v, want %v", tt.title, tt.notes, got, tt.want)
 			}

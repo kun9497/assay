@@ -43,6 +43,21 @@ type bodhiUpdate struct {
 	Release    bodhiRelease `json:"release"`
 	Builds     []bodhiBuild `json:"builds"`
 	DateStable string       `json:"date_stable"`
+	// Bugs are the Bugzilla bugs this update closes. A security bug's title
+	// is where Fedora's tooling writes the CVE ids ("CVE-2026-119566
+	// node-exporter: ... [fedora-43]"), and the update's own title and notes
+	// often do not repeat them: 22 of 100 current F43 security updates
+	// named a CVE only there (QA 2026-12-03 F1).
+	Bugs []bodhiBug `json:"bugs"`
+}
+
+// bodhiBug is one entry of an update's bugs[]. Only a bug Bodhi marks
+// security is read for CVE ids: an ordinary bug ("jfrog-cli-2.133.0 is
+// available") can mention a CVE it does not fix, and a CVE this update does
+// not fix is a false finding on every build below its version.
+type bodhiBug struct {
+	Title    string `json:"title"`
+	Security bool   `json:"security"`
 }
 
 type bodhiRelease struct {
@@ -74,14 +89,20 @@ type bodhiBuild struct {
 // short ids and the newer CVE-2017-1000001-style long ones both match.
 var cveRegex = regexp.MustCompile(`CVE-[0-9]{4}-[0-9]{4,}`)
 
-// extractCVEs scans title then notes for CVE ids, deduplicated in
-// first-seen order. There is no structured field to prefer (see bodhiUpdate
-// doc comments) -- this IS the whole of hazard #2's extraction, not a
-// fallback beneath one.
-func extractCVEs(title, notes string) []string {
+// extractCVEs scans title, notes, then the titles of the update's security
+// bugs for CVE ids, deduplicated in first-seen order. There is no structured
+// field to prefer (see bodhiUpdate doc comments) -- this IS the whole of
+// hazard #2's extraction, not a fallback beneath one.
+func extractCVEs(title, notes string, bugs []bodhiBug) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, s := range []string{title, notes} {
+	texts := []string{title, notes}
+	for _, b := range bugs {
+		if b.Security {
+			texts = append(texts, b.Title)
+		}
+	}
+	for _, s := range texts {
 		for _, m := range cveRegex.FindAllString(s, -1) {
 			if seen[m] {
 				continue
@@ -285,7 +306,7 @@ func convertUpdate(u bodhiUpdate, ecosystem string, st *stats) (advisory.Advisor
 		return advisory.Advisory{}, when, false
 	}
 
-	related := extractCVEs(u.Title, u.Notes)
+	related := extractCVEs(u.Title, u.Notes, u.Bugs)
 	if len(related) == 0 {
 		// Hazard #2, counted rather than silent: the measured ceiling is
 		// 81.7% (research, 2026-08-19), so 18.3% of updates carry no

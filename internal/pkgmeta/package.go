@@ -48,8 +48,10 @@ type Package struct {
 	// override means the named vendor gave no source.
 	VEXDebSource *SourcePackage `json:"-"`
 	// Arch is the architecture the package database records (apk A:, dpkg
-	// Architecture:, rpm ARCH, pacman %ARCH%). Read only to spell the purl's
-	// "arch" qualifier (D121); never part of a lookup key.
+	// Architecture:, rpm ARCH, pacman %ARCH%). Read to spell the purl's
+	// "arch" qualifier (D121) and to tell the system's architecture for an
+	// advisory entry scoped to some (QA 2026-12-03 L4); never part of a
+	// lookup key.
 	Arch string
 	// Upstream is the source identity exactly as the package database spells
 	// it, where Source cannot reproduce it: rpm's SOURCERPM file name

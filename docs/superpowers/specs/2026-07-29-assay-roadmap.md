@@ -632,6 +632,10 @@ reasons slice 5 records. The mechanism works today with the sources already in h
 accepts a new one without redesign, which is the point of building it this way rather than
 special-casing two names.
 
+**Revised (2026-12-03, QA C9).** An OSV affected[].severity is stored on that Affected entry
+(Affected.Severity) and rates findings on that entry only. Advisory.Severity carries it only when
+every entry states the same rating.
+
 ### D26 — A directory scan reads every lockfile it finds, and names the ones it did not
 
 D23 settled what a directory scan reads *for Go*. It did not settle what happens to a
@@ -2518,6 +2522,12 @@ flag mean the opposite.
 **The boundary is inclusive.** `--db-max-age=24h` against a database refreshed every 24 hours
 must not fail half the time on a race with the clock.
 
+**Revised (2026-12-03, QA G5).** Since QA 2026-12-03 G5 a recorded data date more than 24 hours
+ahead of the scanning machine's clock is not an age. Under --db-max-age (any in-scope key's date or
+freeze) or --db-max-rating-age (any rating source) it is refused with exit 2, naming the source and
+the time, the same way an unknown age is. A day covers a zone-less upstream timestamp read as UTC
+(at most 14h) and ordinary skew.
+
 ---
 
 ### D60 — A bootstrap compares against the previous schema, not against nothing
@@ -3140,6 +3150,15 @@ conflicts fall out of the same guard for free.
 Ubuntu-D53-shaped hazard, recorded in the package doc and this entry as the follow-up
 decision Oracle still owes.
 
+**Revised (2026-12-03, QA L4).** Since QA 2026-12-03 L4 the system-architecture gate ('Oracle Linux
+arch is X', an <arch> state on the oraclelinux-release object) is read. A fix's scope is (stream,
+architecture), so each architecture's fixes group, window and supersede among themselves. Agreeing
+architectures merge into one Affected entry naming them in Affected.Arches, and an ungated fix names
+none. The matcher applies an arch-scoped entry when the system architecture is among them, or when
+it cannot be told. That architecture comes from the package's own arch when it names a system (not
+noarch, src or 32-bit x86), else from the one architecture the inventory names; a 32-bit x86 package
+on an unnamed system matches x86_64 or 32-bit x86 scopes.
+
 ---
 
 **Revised (QA 2026-11-20).** "One `advisory.Advisory` per (ELSA, major)" put two records under
@@ -3193,6 +3212,11 @@ list Bodhi's own. Reading Bodhi's release list at build time was not chosen here
 in `docs/deferred-decisions.md`. (2) The walk stopped on each response's own `pages`, so an
 empty or reshaped page ended the release early with the release declared covered. Page 1's
 `total` is now compared with what the walk received, and more than 2% short is refused.
+
+**Revised (2026-12-03, QA F1 F5 F6 K4).** Since QA 2026-12-03 F1/F5/F6/K4: CVE ids are also read
+from security=true bugs[] titles. Each release key is dated by its own updates (KeyAsOf). An update
+whose release.name or release.version contradicts the queried release fails the release. Bodhi's
+total is compared against distinct update aliases, not rows.
 
 ---
 

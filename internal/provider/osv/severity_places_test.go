@@ -24,7 +24,12 @@ func TestConvert_ReadsSeverityWhereTheRecordStatesIt(t *testing.T) {
 		want           severity.Band
 	}{
 		{"affected only", "Bitnami", `{"id":"BIT-a","affected":[` + aff("a", sev(crit)) + `]}`, 1, severity.Critical},
-		{"affected, two ratings, one repeated", "Bitnami", `{"id":"BIT-a","affected":[` + aff("a", sev(low)) + `,` + aff("b", sev(crit)) + `,` + aff("c", sev(crit)) + `]}`, 2, severity.Critical},
+		// Entries that rate their packages differently leave the record
+		// unrated as a whole; each entry keeps its own (QA 2026-12-03 C9,
+		// TestConvert_KeepsEachAffectedEntrysOwnSeverity). Entries that agree
+		// rate the record too.
+		{"affected, two ratings, one repeated", "Bitnami", `{"id":"BIT-a","affected":[` + aff("a", sev(low)) + `,` + aff("b", sev(crit)) + `,` + aff("c", sev(crit)) + `]}`, 0, severity.Unknown},
+		{"affected, every entry agreeing", "Bitnami", `{"id":"BIT-a","affected":[` + aff("b", sev(crit)) + `,` + aff("c", sev(crit)) + `]}`, 1, severity.Critical},
 		{"the record's own wins", "Bitnami", `{"id":"BIT-a","severity":[{"type":"CVSS_V3","score":"` + low + `"}],"affected":[` + aff("a", sev(crit)) + `]}`, 1, severity.Low},
 		{"GHSA critical", "npm", `{"id":"GHSA-a","database_specific":{"severity":"CRITICAL"},"affected":[` + npm + `]}`, 1, severity.Critical},
 		{"GHSA high", "npm", `{"id":"GHSA-a","database_specific":{"severity":"HIGH"},"affected":[` + npm + `]}`, 1, severity.High},

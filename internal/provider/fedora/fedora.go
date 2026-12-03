@@ -200,6 +200,10 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	var asOf time.Time
 	haveAsOf := true
 	total := 0
+	// Each release key dated by its own updates (D113 revised, QA 2026-12-03
+	// F5): with only the provider-wide minimum below, a week-old F43 made
+	// every F44 scan under --db-max-age 24h exit 2 on data it never read.
+	keyAsOf := map[string]time.Time{}
 
 	for _, r := range p.releases {
 		if err := ctx.Err(); err != nil {
@@ -228,6 +232,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 			haveAsOf = false
 			continue
 		}
+		keyAsOf[r.Ecosystem] = relAsOf
 		// The stalest release wins (amazon.Fetch's own reasoning, applied
 		// here across two releases instead of two repos): a database is
 		// only as fresh as its least current source.
@@ -250,12 +255,16 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	}
 	sort.Strings(ecos)
 
-	return store.Provenance{
+	prov := store.Provenance{
 		Source:     strings.Join(sources, ", "),
 		DataAsOf:   asOf,
 		Records:    total,
 		Ecosystems: ecos,
-	}, nil
+	}
+	if len(keyAsOf) > 0 {
+		prov.KeyAsOf = keyAsOf
+	}
+	return prov, nil
 }
 
 // progressEveryPages gates the per-page line. 1, not a larger stride:
@@ -274,9 +283,14 @@ func (p *Provider) fetchRelease(ctx context.Context, r Release, emit func(adviso
 	var asOf time.Time
 	kept := 0
 	page := 1
-	// received is every update the walk was handed; promised is the total
-	// page 1 said the release holds.
+	// received is every DISTINCT update the walk was handed; promised is the
+	// total page 1 said the release holds. Distinct, because a page boundary
+	// that moves while the walk runs hands the same update over twice and
+	// another not at all: counting rows, ten rows holding nine updates met a
+	// promise of ten and the release was declared read with an advisory
+	// missing (QA 2026-12-03 K4).
 	received, promised := 0, 0
+	seenAlias := map[string]bool{}
 	for {
 		if err := ctx.Err(); err != nil {
 			return kept, asOf, err
@@ -285,11 +299,23 @@ func (p *Provider) fetchRelease(ctx context.Context, r Release, emit func(adviso
 		if err != nil {
 			return kept, asOf, err
 		}
-		received += len(resp.Updates)
 		if page == 1 {
 			promised = resp.Total
 		}
 		for _, u := range resp.Updates {
+			// An update without an alias cannot be told from another, so it
+			// is counted as received, as every row was before; convertUpdate
+			// skips it as SkippedNoID either way.
+			if u.Alias == "" || !seenAlias[u.Alias] {
+				received++
+			}
+			if u.Alias != "" {
+				if seenAlias[u.Alias] {
+					st.RepeatedUpdates++
+					continue
+				}
+				seenAlias[u.Alias] = true
+			}
 			st.Updates++
 			// Defense in depth against the EPEL fold-in hazard (#1 in the
 			// package doc comment): releases= already scopes the query to
@@ -300,6 +326,20 @@ func (p *Provider) fetchRelease(ctx context.Context, r Release, emit func(adviso
 			if !strings.EqualFold(u.Release.IDPrefix, "FEDORA") {
 				st.SkippedWrongPrefix++
 				continue
+			}
+			// An update of another release answering this release's query
+			// would be stored under this release's key with the other
+			// release's fixed builds: an F44 package at 1.5.0 judged against
+			// F43's fix 1.0.0 and passed (QA 2026-12-03 F6). The release
+			// names itself in release.name ("F44") and release.version
+			// ("44"); each is checked when present, and an absent one is no
+			// evidence either way. Refused rather than skipped: Bodhi
+			// answering one release's query with another's updates is a
+			// broken filter, and the release it was asked about was not read.
+			if got, ok := wrongRelease(u.Release, r); ok {
+				return kept, asOf, fmt.Errorf(
+					"update %s names release %s in a response to the query for %s: the response is not %s's, so the release was not read",
+					u.Alias, got, r.Name, r.Name)
 			}
 			adv, when, ok := convertUpdate(u, r.Ecosystem, st)
 			if when.After(asOf) {
@@ -335,6 +375,20 @@ func (p *Provider) fetchRelease(ctx context.Context, r Release, emit func(adviso
 			received, promised, r.Name)
 	}
 	return kept, asOf, nil
+}
+
+// wrongRelease reports the release an update names when it is not r: its
+// release.name against r.Name, its release.version against the number in
+// r.Name. A field Bodhi left empty is not a contradiction.
+func wrongRelease(got bodhiRelease, r Release) (string, bool) {
+	if name := strings.TrimSpace(got.Name); name != "" && !strings.EqualFold(name, r.Name) {
+		return name, true
+	}
+	want := strings.TrimLeft(r.Name, "Ff")
+	if v := strings.TrimSpace(got.Version); v != "" && want != r.Name && v != want {
+		return "version " + v, true
+	}
+	return "", false
 }
 
 // nlFmt appends a newline to a format string. Assembled rather than typed,
@@ -430,8 +484,12 @@ type stats struct {
 	// Still emitted -- reachable by its own FEDORA-* id -- but counted so
 	// the measured 18.3% ceiling is loud rather than invisible.
 	NoExtractableCVE int
-	Retried          int
-	Rescued          int
+	// RepeatedUpdates counts rows whose alias an earlier row of the same
+	// release's walk already carried (QA 2026-12-03 K4). Not counted toward
+	// the promised total, and not converted twice.
+	RepeatedUpdates int
+	Retried         int
+	Rescued         int
 }
 
 func (s stats) String() string {
@@ -439,10 +497,10 @@ func (s stats) String() string {
 		"%d updates -> %d advisories, %d package builds; skipped %d non-security, "+
 			"%d wrong id_prefix (EPEL guard), %d with no id, %d with no packages, "+
 			"%d unparseable NVRs, %d non-rpm builds; %d advisories carried no recognized "+
-			"severity word; %d updates carried no extractable CVE; %d page fetch(es) retried, "+
-			"%d rescued by retry",
+			"severity word; %d updates carried no extractable CVE; %d row(s) repeated an update "+
+			"already read; %d page fetch(es) retried, %d rescued by retry",
 		s.Updates, s.Advisories, s.Packages,
 		s.SkippedNonSecurity, s.SkippedWrongPrefix, s.SkippedNoID, s.SkippedNoPackages,
 		s.SkippedBadNVR, s.SkippedNonRPMBuild, s.UnrecognizedSeverity, s.NoExtractableCVE,
-		s.Retried, s.Rescued)
+		s.RepeatedUpdates, s.Retried, s.Rescued)
 }

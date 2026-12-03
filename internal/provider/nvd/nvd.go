@@ -607,6 +607,10 @@ type apiResponse struct {
 	// A pointer, so a 200 that is not a CVE page (an error envelope, {})
 	// is told from one that holds none.
 	TotalResults *int `json:"totalResults"`
+	// StartIndex is the offset NVD says this page begins at. A pointer for
+	// the same reason as TotalResults: an absent one says nothing, a present
+	// one that is not the offset asked for says the page is another page.
+	StartIndex *int `json:"startIndex"`
 	// Timestamp is when NVD generated this page (D12): the feed's own clock,
 	// not ours. A mirror replaying a stale snapshot today would still carry
 	// an old Timestamp even though we fetched it just now.
@@ -667,6 +671,18 @@ func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until t
 	// mid-walk, under a window recorded as covered (QA 2026-11-20).
 	if body.TotalResults == nil {
 		return apiResponse{}, time.Time{}, fmt.Errorf("nvd: a 200 response without totalResults is not a CVE page")
+	}
+	// A page that begins somewhere other than where it was asked to is not
+	// the page asked for. Read as it was, an answer repeating page one for
+	// page two advanced the cursor past records never emitted, the window
+	// was recorded as covered, and a CVE NVD had raised to Critical kept
+	// its Low (QA 2026-12-03 C15). Not a retryable status, but a transient
+	// answer all the same, so fetchPageRetrying asks again and the build
+	// fails once the retries are spent.
+	if body.StartIndex != nil && *body.StartIndex != startIndex {
+		return apiResponse{}, time.Time{}, fmt.Errorf(
+			"nvd: asked for the page at startIndex %d and was answered with the page at startIndex %d",
+			startIndex, *body.StartIndex)
 	}
 
 	var asOf time.Time

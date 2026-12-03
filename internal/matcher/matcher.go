@@ -690,7 +690,9 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		return Result{}, err
 	}
 
+	sysArch := inventoryArch(t.Packages)
 	for pkgIndex, p := range t.Packages {
+		pkgArch := packageArch(p)
 		if p.OSConflict != "" {
 			res.Skipped = append(res.Skipped, Skipped{Package: p, Cause: SkipTarget,
 				Reason: p.OSConflict})
@@ -1007,6 +1009,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 					if aff.ModuleStream != "" && aff.ModuleStream != p.ModuleStream {
 						continue
 					}
+					// QA 2026-12-03 L4: an entry the vendor states for other
+					// system architectures says nothing about this one, and is
+					// skipped as silently as another stream's (archApplies).
+					if !archApplies(aff.Arches, pkgArch, sysArch) {
+						continue
+					}
 					streamMatched := aff.ModuleStream != "" && aff.ModuleStream == p.ModuleStream
 					if p.ModuleStream != "" && aff.ModuleStream == "" {
 						if _, ok := moduleBuildBound(aff); !ok {
@@ -1148,6 +1156,13 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								ev.Reason, lookupName, compareVersion, p.Version)
 						}
 						seen[a.ID] = true
+						// QA 2026-12-03 C9: an entry rated on its own is
+						// rated for its package alone, and the finding --
+						// its band, its displayed record -- carries that
+						// rating, not the record's other packages'.
+						if len(aff.Severity) > 0 {
+							a.Severity = aff.Severity
+						}
 						ids := identifiers(a)
 						band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
 						r := Rating{
@@ -1839,11 +1854,13 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 	if len(in) < 2 {
 		return in
 	}
-	type key struct{ eco, name, stream, mirrored string }
+	type key struct{ eco, name, stream, mirrored, arches string }
 	at := map[key]int{}
 	out := make([]advisory.Affected, 0, len(in))
 	for _, aff := range in {
-		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom}
+		// Entries of different architecture scopes stay apart: merged, one
+		// architecture's fix would judge another's system (L4).
+		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom, strings.Join(aff.Arches, ",")}
 		i, ok := at[k]
 		if !ok {
 			at[k] = len(out)
@@ -1853,6 +1870,13 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 		m := &out[i]
 		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
 		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
+		// Two entries for one package rate one package: each rating is kept
+		// and the highest wins at query time (D25).
+		for _, s := range aff.Severity {
+			if !slices.Contains(m.Severity, s) {
+				m.Severity = append(m.Severity[:len(m.Severity):len(m.Severity)], s)
+			}
+		}
 	}
 	return out
 }

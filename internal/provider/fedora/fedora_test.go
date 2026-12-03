@@ -29,6 +29,10 @@ type updateFixture struct {
 	idPrefix   string // defaults to "FEDORA"
 	dateStable string
 	builds     []buildFixture
+	bugs       []bodhiBug
+	// relName and relVersion default to "F43" and "43"; "-" renders the
+	// field empty, the shape of a response that leaves it out.
+	relName, relVersion string
 }
 
 type buildFixture struct {
@@ -50,6 +54,11 @@ func bodhiPageJSON(t *testing.T, ups []updateFixture, page, pages, total int) []
 		IDPrefix string `json:"id_prefix"`
 		Version  string `json:"version"`
 	}
+	type jBug struct {
+		BugID    int    `json:"bug_id"`
+		Title    string `json:"title"`
+		Security bool   `json:"security"`
+	}
 	type jUpdate struct {
 		Alias      string   `json:"alias"`
 		Title      string   `json:"title"`
@@ -59,6 +68,7 @@ func bodhiPageJSON(t *testing.T, ups []updateFixture, page, pages, total int) []
 		Release    jRelease `json:"release"`
 		Builds     []jBuild `json:"builds"`
 		DateStable string   `json:"date_stable"`
+		Bugs       []jBug   `json:"bugs"`
 	}
 	type jPage struct {
 		Updates []jUpdate `json:"updates"`
@@ -77,10 +87,20 @@ func bodhiPageJSON(t *testing.T, ups []updateFixture, page, pages, total int) []
 		if idPrefix == "" {
 			idPrefix = "FEDORA"
 		}
+		relName, relVersion := "F43", "43"
+		if u.relName != "" {
+			relName = strings.TrimPrefix(u.relName, "-")
+		}
+		if u.relVersion != "" {
+			relVersion = strings.TrimPrefix(u.relVersion, "-")
+		}
 		ju := jUpdate{
 			Alias: u.alias, Title: u.title, Notes: u.notes, Severity: u.severity, Type: typ,
-			Release:    jRelease{Name: "F43", IDPrefix: idPrefix, Version: "43"},
+			Release:    jRelease{Name: relName, IDPrefix: idPrefix, Version: relVersion},
 			DateStable: u.dateStable,
+		}
+		for i, b := range u.bugs {
+			ju.Bugs = append(ju.Bugs, jBug{BugID: 2560000 + i, Title: b.Title, Security: b.Security})
 		}
 		for _, b := range u.builds {
 			btyp := b.typ

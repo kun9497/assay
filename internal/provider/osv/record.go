@@ -7,6 +7,7 @@ package osv
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -369,18 +370,19 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 	// OSV 1.5 moved severity onto each affected entry for a record that rates
 	// them separately, and Bitnami rates only there, so every Bitnami advisory
 	// was stored unrated and a 9.8 did not trip --fail-on (QA 2026-11-20).
-	// Read only when the record rates nothing itself; each distinct entry is
-	// kept, and the highest wins at query time (D25).
-	if len(out.Severity) == 0 {
-		seen := map[rawSeverity]bool{}
-		for _, ra := range r.Affected {
-			for _, sev := range ra.Severity {
-				if !seen[sev] {
-					seen[sev] = true
-					out.Severity = append(out.Severity, advisory.Severity{Type: sev.Type, Score: sev.Score})
-				}
-			}
-		}
+	// Read only when the record rates nothing itself.
+	//
+	// Each entry's rating is its own package's (OSV: "the severity applies
+	// to this affected package only"), so it is kept on that entry and the
+	// matcher reads it there (QA 2026-12-03 C9). The record is rated as a
+	// whole only when every entry states the same rating -- the Bitnami
+	// shape, one package per record -- so a reader of the record alone, an
+	// older binary among them, sees what it saw before; a record whose
+	// entries disagree is rated by entry only, or a Low package would be
+	// reported Critical for its neighbour.
+	perEntry := len(out.Severity) == 0
+	if perEntry {
+		out.Severity = uniformAffectedSeverity(r.Affected)
 	}
 	// A GitHub-reviewed advisory with no CVSS vector states its severity as a
 	// word in database_specific. Stored as the vendor's word, on D71 decision
@@ -454,6 +456,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 			matchesWanted = true
 		}
 		aff := advisory.Affected{
+			Severity: entrySeverity(perEntry, ra.Severity),
 			// Drupal contrib records name "Packagist:<repository URL>"; folded
 			// to plain "Packagist" here, at ingestion, so no lookup path has to
 			// know the qualified shape exists (foldPackagistEcosystem's own
@@ -702,6 +705,51 @@ type stats struct {
 	// and telling an upstream withdrawal from a parse or fetch fault took a
 	// re-download of the archive, a day after the fact.
 	Withdrawn map[string]int
+}
+
+// entrySeverity is one affected entry's own ratings, deduplicated in order,
+// or nil when the record rates itself as a whole (perEntry false): OSV does
+// not allow both, and a record that has both is rated by its top level, as
+// it always was here.
+func entrySeverity(perEntry bool, raw []rawSeverity) []advisory.Severity {
+	if !perEntry {
+		return nil
+	}
+	var out []advisory.Severity
+	seen := map[rawSeverity]bool{}
+	for _, sev := range raw {
+		if !seen[sev] {
+			seen[sev] = true
+			out = append(out, advisory.Severity{Type: sev.Type, Score: sev.Score})
+		}
+	}
+	return out
+}
+
+// uniformAffectedSeverity is the rating every named affected entry states,
+// when they all state the same one (as a set), or nil when any two differ --
+// an entry stating none differs from one stating some.
+func uniformAffectedSeverity(affected []rawAffected) []advisory.Severity {
+	var first []advisory.Severity
+	var firstSet map[rawSeverity]bool
+	named := false
+	for _, ra := range affected {
+		if ra.Package.Name == "" {
+			continue
+		}
+		set := map[rawSeverity]bool{}
+		for _, sev := range ra.Severity {
+			set[sev] = true
+		}
+		if !named {
+			named, firstSet, first = true, set, entrySeverity(true, ra.Severity)
+			continue
+		}
+		if !maps.Equal(set, firstSet) {
+			return nil
+		}
+	}
+	return first
 }
 
 // countWithdrawn counts a withdrawn record under each key it would have
