@@ -45,6 +45,13 @@ type Distro struct {
 	// v0.18.0, 2026-11-12). Never part of an ecosystem key -- Ecosystem keys
 	// Debian on the major -- and empty for every other distro.
 	PointRelease string
+	// BuildID is os-release BUILD_ID. Read for one purpose (QA 2026-12-02
+	// F7): Arch Linux's own os-release (the filesystem package's) carries no
+	// VERSION_ID and BUILD_ID=rolling, and syft spells such a distro's purl
+	// qualifier from BUILD_ID when VERSION_ID is absent (distro=arch-rolling),
+	// so the image's pacman packages get the purl a VEX statement written
+	// from its SBOM names. Never part of an ecosystem key.
+	BuildID string
 }
 
 // debianPointRelease is the shape /etc/debian_version has on a released
