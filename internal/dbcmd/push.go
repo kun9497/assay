@@ -514,11 +514,18 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 // already has the newer database refuses the older one -- but a first
 // install takes it, and the tag now serves it to everyone: the two clients
 // disagree, and the newer data is gone from the tag. A republish of the same
-// build is not older, and --force is the deliberate rollback. Compared to the
-// second, the precision the BuiltAt annotation carries; a side that records
-// no build time orders nothing, as D169 has it on the pull.
+// build is not older, and --force is the deliberate rollback. A side that
+// records no build time orders nothing, as D169 has it on the pull.
+//
+// Not truncated to the second, unlike the RatingsSince comparison above:
+// that one asks whether the candidate is LATER, which the annotation's lost
+// fraction makes every republish look. Here the question is EARLIER, and the
+// annotation only ever rounds the published side down, so a republish reads
+// equal or later either way; truncating the candidate instead would make a
+// republish compared with a baseline unpacked from a layer, which keeps its
+// nanoseconds, read as older.
 func builtBefore(cur, incoming dbartifact.Meta) string {
-	if cur.BuiltAt.IsZero() || incoming.BuiltAt.IsZero() || !incoming.BuiltAt.Truncate(time.Second).Before(cur.BuiltAt) {
+	if cur.BuiltAt.IsZero() || incoming.BuiltAt.IsZero() || !incoming.BuiltAt.Before(cur.BuiltAt) {
 		return ""
 	}
 	return fmt.Sprintf("the published artifact was built %s and this one %s, earlier; a first install would take the older database while every client holding the newer one refuses it",
@@ -555,13 +562,13 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // window that kept its start and lost its last ten days passed it, and the
 // ratings those days carried left the tag. A source whose end the candidate
 // does not record is not compared: the count check covers losing it, and an
-// end not recorded is not a narrower one. Compared to the second, as the
-// start is.
+// end not recorded is not a narrower one. Compared untruncated, for
+// builtBefore's reason.
 func ratingsUntilRegression(cur, incoming dbartifact.Meta) string {
 	for _, name := range sortedKeys(cur.RatingsUntil) {
 		before := cur.RatingsUntil[name]
 		after, ok := incoming.RatingsUntil[name]
-		if !ok || !after.Truncate(time.Second).Before(before) {
+		if !ok || !after.Before(before) {
 			continue
 		}
 		return fmt.Sprintf("the published artifact's %s ratings run to %s and this one's only to %s",

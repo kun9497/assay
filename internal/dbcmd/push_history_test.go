@@ -188,7 +188,7 @@ func TestPush_RefusesARatingWindowThatEndsEarlier(t *testing.T) {
 	if code, msg := pushTo(t, historyDB(t, nov(21), nov(20)), legacy, false); code != 0 {
 		t.Fatalf("legacy baseline push = %d: %s", code, msg)
 	}
-	stripAnnotations(t, legacy, dbartifact.AnnotationRatingsUntil, dbartifact.AnnotationEOLReleases)
+	stripAnnotations(t, legacy, dbartifact.AnnotationRatingsUntil)
 	if publishedMeta(t, legacy).RatingsUntil != nil {
 		t.Fatal("fixture: the annotation is still on the legacy tag")
 	}
@@ -204,6 +204,32 @@ func TestPush_RefusesARatingWindowThatEndsEarlier(t *testing.T) {
 	}
 	if code, msg := pushTo(t, historyDB(t, nov(22), nov(10)), unrecorded, false); code != 0 {
 		t.Errorf("a recorded end over an unrecorded one = %d, want 0: %s", code, msg)
+	}
+	// And a candidate that does not record its end is not judged shorter.
+	recorded := liveRegistry(t)
+	if code, msg := pushTo(t, historyDB(t, nov(21), nov(20)), recorded, false); code != 0 {
+		t.Fatalf("recorded baseline push = %d: %s", code, msg)
+	}
+	if code, msg := pushTo(t, historyDB(t, nov(22), time.Time{}), recorded, false); code != 0 {
+		t.Errorf("an unrecorded end over a recorded one = %d, want 0: %s", code, msg)
+	}
+}
+
+// A database's own times carry nanoseconds and the annotations do not. A
+// republish of the same build, compared with a baseline unpacked from the
+// tag's layer (which keeps them), is neither older nor shorter.
+func TestPush_RepublishAgainstAnUnpackedBaselineIsNotOlder(t *testing.T) {
+	built := nov(25).Add(123456789 * time.Nanosecond)
+	until := nov(24).Add(987654321 * time.Nanosecond)
+	same := historyDB(t, built, until)
+	ref := liveRegistry(t)
+	if code, msg := pushTo(t, same, ref, false); code != 0 {
+		t.Fatalf("first push = %d: %s", code, msg)
+	}
+	stripAnnotations(t, ref, dbartifact.AnnotationEOLReleases) // forces the unpacked baseline
+	code, msg := pushTo(t, same, ref, false)
+	if code != 0 || !strings.Contains(msg, "baseline unpacked from its layer") {
+		t.Errorf("republish against an unpacked baseline = %d, want 0 from the unpacked baseline: %s", code, msg)
 	}
 }
 
