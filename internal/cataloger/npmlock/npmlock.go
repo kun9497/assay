@@ -11,6 +11,7 @@
 package npmlock
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -52,6 +53,17 @@ type packageEntry struct {
 	// than a registry-resolved package - there is no published version to
 	// place inside an advisory range.
 	Link bool `json:"link"`
+	// The dependency specs this entry's own package.json declared, as npm
+	// copied them into the lockfile. They are the only place a v2/v3 file
+	// records that a dependency was asked for by URL: npm writes the
+	// installed copy's own "version" (4.17.20) and its tarball URL in
+	// "resolved", which reads exactly like a registry mirror's. npm 6 put
+	// the spec itself in "version", which is why the v1 reader already
+	// refused the same install (QA 2026-12-03 H6).
+	Dependencies         map[string]string `json:"dependencies"`
+	DevDependencies      map[string]string `json:"devDependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+	PeerDependencies     map[string]string `json:"peerDependencies"`
 }
 
 // depEntry is one value in the v1 "dependencies" tree. Dependencies nests
@@ -127,6 +139,23 @@ func SkipReason(c SourceClass) string {
 	return "resolves to a git or non-registry URL; its version is the fork's own, not a registry release"
 }
 
+// utf8BOM is the UTF-8 byte order mark, spelled as bytes so no escape
+// sequence has to survive an editor or a tool argument (CLAUDE.md).
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// StripBOM drops one leading UTF-8 byte order mark. npm reads every JSON
+// file it owns through a BOM strip (its parse-json helper), and so does
+// Node's require for a package.json, so a lockfile or an installed
+// package.json saved with a BOM is the same file to npm. encoding/json
+// rejects it as an invalid character instead, which turned a lockfile npm
+// installs from into an unread manifest (exit 2) and, in an image, an
+// installed package into a counted skip that --fail-on high did not see
+// (QA 2026-12-03 J2). Only the mark is removed: anything else malformed
+// still fails to parse.
+func StripBOM(data []byte) []byte {
+	return bytes.TrimPrefix(data, utf8BOM)
+}
+
 // Parse reads the package-lock.json at path and returns the packages it
 // resolves, alongside every entry it refused because its source is not a
 // registry. path is also what every returned Package's single Location
@@ -142,7 +171,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	}
 
 	var doc lockDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
+	if err := json.Unmarshal(StripBOM(data), &doc); err != nil {
 		// Unlike os.ReadFile's, encoding/json's error carries no file
 		// identity at all ("unexpected end of JSON input"), so the path must
 		// be added here. It must be the real path, not a hard-coded
@@ -171,8 +200,31 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 // the returned slice does not vary between runs of the same file - a map
 // range here would reach the report.
 func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgmeta.Package, stats *cyclonedx.Stats, skipped *[]Skipped) {
+	requested := requestedSources(entries)
 	for _, key := range sortedKeys(entries) {
 		e := entries[key]
+
+		if key != "" && !isInstallPath(key) {
+			// A key with no node_modules/ segment is a directory of this
+			// checkout -- a workspace member ("packages/local-impl") or a
+			// file: dependency's target ("../shared") -- that the
+			// node_modules link entry beside it points at. Its "name" and
+			// "version" are the local package.json's own, so cataloging it
+			// put a public package's advisories on a workspace that only
+			// borrowed its name (QA 2026-12-02 B5: a local "lodash@4.17.20"
+			// tripped --fail-on high on four lodash GHSAs). It is project
+			// code, like the "" root: shown, not counted -- the link entry
+			// already counts the dependency once, as not evaluated -- the
+			// same answer pnpmlock gives a workspace member. Registry
+			// packages installed under it ("packages/x/node_modules/y")
+			// carry a node_modules/ segment and are still read.
+			name := e.Name
+			if name == "" {
+				name = key
+			}
+			*skipped = append(*skipped, Skipped{Name: name, Reason: localDirReason})
+			continue
+		}
 
 		// The "" key is the root project itself. It is not a component at
 		// all, so it is skipped BEFORE the count - the same way gomod.Parse
@@ -217,7 +269,14 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 		// records where it came from only here. Counted as SkippedNoVersion,
 		// as the Link arm above is: the same "no registry release" answer
 		// this reader already gives a workspace link.
-		if c := ClassifySource(e.Resolved, false); c != SourceRegistry {
+		c := ClassifySource(e.Resolved, false)
+		if c == SourceRegistry {
+			// A registry-looking resolved URL is also what npm writes for a
+			// dependency asked for by tarball URL; only the spec of the
+			// package that requested it tells the two apart.
+			c = requested[key]
+		}
+		if c != SourceRegistry {
 			stats.SkippedNoVersion++
 			*skipped = append(*skipped, Skipped{Name: name, Reason: SkipReason(c)})
 			continue
@@ -232,6 +291,71 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			Locations: []pkgmeta.Location{loc},
 		})
 		stats.Cataloged++
+	}
+}
+
+// localDirReason is the disclosure for a v2/v3 entry keyed by a directory
+// of the checkout rather than an install path.
+const localDirReason = "a local workspace or file: directory of this project, not a registry release; nothing to evaluate"
+
+// isInstallPath reports whether a v2/v3 packages key names a copy installed
+// under some node_modules directory, as opposed to a directory of the
+// project itself.
+func isInstallPath(key string) bool {
+	return strings.HasPrefix(key, "node_modules/") || strings.Contains(key, "/node_modules/")
+}
+
+// requestedSources maps each installed key to the non-registry source some
+// entry's dependency spec asked for it by, following Node's resolution from
+// the requesting entry's directory upward -- the copy npm installed for that
+// spec, hoisted or nested. A key no non-registry spec resolves to is absent
+// (SourceRegistry). Read as a spec, so any URL counts, as in npm 6's version
+// field: a dependency asked for by tarball URL is the tarball's own
+// package.json version, not a registry release, even when the URL happens to
+// look like a registry's. An alias ("npm:lodash@4.17.20") and a range stay
+// registry specs.
+func requestedSources(entries map[string]packageEntry) map[string]SourceClass {
+	out := map[string]SourceClass{}
+	for _, from := range sortedKeys(entries) {
+		e := entries[from]
+		for _, deps := range []map[string]string{e.Dependencies, e.DevDependencies, e.OptionalDependencies, e.PeerDependencies} {
+			for _, dep := range sortedKeys(deps) {
+				c := ClassifySource(deps[dep], true)
+				if c == SourceRegistry {
+					continue
+				}
+				// Any non-registry class refuses the copy; which one is
+				// kept (the last in sorted order) only picks the wording.
+				if to, ok := resolveFrom(entries, from, dep); ok {
+					out[to] = c
+				}
+			}
+		}
+	}
+	return out
+}
+
+// resolveFrom finds the install path Node would load dependency name from
+// when required by the entry at key from: from's own node_modules first,
+// then each ancestor directory's, up to the project root.
+func resolveFrom(entries map[string]packageEntry, from, name string) (string, bool) {
+	dir := from
+	for {
+		cand := "node_modules/" + name
+		if dir != "" {
+			cand = dir + "/" + cand
+		}
+		if _, ok := entries[cand]; ok {
+			return cand, true
+		}
+		if dir == "" {
+			return "", false
+		}
+		if i := strings.LastIndex(dir, "/"); i >= 0 {
+			dir = dir[:i]
+		} else {
+			dir = ""
+		}
 	}
 }
 

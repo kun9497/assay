@@ -321,12 +321,15 @@ func parseManifest(root string, m Manifest) ([]pkgmeta.Package, cyclonedx.Stats,
 		return pkgs, s, nil, nil
 
 	case KindComposerLock:
-		pkgs, s, perr := composerlock.Parse(full)
+		pkgs, s, skipped, perr := composerlock.Parse(full)
 		if perr != nil {
 			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
 		}
 		relocate(pkgs, m.Path)
-		return pkgs, s, nil, nil
+		for _, sk := range skipped {
+			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
+		}
+		return pkgs, s, unusable, nil
 
 	case KindNuGetLock:
 		pkgs, s, perr := nugetlock.Parse(full)

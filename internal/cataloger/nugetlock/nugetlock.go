@@ -13,9 +13,11 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/version"
 )
 
 // lockDoc is the part of packages.lock.json this parser reads. "version" is
@@ -54,11 +56,17 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	var (
 		pkgs  []pkgmeta.Package
 		stats cyclonedx.Stats
-		// seenPkg dedupes a resolved package across frameworks on (name,
-		// resolved): net6.0 and net7.0 routinely resolve the same package to
-		// the same version, and counting each framework's copy would
-		// inflate every finding the matcher produces off it.
-		seenPkg = map[string]bool{}
+		// seenPkg dedupes a resolved package across frameworks on NuGet's
+		// own identity: net6.0 and net7.0 routinely resolve the same package
+		// to the same version, and counting each framework's copy would
+		// inflate every finding the matcher produces off it. Keyed by the
+		// lowercased id - NuGet ids are case-insensitive, so
+		// "Newtonsoft.Json" and "newtonsoft.json" are one package - and
+		// holding the versions already emitted, compared by the NuGet
+		// comparer rather than as strings, because 12.0.1 and 12.0.1.0 are
+		// one release to NuGet (QA 2026-12-02 E15: one framework spelling
+		// the id in lowercase reported the same GHSA twice).
+		seenPkg = map[string][]string{}
 		// seenProject dedupes a "type": "Project" reference by name alone -
 		// it carries no resolved version to key on, and the same project
 		// reference reappears under every framework a multi-target project
@@ -79,25 +87,27 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 				// with no resolved version) names no released package.
 				// Counted, not dropped: a component silently discarded here
 				// is indistinguishable from one that never existed.
-				if seenProject[name] {
+				if seenProject[strings.ToLower(name)] {
 					continue
 				}
-				seenProject[name] = true
+				seenProject[strings.ToLower(name)] = true
 				stats.Components++
 				stats.SkippedNoVersion++
 				continue
 			}
 
-			key := name + "@" + e.Resolved
-			if seenPkg[key] {
+			id := strings.ToLower(name)
+			if sameRelease(seenPkg[id], e.Resolved) {
 				// Not counted again either: it is the same component
 				// resolved identically under another framework, so
 				// incrementing Components here would break the
 				// Components == Cataloged + skips invariant by counting one
-				// component twice against a single Cataloged.
+				// component twice against a single Cataloged. The first
+				// spelling seen (frameworks, then names, in sorted order)
+				// is the one reported.
 				continue
 			}
-			seenPkg[key] = true
+			seenPkg[id] = append(seenPkg[id], e.Resolved)
 
 			stats.Components++
 			stats.Cataloged++
@@ -119,6 +129,24 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	}
 
 	return pkgs, stats, nil
+}
+
+// sameRelease reports whether v is one of the versions already emitted for
+// a package id, by NuGet's ordering (D9: the comparer that owns the rule,
+// not a second copy of it). A version the comparer cannot read falls back
+// to exact string equality, so an unreadable spelling is still reported
+// once and reaches the matcher, which surfaces it as unorderable, rather
+// than being folded into a readable neighbour.
+func sameRelease(seen []string, v string) bool {
+	for _, s := range seen {
+		if s == v {
+			return true
+		}
+		if c, err := (version.NuGet{}).Compare(s, v); err == nil && c == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedFrameworks(m map[string]map[string]entry) []string {

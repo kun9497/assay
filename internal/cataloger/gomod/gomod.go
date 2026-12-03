@@ -220,10 +220,10 @@ func directives(data []byte) (requires []requirement, replaceAny, replaceExact m
 func apply(keyword, body string, requires *[]requirement, replaceAny, replaceExact map[string]replacement) error {
 	switch keyword {
 	case "require":
-		fields := strings.Fields(body)
+		fields := tokenize(body)
 		var path, version string
 		if len(fields) >= 1 {
-			p, ok := parseModulePath(fields[0])
+			p, ok := fields[0].modulePath()
 			if !ok {
 				// Not a module path at all. Two shapes reach here and they
 				// want opposite answers.
@@ -241,13 +241,18 @@ func apply(keyword, body string, requires *[]requirement, replaceAny, replaceExa
 				// go.mod look like a scan with three things it could not
 				// evaluate, which is a different and less actionable claim
 				// than "this file is not valid".
-				if !strings.HasPrefix(fields[0], `"`) {
-					return fmt.Errorf("require %s: not a module path", fields[0])
+				if !fields[0].quoted {
+					return fmt.Errorf("require %s: not a module path", fields[0].raw)
 				}
 			} else {
 				path = p
 				if len(fields) >= 2 {
-					version = fields[1]
+					// The version is a go.mod string too: `"v0.1.0"` is
+					// v0.1.0 to `go mod edit -json`, and handing the
+					// quotes to the comparer made every advisory
+					// unorderable (QA 2026-12-02 E1). One that cannot be
+					// unquoted is no version, a counted skip.
+					version = fields[1].value()
 				}
 			}
 		}
@@ -301,79 +306,154 @@ const (
 	// safe to fall through: the require entry it was meant to redirect
 	// would otherwise keep reporting as itself, unreplaced.
 	replaceMalformed replaceOutcome = iota
-	// replaceUnkeyed: the left-hand module path itself could not be
-	// resolved - almost always a quoted path containing an internal space,
-	// split apart by this scan's whitespace-based field splitting before
-	// the quote is ever seen as one token. There is no key to register a
-	// replacement under, so this directive contributes nothing - not an
-	// error, since the real go tool accepts this file.
+	// replaceUnkeyed: the left-hand module path itself is not one this scan
+	// can key on - a quoted path containing a space, or one that cannot be
+	// unquoted. There is no key to register a replacement under, so this
+	// directive contributes nothing; the require line for that same path
+	// degrades to its own counted skip.
 	replaceUnkeyed
 	// replaceOK: oldPath/oldVersion/rep are valid and should be registered.
 	replaceOK
 )
 
-// parseReplace splits a replace directive body on "=>". The right-hand
-// side's field count decides its shape: two fields is a module and a
-// version, one field is a filesystem path with no version. oldVersion is
-// empty when the left-hand side named no version (an unqualified replace).
+// parseReplace splits a replace directive body on its "=>" token, as go.mod's
+// own grammar does. The right-hand side's token count decides its shape: two
+// tokens is a module and a version, one is a filesystem path with no
+// version. oldVersion is empty when the left-hand side named no version (an
+// unqualified replace).
 //
-// A quoted value containing an internal space - most often a filesystem
-// path like "../my dir" or "C:\Users\John Doe" - is split apart by this
-// scan's whitespace-based field splitting before the quote is ever seen as
-// one token, on either side of "=>". The real go tool accepts such a file
-// (a local replace into a path containing a space is ordinary on Windows),
-// so this is deliberately NOT folded into replaceMalformed: the affected
-// side degrades to replaceUnkeyed (left) or a filesystem replacement
-// (right, since its value is discarded either way - Parse never uses it).
+// A quoted value containing a space - most often a filesystem path like
+// "../my dir" or "C:\Users\John Doe" - is one token (see tokenize), so a
+// local replace into such a path is a filesystem replacement, as the real
+// go tool reads it.
 func parseReplace(body string) (oldPath, oldVersion string, rep replacement, outcome replaceOutcome) {
-	parts := strings.SplitN(body, "=>", 2)
-	if len(parts) != 2 {
+	tokens := tokenize(body)
+	arrow := -1
+	for i, t := range tokens {
+		// raw keeps a quoted token's quotes, so `"=>"` is never the arrow.
+		if t.raw == "=>" {
+			arrow = i
+			break
+		}
+	}
+	if arrow < 0 {
 		return "", "", replacement{}, replaceMalformed
 	}
 
-	left := strings.Fields(parts[0])
+	left, right := tokens[:arrow], tokens[arrow+1:]
 	if len(left) == 0 {
 		return "", "", replacement{}, replaceMalformed
 	}
-	oldPath, pathOK := parseModulePath(left[0])
+	oldPath, pathOK := left[0].modulePath()
 	if !pathOK {
 		return "", "", replacement{}, replaceUnkeyed
 	}
 	if len(left) >= 2 {
-		oldVersion = left[1]
+		// Unquoted like every other go.mod string. Kept verbatim, the
+		// quoted `"v0.58.0"` keyed the replacement under a version no
+		// require carries, so the module scanned as itself instead of
+		// what replaced it (QA 2026-12-02 E1); a version that really
+		// differs still matches nothing, as it must.
+		oldVersion = left[1].value()
 	}
 
-	right := strings.Fields(parts[1])
 	if len(right) == 0 {
 		return "", "", replacement{}, replaceMalformed
 	}
-	if looksQuoted(right[0]) {
-		return oldPath, oldVersion, replacement{filesystem: true}, replaceOK
-	}
 	switch len(right) {
 	case 1:
+		// Also an unterminated quote, which tokenize returns as one last
+		// token: go rejects that file, and the value could only be a
+		// filesystem path Parse discards anyway.
 		return oldPath, oldVersion, replacement{filesystem: true}, replaceOK
 	case 2:
-		newPath, newPathOK := parseModulePath(right[0])
+		newPath, newPathOK := right[0].modulePath()
 		if !newPathOK {
 			return "", "", replacement{}, replaceMalformed
 		}
-		return oldPath, oldVersion, replacement{path: newPath, version: right[1]}, replaceOK
+		return oldPath, oldVersion, replacement{path: newPath, version: right[1].value()}, replaceOK
 	default:
 		return "", "", replacement{}, replaceMalformed
 	}
 }
 
-// looksQuoted reports whether field opens a go.mod quoted string but does
-// not close within the same whitespace-delimited token - the signature of a
-// value containing an internal space, split apart by this scan's naive
-// field splitting before the quote is ever seen as one token. Checked
-// separately from parseModulePath's own failure so a replace's right-hand
-// side can tell "split by whitespace" (recoverable as a filesystem
-// replacement - the value is discarded anyway) apart from "closes cleanly
-// but is otherwise unusable" (a genuine malformation).
-func looksQuoted(field string) bool {
-	return len(field) > 0 && field[0] == '"' && (len(field) < 2 || field[len(field)-1] != '"')
+// token is one go.mod argument. go.mod's lexer (golang.org/x/mod/modfile)
+// reads an interpreted "..." or raw `...` string as ONE token, spaces and
+// all, and every argument of require and replace -- paths and versions
+// alike -- is unquoted before use. Splitting on whitespace instead cut a
+// quoted path with a space in two and kept the quotes on a quoted version.
+type token struct {
+	raw    string // as written
+	val    string // unquoted when quoted and ok, raw otherwise
+	quoted bool   // opened with " or `
+	ok     bool   // false for a quote that never closes or cannot be unquoted
+}
+
+// value is the token's string value, or "" when it was quoted and could not
+// be read: no value at all, rather than one with stray quotes in it.
+func (t token) value() string {
+	if t.quoted && !t.ok {
+		return ""
+	}
+	return t.val
+}
+
+// modulePath resolves a module-path token: the unquoted value, which must
+// also look like a module path. A quote that never closes, or an invalid
+// escape inside one, is not a path: reporting it with a stray quote would
+// catalog unusable data as though it were real.
+func (t token) modulePath() (string, bool) {
+	if t.quoted && !t.ok {
+		return "", false
+	}
+	return t.val, looksLikeModulePath(t.val)
+}
+
+// tokenize splits a directive body into go.mod tokens.
+func tokenize(s string) []token {
+	var out []token
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			i++
+			continue
+		}
+		switch c {
+		case '"':
+			j := i + 1
+			for j < len(s) && s[j] != '"' {
+				if s[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			if j >= len(s) {
+				out = append(out, token{raw: s[i:], val: s[i:], quoted: true})
+				return out
+			}
+			raw := s[i : j+1]
+			u, err := strconv.Unquote(raw)
+			out = append(out, token{raw: raw, val: u, quoted: true, ok: err == nil})
+			i = j + 1
+		case '`':
+			j := strings.IndexByte(s[i+1:], '`')
+			if j < 0 {
+				out = append(out, token{raw: s[i:], val: s[i:], quoted: true})
+				return out
+			}
+			raw := s[i : i+j+2]
+			out = append(out, token{raw: raw, val: raw[1 : len(raw)-1], quoted: true, ok: true})
+			i += j + 2
+		default:
+			j := i
+			for j < len(s) && s[j] != ' ' && s[j] != '\t' && s[j] != '\r' && s[j] != '\n' {
+				j++
+			}
+			out = append(out, token{raw: s[i:j], val: s[i:j], ok: true})
+			i = j
+		}
+	}
+	return out
 }
 
 // splitKeyword returns the first token of line and everything after it,
@@ -426,31 +506,6 @@ func stripComment(line string) string {
 		out.WriteRune(c)
 	}
 	return out.String()
-}
-
-// parseModulePath resolves one module-path field, honoring go.mod's quoted
-// string form (e.g. `"github.com/a/b"`). A field that starts with `"` but
-// does not end with one in the SAME field is not a bare token that happens to
-// start with a quote - it is a quoted string this whitespace-based scan
-// cannot see across, most likely one containing an internal space - and
-// reporting it as a path with a stray leading quote would catalog unusable
-// data as though it were real. ok is false in that case, and in the case of
-// an invalid escape inside an otherwise well-formed quoted field.
-func parseModulePath(field string) (path string, ok bool) {
-	if field == "" {
-		return "", false
-	}
-	if field[0] != '"' {
-		return field, looksLikeModulePath(field)
-	}
-	if len(field) < 2 || field[len(field)-1] != '"' {
-		return "", false
-	}
-	u, err := strconv.Unquote(field)
-	if err != nil {
-		return "", false
-	}
-	return u, looksLikeModulePath(u)
 }
 
 // looksLikeModulePath reports whether a field could be a module path at all.
