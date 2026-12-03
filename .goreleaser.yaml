@@ -13,6 +13,16 @@ project_name: assay
 # No `before: go mod tidy` hook (D137's review of this file): a release must
 # build the committed go.mod and go.sum, the ones CI tested -- a tidy at
 # release time could ship a dependency set no test run saw.
+#
+# The one hook writes the README the archives carry (QA 2026-12-02 F14). The
+# committed README pins the release before this one -- the tagged commit
+# cannot contain its own SHA -- so an archive that packaged it told the
+# reader to install the previous release. The copy under .release/ (ignored
+# by git) pins the commit being released; release.yml reads it back out of
+# every archive before the release is published.
+before:
+  hooks:
+    - python3 scripts/release-pins.py archive-readme --sha {{ .FullCommit }} --out .release/README.md
 
 builds:
   - id: assay
@@ -51,7 +61,8 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
       - LICENSE
-      - README.md
+      - src: .release/README.md
+        strip_parent: true
 
 checksum:
   # One SHA256SUMS file the installer verifies the downloaded archive against.
@@ -96,5 +107,10 @@ release:
   github:
     owner: kun9497
     name: assay
-  draft: false
+  # Created as a draft: release.yml verifies the archives and the checksums
+  # signature against the tagged installer (scripts/verify-release.sh) and
+  # only then publishes it. A run that fails leaves a draft nobody can
+  # download; a re-run replaces it.
+  draft: true
+  replace_existing_draft: true
   prerelease: auto

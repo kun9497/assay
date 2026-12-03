@@ -130,9 +130,28 @@ after every nightly run, from the live tag rather than from the run's own log:
 - `lastSuccess.finishedAt`: the last nightly that published. The nightly runs every 24 hours,
   so alert when this is older than about 36 hours.
 - `lastRun`: the most recent nightly, whatever its result.
-- `published`: what `db update` fetches right now: `digest`, `builtAt`, `dataAsOf` (with
-  `dataAsOfSource`) and `signed`/`signedBy`. `signed: false` means every `db update` is being
-  refused until the publisher signs the digest.
+- `published`: what the tag served **when it was last read**, at `published.observedAt`:
+  `digest`, `builtAt`, `dataAsOf` (with `dataAsOfSource`) and `signed`/`signedBy`. It is the
+  last observation, not a live one: when a run cannot read the tag or its signature, it keeps
+  the previous `published` unchanged, with its old `observedAt`, and sets `publishedError`.
+- `publishedError`: why this run could not read the tag. Present only while the read fails.
+
+Read the two together, `publishedError` first, before trusting `signed`:
+
+| `publishedError` | `published` | What it tells you |
+|---|---|---|
+| absent | present, `observedAt` ≈ `generatedAt` | A current observation. `signed: true` means `db update` installs this digest; `signed: false` means every `db update` is refused until the publisher signs it. |
+| present | present, `observedAt` older than `generatedAt` | A previous observation. The tag may have moved since, to an unsigned or different digest: do not report the current signature state, report "unknown since `observedAt`", and alert if it lasts. |
+| present | absent | No observation yet. Nothing is known about the tag. |
+
+```sh
+curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json | jq -r '
+  if .publishedError then
+    if .published then "unknown since \(.published.observedAt) (last seen signed=\(.published.signed)): \(.publishedError)"
+    else "never observed: \(.publishedError)" end
+  elif .published.signed then "signed \(.published.digest) at \(.published.observedAt)"
+  else "UNSIGNED \(.published.digest) at \(.published.observedAt): db update refuses it" end'
+```
 
 A failing ops workflow also keeps one pinned issue open in this repository until it recovers.
 
@@ -231,9 +250,31 @@ ignore file is applied, nothing is looked for, and the report's provenance recor
 A rule waives a finding only if EVERY field it names matches (`reason` is mandatory; a rule
 with no match field is refused because it would waive everything). Waived findings are
 **shown, never hidden**: the report counts them ("N suppressed"), names each with its
-reason, and they do not trip `--fail-on` — but they stay in the output (SARIF marks them as
-standard `suppressions`, which GitHub shows as dismissed). An expired rule stops waiving and
-warns, so a waiver cannot outlive its justification unnoticed.
+reason, and they do not trip `--fail-on` — but they stay in the output. An expired rule stops
+waiving and warns, so a waiver cannot outlive its justification unnoticed.
+
+What a waiver changes, and where:
+
+- **The CI verdict.** A waived finding never trips `--fail-on*`, so it cannot fail the job on
+  its own; the exit code is decided by the active findings alone.
+- **The SARIF file.** A waived finding is still a result, with the `level` its severity gives
+  (`error` for a High), plus a standard SARIF `suppressions` entry: `kind: external` and the
+  waiver's reason as `justification`. Nothing is removed from the file.
+- **GitHub's alert state.** That is GitHub's to decide from the uploaded file, not assay's.
+  GitHub does not document that code scanning dismisses an alert for a result that carries
+  `suppressions`, and a GitHub-authored CodeQL manual ([deviation
+  records](https://github.com/github/codeql-coding-standards/blob/main/docs/user_manual.md#deviation-records))
+  states that code scanning does not support the property, so the alert is shown. Expect a
+  waived finding to appear as an **open** alert unless you have checked the alert state of an
+  uploaded result in your own repository. assay's own tests check the SARIF file only, not
+  the Security tab.
+
+To keep waived findings off the Security tab, either dismiss those alerts in GitHub yourself, or
+upload a copy without them and keep the full file as the record:
+
+```sh
+jq 'del(.runs[].results[] | select((.suppressions // []) | length > 0))' assay.sarif > assay-active.sarif
+```
 
 One finding can stand for several CVEs: an errata from Amazon, Oracle, Rocky, AlmaLinux or
 Fedora fixes a group of them and is reported once, under the errata's id. A waiver naming ONE

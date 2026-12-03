@@ -213,9 +213,36 @@ function Install-Assay([string]$BinDir, [string]$Version) {
         $x = Join-Path $tmp 'x'
         Expand-Archive -LiteralPath (Join-Path $tmp $archive) -DestinationPath $x -Force
         $exe = Join-Path $x 'assay.exe'
-        if (-not (Test-Path -LiteralPath $exe)) { throw "assay: $archive holds no assay.exe" }
+        # QA 2026-12-03 H8: a signed, checksummed zip can still hold an
+        # empty member, or a directory of that name; either replaced the
+        # existing install with nothing and reported success. install.sh
+        # refuses an empty extraction the same way.
+        $member = Get-Item -LiteralPath $exe -Force -ErrorAction SilentlyContinue
+        if (-not $member) { throw "assay: $archive holds no assay.exe -- refusing to install" }
+        if ($member.PSIsContainer -or $member.Length -le 0) {
+            throw "assay: $archive's assay.exe is empty or not a file -- refusing to install it"
+        }
+        # QA 2026-12-02 C13: Copy-Item onto a directory named assay.exe
+        # copies INTO it, so the binary landed at assay.exe\assay.exe while
+        # the outer path was reported installed.
+        $dest = Join-Path $BinDir 'assay.exe'
+        if (Test-Path -LiteralPath $dest -PathType Container) {
+            throw "assay: $dest is a directory -- refusing to install"
+        }
         New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-        Copy-Item -LiteralPath $exe -Destination (Join-Path $BinDir 'assay.exe') -Force
+        # Staged beside the destination and moved over it only once the copy
+        # is whole ($ErrorActionPreference is Stop, so a failed copy throws),
+        # and a failure part way leaves the existing install as it was. The
+        # cleanup runs only when the copy or the move failed -- a move that
+        # succeeded took the staged file with it -- which is why deleting it
+        # leaves the harness green: no case makes the move fail.
+        $staged = Join-Path $BinDir ('.assay-install-' + [guid]::NewGuid().ToString('N') + '.exe')
+        try {
+            Copy-Item -LiteralPath $exe -Destination $staged
+            Move-Item -LiteralPath $staged -Destination $dest -Force
+        } finally {
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        }
     } finally {
         [Net.ServicePointManager]::SecurityProtocol = $tls
         Remove-Item -Recurse -Force -LiteralPath $tmp -ErrorAction SilentlyContinue

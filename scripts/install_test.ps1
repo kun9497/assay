@@ -30,15 +30,27 @@ foreach ($k in 'key1', 'key2', 'attacker') {
 # New-Release <tag> <key> <root> [label]: a zip holding assay.exe (whose bytes
 # name the release, so the installed file can be checked), a GoReleaser
 # checksums file, and the base64 DER signature cosign sign-blob writes.
-function New-Release([string]$Tag, [string]$Key, [string]$Root, [string]$Label = 'genuine') {
+# Member is the shape the zip's assay.exe takes (QA 2026-12-03 H8): file
+# (the genuine one), empty (zero bytes), dir (a directory of that name), or
+# missing (the zip holds only another file).
+function New-Release([string]$Tag, [string]$Key, [string]$Root, [string]$Label = 'genuine', [string]$Member = 'file') {
     $ver = $Tag.TrimStart('v')
     $dir = Join-Path $Root $Tag
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $work = Join-Path $tmp "work-$Tag-$Label-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Path $work | Out-Null
-    [IO.File]::WriteAllText((Join-Path $work 'assay.exe'), "assay $Tag ($Label build)")
+    switch ($Member) {
+        'file' { [IO.File]::WriteAllText((Join-Path $work 'assay.exe'), "assay $Tag ($Label build)") }
+        'empty' { [IO.File]::WriteAllBytes((Join-Path $work 'assay.exe'), [byte[]]@()) }
+        'dir' {
+            New-Item -ItemType Directory -Path (Join-Path $work 'assay.exe') | Out-Null
+            [IO.File]::WriteAllText((Join-Path (Join-Path $work 'assay.exe') 'inner'), 'not an executable')
+        }
+        'missing' { [IO.File]::WriteAllText((Join-Path $work 'README.md'), 'no executable here') }
+        default { throw "harness: unknown member shape $Member" }
+    }
     $zip = "assay_${ver}_windows_${arch}.zip"
-    Compress-Archive -Path (Join-Path $work 'assay.exe') -DestinationPath (Join-Path $dir $zip) -Force
+    Compress-Archive -Path (Join-Path $work '*') -DestinationPath (Join-Path $dir $zip) -Force
     $sums = "assay_${ver}_checksums.txt"
     $hash = (Get-FileHash -Algorithm SHA256 (Join-Path $dir $zip)).Hash.ToLowerInvariant()
     # A second, unrelated line, as a real checksums file has one per asset.
@@ -88,11 +100,13 @@ try {
     # --- runner ---------------------------------------------------------------
     $shells = @(Get-Command pwsh, powershell -ErrorAction SilentlyContinue | ForEach-Object { $_.Source })
     function Run-Case([string]$Name, [string]$Script, [int]$Want, [string]$Needle, [string[]]$Extra = @(),
-        [hashtable]$Env = @{}, [string]$Absent = '') {
+        [hashtable]$Env = @{}, [string]$Absent = '', [scriptblock]$Seed = $null) {
         foreach ($sh in $shells) {
             $edition = [IO.Path]::GetFileNameWithoutExtension($sh)
             $bin = Join-Path $tmp "bin-$Name-$edition"
             if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
+            # Seed lays down what the install directory held before the run.
+            if ($Seed) { New-Item -ItemType Directory -Path $bin | Out-Null; & $Seed $bin }
             $saved = @{}
             $Env['ASSAY_RELEASE_BASE'] = if ($Env.ContainsKey('ASSAY_RELEASE_BASE')) { $Env['ASSAY_RELEASE_BASE'] } else { $base }
             $Env['ASSAY_ARCH'] = $arch
@@ -208,6 +222,45 @@ try {
     [IO.File]::WriteAllText("$sumsPath.sig", [Convert]::ToBase64String($keys['key1'].SignData([IO.File]::ReadAllBytes($sumsPath),
         [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.DSASignatureFormat]::Rfc3279DerSequence)))
     Run-Case C4 $k1 1 'is not listed in' -Env @{ ASSAY_RELEASE_BASE = "$base/c4" }
+
+    # C12 (QA 2026-12-02 C13): a directory already named assay.exe in the
+    # install directory. Copy-Item put the binary inside it and the
+    # installer reported the outer path; it must refuse and create nothing.
+    Run-Case C12-dest-is-dir $k1 1 'is a directory' -Absent 'installed v9.9.1' -Seed {
+        param($b) New-Item -ItemType Directory -Path (Join-Path $b 'assay.exe') | Out-Null
+    }
+    foreach ($sh in $shells) {
+        $edition = [IO.Path]::GetFileNameWithoutExtension($sh)
+        $b = Join-Path $tmp "bin-C12-dest-is-dir-$edition"
+        $d = Join-Path $b 'assay.exe'
+        if (-not (Test-Path -LiteralPath $d -PathType Container) -or @(Get-ChildItem -Force -LiteralPath $d).Count -ne 0) {
+            Write-Host "FAIL C12-dest-is-dir [$edition]: the directory is gone or something was written into it"; $fail = $true
+        }
+        if (@(Get-ChildItem -Force -LiteralPath $b).Count -ne 1) {
+            Write-Host "FAIL C12-dest-is-dir [$edition]: something besides the directory was left in $b"; $fail = $true
+        }
+    }
+
+    # C13 (QA 2026-12-03 H8): a correctly signed and checksummed zip whose
+    # assay.exe is empty, a directory, or absent. Each is refused and the
+    # existing installation is left byte for byte.
+    $previous = { param($b) [IO.File]::WriteAllText((Join-Path $b 'assay.exe'), 'previous install') }
+    foreach ($m in 'empty', 'dir', 'missing') {
+        New-Release v9.9.1 key1 (Join-Path $root "c13-$m") genuine $m
+        Run-Case "C13-$m" $k1 1 'refusing to install' -Env @{ ASSAY_RELEASE_BASE = "$base/c13-$m" } -Seed $previous -Absent 'installed v9.9.1'
+        Assert-Installed "C13-$m" 'previous install'
+    }
+    # The control: the genuine release over an existing install replaces it,
+    # and leaves nothing staged beside it.
+    Run-Case C13-replace $k1 0 'installed v9.9.1' -Seed $previous
+    Assert-Installed C13-replace 'assay v9.9.1 (genuine build)'
+    foreach ($sh in $shells) {
+        $edition = [IO.Path]::GetFileNameWithoutExtension($sh)
+        $b = Join-Path $tmp "bin-C13-replace-$edition"
+        if (@(Get-ChildItem -Force -LiteralPath $b).Count -ne 1) {
+            Write-Host "FAIL C13-replace [$edition]: something besides assay.exe was left in $b"; $fail = $true
+        }
+    }
 
     # C1-space: a temp directory with a space in its path
     $spaced = Join-Path $tmp 'sp ace'; New-Item -ItemType Directory -Path $spaced | Out-Null

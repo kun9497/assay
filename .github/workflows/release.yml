@@ -1,7 +1,8 @@
 # Cut a release from a pushed semver tag: cross-build every platform's binary
 # with GoReleaser and attach them, plus a checksums file and its signature,
-# to the GitHub Release; attest build provenance; then pin the README's
-# install one-liner to the commit the release was built from.
+# to a draft GitHub Release; attest build provenance; verify the archives and
+# the signature with the tagged installer; publish the draft; then pin the
+# README's install one-liner to the commit the release was built from.
 #
 #   sh scripts/prepare-release.sh vX.Y.Z   # sets install.sh's VERSION and
 #                                          # install.ps1's $DefaultVersion
@@ -76,27 +77,40 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
 
+      # QA 2026-12-02 F14 and 2026-12-03 H9, while the release is a draft
+      # (.goreleaser.yaml): every archive's README pins this commit, whose
+      # installers default to this tag, and the installer AS TAGGED verifies
+      # the checksums signature, the archive and the binary it extracts. A
+      # signing secret rotated to a key that installer does not carry fails
+      # here, before anyone can download what it signed.
+      - name: Verify the release with the tagged installer before publishing
+        run: sh scripts/verify-release.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" dist
+
+      # The draft becomes the public release only after the check above.
+      # --latest is computed, not defaulted: publishing a draft marks it
+      # latest by default, and an older release finishing late must not take
+      # that from a newer one (QA 2026-12-02 F15).
+      - name: Publish the verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          latest=$(python3 scripts/release-pins.py latest --tag "$GITHUB_REF_NAME")
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest="$latest"
+
       # D137: the README one-liner names the COMMIT the release was built
       # from, never a tag -- a tag can be moved and raw.githubusercontent.com
       # re-serves the moved one; a commit SHA cannot. The tagged commit cannot
       # contain its own SHA, so the pin lands on main as the commit after it.
+      # QA 2026-12-02 F15: a file whose pin already names a newer release is
+      # left alone, and a push that loses a race re-reads main and decides
+      # again, so an older release finishing late never rolls the pins back.
       - name: Pin the README and CI-example install one-liners to this release's commit
         if: github.ref_type == 'tag'
         run: |
-          set -eu
-          git fetch --depth=1 origin main
-          git checkout -B main origin/main
-          for f in README.md README.ko.md docs/ci/github-actions.yml docs/ci/gitlab-ci.yml; do
-            sed -i -E \
-              -e "s#(raw\.githubusercontent\.com/kun9497/assay/)[^/]+(/install\.(sh|ps1))#\1$GITHUB_SHA\2#g" \
-              -e "s#(api\.github\.com/repos/kun9497/assay/contents/install\.(sh|ps1)\?ref=)[0-9a-f]{40}#\1$GITHUB_SHA#g" \
-              -e "s#(git -C assay-install checkout --detach )[0-9a-f]{40}#\1$GITHUB_SHA#g" "$f"
-          done
-          if git diff --quiet; then echo "install one-liners already pin ${GITHUB_SHA}"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "docs: pin the install one-liner to ${GITHUB_REF_NAME} (${GITHUB_SHA})"
-          git push origin main
+          python3 scripts/release-pins.py pin --sha "$GITHUB_SHA" --tag "$GITHUB_REF_NAME"
 
   # D138: one pinned issue per failing ops workflow, closed by the next
   # success. always(), so it runs when the job it watches failed; a
