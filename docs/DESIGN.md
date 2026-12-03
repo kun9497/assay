@@ -1123,6 +1123,13 @@ exited 0 while 24 findings went unmentioned.
       of that minor
 - [x] A Hummingbird fix stated without an epoch is read at the installed build's (D176)
 - [x] A ceiling on a total finding count is information in the weekly differential too (D177)
+- [x] An image-scoped VEX statement names exactly the image it names (D121, QA 2026-12-02/03) —
+      an image product's `arch`/`os`/`platform` qualifiers are held to the platform the scan
+      selected, so an index digest no longer waives every platform it lists; a digest in either
+      `@id` or `identifiers.purl` decides, so a tag beside it does not carry the waiver to the
+      next image pushed there; `pkg://oci/…` reads as `pkg:oci/…`; a purl repeating a
+      qualifier key is refused; `docker://alpine` is `docker.io/library/alpine`; the ignore
+      file must be a single YAML document
 - [x] A package listed in both `components` and the subject keeps its stated source version (D165)
       — whichever listing comes first; two stated versions or source names that contradict are judged
       on neither, as one target-cause skip naming both (exit 2 under the strict gate); QA 2026-11-10

@@ -129,6 +129,10 @@ func (p platformScope) matches(scanned string) bool {
 	if !p.named() {
 		return true
 	}
+	// scanned == "" is the rule stated, not a branch that decides: with
+	// nothing recorded every field of got is "", and a named scope has a
+	// non-empty field, so the comparison below refuses it too. Mutating the
+	// check away survives for that reason (verified 2026-12-03).
 	if p.contradictory || scanned == "" {
 		return false
 	}

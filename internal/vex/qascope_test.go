@@ -185,6 +185,23 @@ func TestRepeatedQualifierOnAnImageProductScopesToNothing(t *testing.T) {
 	}
 }
 
+// E9 on the finding's side: a package purl repeating a key answers to
+// neither value, so a single-valued statement cannot waive it by whichever
+// value happened to come first.
+func TestRepeatedQualifierOnTheFindingPURLMatchesNeitherValue(t *testing.T) {
+	for _, purl := range []string{
+		"pkg:apk/alpine/libssl3@3.1.4-r5?arch=x86_64&arch=aarch64",
+		"pkg:apk/alpine/libssl3@3.1.4-r5?arch=aarch64&arch=x86_64",
+	} {
+		for _, stated := range []string{"x86_64", "aarch64"} {
+			d := doc1(productFor("pkg:apk/alpine/libssl3@3.1.4-r5?arch=" + stated))
+			if _, sup, _ := d.Apply([]matcher.Finding{finding("CVE-2031-7001", purl)}, Target{}, func(string) {}); len(sup) != 0 {
+				t.Errorf("finding %s waived by arch=%s", purl, stated)
+			}
+		}
+	}
+}
+
 func TestIsImagePURLTypeSkipsSchemeSlashes(t *testing.T) {
 	for s, want := range map[string]bool{
 		"pkg:oci/app": true, "pkg://oci/app": true, "pkg:/docker/alpine": true, "PKG://Docker/alpine": true,

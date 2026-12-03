@@ -256,12 +256,13 @@ func TestRun_IgnoreFileWithASecondDocumentIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		code       int
+		why        string // the refusal's own words, so each case is told apart
 	}{
-		{"one document", rule, 0},
-		{"one document with a leading marker", "---\n" + rule, 0},
-		{"broken second document", rule + "---\nignore: [\n", 2},
-		{"valid second document", rule + "---\n" + rule, 2},
-		{"broken alone", "ignore: [\n", 2},
+		{"one document", rule, 0, ""},
+		{"one document with a leading marker", "---\n" + rule, 0, ""},
+		{"broken second document", rule + "---\nignore: [\n", 2, "after the first document: yaml:"},
+		{"valid second document", rule + "---\n" + rule, 2, "holds more than one YAML document"},
+		{"broken alone", "ignore: [\n", 2, "did not find expected node content"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := writeFile(t, "assay.yaml", tc.body)
@@ -272,8 +273,11 @@ func TestRun_IgnoreFileWithASecondDocumentIsRefused(t *testing.T) {
 			if tc.code == 0 && !suppressedPairs(doc)[pair{"libssl3", "CVE-2031-9002"}] {
 				t.Errorf("the one-document waiver did not apply: %v", suppressedPairs(doc))
 			}
-			if tc.code == 2 && !strings.Contains(stderr, "parse ignore config") {
+			if tc.code == 2 && !strings.Contains(stderr, "parse ignore config "+cfg+": ") {
 				t.Errorf("exit 2 without naming the config\nstderr: %s", stderr)
+			}
+			if !strings.Contains(stderr, tc.why) {
+				t.Errorf("stderr does not say %q\nstderr: %s", tc.why, stderr)
 			}
 		})
 	}
