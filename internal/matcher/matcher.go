@@ -979,7 +979,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				if seen[a.ID] {
 					continue
 				}
-				for _, aff := range a.Affected {
+				for _, aff := range coalesceAffected(a.Affected) {
 					// The store is keyed on (ecosystem, name), so a returned
 					// advisory can still carry entries for sibling packages — a Go
 					// advisory naming both github.com/foo/bar and .../bar/v2, for
@@ -1822,4 +1822,37 @@ func locationKey(p pkgmeta.Package) string {
 		b.WriteString(l.Install)
 	}
 	return b.String()
+}
+
+// coalesceAffected merges an advisory's entries for one package into one
+// before they are judged (QA 2026-12-03 C8). OSV lets a record list the same
+// package in several entries, one per release line or per import path, and
+// they are a union like the ranges inside one entry. Judged one entry at a
+// time, the first entry holding the version won: two entries [0, 2.0) and
+// [0, 3.0) advised 2.0 or 3.0 by the order they were written in, 2.0 was
+// still affected, and an open entry listed first turned --fail-on-unfixable
+// on. Merged, AffectsVersion walks every range, advises the bound that
+// clears them all and checks it (settleFix). Entries are merged only when
+// nothing else tells them apart: ecosystem, name, module stream and the
+// SLE codestream a Leap entry was mirrored from.
+func coalesceAffected(in []advisory.Affected) []advisory.Affected {
+	if len(in) < 2 {
+		return in
+	}
+	type key struct{ eco, name, stream, mirrored string }
+	at := map[key]int{}
+	out := make([]advisory.Affected, 0, len(in))
+	for _, aff := range in {
+		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom}
+		i, ok := at[k]
+		if !ok {
+			at[k] = len(out)
+			out = append(out, aff)
+			continue
+		}
+		m := &out[i]
+		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
+		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
+	}
+	return out
 }

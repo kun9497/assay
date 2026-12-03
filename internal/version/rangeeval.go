@@ -3,6 +3,7 @@ package version
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
 )
@@ -108,6 +109,9 @@ func AffectsVersion(c Comparer, v string, a advisory.Affected) (bool, Evidence, 
 			if released := releasedFixBelow(c, v, a.Ranges); released != "" {
 				best.Reason = describeReleased(v, released)
 			}
+		}
+		if best.Fixed != "" {
+			best = settleFix(c, best, a)
 		}
 		return true, best, nil, nil
 	}
@@ -794,4 +798,69 @@ func rangeComparer(c Comparer, t advisory.RangeType) Comparer {
 		return SemVer{}
 	}
 	return c
+}
+
+// settleFix checks the fix the walk advises against the entry it came from
+// (QA 2026-12-03 G2). An advisory may write one release line as windows that
+// meet -- Drupal's persistent_login 2.x is [2.0.0, 2.1.0), [2.1.0, 2.2.0),
+// [2.2.0, 2.2.2) -- so the bound that closes the installed version's window
+// is itself inside the next one: 2.0.0 was told to upgrade to 2.1.0, then to
+// 2.2.0, and only 2.2.2 clears the advisory. The candidate is walked
+// forward through every bounded range that still holds it, to the first
+// version none holds. Two kinds of range do not move it, for the reasons
+// the walk itself gives: one it cannot order the candidate against (it
+// cannot take away what a readable range says), and an open window with no
+// bound at all (moreClearing advises the fix beside such a window, D163's
+// CSAF shape). When the walk cannot show a version -- the candidate is held
+// at a last_affected bound, by the enumerated list, or the walk stops going
+// up -- no fix is advised and the reason says why, rather than naming a
+// version that is still affected.
+func settleFix(c Comparer, best Evidence, a advisory.Affected) Evidence {
+	cand := best.Fixed
+	var passed []string
+	for step := 0; step <= len(a.Ranges); step++ {
+		var (
+			held bool
+			next Evidence
+		)
+		for _, r := range a.Ranges {
+			hit, ev, err := InRange(rangeComparer(c, r.Type), cand, r)
+			if err != nil || !hit || (ev.Fixed == "" && ev.LastAffected == "") {
+				continue
+			}
+			if !held || moreClearing(c, ev, next) {
+				held, next = true, ev
+			}
+		}
+		if !held {
+			for _, known := range a.Versions {
+				if cmp, err := c.Compare(cand, known); err == nil && cmp == 0 {
+					return unsettled(best, cand, "the advisory also lists it as affected")
+				}
+			}
+			if len(passed) > 0 {
+				best.Fixed = cand
+				best.Reason += fmt.Sprintf("; the advisory's own ranges still hold %s, so the first version clear of all of them is %s", strings.Join(passed, " and "), cand)
+			}
+			return best
+		}
+		if next.Fixed == "" {
+			return unsettled(best, cand, "a range of the advisory holds it up to "+next.LastAffected+" with no fix recorded")
+		}
+		if up, err := c.Compare(next.Fixed, cand); err != nil || up <= 0 {
+			return unsettled(best, cand, "the advisory's ranges do not show a later version that clears it")
+		}
+		passed = append(passed, cand)
+		cand = next.Fixed
+	}
+	return unsettled(best, cand, "the advisory's ranges do not show a later version that clears it")
+}
+
+// unsettled is settleFix's answer when no version can be shown to clear the
+// advisory: the verdict stands, no fix is named, and the reason says the one
+// the range gave is itself affected.
+func unsettled(best Evidence, cand, why string) Evidence {
+	best.Reason += fmt.Sprintf("; the advised fix %s does not clear the advisory: %s, so no fixed version can be named", cand, why)
+	best.Fixed = ""
+	return best
 }

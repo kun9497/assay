@@ -9757,6 +9757,12 @@ waiver for one CVE suppressed the notice and the CVEs beside it.
 **Gives up.** A waiver naming a USN id matches nothing once the notice is folded. The id is not
 made a name of the CVE findings, because the same waiver would then suppress them.
 
+**Revised (2026-12-03, QA F4).** "Nothing may be lost" now covers the notice's band and fix: it
+stays when it is rated above a CVE finding it would fold into, or states a fix above that finding's
+(by the package's comparer; a pair that cannot be ordered keeps it). A High USN fixed in 3.0 had
+folded into a Low CVE fixed in 2.0, and the scan passed a High gate at a version the notice still
+covered. An unrated notice that says nothing else folds as before.
+
 ### D173 — A database records what it holds, and can be checked against it
 
 **Decision (2026-11-23).** The build stores a sha256 of each data bucket's entries in `Meta.Digests`.
