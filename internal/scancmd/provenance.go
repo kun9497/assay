@@ -122,6 +122,9 @@ func sidecarOverwritesInput(target string, opts Options) string {
 	if opts.ProvenanceFile == "" {
 		return ""
 	}
+	// Not yet written: no input can be it. (os.SameFile with a nil FileInfo
+	// is false too, so dropping this return is an equivalent mutation; it
+	// stays so the reason is stated rather than inherited.)
 	out, err := os.Stat(opts.ProvenanceFile)
 	if err != nil {
 		return ""

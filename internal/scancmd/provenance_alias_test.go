@@ -12,7 +12,7 @@ import (
 func TestSidecarOverwritesInput_Inputs(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	for _, f := range []string{"s.json", "rules.yaml", ".assay.yaml", "old.prov.json"} {
+	for _, f := range []string{"s.json", "rules.yaml", ".assay.yaml", "old.prov.json", "none"} {
 		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -33,6 +33,7 @@ func TestSidecarOverwritesInput_Inputs(t *testing.T) {
 		{"named ignore file", "x", Options{ProvenanceFile: abs("rules.yaml"), IgnoreFile: "rules.yaml"}, "rules.yaml"},
 		{"discovered ignore file", "x", Options{ProvenanceFile: abs(".assay.yaml")}, ".assay.yaml"},
 		{"--config none reads no ignore file", "x", Options{ProvenanceFile: abs(".assay.yaml"), IgnoreFile: IgnoreNone}, ""},
+		{"a sidecar named none under --config none", "x", Options{ProvenanceFile: abs("none"), IgnoreFile: IgnoreNone}, ""},
 		{"a --vex document", "x", Options{ProvenanceFile: abs("rules.yaml"), IgnoreFile: IgnoreNone, VEXFiles: []string{"s.json", "rules.yaml"}}, "rules.yaml"},
 	} {
 		if got := sidecarOverwritesInput(tc.target, tc.opts); got != tc.want {
