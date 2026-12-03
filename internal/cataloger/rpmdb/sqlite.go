@@ -104,10 +104,24 @@ func ReadSQLite(db []byte, walSize int64, ecosystem, path string) (Result, error
 		// Refused, not replayed. Replaying the log would be the better answer
 		// and is recorded as deferred; refusing is the answer that cannot be
 		// quietly wrong, and this path has never been observed on a real image.
+		//
+		// The advice is what this reader can act on (QA 2026-12-03 L9). It
+		// used to say "copy the -wal and -shm files alongside it" -- but the
+		// log being alongside is why the read is refused, and adding the
+		// -shm changes nothing, so following it gave the same exit 2. What
+		// works is a database file that holds every change: a checkpoint
+		// with TRUNCATE folds the log into it and leaves the log empty, and
+		// a log of no frames is read normally (TestReadSQLite_
+		// CheckpointedCopyIsRead holds the advice against real SQLite's
+		// output).
 		return Result{}, fmt.Errorf(
-			"%w: %s has a %d-byte write-ahead log, so the database file alone is not current; "+
-				"copy the -wal and -shm files alongside it, or checkpoint the database first",
-			ErrSQLite, path, walSize)
+			"%w: %s has a %d-byte write-ahead log holding changes the database file does not; "+
+				"this scan reads the database file alone and does not replay the log, so the -wal and "+
+				"-shm files beside it do not help. Checkpoint the database where the image is built "+
+				"(sqlite3 /%s 'PRAGMA wal_checkpoint(TRUNCATE)' in the step that changed it, which "+
+				"leaves the log empty) and scan the rebuilt image, or scan an SBOM of this image "+
+				"written by a tool that reads the log",
+			ErrSQLite, path, walSize, path)
 	}
 
 	f, err := openSQLite(db)

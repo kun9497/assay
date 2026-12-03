@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -342,9 +343,42 @@ func TestReadSQLite_NoPackagesTable(t *testing.T) {
 // The fixtures are committed, so a rename or a stray clean is caught here
 // rather than as a confusing failure inside every other test.
 func TestFixturesExist(t *testing.T) {
-	for _, p := range []string{fixture, walFixture, walSidecar} {
+	for _, p := range []string{fixture, walFixture, walSidecar, walCheckpointed} {
 		if _, err := os.Stat(filepath.FromSlash(p)); err != nil {
 			t.Errorf("fixture %s: %v", p, err)
 		}
+	}
+}
+
+// walCheckpointed is walFixture after real SQLite (Python's sqlite3) opened
+// it beside walSidecar and ran PRAGMA wal_checkpoint(TRUNCATE), the step the
+// refusal's advice names (QA 2026-12-03 L9): integrity_check ok, three rows,
+// and the log folded in and removed on close.
+const walCheckpointed = "testdata/rpmdb-wal-checkpointed.sqlite"
+
+// L9: the advice works. The refusal used to say to copy the -wal and -shm
+// beside the database, which is the state it refuses; the checkpointed copy
+// it now names is read whole, zlib (the package only the log held)
+// included, with no log or with the empty one TRUNCATE leaves.
+func TestReadSQLite_CheckpointedCopyIsRead(t *testing.T) {
+	db := read(t, walCheckpointed)
+	for _, wal := range []int64{WALAbsent, 0} {
+		res, err := ReadSQLite(db, wal, "", fixturePath)
+		if err != nil {
+			t.Fatalf("walSize %d: %v", wal, err)
+		}
+		names := map[string]bool{}
+		for _, p := range res.Packages {
+			names[p.Name] = true
+		}
+		if len(res.Packages) != 3 || !names["zlib"] {
+			t.Errorf("walSize %d: %d packages %v, want the three real SQLite reads, zlib included", wal, len(res.Packages), names)
+		}
+	}
+	// And the refusal names that step and not the copy.
+	_, err := ReadSQLite(read(t, walFixture), int64(len(read(t, walSidecar))), "", "var/lib/rpm/rpmdb.sqlite")
+	if err == nil || strings.Contains(err.Error(), "copy the -wal") ||
+		!strings.Contains(err.Error(), "PRAGMA wal_checkpoint(TRUNCATE)") {
+		t.Errorf("refusal = %v, want the checkpoint step and no copy advice", err)
 	}
 }
