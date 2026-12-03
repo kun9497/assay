@@ -95,6 +95,8 @@ func TestClassify(t *testing.T) {
 		{"editable abbreviated", "--ed .", kindUnusable, "", "", ""},
 		{"ambiguous prefix is not an include", "--req base.txt", kindIgnorable, "", "",
 			"--req is --requirement or --require-hashes; pip refuses it, and it names no file this scan could follow"},
+		{"ambiguous prefix is not an editable", "--e .", kindIgnorable, "", "",
+			"--e is --extra-index-url or --editable; the last match is the editable, so resolving it is what must refuse"},
 		{"require-hashes is not an include", "--require-hashes", kindIgnorable, "", "", ""},
 		{"index url attached", "-ihttps://pypi.org/simple", kindIgnorable, "", "", ""},
 		{"config settings short form", "-Ckey=value", kindIgnorable, "", "",

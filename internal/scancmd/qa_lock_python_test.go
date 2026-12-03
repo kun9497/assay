@@ -125,6 +125,18 @@ func TestRun_QA1203_PythonLockfilesReadAsTheirToolsReadThem(t *testing.T) {
 		{"E3 poetry value comments", map[string][]byte{"poetry.lock": []byte("[[package]]\nname = \"qa-req\" # n\nversion = \"1.0.0\" # v\n")}, 1, []string{"qa-req@1.0.0"}},
 		{"E3 spaced header", map[string][]byte{"uv.lock": []byte("version = 1\n[[ package ]]\nname = \"qa-req\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\n")}, 1, []string{"qa-req@1.0.0"}},
 		{"E3 unterminated multi-line string", map[string][]byte{"poetry.lock": []byte("[[package]]\nname = \"pycparser\"\nversion = \"2.22\"\ndescription = \"\"\"open\n\n[[package]]\nname = \"qa-req\"\nversion = \"1.0.0\"\n")}, 2, nil},
+		{"E3 poetry spaced quoted header", map[string][]byte{"poetry.lock": []byte("[[ \"package\" ]]\nname = \"qa-req\"\nversion = \"1.0.0\"\n")}, 1, []string{"qa-req@1.0.0"}},
+		{"E3 uv unclosed array", map[string][]byte{"uv.lock": []byte("version = 1\n[[package]]\nname = \"qa-req\"\nversion = \"1.0.0\"\nsource = { registry = \"https://pypi.org/simple\" }\ndependencies = [\n")}, 2, nil},
+		{"E3 cargo unterminated string", map[string][]byte{"Cargo.lock": []byte("version = 3\n[[package]]\nname = \"qa-crate\"\nversion = \"1.0.0\"\nsource = \"registry+https://x\n")}, 2, nil},
+		{"E3 poetry unnamed header", map[string][]byte{"poetry.lock": []byte("[[package]]\nname = \"qa-req\"\nversion = \"1.0.0\"\n[[package]] x\nname = \"b\"\n")}, 2, nil},
+	}
+	// These rows' exit 2 must be the file reported unread, with its reason -
+	// not its lines counted as unpinned components, which also exits 2 but
+	// says the file was read.
+	unread := map[string]bool{
+		"H11 truncated UTF-16": true, "H11 UTF-32 BOM": true,
+		"E3 unterminated multi-line string": true, "E3 uv unclosed array": true,
+		"E3 cargo unterminated string": true, "E3 poetry unnamed header": true,
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -142,6 +154,8 @@ func TestRun_QA1203_PythonLockfilesReadAsTheirToolsReadThem(t *testing.T) {
 			var r struct {
 				Summary struct {
 					TargetIncomplete int `json:"targetIncomplete"`
+					UnreadManifests  int `json:"unreadManifests"`
+					Components       int `json:"components"`
 				} `json:"summary"`
 				Findings []struct {
 					Package struct {
@@ -166,6 +180,10 @@ func TestRun_QA1203_PythonLockfilesReadAsTheirToolsReadThem(t *testing.T) {
 			// not from anything else going wrong.
 			if c.exit == 2 && r.Summary.TargetIncomplete == 0 {
 				t.Errorf("exit 2 with targetIncomplete 0: the unread input was not disclosed")
+			}
+			if unread[c.name] && (r.Summary.UnreadManifests != 1 || r.Summary.Components != 0) {
+				t.Errorf("unreadManifests %d, components %d; want the file reported unread and nothing in it counted",
+					r.Summary.UnreadManifests, r.Summary.Components)
 			}
 		})
 	}

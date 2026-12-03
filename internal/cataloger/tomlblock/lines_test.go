@@ -84,6 +84,9 @@ func TestLines_RefusesWhatItCannotFollow(t *testing.T) {
 		"unclosed array":                  "deps = [\n  \"a\",\n",
 		"unclosed inline table":           "source = { registry = \"x\"\n",
 		"closing more than was opened":    "deps = ]\n",
+		// Balanced by the end of the file, so only the check at the close
+		// itself refuses it.
+		"closing before opening": "deps = ]\nmore = [\n",
 	} {
 		if got, err := Lines([]byte(in)); err == nil {
 			t.Errorf("%s: Lines = %q, nil; want an error", name, got)
@@ -130,6 +133,16 @@ func TestHeader(t *testing.T) {
 		if key != tc.key || array != tc.array || ok != tc.ok {
 			t.Errorf("Header(%q) = %q, %v, %v; want %q, %v, %v", tc.line, key, array, ok, tc.key, tc.array, tc.ok)
 		}
+	}
+}
+
+// A basic string holding an escape is not decoded, so it yields no field -
+// the block is then counted incomplete - rather than an undecoded name that
+// matches nothing. A literal string has no escapes and is read as written.
+func TestScan_EscapedValueYieldsNoField(t *testing.T) {
+	blocks := mustScan(t, []byte("[[package]]\nname = \"req\\u0075ests\"\nversion = '2.20.0'\n"))
+	if len(blocks) != 1 || blocks[0].Name != "" || blocks[0].Version != "2.20.0" {
+		t.Errorf("blocks = %+v, want no name and version 2.20.0", blocks)
 	}
 }
 

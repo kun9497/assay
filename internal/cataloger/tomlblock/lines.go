@@ -66,7 +66,10 @@ type lexer struct {
 
 // line consumes one physical line and returns it with its comment removed.
 // header is set for a table header line, whose brackets are the header's own
-// and are not counted as a value's.
+// and are not counted as a value's. Counting them anyway changes nothing a
+// test can see - a header Header accepts balances its own brackets, and one
+// that does not is refused either way - so mutating the flag survives; it
+// is kept so that the depth means what its name says.
 func (lx *lexer) line(s string, header bool) (string, error) {
 	var code strings.Builder
 	for i := 0; i < len(s); {
