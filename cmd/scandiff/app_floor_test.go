@@ -102,7 +102,7 @@ func TestRun_ApplicationPackagesFromAssaySpelling(t *testing.T) {
 		{"no coverage at all", `null`, []string{"floor=minApplicationPackages.Go", "floor=minApplicationPackages.npm"}, exitFindings},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			doc := []byte(`{"schemaVersion":20,"findings":[],"summary":{},"coverage":` + tc.coverage + `}`)
+			doc := []byte(`{"schemaVersion":20,"findings":[],"summary":{"components":0,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0},"coverage":` + tc.coverage + `}`)
 			for _, mode := range []bool{false, true} {
 				code, stderr := runOfflineMode(t, target, doc, mode)
 				if code != tc.code {

@@ -13,7 +13,7 @@ import (
 // emits (fixState, evidence.fixed), so a misspelled struct tag on this side
 // cannot round-trip its way to green. Package and CVE names are chosen not to
 // collide with one another (CLAUDE.md's substring rule).
-const assayOnlyDoc = `{"schemaVersion":8,"summary":{"components":5},"findings":[
+const assayOnlyDoc = `{"schemaVersion":8,"summary":{"components":5,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0},"findings":[
  {"package":{"name":"pkg-fixed"},"advisory":{"id":"CVE-2099-1001"},"fixState":"fixed","evidence":{"fixed":"1.2-1"}},
  {"package":{"name":"pkg-notfixed"},"advisory":{"id":"CVE-2099-1002"},"fixState":"not-fixed","evidence":{}},
  {"package":{"name":"pkg-wontfix"},"advisory":{"id":"CVE-2099-1003"},"fixState":"wont-fix","evidence":{}},

@@ -118,7 +118,7 @@ func TestCommittedTargets_LosingEveryMatchBreaches(t *testing.T) {
 // file a human edits.
 func TestRun_IncompleteCountersReadFromAssaySpelling(t *testing.T) {
 	target := Target{Name: "inc-literal", Ref: "unused", MaxFindings: 50}
-	doc := []byte(`{"schemaVersion":8,"findings":[],"summary":{"incompleteChecks":2,"targetIncomplete":1}}`)
+	doc := []byte(`{"schemaVersion":8,"findings":[],"summary":{"components":0,"notEvaluated":0,"incompleteChecks":2,"targetIncomplete":1,"findings":0}}`)
 	_, stderr := runOfflineGate(t, target, doc)
 	for _, want := range []string{
 		"breach: target=inc-literal floor=maxIncompleteChecks want=<=0 got=2",

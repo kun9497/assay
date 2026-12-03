@@ -73,6 +73,19 @@ type assayProvenance struct {
 type assayImageRecord struct {
 	ManifestDigest string `json:"manifestDigest"`
 	IndexDigest    string `json:"indexDigest"`
+	// Platform is the platform of the image read, "os/arch[/variant]"
+	// (D119): read by childMismatch to tell which child of an index the scan
+	// read when grype's manifest digest is not comparable.
+	Platform string `json:"platform"`
+}
+
+// image is the capture's record of the image read: provenance first (D120),
+// the top-level record (D119) when provenance carries none.
+func (d assayDocument) image() *assayImageRecord {
+	if d.Provenance.Target.Image != nil {
+		return d.Provenance.Target.Image
+	}
+	return d.Image
 }
 
 // digests is every digest the capture records for the image it scanned.
@@ -194,6 +207,10 @@ type grypeDocument struct {
 			ImageID        string   `json:"imageID"`
 			ManifestDigest string   `json:"manifestDigest"`
 			RepoDigests    []string `json:"repoDigests"`
+			// Config is the image config grype read, base64: its os,
+			// architecture and variant are the platform childMismatch holds
+			// to assay's.
+			Config string `json:"config"`
 		} `json:"target"`
 	} `json:"source"`
 }
