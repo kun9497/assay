@@ -2030,9 +2030,17 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	if debian {
 		exact = append(exact, debianVersionPath)
 	}
+	// QA 2026-12-03 I5: dpkg's diversions, for D162's ownership, on the pass
+	// already made -- only where dpkg's own lists are what owns files.
+	if use == dbDpkg {
+		exact = append(exact, dpkgdb.DiversionsPath)
+	}
 	exactFiles, err := img.Files(ctx, exact)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+	}
+	if f, ok := exactFiles[dpkgdb.DiversionsPath]; use == dbDpkg && ok {
+		owned.fromDiversions(f.Data)
 	}
 	if f, ok := exactFiles[debianVersionPath]; debian && ok && f.Data != nil {
 		target.Distro.PointRelease = pkgmeta.DebianPointRelease(string(f.Data), target.Distro.VersionID)

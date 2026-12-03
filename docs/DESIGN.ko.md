@@ -1045,7 +1045,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] 프로브된 위치가 그 파일을 소유한 OS 패키지를 이름 붙임 (D162) — `locations[].ownedBy`
       `{name, version}`, rpm의 BASENAMES/DIRNAMES/DIRINDEXES(세 백엔드 모두), apk의 `F:`/`R:` 줄, dpkg의
       `info/*.list`, pacman의 `files`에서; 뒤의 둘은 프로브 자체의 레이어 패스에서; 파일 단위의 정확한
-      소유; 스키마 19(추가형)
+      소유; 스키마 19(추가형). dpkg의 `diversions`를 적용(QA 2026-12-03 I5): 로컬 diversion된 경로는 어떤
+      패키지도 소유하지 않고, 패키지가 diversion한 경로는 그 패키지만, diversion 대상 경로는 원래 경로를
+      목록에 둔 패키지가 소유; diversions 파일을 읽을 수 없으면 어떤 dpkg 목록도 소유를 주장하지 않음
 - [x] 링크를 통해 설치된 npm 패키지를 논리 경로에서 읽음 (D160 개정) — 링크된 `package.json`이나 패키지
       디렉터리에서 `package.json` 하나씩, 대상은 걷지 않음; 해석되지 않는 후보는 unread, npm은 `partial`;
       스키마 22; QA 2026-11-10

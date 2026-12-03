@@ -1106,7 +1106,10 @@ exited 0 while 24 findings went unmentioned.
 - [x] A probed location names the OS package that owns its file (D162) —
       `locations[].ownedBy` `{name, version}` from rpm's BASENAMES/DIRNAMES/DIRINDEXES (all three
       backends), apk's `F:`/`R:` lines, dpkg's `info/*.list` and pacman's `files`, the last two in
-      the probes' own layer pass; exact-file ownership; schema 19 (additive)
+      the probes' own layer pass; exact-file ownership; schema 19 (additive). dpkg's
+      `diversions` apply (QA 2026-12-03 I5): a locally diverted path is owned by no package, a
+      path diverted by a package by that package alone, the diverted-to path by the package whose
+      list names the original; an unreadable diversions file leaves every dpkg list owning nothing
 - [x] An npm package installed through a link is read at its logical path (D160 revised) — a
       linked `package.json` or package directory, one `package.json` each, its target not walked;
       an unresolved candidate is unread and npm `partial`; schema 22; QA 2026-11-10
