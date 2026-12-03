@@ -7491,7 +7491,7 @@ from its SRPM keeps the binary's epoch (step 4) and the httpd fix stays hidden, 
 `TestRun_SBOMLoneRPMSubpackageKeepsItsOwnEpoch`; an SPDX `GENERATES` edge states the source's
 epoch and has no such gap (D152).
 
-**Revised (2026-12-03, QA ).** every candidate (same build, siblings, same name) is drawn from the
+**Revised (2026-12-03, QA H1).** every candidate (same build, siblings, same name) is drawn from the
 package's own ecosystem key, one release. An SBOM listing several releases built from one SRPM file
 name no longer lends one release's epoch to another. Image rpmdbs are one release and are
 unaffected.
@@ -9743,7 +9743,7 @@ already exists.
 **Held by** two tests through `Run` (the Debian shape, and the gate), a table of seven images
 through `catalogFromImage`, the Fedora shape in two spellings, and eight mutations.
 
-**Revised (2026-12-03, QA C1).** When the identity implies a format and its database is absent, the
+**Revised (2026-12-03, QA C1 C2).** When the identity implies a format and its database is absent, the
 old order still decides which database is read, but that database's packages are not keyed by the
 image's ecosystem: they are reported not evaluated and get no purl in the distro's namespace, which
 is the 'Not merged' reasoning applied to the fallback. The missing native database is reported not
