@@ -4410,6 +4410,15 @@ each. Applied one after another, a finding the first document suppressed was gon
 second was read. A tie goes to the last document given. The author is not weighed: whichever
 document is passed is trusted equally.
 
+**Revised (2026-12-03, QA L2).** Two documents with one `@id` and one author are revisions of one
+document, and only the newest is read: by `version` when both carry one, else by `last_updated`
+(the issue timestamp when absent). Given a withdrawn v1 (`fixed`) after its v2 (`affected`), the
+tie on statement timestamp had gone to v1 and the waiver came back. The superseded revision is
+named on stderr and its statements match nothing. Two revisions equal on both and different in
+content conflict: their statements still take part, but none suppresses, so the order the files
+were given in cannot decide it. Documents without both an `@id` and an author, and documents of
+different authors, keep the rule above.
+
 ### D105 — trivy joins the weekly differential, and the tool stops lying about its name
 
 **Decision.** The weekly differential (D93) gains trivy as a second comparison scanner.

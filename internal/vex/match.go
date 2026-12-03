@@ -61,12 +61,26 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 	stats = make([]Stats, len(docs))
 	var live []liveStatement
 	var owner []int // owner[i] is the document statement i came from
+	roles := revisionRoles(docs, warn)
 	for n, d := range docs {
+		if roles[n] == roleSuperseded {
+			// QA 2026-12-03 L2: an older revision of a document given
+			// beside its newer one is not read; its statements count as
+			// matching nothing.
+			stats[n] = Stats{Statements: len(d.Statements), Superseded: true}
+			for range d.Statements {
+				owner = append(owner, n)
+			}
+			continue
+		}
 		ls, st := d.liveStatements(target, warn)
 		stats[n] = st
 		for _, s := range ls {
 			s.index += len(owner)
 			s.doc = n
+			if roles[n] == roleConflicting {
+				s.suppresses = false
+			}
 			live = append(live, s)
 		}
 		for range d.Statements {
@@ -136,6 +150,9 @@ type Stats struct {
 	Unmatched  int
 	Skipped    int
 	OutOfScope int
+	// Superseded is true for a document a newer revision of it replaced
+	// (QA 2026-12-03 L2).
+	Superseded bool
 	// Applied is how many findings this document suppressed.
 	Applied int
 	// Waived is how many bundled CVEs this document exonerated one at a

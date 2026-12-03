@@ -23,6 +23,10 @@ All notable changes to this project are documented here. The format follows
   clean. A journal dpkg would refuse is reported not read, with the reason
   (`--fail-on-incomplete=target` exits 2); `tmp.i` and other non-numeric entries are ignored, as
   dpkg ignores them.
+- OpenVEX: of two documents with one `@id` and author, only the newest revision is applied
+  (`version`, else `last_updated`), whichever order `--vex` gives them in (QA 2026-12-03 L2, D104
+  revised). A withdrawn v1 given after its v2 had brought a Critical waiver back. Two revisions that
+  tie with different content conflict, and neither suppresses.
 
 ## [0.19.2] - 2026-11-25
 
