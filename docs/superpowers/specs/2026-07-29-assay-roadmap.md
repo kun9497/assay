@@ -3975,6 +3975,12 @@ output that parses as JSON is authoritative over the exit code. The tool never c
 divergence (CPE fallback, binary-classifier dupes) — floors absorb known noise, humans read
 the uploaded capture artifact when a floor trips.
 
+**Revised (2026-12-03, QA ).** Since QA 2026-12-03 an assay capture must carry every summary count
+the gate judges, the targets file refuses unknown keys, and a capture pair that read different
+children of one index (by manifest digest, or by platform when grype's manifest is the docker
+daemon's) is an ERROR before anything is measured; a local-layout target's scheme-less grype
+userInput is accepted when the manifests agree.
+
 ---
 
 ### D94 — Azure Linux: the rename is cosmetic, the release axis is not
@@ -9041,6 +9047,11 @@ is schema 2 for the new count and outcome. An affected label with
 no fix demanded is held by the finding's presence alone. The evidence line at a released-but-
 still-affected build said "no fixed version recorded" while the key held the released build's
 range beside it; D163 names that build there.
+
+**Revised (2026-12-03, QA ).** Since QA 2026-12-03 a run is one database (its whole provenance
+record, not only the artifact digest), one assay build (version and commit), and one sample per purl
+and CVE; an -offline capture whose scan applied a waiver is not judged; the labels file must be a
+single JSON value. Report schema 4 adds databaseBuiltAt and toolCommit.
 
 ---
 
