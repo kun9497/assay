@@ -81,7 +81,7 @@ func AffectsVersion(c Comparer, v string, a advisory.Affected) (bool, Evidence, 
 		rangeErr error
 	)
 	for _, r := range a.Ranges {
-		hit, ev, err := InRange(c, v, r)
+		hit, ev, err := InRange(rangeComparer(c, r.Type), v, r)
 		if err != nil {
 			if rangeErr == nil {
 				rangeErr = err
@@ -141,7 +141,16 @@ func AffectsVersion(c Comparer, v string, a advisory.Affected) (bool, Evidence, 
 	// same release, so it is returned rather than discarded and the caller
 	// records it. Dropping that record silently is what turns this from a loud
 	// miss into a quiet one.
-	var unreadable []string
+	//
+	// The whole list is read even after a match (QA 2026-12-03 C10): D30
+	// counts a verdict reached over an unread entry as incomplete, and
+	// stopping at the match counted only the unreadable entries listed
+	// before it, so the incomplete count, and --fail-on-incomplete, followed
+	// the order the list was written in.
+	var (
+		unreadable []string
+		listed     bool
+	)
 	for _, known := range a.Versions {
 		cmp, err := c.Compare(v, known)
 		if err != nil {
@@ -149,10 +158,13 @@ func AffectsVersion(c Comparer, v string, a advisory.Affected) (bool, Evidence, 
 			continue
 		}
 		if cmp == 0 {
-			return true, Evidence{
-				Reason: fmt.Sprintf("version %s is listed as affected", v),
-			}, unreadable, nil
+			listed = true
 		}
+	}
+	if listed {
+		return true, Evidence{
+			Reason: fmt.Sprintf("version %s is listed as affected", v),
+		}, unreadable, nil
 	}
 	return false, Evidence{}, unreadable, nil
 }
@@ -273,6 +285,19 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// judged on its own (A7, D154): the sort orders a close before an open at
 	// the same version, which is what two windows meeting at a version need,
 	// and would turn [X,X) and [X,X] into windows that never close.
+	// QA 2026-12-03 G8: a finite `limit` bounds the range from above,
+	// exclusively, as OSV's evaluation reads it -- a version is inside only
+	// when it is below some limit ("*" is no bound). Parked at the end of
+	// the sort and never acted on, a limit of 2.0.0 had left 2.0.0 and 2.0.1
+	// affected. A limit is no fix, so it never becomes Evidence.Fixed.
+	below, err := beforeLimits(c, v, r.Events)
+	if err != nil {
+		return false, Evidence{}, err
+	}
+	if !below {
+		return false, Evidence{}, nil
+	}
+
 	walked, taken := splitDegenerate(c, r.Events)
 	events, err := sortEvents(c, walked)
 	if err != nil {
@@ -719,4 +744,54 @@ func describe(v string, ev Evidence) string {
 	default:
 		return fmt.Sprintf("%s is at or above %s, with no fixed version recorded", v, lower)
 	}
+}
+
+// beforeLimits reports whether v is below the range's limits: true when the
+// range carries no finite limit, or when v is below at least one of them
+// (OSV evaluation: limit events, "*" meaning unbounded). An unreadable limit
+// is the advisory's data at fault, as unreadablePackageVersion tells it.
+func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, error) {
+	var limits []string
+	for _, e := range events {
+		if e.Limit == "" {
+			continue
+		}
+		if e.Limit == "*" {
+			return true, nil
+		}
+		limits = append(limits, e.Limit)
+	}
+	if len(limits) == 0 {
+		return true, nil
+	}
+	for _, l := range limits {
+		cmp, err := c.Compare(v, l)
+		if err != nil {
+			return false, unreadablePackageVersion(c, v, "limit", l, err)
+		}
+		if cmp < 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// rangeComparer is the order a range is evaluated in: the ecosystem's own,
+// except that a range typed SEMVER in a language ecosystem whose versions
+// are not SemVer is compared as SemVer, as OSV defines the type (QA
+// 2026-12-03 G9). A PyPI record's SEMVER fixed=1.0.0 holds 1.0.0-1, a
+// SemVer prerelease, where PEP 440 reads 1.0.0-1 as a post-release above
+// it. An installed version SemVer cannot read is then the package's own
+// version unreadable for that range, reported as a skip, not a clean
+// verdict. Bitnami (whose SEMVER ranges carry a revision rule of their own)
+// and the distribution comparers keep their order.
+func rangeComparer(c Comparer, t advisory.RangeType) Comparer {
+	if t != advisory.RangeSemver {
+		return c
+	}
+	switch c.(type) {
+	case PEP440, Gem, Maven, NuGet, Composer:
+		return SemVer{}
+	}
+	return c
 }

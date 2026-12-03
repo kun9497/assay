@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 24,
+  "findings": [
+    {
+      "package": {
+        "name": "demo-order",
+        "version": "1.0.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/demo-order@1.0.0",
+        "locations": [
+          {
+            "path": "sbom"
+          }
+        ]
+      },
+      "matchedName": "demo-order",
+      "matchedViaProvides": false,
+      "advisory": {
+        "id": "GHSA-2222-3333-4444"
+      },
+      "severity": "unknown",
+      "score": 0,
+      "evidence": {
+        "reason": "version 1.0.0 is listed as affected"
+      },
+      "ratings": [
+        {
+          "database": "GHSA",
+          "advisoryId": "GHSA-2222-3333-4444",
+          "severity": "unknown",
+          "score": 0,
+          "fixed": "",
+          "url": "",
+          "fixState": "unknown"
+        }
+      ],
+      "unfixable": true,
+      "fixState": "unknown",
+      "enrichment": []
+    }
+  ],
+  "skipped": [
+    {
+      "package": {
+        "name": "demo-order",
+        "version": "1.0.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/demo-order@1.0.0",
+        "locations": [
+          {
+            "path": "sbom"
+          }
+        ]
+      },
+      "advisoryId": "GHSA-2222-3333-4444",
+      "reason": "1 of 2 listed version(s) could not be compared, starting with \"unreleased\"",
+      "cause": "advisory"
+    }
+  ],
+  "suppressed": [],
+  "unread": [],
+  "summary": {
+    "components": 1,
+    "evaluated": 1,
+    "notEvaluated": 0,
+    "incompleteChecks": 1,
+    "targetIncomplete": 0,
+    "unreadManifests": 0,
+    "findings": 1,
+    "suppressed": 0,
+    "unknownSeverity": 1,
+    "unfixable": 1,
+    "wontFix": 0,
+    "knownExploited": 0,
+    "frozenKeys": 0
+  },
+  "coverage": [
+    {
+      "ecosystem": "npm",
+      "packages": 1,
+      "evaluated": 1,
+      "state": "live",
+      "provider": "osv",
+      "dataAsOf": ""
+    }
+  ],
+  "provenance": {
+    "tool": {
+      "name": "assay",
+      "version": "",
+      "commit": "",
+      "buildDate": "",
+      "dev": true
+    },
+    "database": {
+      "schema": 9,
+      "builtAt": "",
+      "ratings": [],
+      "frozen": [],
+      "renamed": []
+    },
+    "target": {
+      "argument": "demo-order.cdx.json",
+      "kind": "sbom",
+      "sha256": "95ccc5db1d4df27d269ccd7f075765189ae40a6a15f8463a8cf3dcad2c1ea9e8"
+    },
+    "policy": {
+      "failOn": null,
+      "failOnUnknown": false,
+      "failOnIncomplete": true,
+      "failOnIncompleteTarget": false,
+      "failOnUnfixable": false,
+      "failOnUnfixableWontFix": false,
+      "failOnKev": false,
+      "failOnEpss": null,
+      "failOnEol": false,
+      "dbMaxAge": null,
+      "dbMaxRatingAge": null,
+      "timeout": null,
+      "platform": {
+        "given": false
+      }
+    },
+    "waivers": {
+      "ignoreFile": {
+        "path": "none",
+        "discovered": false,
+        "rules": []
+      },
+      "vex": []
+    }
+  }
+}
