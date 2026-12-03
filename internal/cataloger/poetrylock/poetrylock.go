@@ -18,29 +18,24 @@
 // "single-line value"`) and either ignores or counts anything else — see
 // Parse and finalize for exactly which.
 //
-// Known limit: there is no state for a TOML multi-line string
-// (`"""..."""`). A `name` or `version` opened with one would have its
-// opening line read as a harmless empty match (parseQuotedAssignment finds
-// no closing quote on that line and returns ok=false), and every
-// continuation line would then be read as if it were ordinary content of
-// whatever block is still open — a continuation line that happened to read
-// exactly `name = "..."` would overwrite it, and one starting with `[`
-// would end the block early. This is accepted rather than handled: `name`
-// and `version` are never multi-line in a poetry-generated lockfile (they
-// are identifiers and version strings), and description — the one
-// free-text field poetry.lock carries — is always a single-line PyPI
-// summary. Handling a case Poetry does not produce would be scope creep
-// this task does not need.
+// Lines come from tomlblock.Lines, which removes comments outside strings
+// and leaves out every line inside a multi-line string (`"""..."""`) or a
+// multi-line array, so a continuation line that happens to read
+// `name = "..."` or to start with `[` is never taken for this file's own
+// structure. This paragraph used to accept that hazard as one Poetry never
+// produces; the comment after a header that QA E3 found is one Poetry's TOML
+// reader accepts, and reading the file as TOML reads it was the fix for both.
+// A `name` or `version` written as a multi-line string still yields no field,
+// and the block is counted, not guessed at.
 package poetrylock
 
 import (
-	"bufio"
-	"bytes"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/cataloger/tomlblock"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -166,16 +161,25 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		})
 	}
 
-	scanner := bufio.NewScanner(bytes.NewReader(data))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
+	// tomlblock.Lines, not a bufio.Scanner over the raw text: it removes a
+	// comment after a header or a value without touching a '#' inside a
+	// string, and leaves out the lines inside a multi-line string or array.
+	// Comparing raw lines with "[[package]]" took `[[package]] # locked`
+	// for some other table, and the package under it was finalized as
+	// nobody's - requests 2.20.0 gone from the inventory, nothing incomplete
+	// (QA E3). It also lifts the 64 KiB line limit the Scanner had.
+	lines, err := tomlblock.Lines(data)
+	if err != nil {
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	for _, line := range lines {
 		if strings.HasPrefix(line, "[") {
+			key, array, ok := tomlblock.Header(line)
+			if !ok {
+				return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: table header %q is not one this reader can name", path, line)
+			}
 			switch {
-			case line == "[[package]]":
+			case array && key == "package":
 				// A new package table starts. Whatever was pending from the
 				// previous one is now complete, however that turned out —
 				// finalize it before resetting cur, or its fields would
@@ -186,9 +190,9 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 				cur = pending{}
 				havePkg, sect = true, sectionPackage
 				sawHeader = true
-			case havePkg && line == "[package.source]":
+			case havePkg && !array && key == "package.source":
 				sect = sectionSource
-			case havePkg && (strings.HasPrefix(line, "[package.") || strings.HasPrefix(line, "[[package.")):
+			case havePkg && strings.HasPrefix(key, "package."):
 				// [package.dependencies], [package.extras] and the like:
 				// still this package's tables, so the block stays pending
 				// for a [package.source] that may follow, but their keys
@@ -239,9 +243,6 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		case "version":
 			cur.version = value
 		}
-	}
-	if serr := scanner.Err(); serr != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: %w", path, serr)
 	}
 	if havePkg {
 		// EOF with a block open — the last [[package]] in the file, which

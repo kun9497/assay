@@ -10,8 +10,10 @@ func TestParse_SourceKinds(t *testing.T) {
 	}{
 		{`{ registry = "https://pypi.org/simple" }`, true, false},
 		{`{ registry = "https://pypi.internal.example/simple" }`, true, false},
-		// The project itself when it is not a package: cataloged as before.
-		{`{ virtual = "." }`, true, false},
+		// The project itself when it is not a package: never installed, so
+		// shown and not counted, as an editable project is (QA B6).
+		{`{ virtual = "." }`, false, false},
+		{`{ virtual = "packages/tool" }`, false, false},
 		{`{ git = "https://github.com/someone/sourced-dist?rev=main#0123" }`, false, true},
 		{`{ url = "https://example.invalid/sourced_dist-3.2.0.tar.gz" }`, false, true},
 		{`{ path = "../vendor/sourced_dist-3.2.0.tar.gz" }`, false, true},

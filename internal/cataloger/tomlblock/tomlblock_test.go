@@ -48,7 +48,7 @@ func TestStringField(t *testing.T) {
 // opening a block does not clear cur, they then become the FIRST package's
 // name and version while its own lines are ignored as second assignments.
 func TestScan_PreambleIsNotPartOfTheFirstBlock(t *testing.T) {
-	blocks := Scan([]byte(`version = "1"
+	blocks := mustScan(t, []byte(`version = "1"
 name = "not-a-package"
 
 [[package]]
@@ -68,7 +68,7 @@ version = "1.0.0"
 // rather than being dropped — the caller counts it, and a block that vanishes
 // here is invisible to every counter downstream.
 func TestScan_IncompleteBlockKeepsItsPlace(t *testing.T) {
-	blocks := Scan([]byte(`[[package]]
+	blocks := mustScan(t, []byte(`[[package]]
 name = "first"
 version = "1.0.0"
 

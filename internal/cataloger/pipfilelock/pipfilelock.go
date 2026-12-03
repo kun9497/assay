@@ -159,7 +159,13 @@ func pinnedVersion(raw string) (string, bool) {
 	}
 	// A second operator or a comma means the string is a range expression
 	// ("==3.2,!=3.2.1"), not a pin, however it came to be in the file.
-	if strings.ContainsAny(v, ",<>=!~ ") {
+	//
+	// '!' alone is not an operator: it is PEP 440's epoch separator, and
+	// pipenv writes "==0!2.20.0" as it was resolved. Listing '!' here refused
+	// that pin, so a vulnerable requests scanned clean under --fail-on
+	// (QA K3). The one operator that contains '!' is "!=", whose '=' this set
+	// still catches.
+	if strings.ContainsAny(v, ",<>=~ ") {
 		return "", false
 	}
 	return v, true

@@ -60,7 +60,7 @@ func TestParse_UVLockReachesTheDispatch(t *testing.T) {
 func TestParse_UVLockDependencyTablesAreNotPackages(t *testing.T) {
 	root := writeTree(t, map[string]string{"uv.lock": uvLock})
 
-	target, stats, _, err := Parse(root)
+	target, stats, found, err := Parse(root)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -68,10 +68,15 @@ func TestParse_UVLockDependencyTablesAreNotPackages(t *testing.T) {
 	for _, p := range target.Packages {
 		got[p.Name] = p.Version
 	}
+	// The project itself is virtual: never installed, so it is named and not
+	// cataloged (QA B6). Its dependency table naming anyio is what this test
+	// is about, and anyio's own block carries two more.
 	want := map[string]string{
-		"the-project-itself": "0.1.0",
-		"anyio":              "4.13.0",
-		"idna":               "3.11",
+		"anyio": "4.13.0",
+		"idna":  "3.11",
+	}
+	if len(found.Unusable) != 1 || found.Unusable[0].Line != "the-project-itself" {
+		t.Errorf("unusable = %+v, want the virtual project named", found.Unusable)
 	}
 	if len(got) != len(want) {
 		t.Fatalf("packages = %v, want exactly %v", got, want)
@@ -85,8 +90,8 @@ func TestParse_UVLockDependencyTablesAreNotPackages(t *testing.T) {
 	if _, ok := got["sniffio"]; ok {
 		t.Error("sniffio was cataloged; it is named in a dependencies table, not declared as a package")
 	}
-	if stats.Components != 3 || stats.Cataloged != 3 {
-		t.Errorf("stats = %d components, %d cataloged; want 3 and 3", stats.Components, stats.Cataloged)
+	if stats.Components != 2 || stats.Cataloged != 2 {
+		t.Errorf("stats = %d components, %d cataloged; want 2 and 2", stats.Components, stats.Cataloged)
 	}
 }
 

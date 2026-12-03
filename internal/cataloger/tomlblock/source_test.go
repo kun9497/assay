@@ -3,7 +3,7 @@ package tomlblock
 import "testing"
 
 func TestScan_Source(t *testing.T) {
-	blocks := Scan([]byte(`[[package]]
+	blocks := mustScan(t, []byte(`[[package]]
 name = "cargo-git"
 version = "1.0.0"
 source = "git+https://github.com/someone/cargo-git#0123"

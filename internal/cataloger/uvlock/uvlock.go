@@ -9,6 +9,7 @@
 package uvlock
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
@@ -54,7 +55,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		stats   cyclonedx.Stats
 		skipped []Skipped
 	)
-	for _, b := range tomlblock.Scan(data) {
+	blocks, err := tomlblock.Scan(data)
+	if err != nil {
+		// Reported unread by the caller: a file whose blocks are not known
+		// is not a shorter inventory.
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	for _, b := range blocks {
 		switch sourceKey(b.Source) {
 		case "git", "url", "path", "directory":
 			// The version beside a git checkout, a URL archive or a path to
@@ -69,16 +76,25 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 				Reason: "resolves to a git, URL or path source; its version is not a PyPI release",
 			})
 			continue
-		case "editable":
-			// The project itself (when it is a package) and every workspace
-			// member: uv writes all of them as editable. Shown, not counted -
-			// pnpm's causeLocal (D103) - because counting would make every
-			// healthy uv scan incomplete, the defect npmlock's root "" key
-			// once had. "virtual" (a project that is not a package) is left
-			// cataloged as before.
+		case "editable", "virtual":
+			// The project itself and every workspace member: uv writes them
+			// as editable when they are packages and as virtual when they
+			// are not. Shown, not counted - pnpm's causeLocal (D103) -
+			// because counting would make every healthy uv scan incomplete,
+			// the defect npmlock's root "" key once had.
+			//
+			// "virtual" used to be cataloged as a PyPI release. A virtual
+			// project is never built or installed, so its name and version
+			// are the project's own: one named requests 2.20.0 with no
+			// dependencies reported four PyPI advisories against a venv
+			// with no requests in it (QA B6).
+			kind := "an editable"
+			if sourceKey(b.Source) == "virtual" {
+				kind = "a virtual"
+			}
 			skipped = append(skipped, Skipped{
 				Name:   b.Name,
-				Reason: "an editable source in this checkout (the project or a workspace member), nothing to evaluate",
+				Reason: kind + " source in this checkout (the project or a workspace member), nothing to evaluate",
 			})
 			continue
 		}
