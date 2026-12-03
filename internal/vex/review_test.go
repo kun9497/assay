@@ -153,6 +153,9 @@ func TestApply_RPMSourceVersionIsTheSRPMs(t *testing.T) {
 		{"another SRPM release", "pkg:rpm/redhat/lvm2@2.03.14-14.el8_10?arch=src&epoch=8", false},
 		{"no epoch where the binary has 8", "pkg:rpm/redhat/lvm2@2.03.14-15.el8_10?arch=src", false},
 		{"another epoch", "pkg:rpm/redhat/lvm2@2.03.14-15.el8_10?arch=src&epoch=7", false},
+		// F2: a NoSource source rpm is a source package as arch=src is.
+		{"arch=nosrc marks a source too", "pkg:rpm/redhat/lvm2@2.03.14-15.el8_10?arch=nosrc&epoch=8", true},
+		{"arch=nosrc at the binary's version", "pkg:rpm/redhat/lvm2@1.02.181-15.el8_10?arch=nosrc&epoch=8", false},
 	} {
 		for _, f := range []struct {
 			via string
@@ -162,6 +165,21 @@ func TestApply_RPMSourceVersionIsTheSRPMs(t *testing.T) {
 			if got := len(sup) == 1; got != tt.want {
 				t.Errorf("%s (%s): suppressed = %v, want %v", tt.name, f.via, got, tt.want)
 			}
+		}
+	}
+	// F2: a binary built from lvm2-2.03.14-15.el8_10.nosrc.rpm is judged
+	// against the source's version-release as one from the .src.rpm is.
+	nosrc := osFinding("CVE-2031-7001", "pkg:rpm/redhat/device-mapper-libs@1.02.181-15.el8_10?arch=x86_64&distro=rhel-8.10",
+		"device-mapper-libs", "8:1.02.181-15.el8_10", "lvm2", "8:1.02.181-15.el8_10")
+	nosrc.Package.Upstream = "lvm2-2.03.14-15.el8_10.nosrc.rpm"
+	for prod, want := range map[string]bool{
+		"pkg:rpm/redhat/lvm2@2.03.14-15.el8_10?arch=src&epoch=8":   true,
+		"pkg:rpm/redhat/lvm2@1.02.181-15.el8_10?arch=src&epoch=8":  false,
+		"pkg:rpm/redhat/lvm2@2.03.14-15.el8_10?arch=nosrc&epoch=8": true,
+	} {
+		_, sup, _ := doc1(Product{PURLAttr: prod}).Apply([]matcher.Finding{nosrc}, Target{}, func(string) {})
+		if got := len(sup) == 1; got != want {
+			t.Errorf("Upstream .nosrc.rpm, statement %s: suppressed = %v, want %v", prod, got, want)
 		}
 	}
 }

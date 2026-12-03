@@ -205,6 +205,12 @@ func TestScan_SPDXTwoSourceRPMEdgesContradict(t *testing.T) {
 	if reasons[0] != reasons[1] || !strings.Contains(reasons[0], "openssl 1.1.1k-1.el8 and qa-other 1.1.1k-1.el8") {
 		t.Errorf("reasons %q; want one reason naming both source rpms", reasons)
 	}
+	// A NoSource source rpm (arch=nosrc) generates its binary as a .src one
+	// does (F2).
+	nosrc := pkgEntry("SPDXRef-ssl", "openssl", "pkg:rpm/rocky/openssl@1.1.1k-1.el8?arch=nosrc&distro=rocky-8")
+	if v := qaScan(t, db, doc([]string{bin, nosrc}, edge("SPDXRef-ssl"))); v.exit != 1 || len(v.findings) != 1 || v.evaluated != 1 {
+		t.Errorf("nosrc source: exit %d findings %v evaluated %d; want the openssl advisory and the source package not judged, exit 1", v.exit, v.findings, v.evaluated)
+	}
 	// The purl's own upstream qualifier is the more specific statement and
 	// still wins over contradicting edges (D143).
 	pinned := pkgEntry("SPDXRef-bin", "qa-bin", "pkg:rpm/rocky/qa-bin@1.1.1k-1.el8?arch=x86_64&distro=rocky-8&upstream=openssl-1.1.1k-1.el8.src.rpm")
@@ -264,6 +270,16 @@ func TestScan_CycloneDXContradictingTrivySourceNames(t *testing.T) {
 	}
 	if reasons[0] != reasons[1] || !strings.Contains(reasons[0], "apt and qa-image") {
 		t.Errorf("reasons %q; want one reason naming both values", reasons)
+	}
+	// The same package listed twice, once plainly and once contradicting
+	// itself, stays unjudged whichever listing comes first.
+	plain := `{"type":"library","name":"qa-binary","version":"2.6.1","purl":"pkg:deb/debian/qa-binary@2.6.1?distro=debian-12"}`
+	torn := `{"type":"library","name":"qa-binary","version":"2.6.1","purl":"pkg:deb/debian/qa-binary@2.6.1?distro=debian-12","properties":[{"name":"` + n + `","value":"apt"},{"name":"` + n + `","value":"qa-image"}]}`
+	for name, comps := range map[string]string{"plain first": plain + "," + torn, "contradiction first": torn + "," + plain} {
+		v := qaScan(t, db, writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[`+comps+`]}`))
+		if v.exit != 2 || v.targetIncomplete != 1 {
+			t.Errorf("duplicate listing, %s: exit %d targetIncomplete %d reasons %v; want not evaluated, exit 2", name, v.exit, v.targetIncomplete, v.reasons)
+		}
 	}
 	// Two source versions contradict as well.
 	if v := qaScan(t, db, doc([2]string{n, "apt"}, [2]string{ver, "2.6.1"}, [2]string{ver, "2.6.3"})); v.exit != 2 || v.targetIncomplete != 1 {

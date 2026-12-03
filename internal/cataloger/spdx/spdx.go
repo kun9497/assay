@@ -464,10 +464,10 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 // other states; and two purls stating different values of one of them
 // contradict each other, and the package is judged on neither, with a
 // reason that reads the same in either order.
+//
+// other is always a fresh resolvePURL result, which never carries an
+// Unevaluable of its own; the relationship's source is applied after this.
 func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
-	if kept.Unevaluable == "" {
-		kept.Unevaluable = other.Unevaluable
-	}
 	switch {
 	case other.Source == nil:
 	case kept.Source == nil:
