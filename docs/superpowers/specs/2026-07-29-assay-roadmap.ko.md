@@ -5486,6 +5486,10 @@ busybox, arm64 > libssl3를 명시한 인덱스에서 amd64의 libssl3가 억제
 Photon)이거나 소스 버전이 SRPM의 version-release가 아닐 때만 쓴다(B3: mod_ssl의
 epoch 1이 설치되지 않은 httpd 1:2.4.62에 대한 문장과 맞았었다).
 
+**개정 (2026-12-03, QA F7).** VERSION_ID가 없는 Arch는
+distro=arch-<BUILD_ID>로 적는다(QA 2026-12-02 F7). syft의 BUILD_ID 대체
+규칙을 기억에 따른 것이며 재측정하지 않았다. Arch에만 적용한다.
+
 ---
 
 ### D122 — SUSE의 CSAF VEX 피드는 연도 접두사를 쓴다: delta 단계는 새 경로를, 새 경로만 읽는다
@@ -7077,6 +7081,10 @@ source 키 레코드에 대해:
 자신의 것과 같다: mod_ssl 만 있고 같은 SRPM 의 다른 패키지가 없는 문서는 바이너리의 epoch 를
 유지하고(4 단계) httpd fix 는 가려진 채로 남으며, `TestRun_SBOMLoneRPMSubpackageKeepsItsOwnEpoch`
 가 이를 고정한다; SPDX `GENERATES` 간선은 source 의 epoch 를 명시하므로 이 틈이 없다(D152).
+
+**개정 (2026-12-03, QA ).** 모든 후보(같은 빌드, 형제, 같은 이름)는 패키지 자신의 생태계
+키, 즉 한 릴리스 안에서만 가져온다. 같은 SRPM 파일명으로 빌드된 여러 릴리스를 담은 SBOM에서 한 릴리스의
+epoch가 다른 릴리스로 넘어가지 않는다. 이미지 rpmdb는 한 릴리스뿐이므로 영향이 없다.
 
 ---
 
@@ -8913,6 +8921,11 @@ apk(`F:`/`R:` 줄이 `usr/bin/tool`의 Go 바이너리를 소유하고, 두 번�
 레코드를 자기 레이어로 다시 쓴다. 그 사이에 이미지 작성자가 교체한 파일은 패키지 소유로 표시된다. JSON
 에만 나타나며 판정은 읽지 않는다. 닫으려면 파일을 레코드가 가진 digest 와 비교해야 한다.
 
+**개정 (2026-12-03, QA I5).** dpkg diversion을 적용한다(QA 2026-12-03
+I5): 로컬 diversion된 경로는 어떤 패키지도 소유하지 않는다. 패키지가 diversion한 경로는 그
+패키지만 소유한다. diversion 대상 경로는 원래 경로를 목록에 둔 유일한 비-diversion 패키지가
+소유한다. diversions 파일을 읽을 수 없으면 어떤 dpkg 목록도 소유를 주장하지 않는다.
+
 ---
 
 ### D168 — SBOM의 모순되거나 모호한 OS 증거는 해소하지 않고 보고한다 (D166 확장)
@@ -9029,6 +9042,14 @@ status.d, rpm, pacman — 로 처음 찾은 패키지 데이터베이스 하나�
 
 **지키는 것은** `Run` 을 통한 테스트 둘(Debian 모양, 그리고 게이트), `catalogFromImage` 를 통한 이미지
 일곱의 표, 두 가지 표기의 Fedora 모양, 그리고 mutation 여덟 개다.
+
+**개정 (2026-12-03, QA C1).** 신원이 특정 형식을 가리키는데 그 DB가 없으면, 어느 DB를
+읽을지는 여전히 기존 순서가 정한다. 다만 읽은 DB의 패키지는 이미지의 생태계로 키하지 않는다. 미평가로 보고하고
+배포판 네임스페이스의 purl도 주지 않는다. 이는 'Not merged'의 근거를 대체 경로에도 적용한 것이다.
+없는 본래 DB는 이미지 ID와 대신 읽은 DB를 함께 적어 미판독으로 보고한다(unread[], stderr,
+SARIF assay/not-read, 두 범위의 --fail-on-incomplete). 신원이 없는 이미지는
+기존 순서와 기존 키를 그대로 쓴다. 스키마 변경은 없다. 같은 패스에서 etc/os-release가 없으면
+usr/lib/os-release에서 신원을 읽는다(os-release(5) 순서, C1).
 
 ---
 
