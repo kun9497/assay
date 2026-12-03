@@ -80,6 +80,15 @@ type Affected struct {
 	// Advisory.Severity for a finding on this entry. Additive like
 	// ModuleStream -- advisories rebuild from providers on every db build.
 	Severity []Severity `json:"severity,omitempty"`
+	// Arches names the platform architectures this entry applies to, or
+	// none for every one. Oracle's OVAL gates each fix on the installed
+	// system's architecture ("Oracle Linux arch is x86_64"), and a fix it
+	// states for x86_64 alone says nothing about an aarch64 system: read
+	// arch-blind, ELSA-2026-13284's x86_64-only LibRaw fix was reported on
+	// aarch64 too (QA 2026-12-03 L4). The matcher applies the entry to a
+	// package whose system architecture is one of these, or is unknown.
+	// Additive like ModuleStream.
+	Arches []string `json:"arches,omitempty"`
 }
 
 // RangeType mirrors OSV. GIT ranges carry commit SHAs, not versions, and must
