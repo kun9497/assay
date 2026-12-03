@@ -7,7 +7,6 @@ package dbcmd
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -812,19 +811,12 @@ func seedVerifies(path, label string, stderr io.Writer) bool {
 		return false
 	}
 	defer db.Close()
-	_, err = db.Verify()
-	switch {
-	case err == nil:
+	if verifyOpened(db, "seed "+label, stderr) {
 		return true
-	case errors.Is(err, store.ErrNoDigests):
-		fmt.Fprintf(stderr, "warning: seed %s records no content digests (built before D173); carried unverified\n", label)
-		return true
-	default:
-		fmt.Fprintf(stderr, "error: seed %s: %v\n", label, err)
-		fmt.Fprintln(stderr, "  a build carries the seed's ratings and frozen records under new digests, so a damaged seed is refused")
-		fmt.Fprintln(stderr, "  pull the seed again, or build without --seed")
-		return false
 	}
+	fmt.Fprintln(stderr, "  a build carries the seed's ratings and frozen records under new digests, so a damaged seed is refused")
+	fmt.Fprintln(stderr, "  pull the seed again, or build without --seed")
+	return false
 }
 
 func readSeedMeta(seedPath string) (store.Meta, error) {

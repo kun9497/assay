@@ -97,6 +97,18 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 		return 2
 	}
 
+	// D173's digests, held against the exact snapshot being published and
+	// before anything reaches the registry. A candidate that `db verify`
+	// refuses replaced the tag, was signed, and was installed by every
+	// client's `db update`, turning a High into a pass (QA 2026-12-02 G1).
+	// Not waived by --force: --force accepts a narrower artifact on the
+	// operator's word, and no word makes a damaged one what its build
+	// recorded.
+	if !contentVerifies(packPath, "the candidate", stderr) {
+		fmt.Fprintln(stderr, "  refusing to publish it; rebuild it with `assay db build`")
+		return 2
+	}
+
 	// Read metadata and counts from the exact snapshot being published.
 	incoming, err := artifactMetaFromDB(packPath)
 	if err != nil {

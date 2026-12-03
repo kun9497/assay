@@ -154,7 +154,19 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 		return 2
 	}
 	incoming, metaErr := db.Meta()
+	// D173's digests, before the install: a signature says who published the
+	// artifact, not that its contents are what its build recorded, and a
+	// damaged one that was signed anyway replaced a good database and passed
+	// a High (QA 2026-12-02 G1). Refused here the previous database is still
+	// in place. An artifact without digests predates D173 and installs with a
+	// warning, as it always did.
+	verified := verifyOpened(db, "the downloaded database", stderr)
 	db.Close()
+	if !verified {
+		os.Remove(tmp)
+		fmt.Fprintln(stderr, "  refusing to install it; the database already installed is unchanged")
+		return 2
+	}
 	// D169. A signature says who built an artifact, not when it stopped
 	// being the current one: every artifact ever signed verifies for ever
 	// (key-based, no transparency log, D137), so a registry or mirror that
