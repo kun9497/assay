@@ -80,7 +80,7 @@ func TestParseSPDXMarker_MalformedDocument(t *testing.T) {
 const legacyJSON = `{"postgresql":{"arch":"amd64","distro":"debian-12","type":"NAMI","version":"17.5.0-14"}}`
 
 func TestParseLegacyComponents(t *testing.T) {
-	pkgs, err := ParseLegacyComponents(strings.NewReader(legacyJSON), "opt/bitnami/.bitnami_components.json")
+	pkgs, _, err := ParseLegacyComponents(strings.NewReader(legacyJSON), "opt/bitnami/.bitnami_components.json")
 	if err != nil {
 		t.Fatalf("ParseLegacyComponents: %v", err)
 	}
@@ -96,19 +96,22 @@ func TestParseLegacyComponents(t *testing.T) {
 	}
 }
 
-func TestParseLegacyComponents_NoVersionIsSkipped(t *testing.T) {
-	pkgs, err := ParseLegacyComponents(strings.NewReader(`{"broken":{"type":"NAMI"}}`), "path")
+func TestParseLegacyComponents_NoVersionIsNamedNotDropped(t *testing.T) {
+	pkgs, versionless, err := ParseLegacyComponents(strings.NewReader(`{"broken":{"type":"NAMI"},"ok":{"version":"1.0.0"}}`), "path")
 	if err != nil {
 		t.Fatalf("ParseLegacyComponents: %v", err)
 	}
-	if len(pkgs) != 0 {
-		t.Errorf("pkgs = %+v, want empty -- a component with no version cannot be evaluated", pkgs)
+	if len(pkgs) != 1 || pkgs[0].Name != "ok" {
+		t.Errorf("pkgs = %+v, want only ok -- a component with no version cannot be evaluated", pkgs)
+	}
+	if len(versionless) != 1 || versionless[0] != "broken" {
+		t.Errorf("versionless = %v, want [broken] (QA 2026-12-02 C7)", versionless)
 	}
 }
 
 func TestParseLegacyComponents_SortedByName(t *testing.T) {
 	const doc = `{"zeta":{"version":"1.0.0"},"alpha":{"version":"2.0.0"}}`
-	pkgs, err := ParseLegacyComponents(strings.NewReader(doc), "path")
+	pkgs, _, err := ParseLegacyComponents(strings.NewReader(doc), "path")
 	if err != nil {
 		t.Fatalf("ParseLegacyComponents: %v", err)
 	}
@@ -118,7 +121,7 @@ func TestParseLegacyComponents_SortedByName(t *testing.T) {
 }
 
 func TestParseLegacyComponents_MalformedDocument(t *testing.T) {
-	if _, err := ParseLegacyComponents(strings.NewReader("not json"), "path"); err == nil {
+	if _, _, err := ParseLegacyComponents(strings.NewReader("not json"), "path"); err == nil {
 		t.Error("ParseLegacyComponents(malformed) = nil error, want one")
 	}
 }
@@ -180,5 +183,54 @@ func TestMerge_DifferentVersionsAreNotDeduped(t *testing.T) {
 	got := Merge(spdxPkgs, legacyPkgs)
 	if len(got) != 2 {
 		t.Errorf("Merge = %+v, want 2 (different versions are different packages)", got)
+	}
+}
+
+// markerWith is a one-document marker whose packages carry the given purls,
+// one package per argument (several purls in one argument separated by
+// spaces).
+func markerWith(purlSets ...string) string {
+	var pkgs []string
+	for i, set := range purlSets {
+		var refs []string
+		for _, purl := range strings.Fields(set) {
+			refs = append(refs, `{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"`+purl+`"}`)
+		}
+		pkgs = append(pkgs, `{"name":"p`+string(rune('a'+i))+`","SPDXID":"SPDXRef-p`+string(rune('a'+i))+`","externalRefs":[`+strings.Join(refs, ",")+`]}`)
+	}
+	return `{"SPDXID":"SPDXRef-DOCUMENT","spdxVersion":"SPDX-2.3","packages":[` + strings.Join(pkgs, ",") + `]}`
+}
+
+// QA 2026-12-02 F9: D99's scope is applied before the versionless count. A
+// Maven entry is out of scope with or without a version; a Bitnami one
+// without a version is still counted, also when a package carries a
+// versioned out-of-scope purl beside it.
+func TestParseSPDXMarker_VersionlessCountIsBitnamisOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		doc       string
+		wantPkgs  int
+		wantCount int
+	}{
+		{"maven versioned", markerWith("pkg:bitnami/app@1.0.0", "pkg:maven/org.example/test@1.0"), 1, 0},
+		{"maven versionless", markerWith("pkg:bitnami/app@1.0.0", "pkg:maven/org.example/test"), 1, 0},
+		{"npm versionless", markerWith("pkg:bitnami/app@1.0.0", "pkg:npm/left-pad"), 1, 0},
+		{"bitnami versionless", markerWith("pkg:bitnami/app@1.0.0", "pkg:bitnami/other"), 1, 1},
+		{"bitnami versionless beside a versioned maven purl", markerWith("pkg:bitnami/app@1.0.0", "pkg:maven/org.example/test@1.0 pkg:bitnami/other"), 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pkgs, n, err := ParseSPDXMarker(strings.NewReader(tc.doc), "opt/bitnami/app/.spdx-app.spdx")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pkgs) != tc.wantPkgs || n != tc.wantCount {
+				t.Errorf("packages = %+v, versionless = %d; want %d and %d", pkgs, n, tc.wantPkgs, tc.wantCount)
+			}
+			for _, p := range pkgs {
+				if p.Ecosystem != "Bitnami" || p.Locations[0].Path != "opt/bitnami/app/.spdx-app.spdx" {
+					t.Errorf("package %+v, want Bitnami at the marker's path", p)
+				}
+			}
+		})
 	}
 }

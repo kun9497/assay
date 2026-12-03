@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/spdx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -49,11 +50,23 @@ import (
 // for an actual whole-image SBOM scan, but not for one marker file found
 // deep inside an image being catalogued directly).
 //
-// The count is the marker's packages whose purl states no version: they name
-// software the image holds and cannot be judged, so they are the caller's to
-// report as skipped (QA 2026-11-20).
+// The count is the marker's Bitnami packages whose purl states no version:
+// they name software the image holds and cannot be judged, so they are the
+// caller's to report as skipped (QA 2026-11-20). Only Bitnami's: D99's scope
+// is applied BEFORE the count, so a versionless Maven entry -- dropped like
+// its versioned twin, which nothing reports -- is not a skip either (QA
+// 2026-12-02 F9: the same out-of-scope jar passed the strict gate with a
+// version and failed it without one).
 func ParseSPDXMarker(r io.Reader, path string) ([]pkgmeta.Package, int, error) {
-	target, stats, err := spdx.Parse(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, 0, fmt.Errorf("read %s: %w", path, err)
+	}
+	scoped, err := bitnamiScope(data)
+	if err != nil {
+		return nil, 0, fmt.Errorf("parse %s: %w", path, err)
+	}
+	target, stats, err := spdx.Parse(strings.NewReader(string(scoped)))
 	if err != nil {
 		return nil, 0, fmt.Errorf("parse %s: %w", path, err)
 	}
@@ -66,6 +79,68 @@ func ParseSPDXMarker(r io.Reader, path string) ([]pkgmeta.Package, int, error) {
 		out = append(out, p)
 	}
 	return out, stats.SkippedNoVersion, nil
+}
+
+// bitnamiScope is the marker document with D99's scope applied: every purl
+// that is not pkg:bitnami removed from each package, and every package left
+// with none removed from the document. What spdx.Parse then returns and
+// counts is the Bitnami half alone, decided per purl and not after the fact:
+// a package naming a versioned Maven purl beside a versionless Bitnami one is
+// a versionless Bitnami package, where filtering Parse's result would have
+// dropped it uncounted (its Maven candidate kept it out of the skip).
+//
+// Every other field of the document and of each package is carried through
+// as it was, so spdx.Parse's own rules (DESCRIBES, the pseudo-package shapes,
+// version from the purl only) apply unchanged.
+func bitnamiScope(data []byte) ([]byte, error) {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("decode SPDX: %w", err)
+	}
+	raw, ok := doc["packages"]
+	if !ok {
+		return data, nil
+	}
+	var pkgs []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &pkgs); err != nil {
+		return nil, fmt.Errorf("decode SPDX packages: %w", err)
+	}
+	kept := make([]map[string]json.RawMessage, 0, len(pkgs))
+	for _, p := range pkgs {
+		var refs []map[string]json.RawMessage
+		if r, ok := p["externalRefs"]; ok {
+			if err := json.Unmarshal(r, &refs); err != nil {
+				return nil, fmt.Errorf("decode SPDX externalRefs: %w", err)
+			}
+		}
+		var bitnami []map[string]json.RawMessage
+		for _, ref := range refs {
+			var typ, loc string
+			_ = json.Unmarshal(ref["referenceType"], &typ)
+			_ = json.Unmarshal(ref["referenceLocator"], &loc)
+			if typ != "purl" {
+				continue
+			}
+			if parsed, err := pkgmeta.ParsePURL(loc); err == nil && parsed.Type == "bitnami" {
+				bitnami = append(bitnami, ref)
+			}
+		}
+		if len(bitnami) == 0 {
+			continue
+		}
+		b, err := json.Marshal(bitnami)
+		if err != nil {
+			return nil, err
+		}
+		p["externalRefs"] = b
+		kept = append(kept, p)
+	}
+	b, err := json.Marshal(kept)
+	if err != nil {
+		return nil, err
+	}
+	doc["packages"] = b
+	return json.Marshal(doc)
 }
 
 // legacyComponent is the value half of .bitnami_components.json's flat
@@ -85,10 +160,16 @@ type legacyComponent struct {
 // Sorted by name before returning: the source map has no order of its own,
 // and an inventory whose order changed between two scans of the same image
 // would make every report look like a diff for no reason.
-func ParseLegacyComponents(r io.Reader, path string) ([]pkgmeta.Package, error) {
+//
+// The names returned beside the packages are the components the file names
+// with no version (QA 2026-12-02 C7): software the image holds that cannot
+// be judged, which the caller reports as skipped. They had been dropped in
+// silence, so a legacy image with an unversioned PostgreSQL scanned clean
+// where the same content as an SPDX marker failed the strict gate.
+func ParseLegacyComponents(r io.Reader, path string) ([]pkgmeta.Package, []string, error) {
 	var raw map[string]legacyComponent
 	if err := json.NewDecoder(r).Decode(&raw); err != nil {
-		return nil, fmt.Errorf("decode %s: %w", path, err)
+		return nil, nil, fmt.Errorf("decode %s: %w", path, err)
 	}
 	names := make([]string, 0, len(raw))
 	for name := range raw {
@@ -97,13 +178,14 @@ func ParseLegacyComponents(r io.Reader, path string) ([]pkgmeta.Package, error) 
 	sort.Strings(names)
 
 	out := make([]pkgmeta.Package, 0, len(names))
+	var versionless []string
 	for _, name := range names {
 		c := raw[name]
 		if c.Version == "" {
-			// Nothing for a comparer to place inside a range; skipping here
-			// mirrors every other cataloger's "no version, no package" rule
-			// (apkdb.Parse, dpkgdb.Parse) rather than emitting an entry the
-			// matcher can never evaluate.
+			// Nothing for a comparer to place inside a range, so no package
+			// -- but named, not dropped: the caller counts it as a component
+			// whose version is unknown (D36).
+			versionless = append(versionless, name)
 			continue
 		}
 		out = append(out, pkgmeta.Package{
@@ -115,7 +197,7 @@ func ParseLegacyComponents(r io.Reader, path string) ([]pkgmeta.Package, error) 
 			Locations: []pkgmeta.Location{{Path: path}},
 		})
 	}
-	return out, nil
+	return out, versionless, nil
 }
 
 // packageKey identifies a package for Merge's dedup — (name, version), not

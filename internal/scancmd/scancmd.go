@@ -2185,9 +2185,27 @@ func catalogBitnami(ctx context.Context, img *source.Image, exactFiles map[strin
 	}
 	if f, ok := legacyFiles[bitnamiLegacyPath]; ok {
 		scope = report.ScopeRead
-		legacyPkgs, err = bitnamidb.ParseLegacyComponents(bytes.NewReader(f.Data), bitnamiLegacyPath)
+		var versionless []string
+		legacyPkgs, versionless, err = bitnamidb.ParseLegacyComponents(bytes.NewReader(f.Data), bitnamiLegacyPath)
 		if err != nil {
 			return nil, 0, "", fmt.Errorf("parse %s: %w", bitnamiLegacyPath, err)
+		}
+		// QA 2026-12-02 C7: a component the legacy file names without a
+		// version is a component whose version is unknown -- unless the
+		// SPDX side already speaks for it: a marker of its own (versioned,
+		// or versionless and counted above) or a package of that name.
+		spoken := map[string]bool{}
+		for _, p := range spdxPkgs {
+			spoken[p.Name] = true
+		}
+		for name := range markerFiles {
+			base := path.Base(name)
+			spoken[strings.TrimSuffix(strings.TrimPrefix(base, bitnamiSPDXPrefix), bitnamiSPDXSuffix)] = true
+		}
+		for _, name := range versionless {
+			if !spoken[name] {
+				markerLinks++
+			}
 		}
 		for i := range legacyPkgs {
 			for j := range legacyPkgs[i].Locations {
