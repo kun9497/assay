@@ -155,6 +155,20 @@ class PinTest(unittest.TestCase):
         self.race(slow="v0.0.2", fast="v0.0.1")
         self.assertPinned(self.c2)
 
+    def test_a_pin_whose_installer_names_no_release_is_an_error(self):
+        work = self.repo.work
+        (work / "install.sh").write_text('#!/bin/sh\nVERSION="vdev"\n', encoding="utf-8", newline="")
+        sh("git", "commit", "--quiet", "-am", "a dev installer", cwd=work)
+        dev = sh("git", "rev-parse", "HEAD", cwd=work)
+        for f in FILES:
+            (work / f).write_text(README.format(sha=dev), encoding="utf-8", newline="")
+        sh("git", "commit", "--quiet", "-am", "pin to the dev installer", cwd=work)
+        sh("git", "push", "--quiet", "origin", "main", cwd=work)
+        with self.assertRaisesRegex(RuntimeError, "not a release tag"):
+            self.release("v0.0.2")
+        for f, got in self.repo.pins_on_main().items():
+            self.assertEqual(got, {dev}, f)
+
     def test_a_pin_on_an_unknown_commit_is_an_error_not_an_overwrite(self):
         work = self.repo.work
         for f in FILES:
@@ -229,6 +243,11 @@ class ArchiveTest(unittest.TestCase):
         self.pack(self.readme_for(self.c1))
         with self.assertRaisesRegex(RuntimeError, "defaults to v0.0.1, not v0.0.2"):
             self.check(self.c1, "v0.0.2")
+
+    def test_a_readme_with_no_install_line_is_refused(self):
+        self.pack("# assay\nno installer named here\n")
+        with self.assertRaisesRegex(RuntimeError, "pins no installer"):
+            self.check(self.c2, "v0.0.2")
 
     def test_an_archive_without_a_readme_is_refused(self):
         with tarfile.open(self.dist / "assay_0.0.2_linux_amd64.tar.gz", "w:gz"):

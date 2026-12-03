@@ -148,8 +148,12 @@ def plan_pins(root, sha, tag, cwd=None, remote="origin"):
     rewrite_files, notes = [], []
     for f in PIN_FILES:
         text = (Path(root) / f).read_text(encoding="utf-8")
-        newer = [(installer_version(p, cwd=cwd, remote=remote), p) for p in sorted(set(pinned(text))) if p != sha]
-        newer = [(v, p) for v, p in newer if version_key(v) is None or version_key(v) > want]
+        current = [(installer_version(p, cwd=cwd, remote=remote), p) for p in sorted(set(pinned(text))) if p != sha]
+        for v, p in current:
+            # Neither older nor newer can be said, so neither is assumed.
+            if version_key(v) is None:
+                raise RuntimeError(f"{f} pins {p}, whose install.sh defaults to {v!r}, not a release tag")
+        newer = [(v, p) for v, p in current if version_key(v) > want]
         if newer:
             notes.append(f"{f} pins {newer[0][0]} ({newer[0][1]}), newer than {tag}: left alone")
         elif rewrite(text, sha) != text:
