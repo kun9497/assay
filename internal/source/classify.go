@@ -208,19 +208,23 @@ func looksLikeJar(target string) (isJar, hitLimit bool) {
 // a document that is CycloneDX-but-malformed would be a worse message than the
 // one cyclonedx.Parse already gives.
 //
-// Two passes. The cheap one looks for the marker in the first 512 bytes, which
-// is where every SBOM this project has seen puts it. The fallback exists
-// because JSON member order is arbitrary: a document leading with a large
-// `metadata` block is perfectly legal and pushes `bomFormat` past any fixed
-// prefix — an 880-byte CycloneDX 1.6 file from a real generator did exactly
-// that and was rejected outright. Before target sniffing existed, every file
-// went to the order-independent parser, so a fixed prefix was a regression for
-// valid input.
+// One pass: a walk of the top-level keys, because JSON member order is
+// arbitrary -- a document leading with a large `metadata` block is perfectly
+// legal and pushes `bomFormat` past any fixed prefix (an 880-byte CycloneDX
+// 1.6 file from a real generator did exactly that and was rejected outright).
+// There used to be a cheap first pass that looked for the quoted marker
+// anywhere in the first 512 bytes. It matched a property NAME as readily as a
+// key: a CycloneDX document whose top-level properties[] named one
+// "spdxVersion" inside those bytes was handed to the SPDX parser and refused
+// with exit 2, and the same document with 600 bytes of leading whitespace
+// scanned and reported its High finding (QA 2026-12-02, G3). The walk costs
+// nothing that pass saved: a key inside the first 512 bytes is reached by the
+// walk within those same bytes.
 //
-// The fallback walks top-level keys with a streaming decoder rather than
-// unmarshalling, and stops at the first one that matches, so it reads no more
-// of a 40 MB SBOM than it has to — and never more of any file than D112's
-// per-file limit (sniffTopLevelKey).
+// The walk uses a streaming decoder rather than unmarshalling, and stops at
+// the first key that matches, so it reads no more of a 40 MB SBOM than it has
+// to — and never more of any file than D112's per-file limit
+// (sniffTopLevelKey).
 func fileHasTopLevelKey(path, key string) (found, hitLimit bool) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -248,8 +252,7 @@ func LooksLikeSPDX(path string) bool {
 	return found
 }
 
-// sniffTopLevelKey is the two passes: the quoted key in the first 512 bytes,
-// else a streaming walk of the top-level keys.
+// sniffTopLevelKey is the streaming walk of the top-level keys.
 //
 // Everything it reads comes through one LimitedReader of MaxFileBytes+1
 // (D112). The sniff is a read of the target as much as the decode after it
@@ -262,27 +265,18 @@ func LooksLikeSPDX(path string) bool {
 // same reach decodeSBOM has — every document the decoder would accept is one
 // the sniff sees to its end — and a key past that is not found.
 //
+// The key must be a member of the top-level object. A match anywhere else -- a
+// property name, a string value -- names no format (G3).
+//
 // hitLimit says the walk ended because that reader ran dry, all limit+1 bytes
 // served, rather than because the document itself said no. Classify turns it
 // into the limit's own error instead of "not a CycloneDX document", which
 // would be wrong about a file that may well be one. The +1 is what tells the
 // two apart, as in readEntry: a document of exactly the limit leaves one byte
 // unserved and is judged on its content; one byte more drains the reader.
-//
-// The head is replayed in front of the rest rather than re-read after a Seek,
-// so the bytes the fast path took count against the same limit as everything
-// after them.
 func sniffTopLevelKey(r io.Reader, key string) (found, hitLimit bool) {
 	lr := &io.LimitedReader{R: r, N: MaxFileBytes + 1}
-	var head [512]byte
-	n, err := io.ReadFull(lr, head[:])
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		return false, false
-	}
-	if bytes.Contains(head[:n], []byte(`"`+key+`"`)) {
-		return true, false
-	}
-	if hasTopLevelKey(io.MultiReader(bytes.NewReader(head[:n]), lr), key) {
+	if hasTopLevelKey(lr, key) {
 		return true, false
 	}
 	return false, lr.N == 0

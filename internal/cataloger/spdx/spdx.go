@@ -177,8 +177,17 @@ func describedPackageIDs(doc document) map[string]bool {
 		ids[id] = true
 	}
 	for _, r := range doc.Relationships {
-		if r.RelationshipType == "DESCRIBES" && r.SPDXElementID == doc.SPDXID {
+		// SPDX 2.3 defines `B DESCRIBED_BY A` as `A DESCRIBES B` (the
+		// relationship table, chapter 11): the same statement written from
+		// the package's end. Read only one way, a document root stated as
+		// DESCRIBED_BY was cataloged as a package, its no-purl skip counted,
+		// and a complete scan went 1/2 and exit 2 under
+		// --fail-on-incomplete=target (QA 2026-12-02, C11).
+		switch {
+		case r.RelationshipType == "DESCRIBES" && r.SPDXElementID == doc.SPDXID:
 			ids[r.RelatedSPDXElement] = true
+		case r.RelationshipType == "DESCRIBED_BY" && r.RelatedSPDXElement == doc.SPDXID:
+			ids[r.SPDXElementID] = true
 		}
 	}
 	return ids
@@ -220,7 +229,7 @@ func describedPackageIDs(doc document) map[string]bool {
 // binary whose version carries none are both ""), and EVROf's empty-version
 // guard is what keeps its epoch qualifier from becoming a bare "1:"
 // (TestParse_ASourceWithNoVersionGivesNoEVR).
-func sourceRPMOf(doc document) map[string]pkgmeta.SourcePackage {
+func sourceRPMOf(doc document) map[string]relSource {
 	type rpmID struct{ name, evr, release string }
 	srcs := make(map[string]rpmID)
 	bins := make(map[string]string) // SPDXID -> release of its first binary rpm purl
@@ -233,7 +242,7 @@ func sourceRPMOf(doc document) map[string]pkgmeta.SourcePackage {
 			if err != nil || parsed.Type != "rpm" || parsed.Name == "" {
 				continue
 			}
-			if parsed.Qualifiers["arch"] == "src" {
+			if pkgmeta.IsSourceRPMArch(parsed.Qualifiers["arch"]) {
 				srcs[p.SPDXID] = rpmID{parsed.Name, pkgmeta.EVROf(parsed), rpmRelease(parsed.Version)}
 				break
 			}
@@ -249,7 +258,7 @@ func sourceRPMOf(doc document) map[string]pkgmeta.SourcePackage {
 		tag := rhelDistTag(src.release)
 		return tag != "" && tag == rhelDistTag(binRelease)
 	}
-	out := make(map[string]pkgmeta.SourcePackage)
+	out := make(map[string]relSource)
 	for _, r := range doc.Relationships {
 		var src, bin string
 		switch r.RelationshipType {
@@ -268,11 +277,43 @@ func sourceRPMOf(doc document) map[string]pkgmeta.SourcePackage {
 		if !isBin || !builtBy(s, rel) {
 			continue
 		}
-		if _, done := out[bin]; !done {
-			out[bin] = pkgmeta.SourcePackage{Name: s.name, Version: s.evr}
+		// Every edge is read, not the first (QA 2026-12-02, C3): a binary two
+		// different source rpms claim to generate was judged on whichever
+		// edge the document listed first -- 12 openssl findings one way
+		// round, none the other, both counted evaluated. Edges that agree
+		// are one statement; edges that name two sources contradict each
+		// other, and the binary is judged on neither.
+		got := pkgmeta.SourcePackage{Name: s.name, Version: s.evr}
+		prev, seen := out[bin]
+		switch {
+		case !seen:
+			out[bin] = relSource{source: got}
+		case prev.conflict != "" || prev.source == got:
+		default:
+			a, b := describeSource(prev.source), describeSource(got)
+			if b < a {
+				a, b = b, a
+			}
+			prev.conflict = fmt.Sprintf("the SBOM's relationships name two source rpms, %s and %s, for this package; it is not judged on either", a, b)
+			out[bin] = prev
 		}
 	}
 	return out
+}
+
+// relSource is what a document's GENERATES/GENERATED_FROM edges state about
+// one binary's source rpm: the source, or, when two edges disagree, why it
+// has none.
+type relSource struct {
+	source   pkgmeta.SourcePackage
+	conflict string
+}
+
+func describeSource(s pkgmeta.SourcePackage) string {
+	if s.Version == "" {
+		return s.Name
+	}
+	return s.Name + " " + s.Version
 }
 
 // rpmRelease is the release of an rpm version string ("[epoch:]version-
@@ -308,7 +349,7 @@ func rhelDistTag(release string) string {
 // and wins, and keeps its own Source -- the SRPM's name and version-release,
 // whose epoch rpmdb.ResolveSourceVersions places from the document's other
 // packages (D153, run on SBOM input by scancmd's decodeSBOM).
-func catalogPackage(p pkg, relSource pkgmeta.SourcePackage, target *pkgmeta.Target, stats *cyclonedx.Stats) {
+func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclonedx.Stats) {
 	stats.Components++
 
 	var purls []string
@@ -328,7 +369,7 @@ func catalogPackage(p pkg, relSource pkgmeta.SourcePackage, target *pkgmeta.Targ
 	}
 
 	type tuple struct{ ecosystem, name, version string }
-	seen := make(map[tuple]bool, len(purls))
+	seen := make(map[tuple]int, len(purls))
 	var candidates []pkgmeta.Package
 	anyParsed := false
 	anyNoVersion := false
@@ -343,15 +384,15 @@ func catalogPackage(p pkg, relSource pkgmeta.SourcePackage, target *pkgmeta.Targ
 		candidate, status := resolvePURL(parsed, raw)
 		switch status {
 		case statusOK:
-			if candidate.Type == "rpm" && candidate.Source == nil && relSource.Name != "" {
-				src := relSource
-				candidate.Source = &src
-			}
 			key := tuple{candidate.Ecosystem, candidate.Name, candidate.Version}
-			if !seen[key] {
-				seen[key] = true
-				candidates = append(candidates, candidate)
+			if i, ok := seen[key]; ok {
+				// The same installed package spelled twice: what either purl
+				// states is evidence, whichever came first (A2).
+				mergePURLEvidence(&candidates[i], candidate)
+				continue
 			}
+			seen[key] = len(candidates)
+			candidates = append(candidates, candidate)
 		case statusNoVersion:
 			anyNoVersion = true
 		case statusSkip, statusUnsupported:
@@ -368,6 +409,24 @@ func catalogPackage(p pkg, relSource pkgmeta.SourcePackage, target *pkgmeta.Targ
 		// looked up.
 		stats.SkippedNoPURL++
 		return
+	}
+	// The relationship's source is applied after the purls are merged, so a
+	// purl's own upstream qualifier -- the more specific statement -- wins on
+	// whichever purl of the package it was written.
+	for i := range candidates {
+		c := &candidates[i]
+		if c.Type != "rpm" || c.Source != nil {
+			continue
+		}
+		switch {
+		case rel.conflict != "":
+			if c.Unevaluable == "" {
+				c.Unevaluable = rel.conflict
+			}
+		case rel.source.Name != "":
+			src := rel.source
+			c.Source = &src
+		}
 	}
 	if len(candidates) > 0 {
 		target.Packages = append(target.Packages, candidates...)
@@ -390,6 +449,69 @@ func catalogPackage(p pkg, relSource pkgmeta.SourcePackage, target *pkgmeta.Targ
 	// least new machinery, and it is, like an unsupported purl type, a
 	// package this cataloger deliberately never turns into an entry.
 	stats.SkippedUnsupportedEcosystem++
+}
+
+// mergePURLEvidence folds a second purl of one SPDX package onto the
+// candidate an earlier purl of it produced, when both resolve to the same
+// installed package (ecosystem, name, version). Red Hat's documents carry
+// one purl per repository and syft-style producers may add an enriched
+// twin; only one of them need say `upstream=openssl`. Kept first-wins, a
+// libssl3 whose bare purl came first lost its source and every openssl
+// advisory with it -- 0 findings and exit 0 against 1 and exit 1 for the
+// same package listed the other way round, both counted evaluated (QA
+// 2026-12-01, A2). So a source, an SRPM name or a module stream either purl
+// states is kept; a source named without a version takes the version the
+// other states; and two purls stating different values of one of them
+// contradict each other, and the package is judged on neither, with a
+// reason that reads the same in either order.
+//
+// other is always a fresh resolvePURL result, which never carries an
+// Unevaluable of its own; the relationship's source is applied after this.
+func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
+	switch {
+	case other.Source == nil:
+	case kept.Source == nil:
+		src := *other.Source
+		kept.Source = &src
+	case kept.Source.Name != other.Source.Name:
+		markContradiction(kept, "source", kept.Source.Name, other.Source.Name)
+	case kept.Source.Version == "":
+		src := *kept.Source
+		src.Version = other.Source.Version
+		kept.Source = &src
+	case other.Source.Version != "" && other.Source.Version != kept.Source.Version:
+		markContradiction(kept, "source "+kept.Source.Name+" at", kept.Source.Version, other.Source.Version)
+	}
+	// Two different SRPM file names already differ in the source they name
+	// (above), except a .src.rpm and a .nosrc.rpm of one build, which are
+	// one source; so the file name is only filled in, never compared.
+	if kept.Upstream == "" {
+		kept.Upstream = other.Upstream
+	}
+	switch {
+	case other.ModuleStream == "":
+	case kept.ModuleStream == "":
+		kept.ModuleStream = other.ModuleStream
+	case kept.ModuleStream != other.ModuleStream:
+		markContradiction(kept, "module stream", kept.ModuleStream, other.ModuleStream)
+	}
+}
+
+// markContradiction records, once, that two purls of one package state two
+// different values of one thing, sorted so the reason does not depend on
+// which purl the document listed first. "Once" decides only which
+// contradiction the reason names when there are several (the source's, read
+// first); the verdict is the same either way, so dropping the guard is a
+// reason-text change no verdict test can see.
+func markContradiction(kept *pkgmeta.Package, what, a, b string) {
+	if kept.Unevaluable != "" {
+		return
+	}
+	if b < a {
+		a, b = b, a
+	}
+	kept.Unevaluable = fmt.Sprintf("the SBOM's purls for %s %s state two %s values, %s and %s; it is not judged on either",
+		kept.Name, kept.Version, what, a, b)
 }
 
 type purlStatus int
@@ -460,6 +582,8 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 			// The same call cyclonedx.go makes (A6, D155).
 			version = pkgmeta.InstalledGemVersion(version, p.Qualifiers["platform"])
 		}
+		// The same call cyclonedx.go makes (J5).
+		version = pkgmeta.GoStdlibVersion(p, version)
 		return pkgmeta.Package{
 			Name: name, Version: version, Type: p.Type, Ecosystem: eco,
 			PURL: raw, Locations: loc,

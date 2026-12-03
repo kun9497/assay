@@ -184,8 +184,15 @@ type Owner struct {
 //
 // Returns "" for anything that is not that shape, including gpg-pubkey's
 // literal "(none)".
+//
+// A source rpm built with NoSource/NoPatch is named `.nosrc.rpm` rather than
+// `.src.rpm` (rpm's spec manual, "NoSource"), and a binary built from one
+// records that name in SOURCERPM. Read as not-a-source-rpm, its binary lost
+// its source, every source-keyed advisory missed, and a Rocky 8 image whose
+// openssl came from openssl-1.1.1k-1.el8.nosrc.rpm scanned clean where the
+// .src.rpm spelling had 12 findings (QA 2026-12-02, F2).
 func SourceRPMName(s string) string {
-	s, ok := strings.CutSuffix(s, ".src.rpm")
+	s, ok := cutSourceRPMSuffix(s)
 	if !ok {
 		return ""
 	}
@@ -211,5 +218,24 @@ func SourceRPMVersion(s string) string {
 	if name == "" {
 		return ""
 	}
-	return strings.TrimSuffix(s[len(name)+1:], ".src.rpm")
+	vr, _ := cutSourceRPMSuffix(s[len(name)+1:])
+	return vr
+}
+
+// cutSourceRPMSuffix removes a source rpm file name's suffix, either of the
+// two rpm writes: `.src.rpm`, or `.nosrc.rpm` for a package whose sources
+// are not shipped.
+func cutSourceRPMSuffix(s string) (string, bool) {
+	if rest, ok := strings.CutSuffix(s, ".nosrc.rpm"); ok {
+		return rest, true
+	}
+	return strings.CutSuffix(s, ".src.rpm")
+}
+
+// IsSourceRPMArch reports whether an rpm architecture names a source
+// package: `src`, or `nosrc` for one built without its sources (F2). Neither
+// is an installed binary, and a source package judged as one gave the SRPM
+// the binary's advisories a second time.
+func IsSourceRPMArch(arch string) bool {
+	return arch == "src" || arch == "nosrc"
 }
