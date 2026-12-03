@@ -288,7 +288,13 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		return nil
 	}
 
-	props := parseProperties(data)
+	props, err := parseProperties(data)
+	if err != nil {
+		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
+		// reads an identity from it: a counted skip, never the raw text.
+		p.stats.SkippedNoVersion++
+		return nil
+	}
 	groupID := props["groupId"]
 	artifactID := props["artifactId"]
 	version := props["version"]
@@ -391,37 +397,6 @@ func isPomProperties(name string) bool {
 // was zipped, not something this project controls.
 func isNestedArchive(name string) bool {
 	return source.IsJavaArchiveName(name)
-}
-
-// parseProperties reads the Java .properties subset pom.properties uses:
-// key=value lines, "#" comments, blank lines ignored, and a key's trailing
-// spaces before "=" trimmed (Maven's own writer does not emit these, but
-// nothing about the format forbids them, and a strict parser here would
-// refuse a file the JVM's own java.util.Properties reads without complaint).
-// A trailing "\r" is stripped from each line, so CRLF line endings are
-// handled without any separate case.
-func parseProperties(data []byte) map[string]string {
-	props := make(map[string]string)
-	// Split in memory: a bufio.Scanner stops at a line over 64 KiB and drops
-	// every key after it, the QA 2026-10-30 defect in gemlock. data is
-	// already capped by readEntry.
-	for raw := range bytes.Lines(data) {
-		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		i := strings.IndexByte(line, '=')
-		if i < 0 {
-			continue
-		}
-		key := strings.TrimSpace(line[:i])
-		if key == "" {
-			continue
-		}
-		props[key] = strings.TrimSpace(line[i+1:])
-	}
-	return props
 }
 
 // sortPackages orders the final component list by lessPackage so two Parse
