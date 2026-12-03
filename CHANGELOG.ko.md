@@ -13,6 +13,29 @@
   출력합니다. 불일치를 세는 상한인 `maxAssayOnlyFixed`와 `maxGrypeOnlyApp`만 판정합니다(D177).
   nightly의 Build 단계는 `GOMEMLIMIT=12GiB`로 실행되고 메모리 사용량을 로그에 남깁니다. 프로젝트 자체
   CI와 nightly만 바뀌고 바이너리는 바뀌지 않습니다.
+- JSON 보고서 스키마 25(추가): `provenance.policy.verifyDb`에
+  `--verify-db` 지정 여부를 기록합니다(QA 2026-12-02 G7). 이 값은 요청 여부입니다.
+  검사에 실패한 데이터베이스는 이전처럼 보고서 없이 종료 2로 끝나고, sidecar에 원인이 남습니다.
+- provenance sidecar 스키마 2: `reportSchemaVersion`에 내포된
+  `provenance`가 따르는 보고서 스키마를 적습니다. 표·SARIF·explain 실행과 출력 전에 거부된
+  실행을 포함해 모든 실행에서 적습니다(QA 2026-12-03 K5). 스키마 1 sidecar에서는 이 값을
+  알 수 없습니다. docs/compatibility.ko.md를 참고하십시오.
+- SARIF: 모든 결과가 `primaryLocationLineHash`를 담고, 값은 Assay 자체 지문과
+  같습니다. GitHub 코드 스캔이 경고를 대조할 때 쓰는 지문은 이것뿐입니다(QA 2026-12-03 J3).
+  이전에는 `/var/lib/dpkg/status` 같은 이미지 경로나 SBOM 구성요소의 경고를 GitHub가
+  추적할 근거가 없었습니다. 체크아웃에서 읽을 수 있는 위치라면 업로드 액션이 자신이 계산한 해시와 다르다는
+  경고를 남기고 Assay의 값을 유지합니다.
+- `truthset` 보고서는 스키마 4(추가형)다. `databaseBuiltAt`과 `toolCommit`이
+  채점한 데이터베이스와 빌드를 기록한다. `docs/compatibility.md`를 갱신했다.
+- 문서: 면제한 finding과 GitHub code scanning(QA 2026-12-03 L8).
+  README와 `docs/integrations.md`에서 GitHub가 면제한 finding을
+  dismissed로 표시한다는 안내를 뺐습니다. 면제한 finding은 SARIF에서 원래 level의 결과로
+  남고 `suppressions` 항목이 붙습니다. 경고를 닫을지는 GitHub가 정합니다. 활성 결과만
+  업로드하는 방법도 안내합니다.
+- 문서: `status.json`(QA 2026-12-03 H10). `docs/integrations.md`는
+  이제 `published`를 마지막 관측으로 설명합니다. `signed`를 믿기 전에
+  `publishedError`와 `published.observedAt`부터 확인하도록 했고, 현재 관측·이전
+  관측·관측 없음의 예시를 넣었습니다.
 
 ### Fixed
 
@@ -53,6 +76,277 @@
 - 면제 설정 파일(`--config`, `.assay.yaml`)은 YAML 문서 하나여야 합니다. 정상 문서
   뒤에 두 번째 문서가 있으면 깨졌든 아니든 면제 목록을 일부만 적용하지 않고 종료 2로 끝냅니다 (QA
   2026-12-02 E11).
+- OSV 범위: 유한한 `limit` 이벤트는 OSV 평가 규칙대로 배타적 상한이고 수정 버전으로 표시하지
+  않습니다. `limit: "*"`는 상한이 아닙니다(QA 2026-12-03 G8). `limit=2.0.0`
+  범위가 2.0.0과 2.0.1을 취약하다고 보고했었습니다.
+- PyPI, RubyGems, Maven, NuGet, Packagist 레코드의 `SEMVER` 유형 범위는 그
+  유형이 가리키는 SemVer 순서로 비교합니다(QA 2026-12-03 G9). PyPI `SEMVER`
+  `fixed=1.0.0`이 그 SemVer 선행 버전인 `1.0.0-1`을 통과시켰었습니다. SemVer로 읽을
+  수 없는 설치 버전은 그 범위에 대해 미평가로 보고합니다.
+- 열거된 `versions` 목록은 설치 버전을 찾은 뒤에도 끝까지 읽으므로, 읽을 수 없는 항목은 일치 항목
+  앞에 있든 뒤에 있든 보고됩니다(QA 2026-12-03 C10). PYSEC-2017-102에서
+  `incompleteChecks`와 `--fail-on-incomplete`가 목록 순서를 따랐었습니다.
+- 배포판 공지(USN, DSA, DLA)가 그 CVE의 finding보다 등급이 높거나 수정 버전이 더 높으면 더
+  이상 그 finding에 합치지 않습니다(QA 2026-12-03 F4, D172 개정). 3.0에서 수정되는
+  High 공지가 2.0에서 수정되는 Low CVE finding에 합쳐져 Low·2.0·종료 0으로 나왔고,
+  2.0은 여전히 취약했습니다.
+- 안내하는 수정 버전을 공지의 모든 범위에 다시 대입하고, 어느 범위에도 걸리지 않는 첫 버전까지 따라갑니다(QA
+  2026-12-03 G2). Drupal persistent_login 2.0.0에 2.1.0과 2.2.0을
+  차례로 안내했지만 둘 다 취약했고, 이제 2.2.2를 안내합니다. 그런 버전을 입증할 수 없으면(다음 구간이
+  `last_affected`로 끝나거나 수정 버전이 영향 목록에 있으면) 수정 버전을 표시하지 않고 사유를
+  적습니다.
+- 한 공지에 같은 패키지 행이 여러 개 있으면 함께 판정하므로, 행의 순서가 권장 수정 버전이나
+  `--fail-on-unfixable`을 바꾸지 않습니다(QA 2026-12-03 C8). 모듈 스트림이나 미러
+  출처가 다른 행은 따로 판정합니다.
+- SBOM: 설치 패키지 하나에 대한 증거를 문서 순서와 관계없이 모두 읽습니다(QA 2026-12-01..03
+  A2, C3, F3). - SPDX 패키지의 purl들이 같은 설치 패키지를 가리키면, 그중 어느 purl이든
+  밝힌 소스로 판정합니다. `upstream=openssl` purl이 두 번째에 있던 libssl3가 깨끗하다고
+  나왔었습니다. - SPDX 관계가 바이너리 rpm 하나에 서로 다른 소스 rpm 두 개를 주는 경우와
+  CycloneDX 컴포넌트의 `aquasecurity:trivy:Src*` 속성 값이 서로 다른 경우는 사유와
+  함께 평가하지 않은 것으로 보고합니다(`--fail-on-incomplete=target`은 종료 2).
+  이전에는 먼저 나온 값을 썼습니다.
+- SPDX: 문서에 대한 `X DESCRIBED_BY`도 `DESCRIBES`처럼 X를 문서 루트로
+  표시합니다(C11). 이렇게 표기한 루트가 평가하지 않은 패키지로 집계됐었습니다.
+- rpm: 이미지, 두 SBOM 판독기, VEX 모두에서 `.nosrc.rpm`(NoSource로 빌드)을 소스
+  rpm으로, `arch=nosrc`를 소스 패키지로 다룹니다(F2). 이런 소스에서 빌드한 바이너리가 소스를
+  잃어 깨끗하다고 나왔었습니다.
+- CycloneDX: purl의 `epoch` 한정자를 `component.version`에서 가져온 버전에도
+  적용합니다(B7). 패치된 빌드가 취약하다고 보고됐었습니다.
+- SBOM: syft가 쓰는 `pkg:golang/stdlib@1.21rc1`을 바이너리 판독기가
+  `go1.21rc1`을 판정하는 방식 그대로 판정합니다(J5). 모든 stdlib 공지가 비교 불가로 처리돼
+  스캔이 게이트를 통과했었습니다.
+- SBOM 형식 판별은 최상위 키만 봅니다(G3). 앞부분에 `spdxVersion`이라는 이름의 속성이 있는
+  CycloneDX 문서가 SPDX로 오인돼 종료 2로 거부됐었습니다.
+- VEX: 여러 이미지를 명시한 문장에서 각 이미지의 하위 구성요소는 그 이미지 안에서만 적용된다. 같은 문장이
+  이미지 A도 명시하더라도 이미지 B 아래의 `libssl3` 면제가 이미지 A의 `libssl3`를 억제하지
+  않는다(QA 2026-12-02 B2). 하위 구성요소가 아닌 최상위 제품은 문장의 이미지 중 하나가 스캔
+  대상이면 계속 적용된다(D121).
+- VEX: 소스 표시가 있는 rpm 문장(`?arch=src&epoch=N`)의 epoch는 바이너리가 아니라
+  인벤토리가 확정한 소스 패키지의 epoch와 비교한다(D153: 같은 SRPM에서 설치된 주 패키지를 먼저
+  사용). `httpd`(epoch 0)에서 빌드된 `mod_ssl`(epoch 1)은 이제
+  `httpd@…?arch=src&epoch=0`으로 면제되고 `epoch=1`로는 면제되지 않는다(QA
+  2026-12-02 B3).
+- VEX: 패키지 이름은 해당 레지스트리의 규칙으로 비교한다. PyPI는 PEP 503을 따르므로
+  `pkg:pypi/Jinja2`와 `pkg:pypi/jinja2`는 같은 제품이다.
+  NuGet·Packagist·crates.io는 대소문자를 구별하지 않고,
+  npm·Go·Maven·RubyGems와 배포판 패키지는 정확히 비교한다. 이제 어느 표기의 최신
+  `affected` 문장도 이전 면제를 철회한다(QA 2026-12-02 C4).
+- VEX: 버전이 `component.version`에만 있는 CycloneDX 구성요소(`"version":
+  "2.20.0"`과 함께 적힌 `pkg:pypi/requests`)는 그 버전으로 대조한다. PURL에 버전이
+  반복된 경우와 마찬가지로 버전을 지정한 문장이 적용된다. rpm에서 버전의 epoch가 PURL의 `epoch`
+  한정자와 충돌하면 버전이 없는 것으로 남긴다(QA 2026-12-02 C5).
+- VEX: `justification`과 `impact_statement`가 공백뿐인 `not_affected`
+  문장은 빈 문장처럼 근거 없는 문장 경고와 함께 건너뛴다. 사유 문자열에는 공백을 제거한 값이 표시된다(QA
+  2026-12-02 E10).
+- Python 및 TOML 잠금 파일을 pip, pipenv, uv, Poetry, Cargo가 읽는 방식대로
+  읽습니다(QA 2026-12-02/03 C6, H2, H7, H11, K3, B6, E3). 이 도구들이 취약한
+  `requests==2.20.0`으로 해석하는 여러 입력이 깨끗하다고 나왔었습니다. -
+  `requirements.txt`: `-rdeps.in`과 축약한 `--requirem deps.in`은 `-r
+  deps.in`과 같이 따라가지 않은 include로 보고합니다. 전에는 무시되어 불완전 항목 없이
+  통과했습니다. - `requirements.txt`: 역슬래시로 끝나는 주석 줄이 더 이상 다음 줄의 요구사항을
+  삼키지 않습니다. - `requirements.txt`: `requests (==2.20.0)`을 버전 핀으로
+  읽습니다. - `requirements.txt`: BOM이 있는 UTF-16 파일을 디코딩합니다. UTF-32
+  파일이나 잘린 UTF-16 파일은 읽지 못한 것으로
+  보고합니다(`--fail-on-incomplete=target`은 종료 2). - `Pipfile.lock`:
+  PEP 440 epoch(`==0!2.20.0`)를 `!=` 연산자가 아니라 버전의 일부로 읽습니다. -
+  `uv.lock`: 가상 프로젝트(`source = { virtual = "." }`)는 설치되지 않으므로
+  이름만 표시하고 더 이상 PyPI 릴리스로 판정하지 않습니다. - `uv.lock`, `poetry.lock`,
+  `Cargo.lock`: 값이나 테이블 헤더 뒤의 주석(`[[package]] # locked`), 공백이
+  있거나 따옴표로 묶은 헤더 키, 리터럴 문자열을 TOML 규격대로 읽습니다. 문자열이나 괄호가 닫히지 않은
+  파일은 일부만 읽지 않고 읽지 못한 것으로 보고합니다.
+- 프로젝트 디렉터리를 키로 갖는 npm v2/v3 락파일 항목(워크스페이스 멤버, `file:` 대상)을 이름을
+  빌린 공개 패키지로 더 이상 카탈로그하지 않습니다. 로컬 `lodash@4.17.20` 워크스페이스에
+  lodash GHSA 4건이 붙던 문제입니다. 이제 공개하되 집계하지 않으며, 그 아래에 설치된 레지스트리
+  패키지는 계속 평가합니다 (QA 2026-12-02 B5).
+- 어떤 항목이 tarball URL, git, `file:` spec으로 요청한 npm v2/v3 의존성을, v1
+  판독기가 이미 그랬듯 레지스트리 릴리스가 아닌 것으로 거부합니다. npm 7+는 설치된 버전과 레지스트리처럼
+  보이는 `resolved` URL만 기록하므로, Node의 해석 규칙으로 찾은 요청 항목의 spec을 읽습니다.
+  미러와 `npm:` 별칭은 그대로입니다 (QA 2026-12-03 H6).
+- UTF-8 BOM으로 시작하는 npm `package-lock.json`과 이미지 안에 설치된
+  `package.json`을 npm처럼 읽습니다. 이전에는 락파일이 읽지 못한 매니페스트(종료 2)가 되고,
+  이미지의 패키지는 `--fail-on high`가 통과시키는 집계된 건너뜀이 됐습니다. 잘린 JSON은 계속
+  오류입니다 (QA 2026-12-03 J2).
+- `packages:` 맵을 YAML 별칭으로 쓴 `pnpm-lock.yaml`을 읽습니다. 이전에는 완전하다고
+  보고되는 빈 스캔이 나왔습니다. 있지만 맵이 아닌 `packages:`는 거부하고, YAML 병합 키는 지원하지
+  않는다고 명시합니다 (QA 2026-12-02 E4).
+- `go.mod`의 `require`·`replace`에서 따옴표로 감싼 버전(`"v0.1.0"`, 역따옴표 원시
+  문자열)을 Go처럼 따옴표를 풀어 읽습니다. 따옴표 친 require 버전 때문에 모든 공지가 비교
+  불가능해졌고, 따옴표 친 replace 버전 때문에 모듈이 교체되지 않은 채 원래 모듈로 검사됐습니다. 다른
+  버전을 지정한 replace는 여전히 아무것에도 적용되지 않습니다 (QA 2026-12-02 E1).
+- Composer `path` 저장소에서 설치한 패키지를 선언한 이름의 Packagist 패키지로 더 이상
+  매칭하지 않습니다. `composer.lock` 옆에 공개하되 집계하지 않습니다 (QA 2026-12-02
+  E14).
+- `packages.lock.json`은 대상 프레임워크 사이의 중복을 NuGet의 패키지 식별 규칙, 즉
+  대소문자를 구분하지 않는 ID와 정규화한 버전(`12.0.1` == `12.0.1.0`)으로 제거합니다. 한
+  프레임워크가 `newtonsoft.json`처럼 소문자로 써도 같은 GHSA를 두 번 보고하지 않습니다. 실제로
+  다른 버전은 계속 별개 패키지입니다 (QA 2026-12-02 E15).
+- 배포판 정보가 `/usr/lib/os-release`에만 있는 이미지도 식별합니다. os-release(5)의
+  순서대로 `/etc/os-release`를 먼저 읽고, 없을 때만 공급사 사본을 읽습니다(QA
+  2026-12-02 C1). 이전에는 이런 이미지의 dpkg 패키지가 키 없이 남았습니다. 그래서 High
+  취약점이 있는 Debian 12 이미지라도 평가된 npm 패키지가 하나 함께 있으면
+  `--fail-on-incomplete=target`에서 종료 0으로 통과했습니다.
+- 이미지 자체 형식과 다른 형식의 패키지 DB를 이미지 배포판 기준으로 판정하지 않습니다(QA 2026-12-02
+  C2, D170). 이전에는 dpkg DB 없이 apk DB 한 건만 있는 Debian 12 이미지에서 그
+  apk 기록이 `Debian:12`로 키되고 deb 비교기로 판정되어 모든 게이트를 통과했습니다. 이제 이런
+  패키지는 미평가로 보고되고, 배포판 네임스페이스의 purl을 갖지 않습니다. 본래 DB가 없다는 사실은
+  `unread[]`에 기록되므로 `--fail-on-incomplete=target`에서 종료 2가 납니다.
+- apk 패키지의 위치는 항상 `/lib/apk/db/installed`가 아니라 실제로 읽은 DB
+  경로(`/usr/lib/apk/db/installed`,
+  `/var/lib/apk/db/installed`)입니다(QA 2026-12-02 F8).
+- os-release에 릴리스가 `BUILD_ID=rolling`으로만 적힌 Arch Linux에서도 pacman
+  패키지가 purl(syft 표기대로 `distro=arch-rolling`)을 가지므로, 해당 패키지에 대한
+  VEX가 적용됩니다(QA 2026-12-02 F7). Arch에만 해당하며, 다른 배포판의 빠진 릴리스는 채우지
+  않습니다.
+- 구형 `.bitnami_components.json`에서 버전이 없는 항목은 버리지 않고 버전을 알 수 없는
+  구성요소로 집계합니다. 따라서 구형 마커와 SPDX 마커가 같은 판정을 냅니다(QA 2026-12-02 C7).
+- Bitnami SPDX 마커의 범위 밖 항목(Maven jar)은 버전이 없어도
+  `--fail-on-incomplete=target`을 실패시키지 않습니다. D99의 범위를 먼저 적용한 뒤
+  버전 누락을 집계합니다(QA 2026-12-02 F9).
+- SBOM에서 rpm 소스의 epoch는 같은 릴리스의 패키지에서만 가져옵니다(QA 2026-12-03 H1).
+  이전에는 같은 SRPM 파일명으로 빌드된 epoch 2의 Rocky 9 패키지가 Rocky 8 소스에
+  epoch를 빌려줘서, CycloneDX와 SPDX 모두에서 Rocky 8 취약점 12건이 사라지고 종료 0이
+  났습니다. 결과도 입력 순서에 따라 달라졌습니다.
+- `locations[].ownedBy`가 dpkg diversion을 반영합니다(QA 2026-12-03
+  I5). 로컬 diversion된 원래 경로의 파일을 목록에 그 경로를 둔 패키지 소유로 표시하지 않습니다.
+- 활성 WAL이 있는 rpm SQLite DB를 거부할 때 실제로 효과가 있는 방법을 안내합니다. 이미지를
+  빌드하는 단계에서 `PRAGMA wal_checkpoint(TRUNCATE)`로 체크포인트하거나, 로그를 읽는
+  도구가 만든 SBOM을 스캔하면 됩니다. 이전 안내는 `-wal`과 `-shm` 파일을 함께 두라고 했는데,
+  그것이 바로 거부되는 상태였습니다(QA 2026-12-03 L9).
+- jar의 `pom.properties`를 `java.util.Properties.load`와 같은 방식으로
+  읽는다. 줄 연속, `\uXXXX` 등 이스케이프, `:`·공백 구분자, `!` 주석을 해석한다. 지금까지는
+  `artifactId=log4j-core`가 어떤 공지에도 없는 이름으로 등록되어 finding 8건이 0건이
+  됐다. JVM이 거부하는 파일(잘못된 `\u` 이스케이프)은 원문 그대로 등록하지 않고 미평가로 센다 (QA
+  2026-12-03 E2).
+- Mach-O Universal Go 실행 파일은 첫 슬라이스만이 아니라 모든 CPU 슬라이스로 판정한다.
+  슬라이스는 CPU 순서로 합치고, 각 패키지 위치는
+  `locations[].install`(`cpu=arm64`)에 해당 슬라이스를 기록한다. 지금까지는 같은 두
+  슬라이스의 순서만 바꿔도 finding 23건이 0건이 됐다. 다른 슬라이스는 읽었는데 일부 슬라이스를 읽지
+  못하면 unread로 보고하고 `targetIncomplete`에 센다 (QA 2026-12-03 I3).
+- 이미지 설정에 `variant`가 없는 OCI 이미지는 OS·CPU가 인덱스 디스크립터와 일치하면 디스크립터의
+  variant를 쓴다. 지금까지 `linux/arm/v6` 매니페스트는 인덱스로 지정하면 v6로 스캔됐지만,
+  태그로 지정하거나 레이아웃의 유일한 항목일 때는 "a single linux/arm/v7 image"로
+  거부됐다. `amd64/v3` 디스크립터도 같은 경로에서 일반 `amd64`로 읽혔다 (QA 2026-12-03
+  L5).
+- 앞에 실행 스크립트가 붙은 Java 아카이브(예: Spring Boot의 fully executable
+  jar)를 `jar:`뿐 아니라 경로만 줘도 스캔한다. 지금까지는 경로만 주면 스크립트의 첫 바이트를 보고
+  파일을 거부했다. `.jar` 이름의 일반 텍스트나 손상된 아카이브는 계속 입력 오류로 처리한다 (QA
+  2026-12-03 L6).
+- 같은 공지 ID를 한 빌드에서 두 번 쓰는 경우(아카이브 판본 뒤 델타 정정)에 첫 판본에만 있던 인덱스 항목을
+  이제 지웁니다. 이전에는 남은 항목 때문에 동결된 릴리스가 살아 있는 것처럼 보였고, carry-forward가
+  동결 공지와 동결 표시를 종료 0으로 잃었습니다(QA 2026-12-01 A3).
+- `db build` 완료 줄의 공지 수가 이제 DB에 실제로 있는 수를 셉니다. `--ratings-only`
+  빌드는 5건인 DB를 3건으로 표시했습니다(QA 2026-12-02 B10).
+- `db build --seed`는 이제 무엇이든 가져오기 전에 seed를 그 빌드가 기록한 다이제스트와
+  대조하고, `--ratings-only`는 복사본을 대조합니다. 손상된 seed는 종료 2로 거부하고,
+  다이제스트 이전에 빌드된 seed는 경고와 함께 사용합니다. 이전에는 새 빌드가 유실된 등급 위에 새
+  다이제스트를 기록해 `db verify`를 통과했습니다(QA 2026-12-02 E6).
+- `db push`는 이제 발행할 스냅샷을, `db update`는 설치 전에 내려받은 파일을 검증합니다. 기록된
+  다이제스트와 내용이 다른 DB는 서명이 있어도, `--force`를 줘도 거부하며 기존 태그와 설치된 DB는
+  그대로 유지됩니다. 다이제스트 이전 아티팩트는 경고와 함께 설치됩니다(QA 2026-12-02 G1).
+- `db push`는 이제 이전에 보지 못한 세 가지 손실을 `--force` 없이는 거부합니다(QA
+  2026-12-02 E7, B8, G4): - 같은 태그가 가진 아티팩트보다 먼저 빌드된 후보 - 기록된 창
+  종료일이 발행본보다 이른 등급 출처 - 발행된 카탈로그에 지원 종료 행이 있던 배포판 릴리스 이 정보는 새
+  manifest annotation `dev.assay.ratings-until`과
+  `dev.assay.eol-releases`에 담깁니다. 이 annotation 이전에 발행된 태그는 레이어에서
+  풀어 비교합니다.
+- 점수나 백분위가 [0, 1]을 벗어나거나 NaN·무한대인 EPSS 행은 이제 파싱할 수 없는 행처럼 빌드를
+  실패시킵니다(QA 2026-12-02 E8).
+- 선언 건수가 서로 다르고 비어 있지 않은 CVE ID 수와 맞지 않는 KEV 카탈로그는 이제 빌드를 실패시키며,
+  그 내용은 전혀 저장되지 않습니다. 이전에는 중복되거나 비워진 행 때문에 CVE 하나가 조용히
+  `--fail-on-kev`에서 빠졌습니다. 빈 `cveID`는 전에는 건너뛰었습니다(QA 2026-12-03
+  H4).
+- OSV: 여러 생태계 아카이브에 실린 같은 레코드는 아카이브 순서와 관계없이 `modified`가 가장 최신인
+  판을 저장한다. 구판이 마지막에 읽히면 최신 수정 버전을 덮어써(2.0.0 위에 1.0.0) Critical
+  finding이 사라졌다. 내용이 같은 사본은 한 번만 저장한다. 같은 `modified`에 내용이 다르면 어느
+  순서로 읽어도 같은 판을 고르고, 빌드 로그 경고에 그 ID를 남긴다 (QA 2026-12-03 I2).
+- OSV: `affected[].severity`는 그 항목의 패키지에만 적용한다. 같은 레코드에 Critical
+  패키지가 함께 있으면 Low 패키지도 Critical로 보고되어 `--fail-on high`에 걸렸다. 레코드
+  전체 등급은 모든 항목이 같은 등급을 밝힐 때만 매긴다 (QA 2026-12-03 C9).
+- Fedora: 업데이트의 보안 버그(Bodhi `bugs[]` 중 `security: true`)에만 적힌
+  CVE ID를 읽는다. 현재 F43 보안 업데이트 100건 중 22건은 CVE가 그곳에만 있어 NVD 등급이
+  연결되지 않았다. 보안과 무관한 버그의 CVE는 읽지 않는다 (QA 2026-12-03 F1).
+- Fedora: 페이지 경계에서 반복된 업데이트는 Bodhi 전체 수에 세지 않는다. 수집을 고유 업데이트 수로
+  판단하므로, 10행에 업데이트가 9개뿐이면 하나가 빠진 DB를 만들어 발행하지 않고 빌드를 중단한다 (QA
+  2026-12-03 K4).
+- Fedora: 릴리스 키마다 자체 데이터 시각(`KeyAsOf`)을 기록하므로, 일주일 지난 F43 때문에
+  `--db-max-age` 아래의 F44 스캔이 모두 실패하던 문제가 사라진다. 요청한 릴리스와 다른 릴리스를
+  명시한 응답은 요청 키에 저장하지 않고 거부한다 (QA 2026-12-03 F5, F6).
+- Oracle Linux: 시스템 아키텍처로 한정된 OVAL 수정("Oracle Linux arch is
+  x86_64")은 그 아키텍처에만 적용한다. ELSA-2026-13284의 x86_64 전용 LibRaw 수정이
+  aarch64에도 보고됐었다. 아키텍처별 수정은 따로 묶고 구간을 나눈다. 시스템 아키텍처를 알 수 없으면 해당
+  항목을 그대로 적용한다. 다음 DB 빌드부터 반영된다 (QA 2026-12-03 L4).
+- NVD: 응답의 `startIndex`가 요청한 위치와 다르면 다시 요청하고, 그래도 다르면 수집을 실패시킨다.
+  첫 페이지가 반복되어 CVE 등급 변경이 누락된 채 해당 기간이 완료로 기록됐었다 (QA 2026-12-03
+  C15).
+- `--db-max-age`와 `--db-max-rating-age`는 시계보다 24시간 넘게 앞선 데이터 시각을
+  음수 나이로 읽지 않고, 그 원천을 밝혀 거부한다 (QA 2026-12-03 G5).
+- SARIF: `artifactLocation.uri`의 파일 경로를 경로 요소별로 퍼센트 인코딩합니다. 이제
+  `services/#legacy/package-lock.json`이 `services/`와 fragment가
+  아니라 원래 파일로 해석됩니다(QA 2026-12-02 C12).
+- SARIF: 한 공지가 한 패키지의 두 설치(한 SBOM의 두 버전)에 해당하면 결과마다 다른 지문을 받습니다.
+  한 설치의 면제가 아직 활성인 다른 설치와 식별자를 공유하지 않습니다(QA 2026-12-02 E13). 한
+  번만 설치된 패키지는 버전이 들어가지 않은 기존 지문을 유지합니다(D55).
+- SARIF: 면제된 결과가 있는 실행에서는 다른 모든 결과도 빈 `suppressions` 배열을 담습니다.
+  SARIF 2.1.0 §3.27.23의 요구입니다(QA 2026-12-03 L7).
+- `--explain`에 `findings[].notices`에 표시된 DSA·DLA 번호를 주면 그 공지를
+  인용한 finding을 보여줍니다(QA 2026-12-02 F13). 이전에는 종료 2였습니다. 공지 번호는
+  면제 범위가 되지 않습니다.
+- `--explain`의 "highest of N sources"는 심각도를 평가한 출처만 셉니다.
+  EPSS·KEV 행은 세지 않습니다(QA 2026-12-03 H12).
+- `--fail-on-eol`은 공지 키가 없는 릴리스라도 수명주기 행이 `VERSION_ID`를 정확히 가리키면
+  그 행으로 판정합니다. Amazon Linux 1(2010.11–2018.03)과 Ubuntu
+  4.10–9.10이 `EOL unknown`·종료 0 대신 종료 1을 냅니다(QA 2026-12-03 J1).
+  이 릴리스의 패키지는 이전처럼 미평가로 보고됩니다.
+- 수명주기: 지원 종료일을 지난 릴리스를, 종료일 이전 카탈로그 스냅샷에 maintained로 적혀 있었다는
+  이유만으로 "still under extended support"라고 표시하지 않습니다(2026-12-02의
+  Fedora 43, QA 2026-12-02 C14). 공급자가 적은 아직 지나지 않은 연장지원 종료일이나
+  종료일 이후에 만든 카탈로그는 이전처럼 그대로 따릅니다.
+- `scandiff`는 `summary`가 `null`·`{}`·누락이거나, 게이트가 판정하는
+  수치(`components`, `notEvaluated`, `incompleteChecks`,
+  `targetIncomplete`, `findings`) 중 하나가 없거나 음이 아닌 정수가 아닌 assay
+  캡처를 거부한다. 종료 2와 함께 해당 수치를 표시한다. 이전에는 이런 캡처가 미평가 0으로 읽혀 통과했다(QA
+  A5).
+- `scandiff`는 대상 파일의 미등록 키(중첩 `trivy` 블록 포함)와 대상 배열 뒤의 추가 내용을
+  거부한다. 종료 2와 함께 키 이름을 표시한다. `minApplicationPackage` 오타 때문에 npm
+  하한이 조용히 해제됐었다(QA B9).
+- `scandiff`는 assay와 grype 캡처가 같은 인덱스의 서로 다른 자식 이미지를 읽은 경우 측정 전에
+  종료 2를 낸다. 식별 기준은 매니페스트 다이제스트이고, grype의 매니페스트가 docker 데몬이 다시
+  직렬화한 것일 때는 플랫폼(assay가 기록한 플랫폼과 grype의 이미지 설정)이다. amd64와 arm64를
+  섞은 비교가 회귀로 판정됐었다(QA G6).
+- `scandiff -offline`은
+  `oci-dir:`·`oci-archive:`·`docker-archive:` 대상에 대해 스스로 만든 캡처를
+  다시 읽는다. 스킴이 빠진 grype `userInput`은 grype가 assay와 같은 매니페스트를 읽었을
+  때만 대상 참조로 인정한다(QA G10).
+- `truthset -offline`은 면제가 적용된 스캔(suppressed 결과, VEX 문서, ignore
+  규칙)의 캡처를 채점하지 않고 해당 라벨을 UNEVALUATED로 남긴다. VEX로 면제된 캡처가 잘못된
+  clean 라벨을 TN으로 채점했었다(QA E12).
+- `truthset`은 아티팩트 다이제스트만이 아니라 첫 캡처의 데이터베이스 기록 전체(빌드 시각, 각 공급원의
+  데이터 기준일)로 모든 캡처를 대조한다. 서로 다른 로컬 DB에서 나온 캡처나 DB를 기록하지 않은 캡처는 종료
+  2다(QA F10).
+- `truthset`은 모든 캡처를 첫 캡처의 assay 버전·커밋과 대조한다. 두 릴리스의 캡처는 첫 릴리스의
+  성적으로 채점되지 않고 종료 2가 된다(QA J4).
+- `truthset`은 같은 purl(qualifier 순서 무시)과 CVE에 두 번째 라벨이 있는 라벨 파일을
+  중복 또는 모순으로 거부한다. 같은 라벨 16개가 16개 표본으로 계산됐었다(QA F11).
+- `truthset`은 라벨 객체 뒤의 추가 내용을 거부한다. 정상 JSON 뒤의 깨진 내용이 무시된 채
+  채점됐었다(QA F12).
+- `--provenance`가 다른 경로 표기로 가리킨 스캔 입력을 덮어쓰지 않습니다(QA 2026-12-02
+  B4). 기존 검사는 경로 문자열만 비교했기 때문에, 상대 경로 대상과 그 절대 경로, 하드링크, 대소문자만
+  다른 이름은 종료 0과 함께 SBOM을 실행 기록으로 바꿨습니다. 이제
+  대상(`sbom:`/`dir:`/`file:`/`jar:`/`docker-archive:`/`oci-dir:`
+  접두사가 있든 없든), ignore 파일, 모든 `--vex` 문서를 실제 파일 단위로 비교합니다. 같은
+  파일이면 아무것도 쓰지 않고 종료 2로 끝납니다.
+- `install.ps1`이 비어 있거나 디렉터리이거나 없는 `assay.exe` 멤버, 그리고
+  `assay.exe`가 디렉터리인 설치 목적지를 거부합니다. 이전에는 서명된 ZIP의 0바이트 멤버가 기존
+  설치를 빈 파일로 바꾸고 성공을 알렸습니다(QA 2026-12-03 H8). 목적지에 같은 이름의 디렉터리가
+  있으면 실행 파일이 그 안에 복사됐습니다(QA 2026-12-02 C13). 새 실행 파일은 목적지 옆에 임시로
+  복사한 뒤, 복사가 끝난 경우에만 교체합니다. 따라서 거부할 때 기존 설치는 바이트 단위로 그대로 남습니다.
+- 릴리스 아카이브에 해당 릴리스 커밋에 고정한 README를 넣습니다. 이전에는 직전 릴리스에 고정된
+  README가 들어갔습니다(QA 2026-12-02 F14).
+- 릴리스는 초안으로 만들어집니다. 같은 태그의 설치기가 체크섬 서명, 아카이브, 추출한 실행 파일을 확인한 뒤에만
+  공개합니다(QA 2026-12-03 H9).
+- 늦게 끝난 구버전 릴리스가 `main`의 README와 CI 예제 고정 커밋을 되돌리지 않습니다. 동시 갱신으로
+  푸시가 거부되면 `main`을 다시 읽고 판단합니다. 공개할 때 GitHub의 "latest" 표시도 같은
+  규칙으로 정합니다(QA 2026-12-02 F15).
 
 ## [0.19.2] - 2026-11-25
 

@@ -14,6 +14,26 @@ All notable changes to this project are documented here. The format follows
   `maxAssayOnlyFixed` and `maxGrypeOnlyApp` (D177). The nightly gates on the Build step's memory:
   `GOMEMLIMIT=12GiB`, with its memory sampled into the log. These change only the project's own
   CI and nightly, not the binary.
+- JSON report schema 25 (additive): `provenance.policy.verifyDb` records whether `--verify-db` was
+  given (QA 2026-12-02 G7). It records the request. A database that fails the check still ends the
+  scan with exit 2 before any report, and the sidecar names the cause.
+- Provenance sidecar schema 2: `reportSchemaVersion` names the report schema its `provenance`
+  follows, on every run: table, SARIF and explain runs, and runs refused before any output (QA
+  2026-12-03 K5). A schema 1 sidecar cannot say this; see docs/compatibility.md.
+- SARIF: every result carries `primaryLocationLineHash`, the only fingerprint GitHub code scanning
+  matches alerts by, with Assay's own fingerprint as its value (QA 2026-12-03 J3). Before this, an
+  image path such as `/var/lib/dpkg/status` or an SBOM component left GitHub nothing to track an
+  alert by. For a location the upload action can read in the checkout, the action logs that its own
+  hash differs and keeps Assay's.
+- The `truthset` report is schema 4 (additive): `databaseBuiltAt` and `toolCommit` name the database
+  and build a run scored. `docs/compatibility.md` is updated.
+- Docs: waived findings and GitHub code scanning (QA 2026-12-03 L8). The READMEs and
+  `docs/integrations.md` no longer say GitHub shows waived findings as dismissed. A waived finding
+  stays a SARIF result at its level with a `suppressions` entry; whether GitHub closes the alert is
+  GitHub's decision. The guide shows how to upload only the active results.
+- Docs: `status.json` (QA 2026-12-03 H10). `docs/integrations.md` now describes `published` as the
+  last observation. Consumers check `publishedError` and `published.observedAt` before trusting
+  `signed`, with examples for a current observation, a previous one, and none.
 
 ### Fixed
 
@@ -58,6 +78,269 @@ All notable changes to this project are documented here. The format follows
 - The ignore file (`--config`, `.assay.yaml`) must be a single YAML document. A valid document
   followed by a second document, broken or not, is now exit 2 instead of a partly applied waiver
   list (QA 2026-12-02 E11).
+- OSV ranges: a finite `limit` event is an exclusive upper bound, as OSV's evaluation reads it, and
+  is never shown as a fix; `limit: "*"` is no bound (QA 2026-12-03 G8). A `limit=2.0.0` range had
+  reported 2.0.0 and 2.0.1 affected.
+- OSV ranges typed `SEMVER` in PyPI, RubyGems, Maven, NuGet and Packagist records are compared as
+  SemVer, the order the type names (QA 2026-12-03 G9). A PyPI `SEMVER` `fixed=1.0.0` had cleared
+  `1.0.0-1`, a SemVer prerelease of it. An installed version SemVer cannot read is reported not
+  evaluated for that range.
+- An enumerated `versions` list is read to the end even after it names the installed version, so its
+  unreadable entries are reported whether they precede or follow the match (QA 2026-12-03 C10).
+  `incompleteChecks` and `--fail-on-incomplete` had followed the list's order on PYSEC-2017-102.
+- A distributor notice (USN, DSA, DLA) no longer folds into its CVE's finding when it is rated
+  higher or fixed later than that finding (QA 2026-12-03 F4, D172 revised). A High notice fixed in
+  3.0 had folded into a Low CVE finding fixed in 2.0: the scan said Low and 2.0, exit 0, and 2.0 was
+  still affected.
+- The advised fix is checked against every range of the advisory and walked to the first version
+  none of them holds (QA 2026-12-03 G2). Drupal's persistent_login 2.0.0 had been told to upgrade to
+  2.1.0, then 2.2.0, both still affected; it is now told 2.2.2. When no such version can be shown (a
+  later window ends at `last_affected`, or the fix is listed as affected), no fix is named and the
+  reason says why.
+- An advisory's entries for one package are judged together, so the order they are written in no
+  longer changes the advised fix or `--fail-on-unfixable` (QA 2026-12-03 C8). Entries of different
+  module streams or mirrored codestreams stay apart.
+- SBOMs: evidence about one installed package is read in full, never by document order (QA
+  2026-12-01..03 A2, C3, F3). - An SPDX package whose purls name one installed package is judged on
+  the source any of them states. A libssl3 whose `upstream=openssl` purl came second had scanned
+  clean. - SPDX relationships that give one binary rpm two different source rpms, and a CycloneDX
+  component whose `aquasecurity:trivy:Src*` properties disagree, are reported not evaluated with the
+  reason (`--fail-on-incomplete=target` exits 2). Before this, whichever value came first was used.
+- SPDX: `X DESCRIBED_BY` the document marks X as the document's root, as `DESCRIBES` does (C11). A
+  root stated that way had been counted as an unevaluated package.
+- rpm: a source rpm named `.nosrc.rpm` (built with NoSource) is a source rpm, and `arch=nosrc` is a
+  source package, in images, both SBOM readers and VEX (F2). A binary built from one had lost its
+  source and scanned clean.
+- CycloneDX: a purl's `epoch` qualifier applies to a version taken from `component.version` (B7). A
+  patched build had been reported vulnerable.
+- SBOMs: syft's `pkg:golang/stdlib@1.21rc1` is judged as the binary reader judges `go1.21rc1` (J5).
+  Every stdlib advisory had been an unreadable comparison and the scan had passed its gate.
+- SBOM format detection reads only top-level keys (G3). A CycloneDX document with a property named
+  `spdxVersion` near its start had been refused as SPDX with exit 2.
+- VEX: a statement that names several images applies each image's subcomponents only inside that
+  image. A waiver for `libssl3` under image B no longer suppresses `libssl3` on image A when the
+  same statement also names A (QA 2026-12-02 B2). Bare top-level products still apply whenever one
+  of the statement's images is the target (D121).
+- VEX: a marked rpm source statement (`?arch=src&epoch=N`) is compared with the source package's
+  epoch as the inventory resolved it (D153: the installed main package of the same SRPM first), not
+  with the binary's. `mod_ssl` (epoch 1) built from `httpd` (epoch 0) is now waived by
+  `httpd@…?arch=src&epoch=0` and no longer by `epoch=1` (QA 2026-12-02 B3).
+- VEX: package names compare by their registry's rule. PyPI uses PEP 503, so `pkg:pypi/Jinja2` and
+  `pkg:pypi/jinja2` are one product; NuGet, Packagist and crates.io fold case; npm, Go, Maven,
+  RubyGems and distro packages stay exact. A newer `affected` statement in either spelling now
+  retracts the older waiver (QA 2026-12-02 C4).
+- VEX: a CycloneDX component whose version is only in `component.version` (`pkg:pypi/requests`
+  beside `"version": "2.20.0"`) is matched at that version. A versioned statement now applies to it,
+  as it does when the purl repeats the version. For rpm, an epoch that contradicts the purl's
+  `epoch` qualifier leaves the purl version-less (QA 2026-12-02 C5).
+- VEX: a `not_affected` statement whose `justification` and `impact_statement` are only white space
+  is skipped with the reasonless-statement warning, like an empty one. The reason text shows the
+  trimmed value (QA 2026-12-02 E10).
+- Python and TOML lockfiles are read as pip, pipenv, uv, Poetry and Cargo read them (QA
+  2026-12-02/03 C6, H2, H7, H11, K3, B6, E3). Several inputs that these tools resolve to a
+  vulnerable `requests==2.20.0` had scanned clean. - `requirements.txt`: `-rdeps.in` and an
+  abbreviated `--requirem deps.in` are reported as unfollowed includes, the same as `-r deps.in`.
+  Before, they were ignored and the scan passed with nothing incomplete. - `requirements.txt`: a
+  comment line that ends in a backslash no longer swallows the requirement on the next line. -
+  `requirements.txt`: `requests (==2.20.0)` is read as a pin. - `requirements.txt`: a UTF-16 file
+  with a byte order mark is decoded. A UTF-32 or truncated UTF-16 file is reported not read
+  (`--fail-on-incomplete=target` exits 2). - `Pipfile.lock`: a PEP 440 epoch (`==0!2.20.0`) is read
+  as part of the version, not as the `!=` operator. - `uv.lock`: a virtual project (`source = {
+  virtual = "." }`) is never installed, so it is named and no longer judged as a PyPI release. -
+  `uv.lock`, `poetry.lock` and `Cargo.lock`: a comment after a value or a table header (`[[package]]
+  # locked`), spaced or quoted header keys, and literal strings are read as TOML defines them. A
+  file whose strings or brackets do not close is reported not read rather than partly read.
+- An npm v2/v3 lockfile entry keyed by a project directory (a workspace member, a `file:` target) is
+  no longer cataloged as the public package whose name it borrows. A local `lodash@4.17.20`
+  workspace had drawn four lodash GHSAs. It is now disclosed and not counted, and registry packages
+  installed under it are still evaluated (QA 2026-12-02 B5).
+- An npm v2/v3 dependency that some entry asked for by tarball URL, git or `file:` spec is now
+  refused as not a registry release, as the v1 reader already refused it. npm 7+ records only the
+  installed version and a registry-looking `resolved` URL, so the requesting entry's spec, found by
+  Node's resolution, is what is read. Mirrors and `npm:` aliases are unchanged (QA 2026-12-03 H6).
+- An npm `package-lock.json`, and an installed `package.json` inside an image, that starts with a
+  UTF-8 BOM is now read as npm reads it. Before, the lockfile was an unread manifest (exit 2) and
+  the image package a counted skip that `--fail-on high` passed. Truncated JSON is still an error
+  (QA 2026-12-03 J2).
+- A `pnpm-lock.yaml` whose `packages:` map is written as a YAML alias is now read. Before, it gave
+  an empty scan reported as complete. A `packages:` that is present but is not a map is refused, and
+  a YAML merge key is named as unsupported (QA 2026-12-02 E4).
+- A quoted version in a `go.mod` `require` or `replace` (`"v0.1.0"`, or a raw backquoted string) is
+  now unquoted as Go reads it. A quoted require version had made every advisory unorderable, and a
+  quoted replace version left the module scanned as itself. A replace that names another version
+  still applies to nothing (QA 2026-12-02 E1).
+- A Composer package installed from a `path` repository is no longer matched as the Packagist
+  package whose name it declares. It is disclosed beside `composer.lock` and not counted (QA
+  2026-12-02 E14).
+- `packages.lock.json` deduplicates a package across target frameworks by NuGet's own identity,
+  which is a case-insensitive id and normalized version (`12.0.1` == `12.0.1.0`). One framework
+  spelling `newtonsoft.json` in lowercase no longer reports the same GHSA twice. Different versions
+  are still separate packages (QA 2026-12-02 E15).
+- An image whose distro is named only by `/usr/lib/os-release` is identified: os-release(5)'s order
+  applies, `/etc/os-release` first and the vendor copy when it is missing (QA 2026-12-02 C1). Such
+  an image's dpkg packages had gone unkeyed and, beside one evaluated npm package, a Debian 12 image
+  with a High finding scanned clean with exit 0 under `--fail-on-incomplete=target`.
+- A package database of another format than the image's own is no longer judged as the image's
+  distro (QA 2026-12-02 C2, D170). A Debian 12 image with no dpkg database and a one-record apk
+  database had its apk record keyed `Debian:12`, ordered by the deb comparer, and passed every gate.
+  Such packages are now reported not evaluated, carry no purl in the distro's namespace, and the
+  missing native database is reported in `unread[]`, so `--fail-on-incomplete=target` exits 2.
+- An apk package's location is the database the scan read (`/usr/lib/apk/db/installed`,
+  `/var/lib/apk/db/installed`), not always `/lib/apk/db/installed` (QA 2026-12-02 F8).
+- Arch Linux's pacman packages carry a purl when its os-release names the release only as
+  `BUILD_ID=rolling` (`distro=arch-rolling`, as syft spells it), so a VEX statement about them
+  applies (QA 2026-12-02 F7). Arch only; no other distro's missing release is filled in.
+- A legacy `.bitnami_components.json` entry with no version is counted as a component whose version
+  is unknown instead of being dropped, so the legacy and SPDX marker shapes gate alike (QA
+  2026-12-02 C7).
+- A Bitnami SPDX marker's out-of-scope entry (a Maven jar) no longer fails
+  `--fail-on-incomplete=target` when it has no version: D99's scope is applied before the
+  versionless count (QA 2026-12-02 F9).
+- An rpm source's epoch in an SBOM is drawn only from packages of the same release (QA 2026-12-03
+  H1). A Rocky 9 package of epoch 2 built from the same SRPM file name had lent its epoch to Rocky
+  8's source and hidden twelve Rocky 8 findings (exit 0) in CycloneDX and SPDX alike, and the result
+  had depended on input order.
+- `locations[].ownedBy` honours dpkg diversions (QA 2026-12-03 I5): a file at a locally diverted
+  path is not reported as the listing package's.
+- The refusal of an rpm SQLite database with a live write-ahead log names a step that works
+  (checkpoint with `PRAGMA wal_checkpoint(TRUNCATE)` where the image is built, or scan an SBOM from
+  a tool that reads the log). It had told users to copy the `-wal` and `-shm` files beside it, which
+  is the state it refuses (QA 2026-12-03 L9).
+- A jar's `pom.properties` is read the way `java.util.Properties.load` reads it: continuation lines,
+  `\uXXXX` and other escapes, `:` or white-space separators, and `!` comments.
+  `artifactId=log4j-core` had been cataloged under a name no advisory uses, so 8 findings became 0.
+  A file the JVM refuses (a malformed `\u` escape) is now counted as not evaluated instead of
+  cataloged under its raw text (QA 2026-12-03 E2).
+- A Mach-O universal Go binary is judged on every CPU slice, not only the first. The slices are
+  merged in CPU order, and each package location names its slice in `locations[].install`
+  (`cpu=arm64`). The same two slices in the other order had turned 23 findings into 0. A slice that
+  cannot be read while another can is reported as unread and counted in `targetIncomplete` (QA
+  2026-12-03 I3).
+- An OCI image whose config has no `variant` takes the variant from its index descriptor when the
+  two agree on OS and CPU. A `linux/arm/v6` manifest had been scanned as v6 through the index but
+  refused as "a single linux/arm/v7 image" when named by tag or when it was a layout's only entry.
+  An `amd64/v3` descriptor read as plain `amd64` on the same paths (QA 2026-12-03 L5).
+- A Java archive with a launch script in front of it, such as a Spring Boot fully executable jar, is
+  scanned by bare path as well as with `jar:`. Before, the bare path read the script's first bytes
+  and refused the file. Plain text or a damaged archive under a `.jar` name is still an input error
+  (QA 2026-12-03 L6).
+- A database build that writes one advisory ID twice (an archive's revision, then a delta's
+  correction) now drops the index entries only the first revision had. Before, the stale entry made
+  a frozen release look live, so carry-forward dropped its frozen advisories and the freeze itself
+  with exit 0 (QA 2026-12-01 A3).
+- The `db build` summary line now counts the advisories the database actually holds; a
+  `--ratings-only` build had reported 3 over a database of 5 (QA 2026-12-02 B10).
+- `db build --seed` now checks the seed against the content digests its own build recorded, and
+  `--ratings-only` checks its copy, before anything is carried. A damaged seed is refused with exit
+  2; one built before digests is carried with a warning. Before, the new build wrote fresh digests
+  over lost ratings and `db verify` passed it (QA 2026-12-02 E6).
+- `db push` now verifies the snapshot it publishes, and `db update` verifies the download before
+  installing it. A database whose contents do not match its recorded digests is refused, even when
+  signed and even with `--force`, and the tag and the installed database are kept. An artifact built
+  before digests installs with a warning (QA 2026-12-02 G1).
+- `db push` now refuses, unless `--force` is given, three losses it could not see before (QA
+  2026-12-02 E7, B8, G4): - a candidate built before the artifact the same tag holds; - a rating
+  source whose recorded window ends earlier than the published one; - a distro release whose
+  end-of-life row the published catalog had. Two new manifest annotations, `dev.assay.ratings-until`
+  and `dev.assay.eol-releases`, carry this data. A tag published before them is compared from its
+  layer.
+- EPSS rows with a score or percentile outside [0, 1], or NaN or infinite, now fail the build like
+  an unparseable row (QA 2026-12-02 E8).
+- A KEV catalog whose declared count does not match its distinct, non-blank CVE IDs now fails the
+  build, and nothing from it is stored. Before, a duplicated or blanked row silently took a CVE out
+  of `--fail-on-kev`. A blank `cveID` used to be skipped (QA 2026-12-03 H4).
+- OSV: a record shipped in several ecosystem archives keeps its newest revision by `modified`,
+  whatever the archive order. An older revision read last had replaced the newer fix (1.0.0 over
+  2.0.0) and cleared a Critical finding. Identical copies are stored once. Two different contents
+  under one `modified` are resolved the same way in either order and named in a build-log warning
+  (QA 2026-12-03 I2).
+- OSV: an `affected[].severity` rates its own package only. A Low package beside a Critical one in
+  the same record was reported Critical and tripped `--fail-on high`. The record is rated as a whole
+  only when every entry states the same rating (QA 2026-12-03 C9).
+- Fedora: CVE ids named only by an update's security bugs (Bodhi `bugs[]` with `security: true`) are
+  read. 22 of 100 current F43 security updates named a CVE only there, so their NVD rating never
+  joined. CVEs from non-security bugs are not read (QA 2026-12-03 F1).
+- Fedora: a page boundary that repeats an update no longer counts toward Bodhi's total. A walk is
+  measured in distinct updates, so ten rows holding nine updates are refused instead of building and
+  publishing a database missing one (QA 2026-12-03 K4).
+- Fedora: each release key records its own data date (`KeyAsOf`), so a week-old F43 no longer fails
+  every F44 scan under `--db-max-age`. A response naming a release other than the one queried is
+  refused instead of being stored under the queried key (QA 2026-12-03 F5, F6).
+- Oracle Linux: an OVAL fix gated on a system architecture ("Oracle Linux arch is x86_64") applies
+  to that architecture only. ELSA-2026-13284's x86_64-only LibRaw fix had been reported on aarch64.
+  Each architecture's fixes are grouped and windowed separately. When the system's architecture
+  cannot be told, the entry still applies. Takes effect on the next database build (QA 2026-12-03
+  L4).
+- NVD: a page whose `startIndex` is not the offset requested is asked for again and then fails the
+  sync. A repeated first page had skipped a CVE's rating change and recorded the window as covered
+  (QA 2026-12-03 C15).
+- `--db-max-age` and `--db-max-rating-age` refuse a data date more than 24 hours ahead of the clock,
+  naming its source, instead of reading it as a negative age (QA 2026-12-03 G5).
+- SARIF: a file path in `artifactLocation.uri` is percent-encoded segment by segment, so
+  `services/#legacy/package-lock.json` resolves to the file and not to `services/` plus a fragment
+  (QA 2026-12-02 C12).
+- SARIF: when one advisory affects two installs of a package (two versions in one SBOM), each result
+  gets its own fingerprint, so a waiver on one install no longer shares an identity with the other,
+  still active install (QA 2026-12-02 E13). A package installed once keeps its version-free
+  fingerprint (D55).
+- SARIF: in a run with a suppressed result, every other result carries an empty `suppressions`
+  array, as SARIF 2.1.0 §3.27.23 requires (QA 2026-12-03 L7).
+- `--explain` answers a DSA or DLA id shown in `findings[].notices` with the findings that cite it
+  (QA 2026-12-02 F13). It had exited 2. A notice id does not become a waiver scope.
+- `--explain` counts only sources that rated the severity in "highest of N sources"; EPSS and KEV
+  rows are no longer counted (QA 2026-12-03 H12).
+- `--fail-on-eol` reads the end-of-life row of a release that has no advisory key when the row names
+  its `VERSION_ID` exactly: Amazon Linux 1 (2010.11–2018.03) and Ubuntu 4.10–9.10 now exit 1 instead
+  of `EOL unknown` and exit 0 (QA 2026-12-03 J1). Their packages are still reported not evaluated.
+- End-of-life: a release past its end date is no longer reported as "still under extended support"
+  because a catalogue snapshot taken before that date said it was maintained (Fedora 43 on
+  2026-12-02, QA 2026-12-02 C14). A stated, unexpired extended-support date, or a catalogue taken
+  after the end date, is still believed.
+- `scandiff` refuses an assay capture whose `summary` is `null`, `{}`, absent, or missing one of the
+  counts the gate judges (`components`, `notEvaluated`, `incompleteChecks`, `targetIncomplete`,
+  `findings`), or holds one that is not a non-negative integer. It exits 2 and names the count.
+  Before this, such a capture read as zero not-evaluated packages and passed (QA A5).
+- `scandiff` refuses an unknown key in the targets file, nested `trivy` blocks included, and any
+  content after the targets array. It exits 2 and names the key. A misspelled
+  `minApplicationPackage` had silently dropped the npm floor (QA B9).
+- `scandiff` exits 2 before measuring when the assay and grype captures read different child images
+  of one index. Identity is the manifest digest, or the platform (assay's recorded platform against
+  grype's image config) when grype's manifest is the docker daemon's re-serialisation. An
+  amd64/arm64 mix had been judged as a regression (QA G6).
+- `scandiff -offline` replays its own capture of an `oci-dir:`, `oci-archive:` or `docker-archive:`
+  target. grype's scheme-less `userInput` is read as the ref only when grype read the manifest assay
+  read (QA G10).
+- `truthset -offline` does not judge a capture whose scan applied a waiver (suppressed findings, a
+  VEX document, ignore-file rules). Its labels are UNEVALUATED. A VEX-waived capture had scored a
+  wrong clean label as a true negative (QA E12).
+- `truthset` holds every capture to the first one's whole database record (build time and every
+  source's data date), not just the artifact digest. Captures from two locally built databases, or a
+  capture naming no database, now exit 2 (QA F10).
+- `truthset` holds every capture to the first one's assay version and commit. Captures from two
+  releases exit 2 instead of being scored as the first release's (QA J4).
+- `truthset` refuses a labels file that labels one purl (qualifier order ignored) and CVE twice, as
+  a repeat or as a contradiction. Sixteen copies of one label had counted as sixteen samples (QA
+  F11).
+- `truthset` refuses content after the labels object. A broken tail after valid JSON had been
+  ignored and the run scored (QA F12).
+- `--provenance` no longer overwrites a scan input it names by another path (QA 2026-12-02 B4). The
+  guard compared spellings, so a relative target with its own absolute path, a hardlink or a
+  case-folded name exited 0 and replaced the SBOM with the sidecar. The target (with or without its
+  `sbom:`/`dir:`/`file:`/`jar:`/`docker-archive:`/`oci-dir:` prefix), the ignore file and every
+  `--vex` document are now compared as files, and a match exits 2 with nothing written.
+- `install.ps1` refuses an `assay.exe` member that is empty, a directory, or missing, and a
+  destination where `assay.exe` is a directory. Before this, a signed zip with a zero-byte member
+  replaced the existing install with an empty file and reported success (QA 2026-12-03 H8), and a
+  directory at the destination received the binary inside it (QA 2026-12-02 C13). The new binary is
+  staged beside the destination and moved over it only when complete, so a refusal leaves the
+  existing install byte for byte.
+- Release archives now carry a README pinned to the release's own commit; they used to carry one
+  pinned to the release before (QA 2026-12-02 F14).
+- A release is created as a draft and published only after the installer tagged with it has verified
+  the checksums signature, the archive and the binary it extracts (QA 2026-12-03 H9).
+- The README and CI-example pins on `main` are never rolled back by an older release whose job
+  finishes late. A push that loses a race re-reads `main` before deciding, and publishing computes
+  GitHub's "latest" marker the same way (QA 2026-12-02 F15).
 
 ## [0.19.2] - 2026-11-25
 
