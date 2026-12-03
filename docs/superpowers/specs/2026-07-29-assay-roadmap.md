@@ -533,6 +533,9 @@ Directory scans do not get this. `go.mod`'s `go` directive is a language-version
 the toolchain that will build it, and treating it as one would report a version nothing was
 ever built with.
 
+**Revised (2026-12-03, QA J5).** The SBOM readers apply the same toolchain normalization to
+`pkg:golang/stdlib` that gobinary applies to build info (J5); the normalizer lives in pkgmeta.
+
 ### D25 — A finding carries every source's rating, not one winner
 
 Two databases routinely describe the same vulnerability, and they disagree. Measured over
@@ -3616,6 +3619,10 @@ how many packages it holds. `TestRun_CycloneDXSubject*` in scancmd hold these sh
 `Run` — the subject itself, a child, a grandchild, beside a clean component, duplicated in
 both places, at the fixed version, the three root shapes, a distro package as subject, and a
 bare purl at two versions.
+
+**Revised (2026-12-03, QA C11 F2).** `X DESCRIBED_BY <document>` is read as `<document> DESCRIBES X`
+(SPDX 2.3 relationship table; C11). `.nosrc.rpm` and `arch=nosrc` are source rpms like `.src.rpm`
+and `arch=src` (F2).
 
 ---
 
@@ -6848,6 +6855,13 @@ read and where ("npm packages under usr/lib/node_modules, … and Go binaries un
 and what is still not read ("Python packages and Java packages, node_modules elsewhere and Go
 binaries elsewhere"), from one sentence builder the two renderers share.
 
+**Revised (2026-12-03, QA C3).** Every qualifying edge is read, not the first. When the
+release-matching `arch=src`/`arch=nosrc` edges of one binary name two different source rpms (name or
+EVR), the binary is reported not evaluated with a reason naming both, sorted. It is not judged on
+whichever edge the document lists first (QA 2026-12-02 C3: 12 findings one way round, 0 the other,
+both counted evaluated). Edges that agree are one statement. An explicit `upstream` qualifier still
+wins over the edges.
+
 ---
 
 ### D144 — Oracle Linux: a non-kernel package fixed twice for one CVE is windowed by train
@@ -9251,6 +9265,13 @@ other release's install for the reason and reported the Debian 12 listing contra
 not judged, exit 2 under `--fail-on-incomplete=target`, where v0.18.0 judged it (2 of 2). Only an
 install the listing contradicts names its reason; a listing no install of its release could join
 is a package of its own, judged on what it states (the rule sentence above now says so).
+
+**Revised (2026-12-03, QA A2 F3).** The same rule holds inside one listing. An SPDX package's purls
+that resolve to one installed package merge what each states: source, a source version only one
+states, SRPM file name, module stream. Two different values leave it unjudged (A2). A CycloneDX
+component's repeated `aquasecurity:trivy:Src*` properties are read in full; two different values of
+one property leave it unjudged (F3). An unjudged listing stays unjudged through the
+subject/component merge.
 
 ---
 

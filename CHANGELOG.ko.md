@@ -53,6 +53,25 @@
 - 면제 설정 파일(`--config`, `.assay.yaml`)은 YAML 문서 하나여야 합니다. 정상 문서
   뒤에 두 번째 문서가 있으면 깨졌든 아니든 면제 목록을 일부만 적용하지 않고 종료 2로 끝냅니다 (QA
   2026-12-02 E11).
+- SBOM: 설치 패키지 하나에 대한 증거를 문서 순서와 관계없이 모두 읽습니다(QA 2026-12-01..03
+  A2, C3, F3). - SPDX 패키지의 purl들이 같은 설치 패키지를 가리키면, 그중 어느 purl이든
+  밝힌 소스로 판정합니다. `upstream=openssl` purl이 두 번째에 있던 libssl3가 깨끗하다고
+  나왔었습니다. - SPDX 관계가 바이너리 rpm 하나에 서로 다른 소스 rpm 두 개를 주는 경우와
+  CycloneDX 컴포넌트의 `aquasecurity:trivy:Src*` 속성 값이 서로 다른 경우는 사유와
+  함께 평가하지 않은 것으로 보고합니다(`--fail-on-incomplete=target`은 종료 2).
+  이전에는 먼저 나온 값을 썼습니다.
+- SPDX: 문서에 대한 `X DESCRIBED_BY`도 `DESCRIBES`처럼 X를 문서 루트로
+  표시합니다(C11). 이렇게 표기한 루트가 평가하지 않은 패키지로 집계됐었습니다.
+- rpm: 이미지, 두 SBOM 판독기, VEX 모두에서 `.nosrc.rpm`(NoSource로 빌드)을 소스
+  rpm으로, `arch=nosrc`를 소스 패키지로 다룹니다(F2). 이런 소스에서 빌드한 바이너리가 소스를
+  잃어 깨끗하다고 나왔었습니다.
+- CycloneDX: purl의 `epoch` 한정자를 `component.version`에서 가져온 버전에도
+  적용합니다(B7). 패치된 빌드가 취약하다고 보고됐었습니다.
+- SBOM: syft가 쓰는 `pkg:golang/stdlib@1.21rc1`을 바이너리 판독기가
+  `go1.21rc1`을 판정하는 방식 그대로 판정합니다(J5). 모든 stdlib 공지가 비교 불가로 처리돼
+  스캔이 게이트를 통과했었습니다.
+- SBOM 형식 판별은 최상위 키만 봅니다(G3). 앞부분에 `spdxVersion`이라는 이름의 속성이 있는
+  CycloneDX 문서가 SPDX로 오인돼 종료 2로 거부됐었습니다.
 
 ## [0.19.2] - 2026-11-25
 

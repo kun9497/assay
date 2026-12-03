@@ -58,6 +58,23 @@ All notable changes to this project are documented here. The format follows
 - The ignore file (`--config`, `.assay.yaml`) must be a single YAML document. A valid document
   followed by a second document, broken or not, is now exit 2 instead of a partly applied waiver
   list (QA 2026-12-02 E11).
+- SBOMs: evidence about one installed package is read in full, never by document order (QA
+  2026-12-01..03 A2, C3, F3). - An SPDX package whose purls name one installed package is judged on
+  the source any of them states. A libssl3 whose `upstream=openssl` purl came second had scanned
+  clean. - SPDX relationships that give one binary rpm two different source rpms, and a CycloneDX
+  component whose `aquasecurity:trivy:Src*` properties disagree, are reported not evaluated with the
+  reason (`--fail-on-incomplete=target` exits 2). Before this, whichever value came first was used.
+- SPDX: `X DESCRIBED_BY` the document marks X as the document's root, as `DESCRIBES` does (C11). A
+  root stated that way had been counted as an unevaluated package.
+- rpm: a source rpm named `.nosrc.rpm` (built with NoSource) is a source rpm, and `arch=nosrc` is a
+  source package, in images, both SBOM readers and VEX (F2). A binary built from one had lost its
+  source and scanned clean.
+- CycloneDX: a purl's `epoch` qualifier applies to a version taken from `component.version` (B7). A
+  patched build had been reported vulnerable.
+- SBOMs: syft's `pkg:golang/stdlib@1.21rc1` is judged as the binary reader judges `go1.21rc1` (J5).
+  Every stdlib advisory had been an unreadable comparison and the scan had passed its gate.
+- SBOM format detection reads only top-level keys (G3). A CycloneDX document with a property named
+  `spdxVersion` near its start had been refused as SPDX with exit 2.
 
 ## [0.19.2] - 2026-11-25
 
