@@ -19,7 +19,7 @@ func write(t *testing.T, body string) string {
 func TestParse_MalformedJSONNamesTheFile(t *testing.T) {
 	path := write(t, `{"packages": `)
 
-	_, _, err := Parse(path)
+	_, _, _, err := Parse(path)
 	if err == nil {
 		t.Fatal("err = nil, want a parse error")
 	}
@@ -32,7 +32,7 @@ func TestParse_MalformedJSONNamesTheFile(t *testing.T) {
 }
 
 func TestParse_MissingFile(t *testing.T) {
-	_, _, err := Parse(filepath.Join(t.TempDir(), "absent.lock"))
+	_, _, _, err := Parse(filepath.Join(t.TempDir(), "absent.lock"))
 	if err == nil {
 		t.Fatal("err = nil, want a read error")
 	}
@@ -41,7 +41,7 @@ func TestParse_MissingFile(t *testing.T) {
 func TestParse_EmptyArraysAreNotAnError(t *testing.T) {
 	path := write(t, `{"packages": [], "packages-dev": []}`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestParse_DedupAcrossPackagesAndPackagesDev(t *testing.T) {
   "packages-dev": [{"name": "dedup-fixture/pkg", "version": "1.0.0"}]
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestParse_SameNameDifferentVersionsAreTwoComponents(t *testing.T) {
   "packages-dev": [{"name": "split-fixture/pkg", "version": "2.0.0"}]
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestParse_DevPrefixIsExactNotASubstringMatch(t *testing.T) {
   "packages-dev": []
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestParse_DevPrefixIsExactNotASubstringMatch(t *testing.T) {
 func TestParse_EcosystemAndPURL(t *testing.T) {
 	path := write(t, `{"packages": [{"name": "eco-fixture/pkg", "version": "3.2.1"}], "packages-dev": []}`)
 
-	pkgs, _, err := Parse(path)
+	pkgs, _, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}

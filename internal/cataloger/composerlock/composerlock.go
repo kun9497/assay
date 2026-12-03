@@ -25,16 +25,37 @@ type lockDoc struct {
 type entry struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
+	// Dist and Source say where Composer took the package from. A path
+	// repository writes "type": "path" with the local directory as the url:
+	// the package is that directory's own composer.json, whatever name and
+	// version it declares.
+	Dist   origin `json:"dist"`
+	Source origin `json:"source"`
 }
 
+type origin struct {
+	Type string `json:"type"`
+}
+
+// Skipped is one entry this parser saw and declined to catalog, with why -
+// the same shape npmlock and pnpmlock return, so dirscan names it.
+type Skipped struct {
+	Name   string
+	Reason string
+}
+
+// localReason is the disclosure for a path-repository package.
+const localReason = "installed from a local path repository, not a Packagist release; nothing to evaluate"
+
 // Parse reads the composer.lock at path and returns the packages it
-// resolves. path is what every returned Package's single Location names and
-// what any returned error names, the same as the other per-file catalogers.
-func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
+// resolves, alongside the entries it declined because they are local. path
+// is what every returned Package's single Location names and what any
+// returned error names, the same as the other per-file catalogers.
+func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		// os.ReadFile's error already carries the full path.
-		return nil, cyclonedx.Stats{}, err
+		return nil, cyclonedx.Stats{}, nil, err
 	}
 
 	var doc lockDoc
@@ -42,12 +63,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		// encoding/json's error carries no file identity, so the real path is
 		// added here - not a hard-coded "composer.lock", which would satisfy
 		// a naive substring check while dropping which file failed.
-		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", path, err)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
 	var (
-		pkgs  []pkgmeta.Package
-		stats cyclonedx.Stats
+		pkgs    []pkgmeta.Package
+		stats   cyclonedx.Stats
+		skipped []Skipped
 		// seen dedupes across packages and packages-dev, the same as
 		// pipfilelock's default/develop: a package pinned to the same
 		// version in both is one component, not two, and emitting it twice
@@ -64,6 +86,19 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 			if e.Name == "" {
 				// No name at all names no component - nothing to count,
 				// the same treatment npm's own "" project-root key gets.
+				continue
+			}
+
+			if strings.EqualFold(e.Dist.Type, "path") || strings.EqualFold(e.Source.Type, "path") {
+				// A path repository: the code is a directory of this
+				// project (or beside it), and its composer.json may borrow
+				// any public name and version. Matching it attributed
+				// symfony/http-foundation v4.4.0's four GHSAs to a local
+				// module that only declared that name (QA 2026-12-02 E14).
+				// Project code, like npm's and pnpm's workspace members:
+				// disclosed, not counted, so the same name and version
+				// from Packagist is still evaluated wherever it appears.
+				skipped = append(skipped, Skipped{Name: e.Name + "@" + e.Version, Reason: localReason})
 				continue
 			}
 
@@ -111,5 +146,5 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		}
 	}
 
-	return pkgs, stats, nil
+	return pkgs, stats, skipped, nil
 }
