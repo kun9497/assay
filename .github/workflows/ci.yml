@@ -89,6 +89,13 @@ jobs:
       # Keep both runs: non-root alone cannot catch an ownership regression.
       - name: Installer harness (root ownership)
         run: sudo sh scripts/install_test.sh
+      # QA 2026-12-02 F14/F15 and 2026-12-03 H9: the release tooling --
+      # the archive README, the late-release pin rule and its push race,
+      # and the pre-publication check with the tagged installer.
+      - name: Release pins harness
+        run: python3 scripts/test_release_pins.py
+      - name: Release verification harness
+        run: sh scripts/verify_release_test.sh
       - name: Ops-alert harness (D138)
         run: sh scripts/ops_alert_test.sh
       - name: Memwatch harness

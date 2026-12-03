@@ -3,6 +3,8 @@
 # directory, since gitignore patterns without a slash match at any depth.
 /bin/
 /dist/
+# The README GoReleaser packages, pinned to the release commit (.goreleaser.yaml).
+/.release/
 /assay
 /assay.exe
 
