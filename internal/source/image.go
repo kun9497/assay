@@ -342,6 +342,7 @@ func checkSingle(img v1.Image, descPlat *v1.Platform, ref string, digest v1.Hash
 		descPlat.OS != "" && descPlat.Architecture != "" {
 		got = *descPlat
 	}
+	got = variantFromDescriptor(got, descPlat)
 	if got.OS == "" || got.Architecture == "" {
 		choice.Match = MatchUnchecked
 		return choice, nil
@@ -358,6 +359,34 @@ func checkSingle(img v1.Image, descPlat *v1.Platform, ref string, digest v1.Hash
 	}
 	choice.Match = MatchMismatch
 	return choice, nil
+}
+
+// variantFromDescriptor fills a config's missing variant from the descriptor
+// that listed the image (QA 2026-12-03 L5). OCI makes a config's variant
+// optional, and a variant-less arm config normalizes to v7: a manifest the
+// index lists as linux/arm/v6 was scanned as v6 through the index and refused
+// as "a single linux/arm/v7 image" when the same manifest was named by tag,
+// or was the layout's only entry. An amd64/v3 descriptor over a variant-less
+// config likewise read as plain amd64, so a linux/amd64 request the index
+// refused was scanned. When the config and the descriptor agree on OS and
+// CPU and only the config is silent on the variant, the descriptor's is the
+// image's -- the one value the index path already judged it by.
+//
+// A config that names its own variant keeps it, and one whose OS or CPU
+// differs from the descriptor's is not filled: those are contradictions, and
+// the config, which the manifest's digest covers, stays the authority there
+// as it was.
+func variantFromDescriptor(got v1.Platform, desc *v1.Platform) v1.Platform {
+	if desc == nil || got.Variant != "" || desc.Variant == "" {
+		return got
+	}
+	g := normalizePlatform(v1.Platform{OS: got.OS, Architecture: got.Architecture})
+	d := normalizePlatform(v1.Platform{OS: desc.OS, Architecture: desc.Architecture})
+	if g.OS != d.OS || g.Architecture != d.Architecture {
+		return got
+	}
+	got.Variant = desc.Variant
+	return got
 }
 
 // indexReader is the slice of v1.ImageIndex that platform selection needs.
