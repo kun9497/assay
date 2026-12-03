@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 24,
+  "findings": [
+    {
+      "package": {
+        "name": "demo-order",
+        "version": "1.0.0",
+        "ecosystem": "npm",
+        "purl": "pkg:npm/demo-order@1.0.0",
+        "locations": [
+          {
+            "path": "sbom"
+          }
+        ]
+      },
+      "matchedName": "demo-order",
+      "matchedViaProvides": false,
+      "advisory": {
+        "id": "GHSA-2222-3333-4444"
+      },
+      "severity": "unknown",
+      "score": 0,
+      "evidence": {
+        "rangeType": "SEMVER",
+        "introduced": "0",
+        "fixed": "2.0.0",
+        "reason": "1.0.0 is at or above any earlier version and below the fix 2.0.0"
+      },
+      "ratings": [
+        {
+          "database": "GHSA",
+          "advisoryId": "GHSA-2222-3333-4444",
+          "severity": "unknown",
+          "score": 0,
+          "fixed": "2.0.0",
+          "url": "",
+          "fixState": "fixed"
+        }
+      ],
+      "unfixable": false,
+      "fixState": "fixed",
+      "enrichment": []
+    }
+  ],
+  "skipped": [],
+  "suppressed": [],
+  "unread": [],
+  "summary": {
+    "components": 1,
+    "evaluated": 1,
+    "notEvaluated": 0,
+    "incompleteChecks": 0,
+    "targetIncomplete": 0,
+    "unreadManifests": 0,
+    "findings": 1,
+    "suppressed": 0,
+    "unknownSeverity": 1,
+    "unfixable": 0,
+    "wontFix": 0,
+    "knownExploited": 0,
+    "frozenKeys": 0
+  },
+  "coverage": [
+    {
+      "ecosystem": "npm",
+      "packages": 1,
+      "evaluated": 1,
+      "state": "live",
+      "provider": "osv",
+      "dataAsOf": ""
+    }
+  ],
+  "provenance": {
+    "tool": {
+      "name": "assay",
+      "version": "",
+      "commit": "",
+      "buildDate": "",
+      "dev": true
+    },
+    "database": {
+      "schema": 9,
+      "builtAt": "",
+      "ratings": [],
+      "frozen": [],
+      "renamed": []
+    },
+    "target": {
+      "argument": "demo-order.cdx.json",
+      "kind": "sbom",
+      "sha256": "95ccc5db1d4df27d269ccd7f075765189ae40a6a15f8463a8cf3dcad2c1ea9e8"
+    },
+    "policy": {
+      "failOn": null,
+      "failOnUnknown": false,
+      "failOnIncomplete": false,
+      "failOnIncompleteTarget": false,
+      "failOnUnfixable": true,
+      "failOnUnfixableWontFix": false,
+      "failOnKev": false,
+      "failOnEpss": null,
+      "failOnEol": false,
+      "dbMaxAge": null,
+      "dbMaxRatingAge": null,
+      "timeout": null,
+      "platform": {
+        "given": false
+      }
+    },
+    "waivers": {
+      "ignoreFile": {
+        "path": "none",
+        "discovered": false,
+        "rules": []
+      },
+      "vex": []
+    }
+  }
+}

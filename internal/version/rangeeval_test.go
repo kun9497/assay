@@ -139,9 +139,11 @@ func TestInRange_BoundlessEventDoesNotBreakSorting(t *testing.T) {
 	// failed comparison would be discarded and the event would report as equal
 	// to everything — a violated ordering that can leave the slice unsorted,
 	// silently undoing the sort and restoring the original false negative.
+	// An empty event: a limit is a bound since QA 2026-12-03 G8, so it can
+	// no longer stand in for "no bound at all".
 	r := rng(advisory.RangeSemver,
 		intro("2.0.0"), fixed("3.0.0"),
-		advisory.Event{Limit: "1.0.0"},
+		advisory.Event{},
 		intro("1.0.0"), fixed("1.5.0"))
 	for _, tc := range []struct {
 		v    string
@@ -376,4 +378,56 @@ func TestInRange_ErrorNamesWhoseDataIsBroken(t *testing.T) {
 			t.Errorf("CauseOf(nil) = %v, want CauseUnknown", got)
 		}
 	})
+}
+
+// QA 2026-12-03 G8: a finite limit is an exclusive upper bound and never a
+// fix; "*" is no bound.
+func TestInRange_LimitIsAnExclusiveUpperBound(t *testing.T) {
+	for _, tc := range []struct {
+		limit, v string
+		want     bool
+	}{
+		{"2.0.0", "1.9.0", true},
+		{"2.0.0", "2.0.0", false},
+		{"2.0.0", "2.0.1", false},
+		{"*", "2.0.1", true},
+		{"*", "1.9.0", true},
+	} {
+		r := rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: tc.limit})
+		got, ev, err := InRange(SemVer{}, tc.v, r)
+		if err != nil {
+			t.Fatalf("limit %s, %s: %v", tc.limit, tc.v, err)
+		}
+		if got != tc.want || ev.Fixed != "" {
+			t.Errorf("limit %s, %s: affected %v fixed %q, want %v and no fix", tc.limit, tc.v, got, ev.Fixed, tc.want)
+		}
+	}
+	// Several limits: below any one of them is inside.
+	r := rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "1.5.0"}, advisory.Event{Limit: "3.0.0"})
+	if got, _, _ := InRange(SemVer{}, "2.0.0", r); !got {
+		t.Errorf("2.0.0 below the 3.0.0 limit: not affected")
+	}
+	if got, _, _ := InRange(SemVer{}, "3.0.0", r); got {
+		t.Errorf("3.0.0 at every limit: affected")
+	}
+	// "*" beside a finite limit is still no bound.
+	if got, _, _ := InRange(SemVer{}, "2.0.0", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "1.5.0"}, advisory.Event{Limit: "*"})); !got {
+		t.Errorf("2.0.0 under a * limit: not affected")
+	}
+	// An unreadable limit is the advisory's data at fault.
+	if _, _, err := InRange(SemVer{}, "1.2.0", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "not a version"})); CauseOf(err) != CauseAdvisoryData {
+		t.Errorf("unreadable limit: err %v, want an advisory-data cause", err)
+	}
+}
+
+// QA 2026-12-03 C10: the unreadable entries of a list are reported whether
+// they sit before or after the listed match, so the incomplete count does not
+// follow the list's order.
+func TestAffectsVersion_UnreadableEntriesDoNotFollowListOrder(t *testing.T) {
+	for _, list := range [][]string{{"archive/1.0.x", "2.0.0rc1"}, {"2.0.0rc1", "archive/1.0.x"}} {
+		hit, _, unreadable, err := AffectsVersion(PEP440{}, "2.0.0rc1", advisory.Affected{Ecosystem: "PyPI", Name: "radicale", Versions: list})
+		if err != nil || !hit || len(unreadable) != 1 || unreadable[0] != "archive/1.0.x" {
+			t.Errorf("%v: hit %v unreadable %v err %v; want a hit and [archive/1.0.x]", list, hit, unreadable, err)
+		}
+	}
 }

@@ -1,0 +1,2 @@
+scanned demo-order.cdx.json as an sbom
+error: 0 package(s) not evaluated and 1 check(s) incomplete (--fail-on-incomplete)
