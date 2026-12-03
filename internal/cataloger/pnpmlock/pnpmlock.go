@@ -151,8 +151,15 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		}
 
 		pkgsNode := findMapValue(root, "packages")
-		if pkgsNode == nil || pkgsNode.Kind != yaml.MappingNode {
+		if pkgsNode == nil || isNull(pkgsNode) {
 			continue
+		}
+		if pkgsNode.Kind != yaml.MappingNode {
+			// A packages: that is there and is not a map (a list, a
+			// string) is a shape pnpm never writes. Skipping it, as this
+			// did with an alias before deref, reports an empty scan as a
+			// complete one; the file is refused instead.
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: packages: is not a mapping", path)
 		}
 		if !haveVersion {
 			return nil, cyclonedx.Stats{}, nil,
@@ -164,8 +171,19 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		}
 
 		for i := 0; i+1 < len(pkgsNode.Content); i += 2 {
-			key := pkgsNode.Content[i].Value
-			entry := pkgsNode.Content[i+1]
+			keyNode := deref(pkgsNode.Content[i])
+			key := keyNode.Value
+			entry := deref(pkgsNode.Content[i+1])
+			if keyNode.Tag == "!!merge" {
+				// `<<: *table` would splice another map's entries in.
+				// pnpm writes none and this reader does not expand one,
+				// so it is refused out loud rather than read as a
+				// package named "<<" or dropped.
+				stats.Components++
+				stats.SkippedNoPURL++
+				skipped = append(skipped, Skipped{Name: key, Reason: "a YAML merge key; this reader does not expand merged maps"})
+				continue
+			}
 
 			var (
 				name, version string
@@ -437,16 +455,40 @@ func isNpmRegistryTarball(tarball string) bool {
 // resolution, ...) this is used for - duplicate PACKAGE entries within
 // packages: are walked directly in Parse's own loop, not through this
 // function, so both of a duplicate's occurrences are seen there.
+//
+// Every node it reads or returns goes through deref, so a value written as
+// a YAML alias (`packages: *table`) is the anchored node it names, as it is
+// to pnpm's YAML loader.
 func findMapValue(n *yaml.Node, key string) *yaml.Node {
+	n = deref(n)
 	if n == nil || n.Kind != yaml.MappingNode {
 		return nil
 	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
-			return n.Content[i+1]
+		if deref(n.Content[i]).Value == key {
+			return deref(n.Content[i+1])
 		}
 	}
 	return nil
+}
+
+// deref follows a YAML alias to the node its anchor names. yaml.v3 keeps an
+// alias as an AliasNode whose own Value is the anchor's NAME, so reading it
+// as the value silently found nothing: `packages: *resolvedPackages` gave an
+// empty, complete-looking scan of a lockfile pnpm reads lodash@4.17.15 from
+// (QA 2026-12-02 E4). yaml.v3 rejects an alias to an anchor not yet defined,
+// so a chain cannot cycle; the bound is a guard, not a rule.
+func deref(n *yaml.Node) *yaml.Node {
+	for i := 0; n != nil && n.Kind == yaml.AliasNode && i < 64; i++ {
+		n = n.Alias
+	}
+	return n
+}
+
+// isNull reports whether n is an explicit or implicit YAML null
+// (`packages:` with nothing after it, `packages: ~`).
+func isNull(n *yaml.Node) bool {
+	return n.Kind == yaml.ScalarNode && n.Tag == "!!null"
 }
 
 // scalarValue returns n's raw scalar text, or "" if n is nil. A field this
@@ -454,6 +496,7 @@ func findMapValue(n *yaml.Node, key string) *yaml.Node {
 // file wrote as an explicit empty string are indistinguishable here, which
 // is fine: every caller treats "" as "absent" either way.
 func scalarValue(n *yaml.Node) string {
+	n = deref(n)
 	if n == nil {
 		return ""
 	}
