@@ -1148,6 +1148,13 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								ev.Reason, lookupName, compareVersion, p.Version)
 						}
 						seen[a.ID] = true
+						// QA 2026-12-03 C9: an entry rated on its own is
+						// rated for its package alone, and the finding --
+						// its band, its displayed record -- carries that
+						// rating, not the record's other packages'.
+						if len(aff.Severity) > 0 {
+							a.Severity = aff.Severity
+						}
 						ids := identifiers(a)
 						band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
 						r := Rating{
@@ -1853,6 +1860,13 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 		m := &out[i]
 		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
 		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
+		// Two entries for one package rate one package: each rating is kept
+		// and the highest wins at query time (D25).
+		for _, s := range aff.Severity {
+			if !slices.Contains(m.Severity, s) {
+				m.Severity = append(m.Severity[:len(m.Severity):len(m.Severity)], s)
+			}
+		}
 	}
 	return out
 }

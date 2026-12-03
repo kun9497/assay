@@ -72,6 +72,14 @@ type Affected struct {
 	// ModuleStream/Related — advisories rebuild from providers on every db
 	// build, so no schema bump.
 	CrossMappedFrom string `json:"cross_mapped_from,omitempty"`
+	// Severity is this entry's own rating, for a record that rates its
+	// packages separately (OSV's affected[].severity) and nowhere as a
+	// whole. It applies to this package alone: read as the record's, a
+	// Critical on one package rated every other package the record names
+	// Critical too (QA 2026-12-03 C9). The matcher reads it in place of
+	// Advisory.Severity for a finding on this entry. Additive like
+	// ModuleStream -- advisories rebuild from providers on every db build.
+	Severity []Severity `json:"severity,omitempty"`
 }
 
 // RangeType mirrors OSV. GIT ranges carry commit SHAs, not versions, and must
