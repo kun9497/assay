@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kun9497/assay/internal/ignore"
 	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -106,6 +107,45 @@ func (r *recorder) finish(code int) int {
 		return 2
 	}
 	return code
+}
+
+// sidecarOverwritesInput names the scan input that --provenance's path is
+// the same file as, or "" when it is none of them (QA 2026-12-02 B4).
+// cmd/assay refuses the same spelling at parse; this compares the files
+// themselves, so a relative target beside its own absolute path, a prefixed
+// target, a hardlink, a symlink, a case-folded or 8.3 Windows spelling are
+// all the one file they name. A sidecar path that does not exist yet cannot
+// be an existing input. The target is tried as given and with each scheme
+// prefix source.Classify and the image loader strip; an oci-dir: layout is a
+// directory and so never the same file as a sidecar.
+func sidecarOverwritesInput(target string, opts Options) string {
+	if opts.ProvenanceFile == "" {
+		return ""
+	}
+	out, err := os.Stat(opts.ProvenanceFile)
+	if err != nil {
+		return ""
+	}
+	inputs := []string{target}
+	for _, scheme := range []string{"sbom:", "dir:", "file:", "jar:", "docker-archive:", "oci-dir:"} {
+		if rest, ok := strings.CutPrefix(target, scheme); ok {
+			inputs = append(inputs, rest)
+		}
+	}
+	switch opts.IgnoreFile {
+	case IgnoreNone:
+	case "":
+		inputs = append(inputs, ignore.DefaultFile) // the discovered one
+	default:
+		inputs = append(inputs, opts.IgnoreFile)
+	}
+	inputs = append(inputs, opts.VEXFiles...)
+	for _, in := range inputs {
+		if fi, err := os.Stat(in); err == nil && os.SameFile(out, fi) {
+			return in
+		}
+	}
+	return ""
 }
 
 // errorText is an exit 2's cause for the sidecar: the first error line the
