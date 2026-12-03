@@ -57,6 +57,10 @@ func checkDBAge(m store.Meta, keys []string, max time.Duration, now time.Time, s
 			"report a date, or drop --db-max-age to scan without the check")
 		return 2
 	}
+	if d, ok := firstFuture(advisoryDates(m, keys), now); ok {
+		futureRefusal(stderr, "--db-max-age", d, now)
+		return 2
+	}
 	if f.at.IsZero() {
 		// No provider declares any key this inventory holds — an empty
 		// inventory, or keys the database does not cover. There is nothing to
@@ -240,6 +244,10 @@ func checkRatingAge(m store.Meta, max time.Duration, now time.Time, stderr io.Wr
 			"--db-max-rating-age to scan without the check")
 		return 2
 	}
+	if d, ok := firstFuture(ratingDates(m), now); ok {
+		futureRefusal(stderr, "--db-max-rating-age", d, now)
+		return 2
+	}
 	if age := now.Sub(oldest); age > max {
 		fmt.Fprintf(stderr, "error: rating data is %s old (%s, as of %s), past the "+
 			"%s allowed by --db-max-rating-age\n",
@@ -271,6 +279,73 @@ func oldestRating(m store.Meta) (oldest time.Time, name string, unknown []string
 		}
 	}
 	return oldest, name, unknown
+}
+
+// maxClockSkew is how far past this machine's clock a recorded data date may
+// sit and still be read as an age (QA 2026-12-03 G5). A date further ahead is
+// not a fresh one: a feed, a build host or this host has the wrong clock, and
+// the data's real age is not known. Before this a date a year ahead read as
+// an age below zero and passed --db-max-age 1h.
+//
+// A day, not seconds: the dates come from upstream clocks, through HTTP
+// Last-Modified headers and feed timestamps some of which carry no zone and
+// are read as UTC. A zone misread is at most fourteen hours, and refusing a
+// nightly over one would be a gate that cries wolf; a date a day or more
+// ahead is no misread.
+const maxClockSkew = 24 * time.Hour
+
+// datedSource is one recorded data date and what recorded it.
+type datedSource struct {
+	source string
+	at     time.Time
+}
+
+// advisoryDates is every date checkDBAge's floor is drawn from for keys:
+// each in-scope key's own date and any in-scope freeze. All of them, not
+// only the oldest -- a date a year ahead is never the oldest, and a floor
+// that consulted only the oldest would let it through beside a fresh one.
+func advisoryDates(m store.Meta, keys []string) []datedSource {
+	var out []datedSource
+	for _, n := range slices.Sorted(maps.Keys(m.Providers)) {
+		p := m.Providers[n]
+		for _, k := range keys {
+			if !slices.Contains(p.Ecosystems, k) {
+				continue
+			}
+			out = append(out, datedSource{n + " (" + k + ")", keyDate(p, k)})
+			if since, ok := p.Frozen[k]; ok {
+				out = append(out, datedSource{n + " (" + k + ", frozen)", since})
+			}
+		}
+	}
+	return out
+}
+
+// ratingDates is every rating source's date, in checkRatingAge's order.
+func ratingDates(m store.Meta) []datedSource {
+	var out []datedSource
+	for _, n := range slices.Sorted(maps.Keys(m.Ratings)) {
+		out = append(out, datedSource{n, m.Ratings[n].DataAsOf})
+	}
+	return out
+}
+
+// firstFuture is the first of ds dated more than maxClockSkew after now.
+func firstFuture(ds []datedSource, now time.Time) (datedSource, bool) {
+	for _, d := range ds {
+		if d.at.Sub(now) > maxClockSkew {
+			return d, true
+		}
+	}
+	return datedSource{}, false
+}
+
+func futureRefusal(stderr io.Writer, flag string, d datedSource, now time.Time) {
+	fmt.Fprintf(stderr, "error: %s given, but %s recorded its data as current at %s, %s after this "+
+		"machine's clock, so its age cannot be established\n",
+		flag, d.source, d.at.UTC().Format(time.RFC3339), roundAge(d.at.Sub(now)))
+	fmt.Fprintln(stderr, "  check this machine's clock and the database's build; a date that far "+
+		"ahead is not fresh data, and this result would not be trustworthy")
 }
 
 func joinNames(ns []string) string {
