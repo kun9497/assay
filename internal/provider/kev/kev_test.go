@@ -121,40 +121,41 @@ func TestAnnotate_EmitsTypedRatingsFromRealShapedFeed(t *testing.T) {
 	}
 }
 
-// TestAnnotate_EntryWithNoCveIDIsSkippedNotEmitted holds the guard that
-// mirrors nvd.convert's identical "no id" skip: an entry the feed carries
-// with an empty cveID would otherwise store under a key RatingsFor can never
-// read back (it only asks about "CVE-" identifiers), yet still be counted in
-// Provenance.Records -- over-claiming coverage nothing can look up. No other
-// fixture in this file carries such a row, so nothing before this test could
-// tell the guard from its absence.
-func TestAnnotate_EntryWithNoCveIDIsSkippedNotEmitted(t *testing.T) {
-	body := `{"dateReleased":"2026-08-20T17:00:27Z","count":2,"vulnerabilities":[
-		{"cveID":"","dateAdded":"2026-08-20","knownRansomwareCampaignUse":"Unknown"},
-		{"cveID":"CVE-2026-3","dateAdded":"2026-08-20","knownRansomwareCampaignUse":"Unknown"}
-	]}`
-	srv := serveJSON(t, body)
+// TestAnnotate_RefusesABlankOrRepeatedCveID is QA 2026-12-03 H4: a catalog
+// whose declared count matches its array but not its distinct, non-blank
+// IDs -- one row copied over another, or a row with its cveID blanked -- is
+// refused, and nothing of it is emitted first, because the build must keep
+// the previous snapshot. A blank row used to be skipped, which is how it
+// stood in for the CVE it displaced. A whitespace-only ID is blank, and an
+// ID repeated with surrounding spaces is the same ID.
+func TestAnnotate_RefusesABlankOrRepeatedCveID(t *testing.T) {
+	for name, rows := range map[string]string{
+		"blank":            `{"cveID":"","dateAdded":"2026-08-20"},{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"}`,
+		"whitespace":       `{"cveID":"  ","dateAdded":"2026-08-20"},{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"}`,
+		"duplicate":        `{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"},{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"}`,
+		"spaced repeat":    `{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"},{"cveID":" CVE-2026-3","dateAdded":"2026-08-20"}`,
+		"repeat, last row": `{"cveID":"CVE-2026-1","dateAdded":"2026-08-20"},{"cveID":"CVE-2026-1","dateAdded":"2026-08-20"}`,
+	} {
+		srv := serveJSON(t, `{"dateReleased":"2026-08-20T17:00:27Z","count":2,"vulnerabilities":[`+rows+`]}`)
+		emitted := 0
+		_, err := New(Options{URL: srv.URL}).Annotate(context.Background(), func(advisory.Rating) error {
+			emitted++
+			return nil
+		})
+		srv.Close()
+		if err == nil {
+			t.Errorf("%s: accepted a catalog of 2 that names fewer than 2 distinct CVEs", name)
+		}
+		if emitted != 0 {
+			t.Errorf("%s: %d rating(s) emitted before the refusal", name, emitted)
+		}
+	}
+	// The control: two distinct IDs under count 2 are taken.
+	srv := serveJSON(t, `{"dateReleased":"2026-08-20T17:00:27Z","count":2,"vulnerabilities":[`+
+		`{"cveID":"CVE-2026-1","dateAdded":"2026-08-20"},{"cveID":"CVE-2026-3","dateAdded":"2026-08-20"}]}`)
 	defer srv.Close()
-
-	p := New(Options{URL: srv.URL})
-	var got []advisory.Rating
-	prov, err := p.Annotate(context.Background(), func(r advisory.Rating) error {
-		got = append(got, r)
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("Annotate: %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("emitted %d rating(s), want 1 -- the empty-cveID entry must not be emitted: %+v",
-			len(got), got)
-	}
-	if got[0].CVE != "CVE-2026-3" {
-		t.Errorf("emitted rating CVE = %q, want CVE-2026-3", got[0].CVE)
-	}
-	if prov.Records != 1 {
-		t.Errorf("Provenance.Records = %d, want 1 -- the skipped entry must not be counted either",
-			prov.Records)
+	if prov, err := New(Options{URL: srv.URL}).Annotate(context.Background(), func(advisory.Rating) error { return nil }); err != nil || prov.Records != 2 {
+		t.Errorf("two distinct IDs: %+v, %v; want 2 records", prov, err)
 	}
 }
 

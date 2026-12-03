@@ -947,6 +947,15 @@ for a CVE this run's providers also rate is replaced outright, and one this run'
 did not touch (an annotator that did not run this cycle) still shows its last real value
 instead of `unknown`, which is what `db status`'s `COVERED` column is for (D20, D27).
 
+**Revised (2026-12-03, QA B8 E7 G4).** Three further refusals, each lifted by --force: — a candidate
+whose BuiltAt is before that of the artifact on the same tag (not compared against the previous
+schema's tag, nor when either side has no build time); — a rating source whose recorded window end
+(CoversUntil, known and non-zero) is earlier than the published one's, via the always-written
+manifest annotation `dev.assay.ratings-until`; — a distro:release the published end-of-life catalog
+held, via the always-written annotation `dev.assay.eol-releases`. A tag without either annotation is
+compared from its unpacked layer, the D60 pattern. Gives up: an upstream that really drops an
+end-of-life release, or an intended rollback, now needs a force dispatch.
+
 ### D29 — Enrichment is built locally, and `db push` strips it before publishing
 
 `db build` fills the `enrichment` bucket from KISA's security notices when `KISA_ENABLE=1`
@@ -9855,6 +9864,14 @@ guarded.
 **Gives up.** A database built before this has nothing to compare and is refused by both commands.
 This is a check against corruption, not tampering: whoever can write the file can write the digests.
 The signature (D137) covers the artifact up to its installation.
+
+**Revised (2026-12-03, QA E6 G1).** The digests are also checked at three points: `db build --seed`
+checks the seed (`--ratings-only` checks its copy), `db push` checks the snapshot it packs, and `db
+update` checks the download before installing it. A mismatch is refused at all three, and `db push`
+does not waive it under `--force`, because --force accepts a narrower artifact on the operator's
+word and no word makes a damaged one what its build recorded. A database with no digests passes all
+three with a warning. The 2026-11-17 artifact is one, so this is the path today's artifact takes
+until one built with digests is published.
 
 ### D174 — An AL2 build is judged by the repository that publishes its version line
 

@@ -87,6 +87,18 @@ const (
 	// database holds with a fix state from Canonical's tracker (D157): the
 	// count the publish guard holds a candidate to, release by release.
 	AnnotationUbuntuFixStates = "dev.assay.ubuntu-fix-states"
+	// AnnotationRatingsUntil is, per rating source whose window records an
+	// end, the date that window reached: the other end from RatingsSince,
+	// so a candidate whose NVD window stops ten days short of the published
+	// one is seen from the manifest (QA 2026-12-02 B8). A JSON object,
+	// always written, "{}" when no source records an end.
+	AnnotationRatingsUntil = "dev.assay.ratings-until"
+	// AnnotationEOLReleases is every distro release the end-of-life catalog
+	// holds a row for, as "distro:release" sorted: the set the publish guard
+	// holds a candidate to, so a release whose row went missing does not
+	// silently turn --fail-on-eol into a warning (QA 2026-12-02 G4). A JSON
+	// array, always written, "[]" for a database built without the catalog.
+	AnnotationEOLReleases = "dev.assay.eol-releases"
 )
 
 // Meta is what a puller can learn before committing to the download.
@@ -134,6 +146,16 @@ type Meta struct {
 	// the seed (D110). Empty for a database that covers no Ubuntu key; nil
 	// only on an artifact published before the annotation existed.
 	UbuntuFixStates map[string]int
+	// RatingsUntil is, per rating source whose window records an end
+	// (store.Provenance.CoversUntil, known and non-zero), that end. A source
+	// that ran to the moment of its build -- EPSS and KEV, which have no
+	// window -- has no entry. Nil only on an artifact published before the
+	// annotation existed.
+	RatingsUntil map[string]time.Time
+	// EOLReleases is every "distro:release" the end-of-life catalog holds a
+	// row for, sorted. Empty for a database built without it; nil only on an
+	// artifact published before the annotation existed.
+	EOLReleases []string
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
@@ -219,6 +241,23 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 		}
 		anns[AnnotationUbuntuFixStates] = string(data)
 	}
+	until := map[string]string{}
+	for name, at := range m.RatingsUntil {
+		until[name] = at.UTC().Format(time.RFC3339)
+	}
+	data, err := json.Marshal(until)
+	if err != nil {
+		return nil, err
+	}
+	anns[AnnotationRatingsUntil] = string(data)
+	releases := m.EOLReleases
+	if releases == nil {
+		releases = []string{}
+	}
+	if data, err = json.Marshal(releases); err != nil {
+		return nil, err
+	}
+	anns[AnnotationEOLReleases] = string(data)
 	annotated := mutate.Annotations(img, anns)
 	out, ok := annotated.(v1.Image)
 	if !ok {
@@ -296,6 +335,25 @@ func MetaOf(img v1.Image) (Meta, error) {
 			if n < 0 {
 				return Meta{}, fmt.Errorf("invalid rating count %d", n)
 			}
+		}
+	}
+	if raw, ok := mf.Annotations[AnnotationRatingsUntil]; ok {
+		var until map[string]string
+		if err := json.Unmarshal([]byte(raw), &until); err != nil || until == nil {
+			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationRatingsUntil)
+		}
+		m.RatingsUntil = make(map[string]time.Time, len(until))
+		for name, v := range until {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return Meta{}, fmt.Errorf("invalid %s date %q for %s", AnnotationRatingsUntil, v, name)
+			}
+			m.RatingsUntil[name] = t
+		}
+	}
+	if raw, ok := mf.Annotations[AnnotationEOLReleases]; ok {
+		if err := json.Unmarshal([]byte(raw), &m.EOLReleases); err != nil || m.EOLReleases == nil {
+			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationEOLReleases)
 		}
 	}
 	if raw, ok := mf.Annotations[AnnotationAdvisories]; ok {

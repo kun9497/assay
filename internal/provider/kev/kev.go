@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -117,6 +118,27 @@ func (p *Provider) Annotate(ctx context.Context, emit func(advisory.Rating) erro
 			"kev: catalog declares count=%d but carries %d entries -- refusing a feed that contradicts itself",
 			f.Count, len(f.Vulnerabilities))
 	}
+	// The array's length is not the catalog's size: a row copied over
+	// another, or one whose cveID is blank, keeps both numbers at 2 while the
+	// catalog names one CVE -- and the CVE the copy displaced stopped
+	// tripping --fail-on-kev with the build green (QA 2026-12-03 H4). So
+	// the count is held to the distinct non-blank IDs, all of them checked
+	// before a single row is emitted, because a refused snapshot must leave
+	// nothing of itself behind: the build fails and the previous database
+	// stays. A CVE CISA really removed arrives as a smaller catalog whose
+	// count says so, and is taken. 0 blank and 0 repeated of 1,810 in the
+	// catalog released 2026-11-30.
+	seen := make(map[string]bool, len(f.Vulnerabilities))
+	for i, v := range f.Vulnerabilities {
+		id := strings.TrimSpace(v.CveID)
+		if id == "" {
+			return store.Provenance{}, fmt.Errorf("kev: entry %d of %d has no cveID -- refusing a catalog whose count it would inflate", i+1, len(f.Vulnerabilities))
+		}
+		if seen[id] {
+			return store.Provenance{}, fmt.Errorf("kev: %s appears more than once -- the catalog declares %d entries but names fewer distinct CVEs", id, f.Count)
+		}
+		seen[id] = true
+	}
 
 	// D12: DataAsOf is the upstream data's own currency, never fetch time.
 	// dateReleased carries fractional seconds of varying length in the live
@@ -133,15 +155,9 @@ func (p *Provider) Annotate(ctx context.Context, emit func(advisory.Rating) erro
 
 	var records, ransomwareKnown int
 	for _, v := range f.Vulnerabilities {
-		// Mirrors nvd.convert's own "no id" skip: an entry with no cveID
-		// would otherwise store under the key "\x00KEV", unreachable by
-		// RatingsFor (which only ever asks about "CVE-" identifiers) but
-		// still counted by SetMeta's per-source split -- over-claiming
-		// coverage for an entry nothing can read back. None measured in the
-		// live catalog (0 of 1,673, 2026-08-21).
-		if v.CveID == "" {
-			continue
-		}
+		// An entry with no cveID never gets here: it is refused above rather
+		// than skipped, since skipping it is what let a blank row stand in
+		// for a CVE the catalog no longer named.
 		if v.KnownRansomwareCampaignUse == "Known" {
 			ransomwareKnown++
 		}

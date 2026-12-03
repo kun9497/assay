@@ -186,6 +186,23 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 			fmt.Fprintf(stderr, "error: copy seed %s: %v\n", label, err)
 			return 2
 		}
+		// The copy is what this build carries, so the copy is what is held to
+		// the digests the seed's build recorded -- before anything writes to
+		// it, because SetMeta below records fresh digests over whatever tmp
+		// then holds, and a seed that had lost its NVD ratings came out the
+		// other side verifying clean (QA 2026-12-02 E6).
+		if !seedVerifies(tmp, label, stderr) {
+			os.Remove(tmp)
+			return 2
+		}
+	} else if seedPath != "" {
+		// A seeded build carries the seed's ratings and its frozen records
+		// (D110), and both arrive in a database whose new digests vouch for
+		// them. Checked before the providers run, so a damaged seed costs
+		// seconds rather than a full fetch.
+		if !seedVerifies(seedPath, label, stderr) {
+			return 2
+		}
 	}
 
 	// store.Create on a path that already holds a complete database (the
@@ -666,6 +683,13 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		fmt.Fprintf(stderr, "error: write metadata: %v\n", err)
 		return 2
 	}
+	// The summary counts what the database holds, read from it before it
+	// closes. Summing the providers' emit counts was the build's own claim:
+	// a ratings-only build reports the seed's provider counts and so left out
+	// every record the seed had carried forward (QA 2026-12-02 B10: "3
+	// advisories" over a database of 5), and an ID emitted twice counted
+	// twice.
+	total := w.RecordCount()
 	// Close before renaming: on Windows a rename over an open file fails, and
 	// assuming POSIX semantics here leaves a half-built database in place.
 	if err := w.Close(); err != nil {
@@ -695,13 +719,6 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		return 2
 	}
 
-	// Records carried from the seed that this run did not emit at all are
-	// part of the database too (D110), so they count; a record carry-forward
-	// only merged entries into was already counted by its provider.
-	total := carry.added
-	for _, p := range meta.Providers {
-		total += p.Records
-	}
 	// Before the stdout line, so a reader watching a terminal sees the timing
 	// attached to the run that produced it rather than after the result.
 	reportTimings(stderr, timings, buildStarted)
@@ -779,6 +796,29 @@ func closedSummary(providers map[string]store.Provenance) string {
 // duplicates the file and BEFORE store.Create reopens the copy read-write,
 // so a read-only handle on the original never overlaps with a write handle
 // on the target.
+// seedVerifies holds the seed at path to the content digests its own build
+// recorded (D173) and reports whether the build may carry from it. A seed
+// whose entries are not what it recorded is refused: carrying it would put
+// the damage under this build's fresh digests, where `db verify` and
+// `--verify-db` can no longer see it. A seed built before digests were
+// recorded has nothing to compare and is carried as before, said so on
+// stderr. Opened as OpenSeedRatings opens it, because a seed may be one
+// schema behind (D67) and the digests cover the buckets either way.
+func seedVerifies(path, label string, stderr io.Writer) bool {
+	db, err := store.OpenSeedRatings(path)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: open seed %s: %v\n", label, err)
+		return false
+	}
+	defer db.Close()
+	if verifyOpened(db, "seed "+label, stderr) {
+		return true
+	}
+	fmt.Fprintln(stderr, "  a build carries the seed's ratings and frozen records under new digests, so a damaged seed is refused")
+	fmt.Fprintln(stderr, "  pull the seed again, or build without --seed")
+	return false
+}
+
 func readSeedMeta(seedPath string) (store.Meta, error) {
 	db, err := store.Open(seedPath)
 	if err != nil {
