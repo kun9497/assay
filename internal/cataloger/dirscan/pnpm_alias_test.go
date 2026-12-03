@@ -23,6 +23,7 @@ func TestParse_QA1202_E4_PnpmPackagesWrittenAsAnAliasIsRead(t *testing.T) {
 		{"literal", pnpmHead + "packages:\n  lodash@4.17.15:\n    resolution: {integrity: sha512-aaaa}\n", "lodash@4.17.15", false, ""},
 		{"alias", pnpmHead + "x-table: &table\n  lodash@4.17.15:\n    resolution: {integrity: sha512-aaaa}\npackages: *table\n", "lodash@4.17.15", false, ""},
 		{"aliased entry and resolution", pnpmHead + "x-res: &res {integrity: sha512-aaaa}\nx-entry: &entry\n  resolution: *res\npackages:\n  lodash@4.17.15: *entry\n", "lodash@4.17.15", false, ""},
+		{"aliased key", pnpmHead + "x-key: &k lodash@4.17.15\npackages:\n  *k : {resolution: {integrity: sha512-aaaa}}\n", "lodash@4.17.15", false, ""},
 		{"empty map", "lockfileVersion: '9.0'\npackages: {}\n", "", false, ""},
 		{"null", "lockfileVersion: '9.0'\npackages:\n", "", false, ""},
 		{"a list", "lockfileVersion: '9.0'\npackages:\n  - lodash@4.17.15\n", "", true, ""},
@@ -46,6 +47,9 @@ func TestParse_QA1202_E4_PnpmPackagesWrittenAsAnAliasIsRead(t *testing.T) {
 			var lines []string
 			for _, u := range found.Unusable {
 				lines = append(lines, u.Line)
+				if u.Line == "<<" && !strings.Contains(u.Reason, "merge key") {
+					t.Errorf("merge key disclosed as %q, want it named as a merge key", u.Reason)
+				}
 			}
 			if got := strings.Join(lines, " "); got != tt.unusable {
 				t.Errorf("unusable = %q, want %q", got, tt.unusable)

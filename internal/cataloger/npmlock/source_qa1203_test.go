@@ -26,7 +26,9 @@ func TestResolveFrom(t *testing.T) {
 		"":                              {},
 		"node_modules/a":                {},
 		"node_modules/a/node_modules/b": {},
+		"node_modules/a/node_modules/e": {},
 		"node_modules/b":                {},
+		"node_modules/e":                {},
 		"node_modules/c":                {},
 		"node_modules/@s/d":             {},
 		"packages/w":                    {},
@@ -39,6 +41,8 @@ func TestResolveFrom(t *testing.T) {
 		{"node_modules/a", "b", "node_modules/a/node_modules/b", true},
 		{"node_modules/a", "c", "node_modules/c", true},
 		{"node_modules/a/node_modules/b", "c", "node_modules/c", true},
+		// The nearest ancestor wins over the root's hoisted copy.
+		{"node_modules/a/node_modules/b", "e", "node_modules/a/node_modules/e", true},
 		{"node_modules/@s/d", "b", "node_modules/b", true},
 		{"packages/w", "c", "node_modules/c", true},
 		{"", "@s/d", "node_modules/@s/d", true},

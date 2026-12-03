@@ -173,7 +173,9 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		for i := 0; i+1 < len(pkgsNode.Content); i += 2 {
 			keyNode := deref(pkgsNode.Content[i])
 			key := keyNode.Value
-			entry := deref(pkgsNode.Content[i+1])
+			// Not dereferenced here: readResolution reads it through
+			// findMapValue, which follows an alias itself.
+			entry := pkgsNode.Content[i+1]
 			if keyNode.Tag == "!!merge" {
 				// `<<: *table` would splice another map's entries in.
 				// pnpm writes none and this reader does not expand one,
@@ -496,7 +498,8 @@ func isNull(n *yaml.Node) bool {
 // file wrote as an explicit empty string are indistinguishable here, which
 // is fine: every caller treats "" as "absent" either way.
 func scalarValue(n *yaml.Node) string {
-	n = deref(n)
+	// No deref here: every caller passes findMapValue's result, which has
+	// already followed any alias.
 	if n == nil {
 		return ""
 	}

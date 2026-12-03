@@ -330,7 +330,8 @@ func parseReplace(body string) (oldPath, oldVersion string, rep replacement, out
 	tokens := tokenize(body)
 	arrow := -1
 	for i, t := range tokens {
-		if !t.quoted && t.raw == "=>" {
+		// raw keeps a quoted token's quotes, so `"=>"` is never the arrow.
+		if t.raw == "=>" {
 			arrow = i
 			break
 		}
@@ -359,13 +360,11 @@ func parseReplace(body string) (oldPath, oldVersion string, rep replacement, out
 	if len(right) == 0 {
 		return "", "", replacement{}, replaceMalformed
 	}
-	if right[0].quoted && !right[0].ok {
-		// An unterminated quote: go rejects the file, and the value
-		// could only be a filesystem path Parse discards anyway.
-		return oldPath, oldVersion, replacement{filesystem: true}, replaceOK
-	}
 	switch len(right) {
 	case 1:
+		// Also an unterminated quote, which tokenize returns as one last
+		// token: go rejects that file, and the value could only be a
+		// filesystem path Parse discards anyway.
 		return oldPath, oldVersion, replacement{filesystem: true}, replaceOK
 	case 2:
 		newPath, newPathOK := right[0].modulePath()
