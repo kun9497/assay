@@ -23,6 +23,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -50,7 +52,15 @@ type Document struct {
 	Author       string
 	Timestamp    time.Time
 	HasTimestamp bool
-	Statements   []Statement
+	// Version and LastUpdated are the document's revision (OpenVEX
+	// "version" and "last_updated"): which of two documents with one @id and
+	// author is the newer (QA 2026-12-03 L2). HasVersion is false when the
+	// field is absent or not an integer.
+	Version        int
+	HasVersion     bool
+	LastUpdated    time.Time
+	HasLastUpdated bool
+	Statements     []Statement
 }
 
 // Statement is one normalized OpenVEX statement. Order is the statement's
@@ -102,15 +112,16 @@ type Product struct {
 // rawDocument is the union of both wire shapes' top-level fields that this
 // package reads before @context tells it which statement shape to expect.
 // Version is read as json.RawMessage because v0.2.0 writes it as an int and
-// v0.0.1 as a string — a single typed field cannot hold both, and this
-// package never uses the value anyway (nothing here is version-gated on it
-// beyond @context itself).
+// v0.0.1 as a string — a single typed field cannot hold both; parseVersion
+// reads either. It orders revisions of one document (QA 2026-12-03 L2).
 type rawDocument struct {
-	Context    string          `json:"@context"`
-	ID         string          `json:"@id"`
-	Author     string          `json:"author"`
-	Timestamp  string          `json:"timestamp"`
-	Statements json.RawMessage `json:"statements"`
+	Context     string          `json:"@context"`
+	ID          string          `json:"@id"`
+	Author      string          `json:"author"`
+	Timestamp   string          `json:"timestamp"`
+	LastUpdated string          `json:"last_updated"`
+	Version     json.RawMessage `json:"version"`
+	Statements  json.RawMessage `json:"statements"`
 }
 
 type rawStatementV2 struct {
@@ -175,6 +186,10 @@ func Load(path string) (*Document, error) {
 	if ts, ok := parseTimestamp(raw.Timestamp); ok {
 		doc.Timestamp, doc.HasTimestamp = ts, true
 	}
+	if ts, ok := parseTimestamp(raw.LastUpdated); ok {
+		doc.LastUpdated, doc.HasLastUpdated = ts, true
+	}
+	doc.Version, doc.HasVersion = parseVersion(raw.Version)
 
 	switch raw.Context {
 	case contextV2:
@@ -280,4 +295,23 @@ func parseTimestamp(s string) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return t, true
+}
+
+// parseVersion reads a document's "version", an integer in v0.2.0 and a
+// string holding one in v0.0.1. ok is false for anything else.
+func parseVersion(raw json.RawMessage) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n, true
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(s)); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
