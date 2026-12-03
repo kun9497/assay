@@ -462,7 +462,7 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		if vr == "" {
 			continue
 		}
-		if epochlessFeed(p.Ecosystem) {
+		if pkgmeta.EpochlessRPMFeed(p.Ecosystem) {
 			p.Source.Version = vr
 			continue
 		}
@@ -481,13 +481,6 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		}
 		p.Source.Version = vr
 	}
-}
-
-// epochlessFeed reports whether an ecosystem key's advisories write no
-// usable epoch: Azure Linux's OVAL (CBL-Mariner's "Azure Linux:2" too)
-// always writes 0:, Photon's feed none (deferred-decisions, known hazards).
-func epochlessFeed(eco string) bool {
-	return strings.HasPrefix(eco, "Azure Linux:") || strings.HasPrefix(eco, "Photon OS:")
 }
 
 // mostCommonEpoch is the epoch counted most often, the numerically lower on

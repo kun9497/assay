@@ -239,3 +239,12 @@ func cutSourceRPMSuffix(s string) (string, bool) {
 func IsSourceRPMArch(arch string) bool {
 	return arch == "src" || arch == "nosrc"
 }
+
+// EpochlessRPMFeed reports whether an ecosystem key's advisories write no
+// usable epoch: Azure Linux's OVAL (CBL-Mariner's "Azure Linux:2" too)
+// always writes 0:, Photon's feed none (deferred-decisions, known hazards).
+// rpmdb.ResolveSourceVersions leaves the epoch out of such a key's source
+// version, so a source version there says nothing about the SRPM's epoch.
+func EpochlessRPMFeed(eco string) bool {
+	return strings.HasPrefix(eco, "Azure Linux:") || strings.HasPrefix(eco, "Photon OS:")
+}
