@@ -5671,6 +5671,16 @@ After a transport (docker://, oci://, docker-daemon:), a bare name is a reposito
 docker://alpine is docker.io/library/alpine. (4) VEX purls are parsed strictly: a repeated qualifier
 key makes the product unreadable, and pkg:// is read as pkg: (ECMA-427 §5.6.1 and §5.6.6).
 
+**Revised (2026-12-03, QA B2 B3).** A statement that names several images scopes each image's
+subcomponents to that image: an image product that is not the target contributes none of its
+subcomponents, even when another image product of the same statement is the target; its bare
+top-level products still apply whenever one of its images is the target (B2: an index with amd64 >
+busybox and arm64 > libssl3 in one statement had suppressed libssl3 on amd64). A marked rpm source
+statement's epoch is compared with the source epoch D153 resolved (the installed main package of the
+same SRPM first), not with the binary's; the binary's epoch is used only on epoch-less feed keys
+(Azure Linux, Photon) or where the source version is not the SRPM's version-release (B3: mod_ssl's
+epoch 1 had matched a statement about httpd 1:2.4.62, a build that is not installed).
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
