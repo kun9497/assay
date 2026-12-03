@@ -592,7 +592,7 @@ D25는 이 수치에 기대고 있지 않습니다. rating이 자기 fixed 버�
 있습니다. 이 메커니즘은 이미 가진 출처만으로 성립하고 새 출처를 재설계 없이 받아들입니다. 두 이름을
 특수 처리하는 대신 이렇게 짓는 이유가 그것입니다.
 
-**개정 (2026-12-03, QA ).** OSV affected[].severity는 해당 Affected
+**개정 (2026-12-03, QA C9).** OSV affected[].severity는 해당 Affected
 항목(Affected.Severity)에 저장하며, 그 항목에서 나온 finding의 등급만 정한다.
 Advisory.Severity에는 모든 항목이 같은 등급을 밝힐 때만 싣는다.
 
