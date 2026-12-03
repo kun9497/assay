@@ -394,7 +394,7 @@ type subject struct {
 func isSourcePURL(p pkgmeta.PURL) bool {
 	switch p.Type {
 	case "rpm":
-		return p.Qualifiers["arch"] == "src"
+		return pkgmeta.IsSourceRPMArch(p.Qualifiers["arch"])
 	case "deb":
 		return p.Qualifiers["arch"] == "source"
 	}

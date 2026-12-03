@@ -206,6 +206,8 @@ func TestSourceRPMVersion(t *testing.T) {
 		{"lvm2-2.03.14-15.el8_10.src.rpm", "2.03.14-15.el8_10"},
 		{"perl-5.26.3-422.el8.src.rpm", "5.26.3-422.el8"},
 		{"python3.11-3.11.9-1.el9.src.rpm", "3.11.9-1.el9"},
+		{"openssl-1.1.1k-1.el8.nosrc.rpm", "1.1.1k-1.el8"}, // F2
+		{"openssl-1.1.1k-1.el8.x86_64.rpm", ""},
 		{"lvm2-2.03.14-15.el8_10", ""},
 		{"lvm2.src.rpm", ""},
 		{"", ""},

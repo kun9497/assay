@@ -65,7 +65,7 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 			res.Skip = true
 			return res
 		}
-		if p.Qualifiers["arch"] == "src" {
+		if IsSourceRPMArch(p.Qualifiers["arch"]) {
 			res.Skip = true
 			return res
 		}
@@ -171,11 +171,39 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 	version := p.Version
 	if version == "" {
 		version = componentVersion
+		if p.Type == "rpm" || p.Type == "deb" {
+			version = withEpochQualifier(p, version)
+		}
 	} else if p.Type == "rpm" || p.Type == "deb" {
 		version = EVROf(p)
 	}
 	res.Version = version
 	return res
+}
+
+// withEpochQualifier places a purl's epoch qualifier on the component's own
+// version when the purl gave no @version of its own (QA 2026-12-02, B7).
+// The qualifier states the epoch whichever field carries the
+// version-release: mod_ssl?epoch=1 with component.version 2.4.62-1.el9 is
+// 1:2.4.62-1.el9, and read without it the patched build sorted below its own
+// 1:2.4.62-1.el9 fix and was reported vulnerable. A component version that
+// already names an epoch (syft writes component.version with it) is left as
+// written rather than given a second one.
+func withEpochQualifier(p PURL, version string) string {
+	if version == "" || hasEpoch(version) {
+		return version
+	}
+	if epoch := p.Qualifiers["epoch"]; epoch != "" && epoch != "0" {
+		return epoch + ":" + version
+	}
+	return version
+}
+
+// hasEpoch reports whether an rpm or deb version string begins with an
+// epoch, "digits:".
+func hasEpoch(v string) bool {
+	i := strings.IndexByte(v, ':')
+	return i > 0 && allDigits(v[:i])
 }
 
 // EVROf is an rpm or deb purl's version with its epoch: the purl's own

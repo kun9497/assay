@@ -885,6 +885,11 @@ func keyedReleases(pkgs []pkgmeta.Package) map[string]releases {
 // already states is never overwritten.
 func keepEvidence(kept *pkgmeta.Package, dropped pkgmeta.Package) {
 	mergeDebVendorEvidence(kept, dropped)
+	// A listing that could not be judged (a self-contradicting Trivy source,
+	// F3) keeps the merged package unjudged whichever listing came first.
+	if kept.Unevaluable == "" {
+		kept.Unevaluable = dropped.Unevaluable
+	}
 	kept.AmbiguousOS = kept.AmbiguousOS || dropped.AmbiguousOS
 	kept.DistroContext = kept.DistroContext.Merge(dropped.DistroContext)
 	// The keyed listing's key wins over an unkeyed twin's (indexOfPackage).
@@ -1207,6 +1212,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		if p.Type == "gem" {
 			version = pkgmeta.InstalledGemVersion(version, p.Qualifiers["platform"])
 		}
+		// syft writes a Go binary's toolchain as pkg:golang/stdlib@1.21rc1,
+		// which the semver comparer cannot read (QA 2026-12-03, J5).
+		version = pkgmeta.GoStdlibVersion(p, version)
 	}
 	if version == "" {
 		// Nothing for a comparer to place inside a range. Counting it as
@@ -1297,7 +1305,11 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	// evaluated. Trivy's statement fills in only where the purl named no
 	// source -- a document carrying both spellings keeps the purl's.
 	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk") {
-		pkg.Source = trivySource(c, p.Type)
+		var conflict string
+		pkg.Source, conflict = trivySource(c, p.Type)
+		if conflict != "" {
+			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
+		}
 	}
 	switch p.Type {
 	case "deb":
@@ -1353,24 +1365,65 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // binary's own name, as dpkgdb keeps it: the source version is what a
 // source-keyed fix is compared with (D41), binNMU or not. An apk source
 // carries no version for the reason given at the syft property below.
-func trivySource(c component, purlType string) *pkgmeta.SourcePackage {
-	name := propValue(c, "aquasecurity:trivy:SrcName")
-	if name == "" {
-		return nil
+//
+// Every value of each property is read, not the first (QA 2026-12-02, F3):
+// one component stating SrcName apt and SrcName qa-image was judged on
+// whichever the document listed first -- 2 findings one way round, none the
+// other, both counted evaluated. A value repeated is one statement; two
+// different values of one property contradict each other, and conflict
+// names them (sorted, so it reads the same in either order) for the caller
+// to report the package not evaluated rather than pick one.
+func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conflict string) {
+	name, conflict := soleProp(c, "aquasecurity:trivy:SrcName")
+	if conflict != "" || name == "" {
+		return nil, conflict
 	}
 	if purlType != "deb" {
-		return &pkgmeta.SourcePackage{Name: name}
+		return &pkgmeta.SourcePackage{Name: name}, ""
 	}
-	version := propValue(c, "aquasecurity:trivy:SrcVersion")
+	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion")
+	if conflict != "" {
+		return nil, conflict
+	}
 	if version != "" {
-		if release := propValue(c, "aquasecurity:trivy:SrcRelease"); release != "" {
+		release, conflict := soleProp(c, "aquasecurity:trivy:SrcRelease")
+		if conflict != "" {
+			return nil, conflict
+		}
+		if release != "" {
 			version += "-" + release
 		}
-		if epoch := propValue(c, "aquasecurity:trivy:SrcEpoch"); epoch != "" && epoch != "0" {
+		epoch, conflict := soleProp(c, "aquasecurity:trivy:SrcEpoch")
+		if conflict != "" {
+			return nil, conflict
+		}
+		if epoch != "" && epoch != "0" {
 			version = epoch + ":" + version
 		}
 	}
-	return &pkgmeta.SourcePackage{Name: name, Version: version}
+	return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+}
+
+// soleProp is the one value a component states for a property: "" when it
+// carries none (an empty value states nothing), the value when every
+// occurrence agrees, and, when occurrences differ, a conflict naming the
+// property and every value, sorted.
+func soleProp(c component, name string) (value, conflict string) {
+	var values []string
+	for _, p := range c.Properties {
+		if p.Name != name || p.Value == "" || slices.Contains(values, p.Value) {
+			continue
+		}
+		values = append(values, p.Value)
+	}
+	switch len(values) {
+	case 0:
+		return "", ""
+	case 1:
+		return values[0], ""
+	}
+	slices.Sort(values)
+	return "", fmt.Sprintf("%d different %s values, %s", len(values), name, strings.Join(values, " and "))
 }
 
 // propValue returns the value of the first property named name, or "" if the

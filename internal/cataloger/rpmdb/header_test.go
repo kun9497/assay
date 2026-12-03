@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
 // tagVal is one tag to write into a synthetic header. Fixtures are built here
@@ -160,6 +162,8 @@ func TestSourceName(t *testing.T) {
 		{"gcc-toolset-13-gcc-13.3.1-2.el9.src.rpm", "gcc-toolset-13-gcc", "three interior hyphens"},
 		{"(none)", "", "gpg-pubkey's literal placeholder is not a filename"},
 		{"audit-3.1.5-8.el9.rpm", "", "a binary rpm, not a source one"},
+		{"openssl-1.1.1k-1.el8.nosrc.rpm", "openssl", "a NoSource source rpm is a source rpm (F2)"},
+		{"openssl-1.1.1k-1.el8.nosrc", "", "no .rpm"},
 		{"noversion.src.rpm", "", "no hyphen at all"},
 		{"-1.0-1.src.rpm", "", "an empty name is not a name"},
 	} {
@@ -361,5 +365,31 @@ func TestToPackage_KeepsArchAndSourceRPMForThePURL(t *testing.T) {
 	}
 	if p.Arch != "x86_64" || p.Upstream != "audit-3.1.5-8.el9.src.rpm" {
 		t.Errorf("Arch, Upstream = %q, %q; want x86_64, audit-3.1.5-8.el9.src.rpm", p.Arch, p.Upstream)
+	}
+}
+
+// F2 (QA 2026-12-02): an installed binary built from a NoSource source rpm
+// records `.nosrc.rpm` in SOURCERPM, and is judged on that source as a
+// `.src.rpm` one is. Read as no source at all, a Rocky 8 image lost every
+// openssl advisory.
+func TestToPackage_NoSrcSourceRPMNamesTheSource(t *testing.T) {
+	h := mustParse(t, buildHeader(
+		strTag(tagName, "qa-bin"),
+		strTag(tagVersion, "1.1.1k"),
+		strTag(tagRelease, "1.el8"),
+		strTag(tagArch, "x86_64"),
+		strTag(tagSourceRPM, "openssl-1.1.1k-1.el8.nosrc.rpm"),
+	))
+	p, err := toPackage(h, "", "/var/lib/rpm/rpmdb.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Source == nil || p.Source.Name != "openssl" {
+		t.Fatalf("Source = %+v; want openssl", p.Source)
+	}
+	pkgs := []pkgmeta.Package{p}
+	ResolveSourceVersions(pkgs)
+	if pkgs[0].Source.Version != "1.1.1k-1.el8" {
+		t.Errorf("Source.Version = %q; want 1.1.1k-1.el8 from the nosrc file name", pkgs[0].Source.Version)
 	}
 }

@@ -259,6 +259,38 @@ func TestClassify_ACycloneDXDocumentWithALateBomFormat(t *testing.T) {
 	}
 }
 
+// G3 (QA 2026-12-02): a marker spelled inside the first 512 bytes but not as
+// a top-level key names no format. A CycloneDX document whose top-level
+// properties[] names "spdxVersion" is not SPDX, and an SPDX document whose
+// annotation mentions "bomFormat" is not CycloneDX, wherever the text sits.
+func TestLooksLikeSPDX_OnlyATopLevelKeyCounts(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	cdx := `{"bomFormat":"CycloneDX","specVersion":"1.6","properties":[{"name":"spdxVersion","value":"SPDX-2.3"}],"components":[]}`
+	for name, body := range map[string]string{"front": cdx, "padded": strings.Repeat(" ", 600) + cdx, "value": `{"bomFormat":"CycloneDX","note":"spdxVersion"}`} {
+		p := write(name+".json", body)
+		if LooksLikeSPDX(p) {
+			t.Errorf("%s: a CycloneDX document read as SPDX", name)
+		}
+		if got, _, err := Classify(p); err != nil || got != TargetSBOM {
+			t.Errorf("%s: Classify = %v, %v; want sbom", name, got, err)
+		}
+	}
+	if p := write("spdx.json", `{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[]}`); !LooksLikeSPDX(p) {
+		t.Error("an SPDX document is not read as SPDX")
+	}
+	spdxNamingBomFormat := `{"SPDXID":"SPDXRef-DOCUMENT","comment":"\"bomFormat\"","annotations":[{"comment":"bomFormat"}],"spdxVersion":"SPDX-2.3","packages":[]}`
+	if found, _ := sniffTopLevelKey(strings.NewReader(spdxNamingBomFormat), "bomFormat"); found {
+		t.Error("an SPDX document whose strings say bomFormat read as CycloneDX")
+	}
+}
+
 // The SPDX analogue of the late-bomFormat test above: LooksLikeSPDX needs the
 // identical order-independent fallback, since SPDX's own top-level key order
 // is exactly as arbitrary as CycloneDX's.
