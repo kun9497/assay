@@ -743,7 +743,13 @@ func frozenSummary(providers map[string]store.Provenance) string {
 	var parts []string
 	for _, name := range sortedKeys(providers) {
 		for _, eco := range sortedKeys(providers[name].Frozen) {
-			parts = append(parts, fmt.Sprintf("%s since %s (%s)", eco, providers[name].Frozen[eco].Format("2006-01-02"), name))
+			part := fmt.Sprintf("%s since %s (%s)", eco, providers[name].Frozen[eco].Format("2006-01-02"), name)
+			// QA I4: a freeze whose basis cannot tell an end-of-support
+			// cleanup from a retraction says so wherever the key is listed.
+			if b := providers[name].FrozenBasis[eco]; b.Uncertain {
+				part += " [basis uncertain]"
+			}
+			parts = append(parts, part)
 		}
 	}
 	slices.Sort(parts)

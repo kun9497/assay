@@ -355,8 +355,52 @@ type EOLRelease struct {
 	EOESLabel string `json:"eoes_label"`
 }
 
+// Withdrawal is one advisory its upstream explicitly withdrew (OSV's
+// `withdrawn`, D16), as the provider saw it: the record's id, the store keys
+// it would have filled, and when the upstream says it was withdrawn (QA
+// 2026-12-02 I4).
+type Withdrawal struct {
+	ID   string    `json:"id"`
+	Keys []string  `json:"keys,omitempty"`
+	At   time.Time `json:"at"`
+}
+
+// FreezeBasis is why a key was frozen or retired by carry-forward (D110
+// revised by QA I4), so a reader can tell an end-of-support cleanup from a
+// retraction and see where the evidence runs out.
+type FreezeBasis struct {
+	// Reason is the rule that decided, in prose.
+	Reason string `json:"reason"`
+	// Uncertain is set when the evidence cannot tell the two apart: the
+	// provider does not report withdrawals, or a record vanished from a key
+	// its provider still serves with no withdrawal to say why.
+	Uncertain bool `json:"uncertain,omitempty"`
+	// Withdrawn are the seed's advisories under the key that the upstream
+	// explicitly withdrew: left out of the carried data, kept here as the
+	// evidence, and carried into the next seeded build's basis.
+	Withdrawn []Withdrawal `json:"withdrawn,omitempty"`
+}
+
 type Provenance struct {
 	Source string `json:"source"` // the URL actually fetched
+	// Withdrawals is this run's explicit upstream withdrawals (QA I4), handed
+	// from the provider to carry-forward in memory only: carry-forward keeps
+	// a withdrawn advisory out of the data it restores from the seed, and
+	// persists the ones it acted on in FrozenBasis / Retired. Not stored --
+	// the full list is a few thousand ids the scan never needs.
+	Withdrawals []Withdrawal `json:"-"`
+	// WithdrawalsReported says the provider reports explicit withdrawals at
+	// all (OSV does). Without it, a key that vanished cannot be told from a
+	// retracted one, and its freeze is marked uncertain.
+	WithdrawalsReported bool `json:"-"`
+	// FrozenBasis is why each key in Frozen was frozen (QA I4).
+	FrozenBasis map[string]FreezeBasis `json:"frozen_basis,omitempty"`
+	// Retired names keys the seed covered whose every advisory the upstream
+	// explicitly withdrew: not frozen, no longer covered, and the basis says
+	// which withdrawals emptied them (QA I4). A one-record key whose record
+	// was withdrawn is a 100% loss by count and is still not an
+	// end-of-support cleanup.
+	Retired map[string]FreezeBasis `json:"retired,omitempty"`
 	// DataAsOf is when the UPSTREAM data was current, which is not the same as
 	// BuiltAt (D12). A mirror serving a stale snapshot fetched today has a
 	// recent BuiltAt and an old DataAsOf; judging freshness by the former
