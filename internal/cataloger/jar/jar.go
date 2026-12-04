@@ -96,7 +96,11 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	if info.Size() > source.MaxFileBytes {
 		return nil, cyclonedx.Stats{}, source.FileLimitError(path)
 	}
-	zr, err := zip.NewReader(f, info.Size())
+	// source.OpenZip, not zip.NewReader: archive/zip believes the first end
+	// record it meets in the last 64 KiB, and a truncated jar whose last entry
+	// is a stored nested jar opened as that nested jar -- the application
+	// itself missing, exit 0 (QA 2026-12-04 L6).
+	zr, err := source.OpenZip(f, info.Size())
 	if err != nil {
 		return nil, cyclonedx.Stats{}, fmt.Errorf("open %s: %w", path, err)
 	}
@@ -258,9 +262,12 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		return nil
 	}
 
-	nested, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	// The same wholeness check as the outer archive: a damaged nested jar
+	// whose own last entry is a stored jar would otherwise be read as that
+	// one, and its own identity lost without a count.
+	nested, err := source.OpenZip(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		// f.Name ends .jar or .war but is not actually a readable zip.
+		// f.Name ends .jar or .war but is not actually a readable, whole zip.
 		p.stats.Components++
 		p.stats.SkippedNoVersion++
 		return nil

@@ -1,10 +1,10 @@
 package source
 
 import (
-	"archive/zip"
 	"bytes"
 	"debug/buildinfo"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -90,9 +90,16 @@ func Classify(target string) (TargetKind, string, error) {
 	if _, err := buildinfo.ReadFile(target); err == nil {
 		return TargetGoBinary, target, nil
 	}
-	isJar, jarHitLimit := looksLikeJar(target)
+	isJar, jarHitLimit, jarDamaged := looksLikeJar(target)
 	if isJar {
 		return TargetJar, target, nil
+	}
+	// A file with a Java archive's name that holds a zip end record but not
+	// a whole archive (QA 2026-12-04 L6: a self-launching jar cut short) is
+	// that archive damaged, and is said so -- the sentence below would send
+	// the reader to jar:, which refuses the same file for the same cause.
+	if jarDamaged != nil {
+		return 0, "", fmt.Errorf("%s: %w", target, jarDamaged)
 	}
 	// A ZIP past the limit is refused here rather than handed on to the SBOM
 	// sniffs: it starts with the zip magic, so it cannot be JSON, and they
@@ -152,24 +159,24 @@ var jarMagic = []byte{0x50, 0x4b, 0x03, 0x04}
 // refuses the same file with the same FileLimitError. Refusing it here as
 // well would be a second copy of a check jar.Parse cannot drop anyway, and
 // the user sees the limit's sentence once either way.
-func looksLikeJar(target string) (isJar, hitLimit bool) {
+func looksLikeJar(target string) (isJar, hitLimit bool, damaged error) {
 	f, err := os.Open(target)
 	if err != nil {
-		return false, false
+		return false, false, nil
 	}
 	defer f.Close()
 
 	var head [4]byte
 	if _, err := io.ReadFull(f, head[:]); err != nil {
-		return false, false
+		return false, false, nil
 	}
 	named := IsJavaArchiveName(target)
 	prefixed := !bytes.Equal(head[:], jarMagic)
 	if prefixed && !named {
-		return false, false
+		return false, false, nil
 	}
 	if named && !prefixed {
-		return true, false
+		return true, false, nil
 	}
 
 	// QA 2026-12-03 L6: a Java archive's name with something other than the
@@ -191,23 +198,33 @@ func looksLikeJar(target string) (isJar, hitLimit bool) {
 	// for a file that passed the magic-byte check above or carries a Java
 	// archive's name, so the stat is not paid by every random file on the
 	// classifier's most common (non-jar) inputs.
+	//
+	// The directory is read through OpenZip, which holds the archive to being
+	// whole (QA 2026-12-04 L6): archive/zip alone opened a self-launching jar
+	// cut by 200 bytes as the stored nested jar whose end record it met
+	// first, and the scan reported the nested jar alone, exit 0. A damaged
+	// archive under a Java archive's name is returned as damaged so Classify
+	// can say so; an unnamed one is just not a jar.
 	info, err := f.Stat()
 	if err != nil {
-		return false, false
+		return false, false, nil
 	}
 	if info.Size() > MaxFileBytes {
-		return false, true
+		return false, true, nil
 	}
-	zr, err := zip.NewReader(f, info.Size())
+	zr, err := OpenZip(f, info.Size())
 	if err != nil {
-		return false, false
+		if named && errors.Is(err, ErrZipDamaged) {
+			return false, false, err
+		}
+		return false, false, nil
 	}
 	for _, e := range zr.File {
 		if strings.HasPrefix(e.Name, "META-INF/") {
-			return true, false
+			return true, false, nil
 		}
 	}
-	return false, false
+	return false, false, nil
 }
 
 // fileHasTopLevelKey reports whether a file opens like the SBOM its key marks —

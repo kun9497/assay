@@ -3030,6 +3030,30 @@ for — `pom.xml`, `gradle.lockfile`, and a `package.json` with no lockfile besi
 as not read. Those notes are not incompleteness (`Unread.Failed` is false): no gate reads them
 and they are not in the JSON `unread[]`, the standing `requirements.txt` had before D38.
 
+**Revised (2026-12-04, QA L6).** A jar is inventoried only when it is whole. `archive/zip` takes
+the first end-of-central-directory record it meets in a file's last 64 KiB, wherever it sits, and
+the nested jars of a Spring Boot jar are stored uncompressed, so their own end records lie intact
+inside the outer file. A jar with its last 200 bytes cut therefore opened as its last nested jar:
+the application's own component missing, the nested one reported, exit 0. That held for a plain
+jar since this decision, and for a jar with a launch script in front since QA 2026-12-03 L6 let
+the bare path classify one by structure. Every archive the cataloger opens — the target, by bare
+path or `jar:`, the classifier's structural test, and every nested jar — now goes through
+`source.OpenZip`, which refuses it as damaged unless the end record ends the file (its comment
+length accounts for exactly the bytes after it), the central directory sits immediately before it
+and begins with a central header holding as many entries as the record counts, and no local-header
+signature appears before the archive's lowest local header. The last rule is what catches a file
+cut exactly where a stored nested jar ends, which is otherwise a whole zip behind the outer
+archive's entries; a launch script contains no such signature, and directory offsets either
+relative to the archive or rebased onto the file (Spring Boot writes the latter) both pass. A
+damaged target is an input error, exit 2; a damaged nested jar is a counted skip, as an unreadable
+one already was. A file under a Java archive's name that holds an end record but not a whole
+archive is now said to be damaged rather than "not a jar". The cost is that bytes appended after
+an archive are refused too — `java` tolerates them when it can re-anchor the directory, but a scan
+cannot tell appended bytes from a cut that landed on an inner end record. A zip64 archive (past
+65,535 entries under D112's 512 MiB bound) keeps the end-of-file rule and leaves the directory's
+place to `archive/zip`'s zip64 reading. D112's bounds are unchanged and are checked before any of
+this is read.
+
 ---
 
 ### D71 — Rocky Linux, and the five decisions the RPM-family research fixed

@@ -893,3 +893,54 @@ func TestParse_InflateBudgetInANestedArchiveIsAnError(t *testing.T) {
 		t.Errorf("%d packages, %+v, %v; want the budget's error at lib/a.jar", len(pkgs), stats, err)
 	}
 }
+
+// storedZip is buildZip with every entry STORED, the way Spring Boot packs
+// BOOT-INF/lib: a nested jar's own end record then lies intact in its parent.
+func storedZip(t *testing.T, entries []zipEntry) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: e.name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// QA 2026-12-04 L6, one level down: a damaged NESTED jar whose last entry is
+// a stored jar is a counted skip, not read as that jar. archive/zip alone
+// opened the cut middle jar as the innermost one, so the innermost's identity
+// was reported at the middle jar's location and the middle jar's own was lost
+// without a count.
+func TestParse_ADamagedNestedJarIsASkipNotItsLastEntry(t *testing.T) {
+	innermost := buildZip(t, []zipEntry{
+		{"META-INF/maven/org.fixture.deep/deep-lib/pom.properties", pomProps("org.fixture.deep", "deep-lib", "1.0.0")},
+	})
+	mid := storedZip(t, []zipEntry{
+		{"META-INF/maven/org.fixture.mid/mid-lib/pom.properties", pomProps("org.fixture.mid", "mid-lib", "1.0.0")},
+		{"lib/deep-lib-1.0.0.jar", innermost},
+	})
+	path := writeZip(t, "app.jar", []zipEntry{
+		{"META-INF/maven/org.fixture.app/app/pom.properties", pomProps("org.fixture.app", "app", "1.0.0")},
+		{"BOOT-INF/lib/mid-lib-1.0.0.jar", mid[:len(mid)-10]},
+	})
+
+	pkgs, stats, err := Parse(path)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if len(pkgs) != 1 || pkgs[0].Name != "org.fixture.app:app" {
+		t.Errorf("packages = %+v, want only the outer app's identity", pkgs)
+	}
+	if stats.Components != 2 || stats.Cataloged != 1 || stats.SkippedNoVersion != 1 {
+		t.Errorf("stats = %+v, want 2 components (app + the damaged nested jar skipped)", stats)
+	}
+}
