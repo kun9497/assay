@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -81,6 +82,12 @@ type depEntry struct {
 type Skipped struct {
 	Name   string
 	Reason string
+	// LinkTarget is set only on a workspace link this reader confirmed
+	// points at a directory of this project (see confirmLink): the
+	// directory, as the lockfile keys it. Such an entry is not a skip at
+	// all -- it is project code, counted nowhere and named for information
+	// -- and travels in this slice only so Parse keeps one return shape.
+	LinkTarget string
 }
 
 // SourceClass is what a dependency spec or a resolved location says about
@@ -201,8 +208,48 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 // range here would reach the report.
 func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgmeta.Package, stats *cyclonedx.Stats, skipped *[]Skipped) {
 	requested := requestedSources(entries)
+	// Judged in a pass of their own: a member directory sorts before its
+	// link as often as after it ("apps/x" < "node_modules/x" <
+	// "packages/x"), and the member's disclosure depends on the answer.
+	links := map[string]linkCheck{}
+	confirmed := map[string]bool{}
+	for _, key := range sortedKeys(entries) {
+		if e := entries[key]; e.Link && isInstallPath(key) {
+			lc := confirmLink(entries, e, filepath.Dir(path))
+			links[key] = lc
+			if lc.reason == "" {
+				confirmed[lc.target] = true
+			}
+		}
+	}
 	for _, key := range sortedKeys(entries) {
 		e := entries[key]
+
+		if lc, ok := links[key]; ok {
+			name := nameFromInstallPath(key)
+			if lc.reason == "" {
+				// QA 2026-12-04 (B5 follow-up). A link the lockfile and the
+				// checkout both place inside this project is project code,
+				// exactly as the member directory it points at is: not a
+				// component, so not one nobody could evaluate. Counting it
+				// made a monorepo of nothing but its own workspaces exit 2
+				// under --fail-on-incomplete, and exit 2 outright when the
+				// lockfile held nothing else ("none of the 1 component(s)
+				// could be evaluated"). The registry packages installed
+				// beneath or beside it are separate keys and are read below.
+				*skipped = append(*skipped, Skipped{Name: name, Reason: localLinkReason, LinkTarget: lc.target})
+				continue
+			}
+			// A link nothing confirms -- no target recorded, one outside
+			// the project, or one the lockfile or the checkout does not
+			// hold -- could be any code at all. It keeps the answer every
+			// link had before: a component that was seen and could not be
+			// evaluated, now with its reason named.
+			stats.Components++
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: name, Reason: lc.reason})
+			continue
+		}
 
 		if key != "" && !isInstallPath(key) {
 			// A key with no node_modules/ segment is a directory of this
@@ -218,6 +265,11 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			// same answer pnpmlock gives a workspace member. Registry
 			// packages installed under it ("packages/x/node_modules/y")
 			// carry a node_modules/ segment and are still read.
+			if confirmed[key] {
+				// Named once, on its link's line, rather than again as
+				// something to pin: there is nothing here to pin.
+				continue
+			}
 			name := e.Name
 			if name == "" {
 				name = key
@@ -292,6 +344,68 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 		})
 		stats.Cataloged++
 	}
+}
+
+// The dispositions of a node_modules link entry. localLinkReason is
+// informational; the other two keep the entry counted as not evaluated.
+const (
+	localLinkReason   = "a workspace link to a directory of this project; project code, not a registry release"
+	linkUnknownReason = "a link whose target cannot be confirmed as a directory of this project; its contents were not evaluated"
+)
+
+func linkMissingReason(target string) string {
+	return "a workspace link whose target " + target + " was not found in this lockfile and checkout; its contents were not evaluated"
+}
+
+// linkCheck is confirmLink's answer: the target directory as the lockfile
+// keys it, and an empty reason when the link is confirmed.
+type linkCheck struct {
+	target string
+	reason string
+}
+
+// confirmLink decides whether a node_modules link entry points at a
+// directory of this project. Every condition is something the lockfile or
+// the checkout states, not something inferred from the link's name:
+//
+//   - its "resolved" is a relative path that stays inside the lockfile's
+//     directory and is not itself an install path;
+//   - the lockfile holds an entry keyed by that path (npm writes the member
+//     beside its link, with the member's own package.json name and version);
+//   - that directory exists in the checkout with a package.json, and its
+//     real location -- after symlinks -- is still inside the project.
+//
+// A link failing the first or last is of unknown origin; one failing the
+// middle two is broken. Both stay counted as not evaluated.
+func confirmLink(entries map[string]packageEntry, e packageEntry, lockDir string) linkCheck {
+	r := filepath.ToSlash(strings.TrimSpace(e.Resolved))
+	if r == "" || strings.Contains(r, ":") || strings.HasPrefix(r, "/") {
+		return linkCheck{reason: linkUnknownReason}
+	}
+	target := filepath.ToSlash(filepath.Clean(filepath.FromSlash(r)))
+	if target == "." || target == ".." || strings.HasPrefix(target, "../") || target == "node_modules" || isInstallPath(target) {
+		return linkCheck{reason: linkUnknownReason}
+	}
+	if _, ok := entries[target]; !ok {
+		return linkCheck{target: target, reason: linkMissingReason(target)}
+	}
+	dir := filepath.Join(lockDir, filepath.FromSlash(target))
+	if fi, err := os.Stat(filepath.Join(dir, "package.json")); err != nil || fi.IsDir() {
+		return linkCheck{target: target, reason: linkMissingReason(target)}
+	}
+	realRoot, err := filepath.EvalSymlinks(lockDir)
+	if err != nil {
+		return linkCheck{target: target, reason: linkUnknownReason}
+	}
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return linkCheck{target: target, reason: linkUnknownReason}
+	}
+	rel, err := filepath.Rel(realRoot, realDir)
+	if err != nil || rel == "." || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return linkCheck{target: target, reason: linkUnknownReason}
+	}
+	return linkCheck{target: target}
 }
 
 // localDirReason is the disclosure for a v2/v3 entry keyed by a directory

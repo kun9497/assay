@@ -102,6 +102,41 @@ type Manifests struct {
 	// into Unread would say the file went unread, which is the opposite of
 	// what happened and would hide the packages it did yield.
 	Unusable []Unusable
+	// Local is every npm workspace link a lockfile was confirmed to point
+	// at a directory of this project (QA 2026-12-04, the B5 follow-up). It
+	// is a fourth state, and informational: the link is project code, so it
+	// is neither a package nor something left unevaluated, and folding it
+	// into Unusable would ask the reader to pin what has nothing to pin.
+	Local []LocalLink
+}
+
+// LocalLink is one confirmed workspace link: the lockfile it was read from,
+// the name it is installed under, and the project directory it points at.
+type LocalLink struct {
+	Path   string
+	Name   string
+	Target string
+	Reason string
+}
+
+// LocalOnly returns the manifests that were read, yielded no component at
+// all, and held at least one confirmed local link -- a lockfile whose
+// project has no public dependency to evaluate, which a reader must be told
+// in so many words rather than left to infer from "0 components".
+func (m Manifests) LocalOnly() []Read {
+	var out []Read
+	for _, r := range m.Read {
+		if r.Components != 0 {
+			continue
+		}
+		for _, l := range m.Local {
+			if l.Path == r.Path {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Unusable names one requirement line a parser refused, and where it was. The
@@ -111,6 +146,10 @@ type Unusable struct {
 	Path   string
 	Line   string
 	Reason string
+	// linkTarget marks a confirmed local link on its way from
+	// parseManifest to Manifests.Local; Parse moves every such entry there,
+	// so none reaches a caller.
+	linkTarget string
 }
 
 // AnyFailed reports whether any manifest was found and could not be read.
@@ -181,7 +220,13 @@ func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 			found.Unread = append(found.Unread, *u)
 			continue
 		}
-		found.Unusable = append(found.Unusable, un...)
+		for _, x := range un {
+			if x.linkTarget != "" {
+				found.Local = append(found.Local, LocalLink{Path: x.Path, Name: x.Line, Target: x.linkTarget, Reason: x.Reason})
+				continue
+			}
+			found.Unusable = append(found.Unusable, x)
+		}
 		found.Read = append(found.Read, Read{Path: m.Path, Kind: m.Kind, Components: s.Components,
 			SHA256: fileSHA256(filepath.Join(root, filepath.FromSlash(m.Path)))})
 		target.Packages = append(target.Packages, pkgs...)
@@ -235,7 +280,7 @@ func parseManifest(root string, m Manifest) ([]pkgmeta.Package, cyclonedx.Stats,
 		}
 		relocate(pkgs, m.Path)
 		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
+			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason, linkTarget: sk.LinkTarget})
 		}
 		return pkgs, s, unusable, nil
 
