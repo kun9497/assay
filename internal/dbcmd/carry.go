@@ -434,17 +434,11 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			withdrawnBy[name][wd.ID] = wd
 		}
 	}
-	explicitly := func(name, id, key string) (store.Withdrawal, bool) {
+	// OSV's withdrawn retracts the record as a whole, so it answers for every
+	// key the seed holds the record under; Keys only count the bulk rule.
+	explicitly := func(name, id, _ string) (store.Withdrawal, bool) {
 		wd, ok := withdrawnBy[name][id]
-		if !ok {
-			return store.Withdrawal{}, false
-		}
-		// Keyed to the key in question when the provider named keys; a
-		// withdrawal naming none still withdraws the record as a whole.
-		if len(wd.Keys) > 0 && !slices.Contains(wd.Keys, key) {
-			return store.Withdrawal{}, false
-		}
-		return wd, true
+		return wd, ok
 	}
 	excluded := map[string][]store.Withdrawal{}
 	// keptWithdrawn are explicit withdrawals read as end-of-support cleanup
