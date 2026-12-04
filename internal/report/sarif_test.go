@@ -476,8 +476,9 @@ func TestSARIF_ProvidesMatchIsNamedInHelpTextToo(t *testing.T) {
 
 // TestSARIF_SuppressedFindingCarriesASuppression holds the VEX/ignore
 // contract on the SARIF side: a waived finding is emitted as a result WITH a
-// suppressions entry (SARIF's own mechanism), so GitHub shows it dismissed
-// rather than the finding vanishing. The justification is the rule's reason.
+// suppressions entry (SARIF's own mechanism), so the file keeps it rather
+// than the finding vanishing. The justification is the rule's reason. (Whether
+// GitHub then closes the alert is GitHub's decision, QA 2026-12-03 L8.)
 func TestSARIF_SuppressedFindingCarriesASuppression(t *testing.T) {
 	f := findingFixture("CVE-2024-1234", "openssl", severity.High, 7.5, "1.0.1", "")
 	res := matcher.Result{Suppressed: []matcher.Suppressed{{Finding: f, Reason: "not in our build path"}}}
@@ -524,15 +525,16 @@ func TestSARIF_VEXSuppressedFindingCarriesASuppressionToo(t *testing.T) {
 }
 
 // TestSARIF_ActiveFindingHasNoSuppressions is the inverse: an ordinary
-// finding must NOT carry a suppressions key, or GitHub would dismiss a real
-// alert. Collapsing the two would be the exact "silently waived" failure.
+// finding must NOT carry a suppressions key, or any consumer that honours the
+// property would treat a real alert as waived. Collapsing the two would be the
+// exact "silently waived" failure.
 func TestSARIF_ActiveFindingHasNoSuppressions(t *testing.T) {
 	f := findingFixture("CVE-2024-5678", "curl", severity.High, 7.5, "1.0.1", "")
 	res := matcher.Result{Findings: []matcher.Finding{f}}
 	run := run0(t, sarifOf(t, res, cyclonedx.Stats{Components: 1, Cataloged: 1}))
 	results := resultsOf(t, run)
 	if _, present := results[0]["suppressions"]; present {
-		t.Error("an active finding carries a suppressions key — it would show as dismissed on GitHub")
+		t.Error("an active finding carries a suppressions key — a consumer honouring it would treat the alert as waived")
 	}
 }
 

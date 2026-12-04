@@ -4454,8 +4454,11 @@ scan); a mistyped key is refused (KnownFields); an expired rule stops waiving AN
 stderr (a waiver cannot outlive its justification unnoticed). And every renderer SHOWS the
 suppression — the table counts "N suppressed" and prints a block naming each finding and
 its reason, JSON carries a `suppressed[]` array (schema 9) with the reason, and SARIF emits
-the finding as a result with a standard `suppressions` entry so GitHub shows it dismissed
-rather than gone. A suppressed finding does not trip `--fail-on` precisely because it left
+the finding as a result with a standard `suppressions` entry so the file keeps it rather
+than losing it. (Corrected 2026-12-04, QA L8: this said GitHub shows such a result dismissed.
+GitHub code scanning does not document honouring `suppressions`, and the waived result is an
+open alert; whether to close it is GitHub's decision, and `docs/integrations.md` shows how to
+upload only the active results.) A suppressed finding does not trip `--fail-on` precisely because it left
 Findings, but it stays visible.
 
 **Scope.** Local ignore rules only — the OpenVEX document-input half (a producer-signed VEX
