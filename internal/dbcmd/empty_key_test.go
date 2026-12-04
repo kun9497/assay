@@ -299,3 +299,26 @@ func TestCarryForward_ASeedFrozenEmptyIsRetired(t *testing.T) {
 		t.Fatalf("scan = %d, want 2", rc)
 	}
 }
+
+// A retirement uncertain on its own evidence names, apart, the advisories an
+// earlier build recorded as vanished, since it does not take the seed's
+// reason.
+func TestCarryForward_ARetirementNamesEarlierVanished(t *testing.T) {
+	pinCarryClock(t)
+	eol := catalog(debian12)
+	live := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	g1 := wdRecord("DEBIAN-CVE-2026-80010", "qa-g1", false, "Debian:6.0", "Debian:12")
+	g2 := wdRecord("DEBIAN-CVE-2026-80011", "qa-g2", false, "Debian:6.0", "Debian:12")
+	last := wdRecord("DEBIAN-CVE-2026-80012", "qa-last", false, "Debian:6.0")
+	db, _ := wdNightEOL(t, "", wdArchive(t, g1, g2, last, live), eol)
+	db, _ = wdNightEOL(t, db, wdArchive(t, wdRecord("DEBIAN-CVE-2026-80011", "qa-g2", false, "Debian:12"), live), eol)
+	db, log := wdNightEOL(t, db, wdArchive(t, wdRecord("DEBIAN-CVE-2026-80012", "qa-last", true, "Debian:6.0"), live), eol)
+	prov, _ := wdMeta(t, db)
+	b, ok := prov.Retired["Debian:6.0"]
+	if !ok || len(b.Vanished) != 2 || len(b.Withdrawn) != 1 || !b.Uncertain {
+		t.Fatalf("retired %v basis %+v\n%s", ok, b, log)
+	}
+	if !strings.Contains(b.Reason, "; 1 more vanished with no withdrawal, recorded by an earlier build") {
+		t.Fatalf("reason %q does not name the earlier vanished advisory", b.Reason)
+	}
+}
