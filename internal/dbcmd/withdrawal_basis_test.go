@@ -78,6 +78,12 @@ func wdArchive(t *testing.T, recs ...map[string]any) []byte {
 // it, seeded from seed when seed is not empty.
 func wdNight(t *testing.T, seed string, archive []byte) (string, string) {
 	t.Helper()
+	return wdNightEOL(t, seed, archive, catalog(debian6, debian12))
+}
+
+// wdNightEOL is wdNight with its own end-of-life calendar.
+func wdNightEOL(t *testing.T, seed string, archive []byte, eol fakeEOLSource) (string, string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/Debian/all.zip" {
 			http.NotFound(w, r)
@@ -91,7 +97,7 @@ func wdNight(t *testing.T, seed string, archive []byte) (string, string) {
 	var errOut bytes.Buffer
 	code := Update(context.Background(), dst, seed, "", false,
 		[]provider.Provider{osv.New([]string{"Debian"}, srv.URL).WithProgress(io.Discard)},
-		nil, nil, catalog(debian6, debian12), io.Discard, &errOut)
+		nil, nil, eol, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("Update = %d:\n%s", code, errOut.String())
 	}
@@ -328,7 +334,7 @@ func TestCarryForward_BulkCountsTheSeedsOwnAdvisories(t *testing.T) {
 			if basis.Uncertain != tc.kept {
 				t.Errorf("uncertain = %v, want %v (%s)", basis.Uncertain, tc.kept, basis.Reason)
 			}
-			want := fmt.Sprintf("a bulk withdrawal after the release ended: %d of the %d advisories the seed held under it", tc.withdrawn, tc.held)
+			want := fmt.Sprintf("kept because it was a bulk withdrawal after the release ended (%d of the %d advisories the seed held under it)", tc.withdrawn, tc.held)
 			if tc.kept != strings.Contains(basis.Reason, want) {
 				t.Errorf("reason = %q, want it to name the bulk count only when kept", basis.Reason)
 			}
@@ -486,7 +492,7 @@ func TestStatus_ShowsTheFreezeBasisAndRetiredKeys(t *testing.T) {
 	frozen, _ := wdNight(t, seed, wdArchive(t, other))
 	kept, _ := wdNight(t, frozen, wdArchive(t, wdRecord("DEBIAN-CVE-2026-58000", "qa-q", true, key), other))
 	out := status(kept)
-	if want := "\nbasis:      Debian:6.0 (osv) [uncertain] [withdrawn 1, kept 1]: the upstream stopped serving the key; 1 of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept by the key was already frozen (since "; !strings.Contains(out, want) {
+	if want := "\nbasis:      Debian:6.0 (osv) [uncertain] [withdrawn 1, kept 1]: the upstream stopped serving the key; 1 of the carried advisories were then withdrawn upstream on 2026-12-01, read as end-of-support cleanup and kept because the key was already frozen (since "; !strings.Contains(out, want) {
 		t.Errorf("status lacks the basis line %q:\n%s", want, out)
 	}
 

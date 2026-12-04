@@ -39,9 +39,9 @@ func TestCarryForward_AWithdrawalUnderAFrozenReleaseIsKept(t *testing.T) {
 		line   string
 	}{
 		{"frozen, still declared", frozen, []string{"Debian:11", "Debian:12"}, flat,
-			[]string{"REC-BOTH", "REC-ONLY"}, "no record new to it this run): restored its entry on 1 advisories re-emitted without it, frozen since 2026-08-19; 2 not re-emitted at all, kept: the key was frozen and is served no more"},
+			[]string{"REC-BOTH", "REC-ONLY"}, "no record new to it this run): restored its entry on 1 advisories re-emitted without it, frozen since 2026-08-19; 2 not re-emitted at all, kept: the key is frozen past its end of life and the upstream emitted none of them this run"},
 		{"frozen, a remnant that grew", frozen, []string{"Debian:11", "Debian:12"}, []advisory.Advisory{adv("REC-R1", affects("Debian:12", "libfoo")), adv("REC-NEW", affects("Debian:11", "libnew"))},
-			[]string{"REC-BOTH", "REC-ONLY"}, "kept: the key was frozen and is served no more"},
+			[]string{"REC-BOTH", "REC-ONLY"}, "kept: the key is frozen past its end of life and the upstream emitted none of them this run"},
 		{"frozen, declared no more", frozen, []string{"Debian:12"}, flat[:1],
 			[]string{"REC-BOTH", "REC-ONLY"}, "carried 4 advisories from seed"},
 		{"the first night it is flat", nil, []string{"Debian:11", "Debian:12"}, flat,

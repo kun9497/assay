@@ -10,9 +10,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/scancmd"
 	"github.com/kun9497/assay/internal/severity"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // QA 2026-12-04, crosscheck 3 (P1): a key the upstream stopped serving, under
@@ -228,5 +231,94 @@ func TestCarryForward_AKeyWithNothingLeftIsNotCovered(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Review of the crosscheck-3 fix: a retirement carries the seed's basis for
+// the key, as a freeze does. An earlier night's vanished advisory and its
+// uncertainty were dropped, and the retirement read as a certain retraction.
+func TestCarryForward_ARetirementKeepsTheSeedsEvidence(t *testing.T) {
+	pinCarryClock(t)
+	live := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	gone := wdRecord("DEBIAN-CVE-2026-80000", "qa-one", false, "Debian:6.0", "Debian:12")
+	last := wdRecord("DEBIAN-CVE-2026-80002", "qa-last", false, "Debian:6.0")
+	// Debian:6.0 not past its EOL in this calendar, so a withdrawal under it
+	// is a retraction, not a cleanup.
+	eol := catalog(debian12)
+	db, _ := wdNightEOL(t, "", wdArchive(t, gone, last, live), eol)
+	db, _ = wdNightEOL(t, db, wdArchive(t, live), eol)
+	prov, _ := wdMeta(t, db)
+	if b := prov.FrozenBasis["Debian:6.0"]; len(b.Vanished) != 1 || !b.Uncertain {
+		t.Fatalf("night 2: basis %+v, want one vanished, uncertain", b)
+	}
+	db, log := wdNightEOL(t, db, wdArchive(t, wdRecord("DEBIAN-CVE-2026-80002", "qa-last", true, "Debian:6.0"), live), eol)
+	prov, _ = wdMeta(t, db)
+	b, ok := prov.Retired["Debian:6.0"]
+	if !ok {
+		t.Fatalf("night 3: not retired\n%s", log)
+	}
+	if len(b.Withdrawn) != 1 || len(b.Vanished) != 1 || b.Vanished[0] != "DEBIAN-CVE-2026-80000" || !b.Uncertain {
+		t.Fatalf("night 3: retired basis %+v, want withdrawn 1, the earlier vanished id, uncertain", b)
+	}
+	if !strings.Contains(b.Reason, "still uncertain from an earlier build: the upstream stopped serving the key; 1 advisor(ies) also left keys it still serves") {
+		t.Fatalf("night 3: reason %q does not say what the earlier build recorded", b.Reason)
+	}
+}
+
+// A seed that holds a key declared and frozen with nothing under it -- what
+// a build before the crosscheck-3 fix wrote for that shape -- is retired by
+// the next build, with a reason that says so rather than "(0) was
+// withdrawn", and the seed's evidence kept.
+func TestCarryForward_ASeedFrozenEmptyIsRetired(t *testing.T) {
+	pinCarryClock(t)
+	seed := carrySeed(t, map[string]store.Provenance{
+		"osv": {
+			Ecosystems: []string{"Debian:6.0", "Debian:12"}, DataAsOf: seedFreezeTime,
+			Frozen:      map[string]time.Time{"Debian:6.0": frozenEarlier},
+			FrozenBasis: map[string]store.FreezeBasis{"Debian:6.0": {Reason: "the upstream stopped serving the key; 2 advisor(ies) also left keys it still serves with no withdrawal to say why", Uncertain: true}},
+		},
+	}, adv("REC-LIVE", affects("Debian:12", "gpac")))
+	dst, code, log := buildWithEOL(t, seed, catalog(debian6, debian12),
+		fakeProvider{name: "osv", covers: []string{"Debian:12"}, advs: []advisory.Advisory{adv("REC-LIVE", affects("Debian:12", "gpac"))}})
+	if code != 0 {
+		t.Fatalf("Update = %d:\n%s", code, log)
+	}
+	_, m := openOut(t, dst)
+	p := m.Providers["osv"]
+	b, ok := p.Retired["Debian:6.0"]
+	if !ok || slices.Contains(p.Ecosystems, "Debian:6.0") {
+		t.Fatalf("retired %v, declared %v, want retired and not declared\n%s", ok, p.Ecosystems, log)
+	}
+	if !b.Uncertain || !strings.Contains(b.Reason, "the seed held no advisory under it") || strings.Contains(b.Reason, "(0) was withdrawn") {
+		t.Fatalf("basis %+v", b)
+	}
+	if strings.Contains(log, "is left: ;") || !strings.Contains(log, "is left: the seed held no advisory under it;") {
+		t.Fatalf("log names no cause:\n%s", log)
+	}
+	if rc, _ := wdScan(t, dst, "gpac"); rc != 2 {
+		t.Fatalf("scan = %d, want 2", rc)
+	}
+}
+
+// A retirement uncertain on its own evidence names, apart, the advisories an
+// earlier build recorded as vanished, since it does not take the seed's
+// reason.
+func TestCarryForward_ARetirementNamesEarlierVanished(t *testing.T) {
+	pinCarryClock(t)
+	eol := catalog(debian12)
+	live := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	g1 := wdRecord("DEBIAN-CVE-2026-80010", "qa-g1", false, "Debian:6.0", "Debian:12")
+	g2 := wdRecord("DEBIAN-CVE-2026-80011", "qa-g2", false, "Debian:6.0", "Debian:12")
+	last := wdRecord("DEBIAN-CVE-2026-80012", "qa-last", false, "Debian:6.0")
+	db, _ := wdNightEOL(t, "", wdArchive(t, g1, g2, last, live), eol)
+	db, _ = wdNightEOL(t, db, wdArchive(t, wdRecord("DEBIAN-CVE-2026-80011", "qa-g2", false, "Debian:12"), live), eol)
+	db, log := wdNightEOL(t, db, wdArchive(t, wdRecord("DEBIAN-CVE-2026-80012", "qa-last", true, "Debian:6.0"), live), eol)
+	prov, _ := wdMeta(t, db)
+	b, ok := prov.Retired["Debian:6.0"]
+	if !ok || len(b.Vanished) != 2 || len(b.Withdrawn) != 1 || !b.Uncertain {
+		t.Fatalf("retired %v basis %+v\n%s", ok, b, log)
+	}
+	if !strings.Contains(b.Reason, "; 1 more vanished with no withdrawal, recorded by an earlier build") {
+		t.Fatalf("reason %q does not name the earlier vanished advisory", b.Reason)
 	}
 }

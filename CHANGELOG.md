@@ -372,7 +372,13 @@ All notable changes to this project are documented here. The format follows
   was withdrawn, or also left a release the provider still serves with no withdrawal (D16), or some
   of each. Such a release had been frozen and covered with no advisory under it, so a strict CI gate
   judged its packages evaluated and clean (QA 2026-12-04). The basis keeps the withdrawals and the
-  vanished advisories apart, and a basis with only the second is uncertain. A withdrawal under a
+  vanished advisories apart, and a basis with only the second is uncertain. An advisory an earlier
+  build recorded as withdrawn or vanished under a release, and that the upstream publishes again
+  under the same release, leaves that release's basis: its withdrawal no longer stands, and the
+  basis had kept naming it -- withdrawn, kept, uncertain -- for as long as the release stayed
+  frozen. A basis's reason dates the withdrawals it counts and counts an earlier build's apart, and
+  the build log states the basis the database stores, including one carried from the seed on a
+  night with nothing new. A withdrawal under a
   release already frozen past its end of life, or a bulk one under a release past its end of life,
   is read as an end-of-support cleanup and kept (D110). A bulk withdrawal is counted from the seed's
   own advisories under the release: at least ten of them withdrawn, and at least half. A withdrawn

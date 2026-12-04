@@ -4925,6 +4925,24 @@ tonight, or one another provider serves, is not a whole key and is untouched (Up
 two providers declare, so the second case is the first). The published database of 2026-12-04 held
 no covered key with an empty index (137 checked).
 
+**Revised (2026-12-04, third cross-check): a re-issued advisory leaves the basis.** The
+cross-check withdrew the only withdrawn advisory of a frozen key and then had the upstream publish
+it again under the same key with a new fix. The scan read the fix, but the basis kept the id as
+withdrawn, kept and uncertain for fourteen nights, because the key's other advisories stayed
+frozen and carriedBasis merged the seed's evidence unconditionally. Before carry-forward writes
+anything, each id an earlier basis recorded as withdrawn or vanished is looked up in tonight's
+upstream records; one the key's own provider emits under the same key leaves that key's basis, the
+seed's reason is not inherited, and what remains of the earlier evidence is restated from the ids.
+Evidence for other ids, and for the same id under another key (whose basis is that key's), stays.
+This is new evidence, distinct from D110's rule that a withdrawal under an already-frozen key is
+kept however few: that rule still keeps a genuine single retraction, and the basis still says it
+cannot tell one from a cleanup. Reasons now date the withdrawals they count ("withdrawn upstream
+on 2026-12-01") and count an earlier build's apart, because a quiet night inherits the reason word
+for word and a cumulative "withdrawn 2" had stood beside a sentence naming one and no period. The
+build log states the stored basis rather than this run's alone, so a night with nothing new still
+logs the uncertainty the database carries. The entry-level line no longer says a key "is served no
+more" on a night the upstream re-issued part of it.
+
 **What this does not do.** A frozen record is never refreshed: the upstream stopped, so there
 is nothing to refresh it from, and the disclosure is the honest substitute. A schema bump that
 changes the advisory RECORD's JSON (not the index) would need a converter before the frozen
