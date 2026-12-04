@@ -756,6 +756,40 @@ func frozenSummary(providers map[string]store.Provenance) string {
 	return strings.Join(parts, ", ")
 }
 
+// basisLines renders a "basis:" line for each frozen key whose basis is
+// uncertain or records withdrawals, and a "retired:" line for each key
+// retired by withdrawal, sorted.
+func basisLines(providers map[string]store.Provenance) []string {
+	var lines []string
+	for _, name := range sortedKeys(providers) {
+		p := providers[name]
+		for _, eco := range sortedKeys(p.Frozen) {
+			b, ok := p.FrozenBasis[eco]
+			if !ok || (!b.Uncertain && len(b.Withdrawn) == 0) {
+				continue
+			}
+			lines = append(lines, fmt.Sprintf("basis:      %s (%s)%s: %s", eco, name, basisCounts(b), b.Reason))
+		}
+		for _, eco := range sortedKeys(p.Retired) {
+			lines = append(lines, fmt.Sprintf("retired:    %s (%s)%s: %s", eco, name, basisCounts(p.Retired[eco]), p.Retired[eco].Reason))
+		}
+	}
+	slices.Sort(lines)
+	return lines
+}
+
+func basisCounts(b store.FreezeBasis) string {
+	sb := toStatusBasis(b)
+	s := ""
+	if sb.Uncertain {
+		s += " [uncertain]"
+	}
+	if sb.Withdrawn > 0 {
+		s += fmt.Sprintf(" [withdrawn %d, kept %d]", sb.Withdrawn, sb.Kept)
+	}
+	return s
+}
+
 // renamedSummary renders every provider's rename declarations (D115) as
 // "old -> new (provider)", sorted so the line is diffable across runs.
 func renamedSummary(providers map[string]store.Provenance) string {
@@ -989,6 +1023,14 @@ func Status(dbPath string, stdout, stderr io.Writer) int {
 	// is one -- a line saying "none" on every healthy database would be noise.
 	if s := frozenSummary(m.Providers); s != "" {
 		fmt.Fprintf(stdout, "frozen:     %s\n", s)
+	}
+	// QA I4, revised 2026-12-04: the basis itself, for every freeze that
+	// rests on more than "the upstream stopped serving it" -- withdrawals
+	// left out or kept, or evidence that cannot tell a cleanup from a
+	// retraction -- and every key retired by withdrawal. The tag on the
+	// frozen: line says a basis is uncertain; this says why.
+	for _, line := range basisLines(m.Providers) {
+		fmt.Fprintln(stdout, line)
 	}
 	// Renamed keys (D115): spellings a provider declares the upstream
 	// replaced. A key a build applied the declaration to leaves frozen:

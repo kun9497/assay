@@ -32,8 +32,8 @@ func TestRun_DBStatusOutputJSON(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &doc); err != nil {
 		t.Fatalf("stdout is not one JSON document: %v\n%s", err, stdout.String())
 	}
-	if doc.SchemaVersion != 1 || doc.Schema != store.SchemaVersion || !slices.Equal(doc.Ecosystems, []string{"Go"}) {
-		t.Errorf("document = %+v, want schemaVersion 1, schema %d, ecosystems [Go]", doc, store.SchemaVersion)
+	if doc.SchemaVersion != 2 || doc.Schema != store.SchemaVersion || !slices.Equal(doc.Ecosystems, []string{"Go"}) {
+		t.Errorf("document = %+v, want schemaVersion 2, schema %d, ecosystems [Go]", doc, store.SchemaVersion)
 	}
 	stdout.Reset()
 	if code := run([]string{"db", "status", "--output=json"}, &stdout, &stderr); code != exitOK || !strings.HasPrefix(stdout.String(), "{") {

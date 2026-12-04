@@ -35,6 +35,10 @@ All notable changes to this project are documented here. The format follows
 - Docs: `status.json` (QA 2026-12-03 H10). `docs/integrations.md` now describes `published` as the
   last observation. Consumers check `publishedError` and `published.observedAt` before trusting
   `signed`, with examples for a current observation, a previous one, and none.
+- `db status --output json` schema 2 (additive): `providers[].frozen[].basis` (reason, `uncertain`,
+  withdrawals recorded and kept) and `providers[].retired[]`, the keys retired because every
+  advisory under them was withdrawn (QA I4). The text output prints the same as `basis:` and
+  `retired:` lines.
 - Release notes are the tag's CHANGELOG.md section, extracted by `scripts/release-notes.py`, instead
   of GoReleaser's list of commit subjects; a tag whose section is missing fails before the build.
 - NVD ratings now say who scored each CVSS vector. NVD distributes NIST's own score next to a CNA's
@@ -364,9 +368,14 @@ All notable changes to this project are documented here. The format follows
   database (QA I4). A release whose last advisory was withdrawn is retired -- not frozen -- and its
   packages are reported not evaluated, as an unseeded build reports them. A withdrawal under a
   release already frozen past its end of life, or a bulk one under a release past its end of life,
-  is read as an end-of-support cleanup and kept (D110). Every frozen key records its basis in the
-  database, uncertain where the evidence cannot tell the two apart; `db status` and the build log
-  mark such a key `[basis uncertain]`.
+  is read as an end-of-support cleanup and kept (D110). A bulk withdrawal is counted from the seed's
+  own advisories under the release: at least ten of them withdrawn, and at least half. A withdrawn
+  id the seed never held under the release does not count. Every frozen key records its basis in
+  the database: which rule kept or left out each withdrawal, and whether the evidence cannot tell
+  a cleanup from a retraction. The basis carries into the next seeded build unchanged until a build
+  brings new evidence, so a night with nothing new withdrawn does not make an uncertain basis
+  certain. `db status` and the build log mark such a key `[basis uncertain]`, and `db status` prints
+  each basis and each retired key.
 - VEX: a statement that groups a subcomponent under a product that is not an image (a purl,
   `name@version` or bom-ref) now applies only when the scanned SBOM's relationships put the package
   inside that product: CycloneDX nesting or `dependencies[]`, or SPDX `CONTAINS`/`DEPENDS_ON` and

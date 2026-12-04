@@ -13,7 +13,7 @@ import (
 
 // statusSchemaVersion is the `db status --output json` document's own
 // contract version; docs/compatibility.md says what a bump means.
-const statusSchemaVersion = 1
+const statusSchemaVersion = 2
 
 // statusDocument is `db status --output json`: the same facts the table
 // prints, as data. It keeps the table's rules -- counts derived from the
@@ -64,11 +64,42 @@ type statusProvider struct {
 	Frozen     []statusFrozen `json:"frozen,omitempty"`
 	Closed     []statusClosed `json:"closed,omitempty"`
 	Renamed    []statusRename `json:"renamed,omitempty"`
+	// Retired (schema 2, QA I4) are keys a seed covered whose every advisory
+	// the upstream withdrew: no longer covered, and why.
+	Retired []statusRetired `json:"retired,omitempty"`
 }
 
 type statusFrozen struct {
 	Key   string     `json:"key"`
 	Since *time.Time `json:"since,omitempty"`
+	// Basis (schema 2, QA I4) is why carry-forward froze the key; absent
+	// for a freeze recorded before it was kept.
+	Basis *statusBasis `json:"basis,omitempty"`
+}
+
+type statusRetired struct {
+	Key   string      `json:"key"`
+	Basis statusBasis `json:"basis"`
+}
+
+// statusBasis is store.FreezeBasis with the withdrawals as counts: the ids
+// are in the database (Debian:11's ran to 1,360), the status says how many
+// and how many of them were kept as end-of-support cleanup.
+type statusBasis struct {
+	Reason    string `json:"reason"`
+	Uncertain bool   `json:"uncertain"`
+	Withdrawn int    `json:"withdrawn"`
+	Kept      int    `json:"kept"`
+}
+
+func toStatusBasis(b store.FreezeBasis) statusBasis {
+	out := statusBasis{Reason: b.Reason, Uncertain: b.Uncertain, Withdrawn: len(b.Withdrawn)}
+	for _, wd := range b.Withdrawn {
+		if wd.Kept {
+			out.Kept++
+		}
+	}
+	return out
 }
 
 type statusClosed struct {
@@ -181,7 +212,15 @@ func statusDocumentOf(dbPath string, m store.Meta) statusDocument {
 		sp := statusProvider{Name: name, DataAsOf: dateOrNil(p.DataAsOf), Records: p.Records,
 			Source: p.Source, Ecosystems: sortedOrEmpty(p.Ecosystems)}
 		for _, k := range sortedKeys(p.Frozen) {
-			sp.Frozen = append(sp.Frozen, statusFrozen{Key: k, Since: dateOrNil(p.Frozen[k])})
+			f := statusFrozen{Key: k, Since: dateOrNil(p.Frozen[k])}
+			if b, ok := p.FrozenBasis[k]; ok {
+				sb := toStatusBasis(b)
+				f.Basis = &sb
+			}
+			sp.Frozen = append(sp.Frozen, f)
+		}
+		for _, k := range sortedKeys(p.Retired) {
+			sp.Retired = append(sp.Retired, statusRetired{Key: k, Basis: toStatusBasis(p.Retired[k])})
 		}
 		for _, k := range sortedKeys(p.Closed) {
 			sp.Closed = append(sp.Closed, statusClosed{Topic: k, LastAdvisory: dateOrNil(p.Closed[k])})

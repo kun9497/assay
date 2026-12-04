@@ -12,7 +12,7 @@
 | `report` | `assay scan --output json` | `schemaVersion` | 26 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
-| `db status` | `assay db status --output json`(D147) | `schemaVersion` | 1 |
+| `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
 | `truthset labels` | `cmd/truthset`가 읽는 정답 라벨 `testdata/groundtruth/labels.json`(D161) | `schemaVersion` | 1 |
 | `truthset report` | `truthset -out <path>`가 쓰는 파일(D161) | `schemaVersion` | 4 |
 | `database` | 로컬 저장소와 OCI 태그 `ghcr.io/kun9497/assay-db:vN` | 태그 `vN`, `db status`의 `schema:` | 9 |
@@ -127,6 +127,8 @@
   데이터베이스 스키마는 이와 무관한 세 번째 번호입니다.
 - `status.json`의 `published.schemaVersion`은 태그에 있는 아티팩트의 데이터베이스 스키마이지,
   `status.json` 자체의 버전이 아닙니다.
+- `db status` 스키마 2(추가형)는 `providers[].frozen[].basis`와 `providers[].retired[]`를
+  더했습니다(QA I4). 근거를 기록하기 전에 동결된 키에는 `basis`가 없습니다.
 
 ## 데이터베이스
 

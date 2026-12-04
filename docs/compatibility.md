@@ -12,7 +12,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 | `report` | `assay scan --output json` | `schemaVersion` | 26 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
-| `db status` | `assay db status --output json` (D147) | `schemaVersion` | 1 |
+| `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
 | `truthset labels` | `testdata/groundtruth/labels.json`, the ground-truth labels `cmd/truthset` reads (D161) | `schemaVersion` | 1 |
 | `truthset report` | the file `truthset -out <path>` writes (D161) | `schemaVersion` | 4 |
 | `database` | the local store and the OCI tag `ghcr.io/kun9497/assay-db:vN` | tag `vN`, `db status` `schema:` | 9 |
@@ -139,6 +139,8 @@ All three follow the report's rules with their own `schemaVersion`. Two notes:
   third, unrelated number.
 - `status.json`'s `published.schemaVersion` is the database schema of the artifact on the
   tag, not the version of `status.json` itself.
+- `db status` schema 2 (additive) added `providers[].frozen[].basis` and
+  `providers[].retired[]` (QA I4). A freeze recorded before bases were kept has no `basis`.
 
 ## The database
 

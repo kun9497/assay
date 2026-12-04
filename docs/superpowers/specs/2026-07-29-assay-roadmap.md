@@ -4890,6 +4890,22 @@ exit 2 both), a release that vanished with no withdrawal stays frozen (exit 1), 
 sibling beside a live one leaves exit 0. The basis is database metadata; the JSON report is
 unchanged.
 
+**Revised (2026-12-04, independent cross-check of the I4 revision).** Two defects, both measured
+on the cross-check's own replay. First, the bulk rule counted every withdrawn id naming the key, so
+one real retraction of a seed advisory plus nine ids the seed never held read as a cleanup and the
+retraction was kept. Both sides of the bulk measure now count the seed's advisories under the key:
+at least ten of them withdrawn, and at least half of them. The 9/18, 10/20 and 10/21 edges are
+unchanged. Second, the next seeded build rewrote an uncertain basis as certain ("withdrew none of
+the advisories carried") on a night with nothing new withdrawn, while the same advisories and the
+same withdrawal record were still carried. A basis now carries forward unchanged until a build
+brings evidence of its own. A build that withdraws more states the newer reason, and an uncertain
+basis stays uncertain with the earlier reason after it. A basis also names the rule that kept a
+withdrawal: a bulk count, or a key already frozen. Each withdrawal it records says whether it was
+kept or left out. `db status` prints the basis and every retired key, and its JSON is schema 2. A
+withdrawal under a key already frozen past its EOL is still kept, however few. The 2026-11-24 Debian
+11 cleanup withdrew 1,360 of some 46,000 advisories, under half, so only the freeze rule reaches
+it. The basis now says that this rule, and not a count, kept the withdrawal.
+
 **What this does not do.** A frozen record is never refreshed: the upstream stopped, so there
 is nothing to refresh it from, and the disclosure is the honest substitute. A schema bump that
 changes the advisory RECORD's JSON (not the index) would need a converter before the frozen
