@@ -9,6 +9,11 @@ type Target struct {
 	// Alpine 3.19, its packages are not. nil for language-only targets.
 	Distro   *Distro
 	Packages []Package
+	// Components is the SBOM's own containment and dependency graph (QA
+	// 2026-12-03 K2): nil for every target that is not an SBOM, and for an
+	// SBOM that states no relationship at all. Read only by the VEX stage,
+	// to hold a product-scoped statement to the product it names.
+	Components *ComponentGraph `json:"-"`
 }
 
 type Package struct {

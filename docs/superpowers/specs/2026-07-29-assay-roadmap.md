@@ -5907,6 +5907,36 @@ subcomponents did.
 **Divergence.** grype applies package statements whatever image the document names (D121's
 row in D18's table already says so), so this changes no shared behaviour.
 
+**Revised (2026-12-04, QA K2).** "The subcomponents it groups still apply everywhere" is
+withdrawn. A product that is not an image — a purl, a `name@version`, a bom-ref — groups its
+subcomponents as a claim about the package *inside that product*, and the claim now applies
+only where the scanned SBOM shows it there. The QA reproduced the defect without any image:
+two CycloneDX documents each list lodash 4.17.20 under a different application, and a
+statement that lodash inside `vendor-console` is `not_affected` waived the Critical finding in
+`other-console` too (exit 1 became 0, no warning). The rule, decision A: the SBOM's own
+relationships are read into a component graph — CycloneDX nesting (`components[].components`)
+and `dependencies[]` (`ref` → `dependsOn`), SPDX `CONTAINS`, `DEPENDS_ON`, `DESCRIBES` as
+written and `CONTAINED_BY`, `*DEPENDENCY_OF`, `DESCRIBED_BY` from the other end; every edge
+runs parent to child, transitively. The product names nodes by purl (as a pattern: version and
+qualifiers only when it states them), bom-ref or SPDXID, a purl verbatim, or `name@version`; a
+bare name identifies nothing. The subcomponent applies when every listing of the finding's
+package is reachable from the product and every component that reaches it without passing
+through the product is itself inside the product — put the other way, no root of the document
+and no component outside the product reaches the package except through it. Otherwise the
+finding stays, and stderr says why once per statement and package: the scan states no
+relationships (an image, a directory, a binary, an SBOM without them), the product is not in
+the SBOM, or the package is also reached through a named component outside the product. A
+package two applications share is one finding reached two ways, so a statement about one
+application does not suppress it; scoped to a parent both applications sit under, it does.
+The suppression's reason ends `(inside <product> per this SBOM's component relationships)`,
+the evidence it was held to. Unchanged: a statement naming the package directly, an image
+product (D121's statement-level scope, and its subcomponents apply on the image whatever the
+graph says), and the report's shape (no schema change — the graph is internal and the
+evidence is in `reason` and on stderr). The cost, accepted for D124's own reason: a scan with
+no relationships to read (an image scan, a lockfile directory) no longer applies a non-image
+product's subcomponents — the error that remains is a reported finding with a warning, not a
+silent suppression.
+
 ---
 
 ### D125 — A native Leap `known_not_affected` entry stops the D108 mirror's no-fix range

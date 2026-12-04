@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kun9497/assay/internal/matcher"
+	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
 // TestApply_UnreadImageProductStillScopes: the Docker Hardened Images shape
@@ -65,11 +66,18 @@ func TestApply_UnreadImageProductStillScopes(t *testing.T) {
 // "name@version" as a misspelled image. "@" followed by anything but an
 // "algo:hex" digest is never an image reference — it is how npm, Go and
 // Python name a package at a version — so a statement that groups its
-// subcomponents under such an identifier stays unscoped and applies on every
-// target, with no warning. The first D124 cut scoped these to no target and
+// subcomponents under such an identifier is never out of scope and never
+// warned about as an image. The first D124 cut scoped these to no target and
 // lost the suppression (2026-10-20 review of #167).
+//
+// Revised by QA 2026-12-03 K2: such a product is a product, so its
+// subcomponents apply only where the scanned SBOM places the package inside
+// it. Where the scan states no relationships (this stock image) the finding
+// is kept with a warning saying so; where the SBOM lists the product by
+// that name@version with the package under it, the statement applies.
 func TestApply_VersionedIdentifierIsNotAnImage(t *testing.T) {
-	f := osFinding("CVE-2031-7001", "pkg:deb/debian/libgssapi-krb5-2@1.20.1-2+deb12u4?arch=amd64&distro=debian-12.11",
+	const pkgPURL = "pkg:deb/debian/libgssapi-krb5-2@1.20.1-2+deb12u4?arch=amd64&distro=debian-12.11"
+	f := osFinding("CVE-2031-7001", pkgPURL,
 		"libgssapi-krb5-2", "1.20.1-2+deb12u4", "krb5", "1.20.1-2+deb12u4")
 	repo, tag := TargetFromReference("debian:12")
 	stock := Target{Image: true, Repository: repo, Tag: tag}
@@ -87,8 +95,8 @@ func TestApply_VersionedIdentifierIsNotAnImage(t *testing.T) {
 			}}}
 			var warnings []string
 			_, sup, st := d.Apply([]matcher.Finding{f}, stock, func(m string) { warnings = append(warnings, m) })
-			if len(sup) != 1 {
-				t.Errorf("suppressed %v, want the subcomponent's finding", suppressedNames(sup))
+			if len(sup) != 0 {
+				t.Errorf("suppressed %v with no relationship to hold the product to", suppressedNames(sup))
 			}
 			if st.OutOfScope != 0 {
 				t.Errorf("stats = %+v, want the statement in scope", st)
@@ -97,6 +105,19 @@ func TestApply_VersionedIdentifierIsNotAnImage(t *testing.T) {
 				if strings.Contains(w, "image") {
 					t.Errorf("warned %q, want no warning: the product is not an image", w)
 				}
+			}
+			if !strings.Contains(strings.Join(warnings, "\n"), "this scan states no component relationships") {
+				t.Errorf("warnings = %q, want one saying why the statement did not apply", warnings)
+			}
+
+			at := strings.LastIndex(id, "@")
+			g := pkgmeta.NewComponentGraph()
+			parent := g.Add(pkgmeta.ComponentNode{Name: id[:at], Version: id[at+1:]})
+			g.Link(parent, g.Add(pkgmeta.ComponentNode{PURLs: []string{pkgPURL}}))
+			inside := stock
+			inside.Components = g
+			if _, sup, _ := d.Apply([]matcher.Finding{f}, inside, func(string) {}); len(sup) != 1 {
+				t.Errorf("suppressed %v inside the product the SBOM names %s, want the subcomponent's finding", suppressedNames(sup), id)
 			}
 		})
 	}

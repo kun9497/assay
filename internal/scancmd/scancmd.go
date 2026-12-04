@@ -820,7 +820,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// no VEX document re-evaluates it — one suppression, one reason, and
 	// whichever mechanism ran first wins, rather than a finding silently
 	// carrying two waivers or the second one overwriting the first's reason.
-	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, outerIndexes, inventory.Distro), stderr, &prov.Waivers); code != 0 {
+	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, outerIndexes, inventory), stderr, &prov.Waivers); code != 0 {
 		return code
 	}
 
@@ -1256,8 +1256,13 @@ func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.
 // as typed. Everything else is the zero Target, so a statement naming an
 // image is skipped in an SBOM, directory or binary scan: the scan cannot
 // know it is that image.
-func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, outer []string, d *pkgmeta.Distro) vex.Target {
-	var t vex.Target
+//
+// An SBOM's own component graph goes with it (QA 2026-12-03 K2): a statement
+// scoped to a product inside the SBOM is held to the relationships the SBOM
+// states.
+func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, outer []string, inventory pkgmeta.Target) vex.Target {
+	d := inventory.Distro
+	t := vex.Target{Components: inventory.Components}
 	if d != nil && d.ID == "ubuntu" {
 		// Held to the release VERSION_ID names: os-release (or an SBOM's
 		// operating system) saying kinetic beside 22.04 is evidence of

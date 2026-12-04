@@ -124,7 +124,62 @@ func Parse(r io.Reader) (pkgmeta.Target, cyclonedx.Stats, error) {
 		catalogPackage(p, srcOf[p.SPDXID], &target, &stats)
 	}
 	stats.DocumentNamespace = doc.DocumentNamespace
+	target.Components = componentGraph(doc)
 	return target, stats, nil
+}
+
+// componentGraph is the document's own statement of which package is part
+// of which (QA 2026-12-03 K2), for a VEX statement scoped to one product.
+// Every edge runs parent -> child: `A CONTAINS B`, `A DEPENDS_ON B` and
+// `A DESCRIBES B` as written, and their inverses read from the other end --
+// `B CONTAINED_BY A`, `B DEPENDENCY_OF A` and its typed variants
+// (DEV_, BUILD_, RUNTIME_ ... _DEPENDENCY_OF), `B DESCRIBED_BY A`. Any
+// other relationship (GENERATES, OTHER, a file's) says nothing about which
+// product a package belongs to and is not read. An element the document
+// does not list (an external DocumentRef-...) is kept as a reference-only
+// node, so a path through it still counts; NOASSERTION and NONE name
+// nothing. nil when no relationship of these kinds is stated.
+func componentGraph(doc document) *pkgmeta.ComponentGraph {
+	g := pkgmeta.NewComponentGraph()
+	if doc.SPDXID != "" {
+		g.Add(pkgmeta.ComponentNode{Ref: doc.SPDXID})
+	}
+	for _, p := range doc.Packages {
+		n := pkgmeta.ComponentNode{Ref: p.SPDXID, Name: p.Name, Version: p.VersionInfo}
+		for _, ref := range p.ExternalRefs {
+			if ref.ReferenceType == "purl" && ref.ReferenceLocator != "" {
+				n.PURLs = append(n.PURLs, ref.ReferenceLocator)
+			}
+		}
+		g.Add(n)
+	}
+	link := func(parent, child string) {
+		for _, id := range []string{parent, child} {
+			if id == "" || id == "NOASSERTION" || id == "NONE" {
+				return
+			}
+		}
+		for _, c := range g.Ref(child) {
+			for _, p := range g.Ref(parent) {
+				g.Link(p, c)
+			}
+		}
+	}
+	for _, d := range doc.DocumentDescribes {
+		link(doc.SPDXID, d)
+	}
+	for _, r := range doc.Relationships {
+		switch typ := r.RelationshipType; {
+		case typ == "CONTAINS" || typ == "DEPENDS_ON" || typ == "DESCRIBES":
+			link(r.SPDXElementID, r.RelatedSPDXElement)
+		case typ == "CONTAINED_BY" || typ == "DESCRIBED_BY" || strings.HasSuffix(typ, "DEPENDENCY_OF"):
+			link(r.RelatedSPDXElement, r.SPDXElementID)
+		}
+	}
+	if g.Edges() == 0 {
+		return nil
+	}
+	return g
 }
 
 // describedPackageIDs returns every SPDXID the document's own DESCRIBES
