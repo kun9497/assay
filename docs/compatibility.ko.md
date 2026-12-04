@@ -128,7 +128,10 @@
 - `status.json`의 `published.schemaVersion`은 태그에 있는 아티팩트의 데이터베이스 스키마이지,
   `status.json` 자체의 버전이 아닙니다.
 - `db status` 스키마 2(추가형)는 `providers[].frozen[].basis`와 `providers[].retired[]`를
-  더했습니다(QA I4). 근거를 기록하기 전에 동결된 키에는 `basis`가 없습니다.
+  더했습니다(QA I4). 근거를 기록하기 전에 동결된 키에는 `basis`가 없습니다. 근거는 `withdrawn`(명시적
+  철회, 그중 지원 종료 정리로 이월한 수가 `kept`)과 `vanished`(철회 없이 키에서 사라져 D16에 따라 철회로
+  읽은 공지)를 따로 셉니다. `vanished`는 스키마 2가 어떤 릴리스에도 실리기 전에 추가됐습니다. 은퇴한 키는
+  이월할 것이 남지 않은 키이며, 공급자의 제공 범위에 들지 않습니다.
 
 ## 데이터베이스
 

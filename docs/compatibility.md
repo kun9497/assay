@@ -140,7 +140,11 @@ All three follow the report's rules with their own `schemaVersion`. Two notes:
 - `status.json`'s `published.schemaVersion` is the database schema of the artifact on the
   tag, not the version of `status.json` itself.
 - `db status` schema 2 (additive) added `providers[].frozen[].basis` and
-  `providers[].retired[]` (QA I4). A freeze recorded before bases were kept has no `basis`.
+  `providers[].retired[]` (QA I4). A freeze recorded before bases were kept has no `basis`. A
+  basis counts `withdrawn` (explicit withdrawals, `kept` of them carried as end-of-support
+  cleanup) apart from `vanished` (advisories that left the key with no withdrawal, read as
+  withdrawn under D16). `vanished` joined schema 2 before any release carried it. A retired key
+  is one with nothing left to carry, and is not in the provider's coverage.
 
 ## The database
 
