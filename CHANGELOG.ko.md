@@ -9,8 +9,9 @@
 
 ### Changed
 
-- `db status --output json` 스키마 2(추가형): `providers[].frozen[].basis`(사유, `uncertain`, 기록된 철회 수와 보존한 수)와
-  `providers[].retired[]`(모든 공지가 철회되어 은퇴한 키)를 냅니다(QA I4). 텍스트 출력도 같은 내용을 `basis:`와 `retired:` 줄로 보여 줍니다.
+- `db status --output json` 스키마 2(추가형): `providers[].frozen[].basis`(사유, `uncertain`, 기록된 철회 수와 보존한 수, 철회 없이 키에서 사라진
+  공지 수 `vanished`)와 `providers[].retired[]`(이월할 것이 남지 않아 은퇴한 키)를 냅니다(QA I4, QA 2026-12-04). JSON은 모든 근거를 담습니다. 텍스트 출력은
+  불확실하거나 철회·소실 공지를 기록한 동결에만 `basis:` 줄을, 은퇴한 키마다 `retired:` 줄을 냅니다. 단순 동결은 `frozen:` 줄에만 나옵니다.
 - 주간 scanner differential은 `maxFindings`와 `trivy.maxFindings`에서 실패하지 않고 `info:` 줄로
   출력합니다. 불일치를 세는 상한인 `maxAssayOnlyFixed`와 `maxGrypeOnlyApp`만 판정합니다(D177).
   nightly의 Build 단계는 `GOMEMLIMIT=12GiB`로 실행되고 메모리 사용량을 로그에 남깁니다. 프로젝트 자체
@@ -362,12 +363,14 @@
   공급자는 공급자의 연산자를 범위의 `database_specific`에 보존하고(OSV에 대한 Assay 확장이며 `introduced`의 표준 의미는 그대로),
   `greater than or equal`은 포함 하한으로 읽습니다. 이 릴리스가 만든 DB부터 적용되며, 이전 바이너리로 새 DB를 읽거나 이 바이너리로 이전 DB를 읽으면
   경계 빌드가 여전히 보고됩니다.
-- `db build`: 상류가 명시적으로 철회한 공지를 더 이상 seed DB에서 되살리지 않습니다(QA I4). 마지막 공지가 철회된 릴리스는 동결하지 않고 은퇴 처리하며, 그
-  패키지는 seed 없는 빌드와 같이 미평가로 보고됩니다. 지원 종료 후 이미 동결된 릴리스의 철회나 지원 종료된 릴리스의 대량 철회는 지원 종료 정리로 읽고
+- `db build`: 상류가 명시적으로 철회한 공지를 더 이상 seed DB에서 되살리지 않습니다(QA I4). 이월할 공지가 남지 않은 릴리스는 동결하지 않고 은퇴 처리하며, 그
+  패키지는 seed 없는 빌드와 같이 미평가로 보고됩니다. 그 아래 공지가 모두 철회됐거나, 공급원이 여전히 제공하는 릴리스에서 철회 없이 함께 사라졌거나(D16),
+  둘이 섞인 경우입니다. 이런 릴리스는 공지 0건으로 동결·제공 범위에 들어가 엄격한 CI 게이트가 그 패키지를 평가 완료·통과로 판정했습니다(QA 2026-12-04).
+  근거는 철회와 소실을 따로 기록하며, 소실만 있는 근거는 불확실로 표시합니다. 지원 종료 후 이미 동결된 릴리스의 철회나 지원 종료된 릴리스의 대량 철회는 지원 종료 정리로 읽고
   보존합니다(D110). 대량 철회는 그 릴리스에서 seed가 가진 공지를 기준으로 셉니다. 그중 10건 이상, 그리고 절반 이상이 철회돼야 하며, seed가 그 릴리스에서
   가진 적 없는 철회 ID는 세지 않습니다. 동결된 모든 키는 근거를 DB에 기록합니다. 근거에는 각 철회를 어떤 규칙으로 보존하거나 제외했는지와, 정리와 정정을
   가를 수 없는지가 들어갑니다. 근거는 새 증거를 가진 빌드가 나올 때까지 다음 seed 빌드로 그대로 이어지므로, 새 철회가 없는 밤이 불확실한 근거를 확실하게
-  바꾸지 않습니다. `db status`와 빌드 로그는 그런 키에 `[basis uncertain]`을 붙이고, `db status`는 근거와 은퇴한 키를 출력합니다.
+  바꾸지 않습니다. `db status`와 빌드 로그는 그런 키에 `[basis uncertain]`을 붙이고, `db status`는 은퇴한 키와, 불확실하거나 철회를 기록한 근거를 출력합니다.
 - VEX: 이미지가 아닌 product(purl, `name@version`, bom-ref) 아래에 subcomponent를 묶은 문장은 이제 스캔한 SBOM의 관계가 그
   패키지를 해당 product 안에 둘 때만 적용됩니다. 관계는 CycloneDX 중첩이나 `dependencies[]`, 또는 SPDX
   `CONTAINS`/`DEPENDS_ON`과 그 `*_OF` 역관계에서 읽습니다. 문서의 어떤 루트나 product 밖의 구성요소도 product를 거치지 않고는 그 패키지에

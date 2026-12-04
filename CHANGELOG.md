@@ -36,9 +36,11 @@ All notable changes to this project are documented here. The format follows
   last observation. Consumers check `publishedError` and `published.observedAt` before trusting
   `signed`, with examples for a current observation, a previous one, and none.
 - `db status --output json` schema 2 (additive): `providers[].frozen[].basis` (reason, `uncertain`,
-  withdrawals recorded and kept) and `providers[].retired[]`, the keys retired because every
-  advisory under them was withdrawn (QA I4). The text output prints the same as `basis:` and
-  `retired:` lines.
+  withdrawals recorded and kept, and `vanished`, the advisories that left the key with no
+  withdrawal) and `providers[].retired[]`, the keys retired because nothing under them was left to
+  carry (QA I4, QA 2026-12-04). The JSON carries every basis. The text output prints a `basis:`
+  line for a freeze that is uncertain or records a withdrawal or a vanished advisory, and a
+  `retired:` line for each retired key; a plain freeze is on the `frozen:` line alone.
 - Release notes are the tag's CHANGELOG.md section, extracted by `scripts/release-notes.py`, instead
   of GoReleaser's list of commit subjects; a tag whose section is missing fails before the build.
 - NVD ratings now say who scored each CVSS vector. NVD distributes NIST's own score next to a CNA's
@@ -365,8 +367,12 @@ All notable changes to this project are documented here. The format follows
   this release; an older binary on a new database, or this binary on an older database, still
   reports the boundary build.
 - `db build`: an advisory the upstream explicitly withdrew is no longer restored from the seed
-  database (QA I4). A release whose last advisory was withdrawn is retired -- not frozen -- and its
-  packages are reported not evaluated, as an unseeded build reports them. A withdrawal under a
+  database (QA I4). A release with nothing left to carry is retired -- not frozen -- and its
+  packages are reported not evaluated, as an unseeded build reports them: every advisory under it
+  was withdrawn, or also left a release the provider still serves with no withdrawal (D16), or some
+  of each. Such a release had been frozen and covered with no advisory under it, so a strict CI gate
+  judged its packages evaluated and clean (QA 2026-12-04). The basis keeps the withdrawals and the
+  vanished advisories apart, and a basis with only the second is uncertain. A withdrawal under a
   release already frozen past its end of life, or a bulk one under a release past its end of life,
   is read as an end-of-support cleanup and kept (D110). A bulk withdrawal is counted from the seed's
   own advisories under the release: at least ten of them withdrawn, and at least half. A withdrawn
@@ -375,7 +381,7 @@ All notable changes to this project are documented here. The format follows
   a cleanup from a retraction. The basis carries into the next seeded build unchanged until a build
   brings new evidence, so a night with nothing new withdrawn does not make an uncertain basis
   certain. `db status` and the build log mark such a key `[basis uncertain]`, and `db status` prints
-  each basis and each retired key.
+  each retired key and each basis that is uncertain or records a withdrawal.
 - VEX: a statement that groups a subcomponent under a product that is not an image (a purl,
   `name@version` or bom-ref) now applies only when the scanned SBOM's relationships put the package
   inside that product: CycloneDX nesting or `dependencies[]`, or SPDX `CONTAINS`/`DEPENDS_ON` and

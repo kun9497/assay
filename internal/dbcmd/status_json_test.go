@@ -156,7 +156,8 @@ func TestStatusJSON_TheWholeDocument(t *testing.T) {
             "reason": "kept as cleanup",
             "uncertain": true,
             "withdrawn": 2,
-            "kept": 1
+            "kept": 1,
+            "vanished": 0
           }
         },
         {
@@ -177,7 +178,8 @@ func TestStatusJSON_TheWholeDocument(t *testing.T) {
             "reason": "all withdrawn",
             "uncertain": false,
             "withdrawn": 1,
-            "kept": 0
+            "kept": 0,
+            "vanished": 0
           }
         }
       ]

@@ -4906,6 +4906,25 @@ withdrawal under a key already frozen past its EOL is still kept, however few. T
 11 cleanup withdrew 1,360 of some 46,000 advisories, under half, so only the freeze rule reaches
 it. The basis now says that this rule, and not a count, kept the withdrawal.
 
+**Revised (2026-12-04, third cross-check): a key with nothing left to carry is not covered.** A
+whole key the upstream stopped serving was retired only when its seed advisories were explicitly
+withdrawn. The cross-check gave a seed two advisories under Debian:6.0 that also affected Debian:12,
+and a next feed that served Debian:12 without them and named no withdrawal. Both are read as
+withdrawn (D16), so nothing was carried, yet the key was frozen and declared. A strict CI gate
+(`--fail-on high --fail-on-incomplete=target`) judged both packages evaluated and clean, exit 0,
+where the same feed with no seed says not evaluated, exit 2. The fault predates I4 (ac0710a
+reproduces it). The coverage a key is declared under must mean the provider has data for it
+(D20), so a whole key under which carry-forward restores nothing is retired, whatever took its
+advisories: withdrawals, vanished advisories, or both. The basis records the two apart --
+`Withdrawn` and `Vanished` -- because an explicit retraction and an unexplained absence are
+different evidence; a basis that holds vanished advisories is uncertain, and one that said
+"every advisory ... was withdrawn upstream" over a mix of the two said more than it knew. A key
+that keeps even one advisory is frozen and covered as before, with its vanished advisories in its
+basis. The rule is per key, never "an empty index retires every key": a key the provider served
+tonight, or one another provider serves, is not a whole key and is untouched (Update refuses a key
+two providers declare, so the second case is the first). The published database of 2026-12-04 held
+no covered key with an empty index (137 checked).
+
 **What this does not do.** A frozen record is never refreshed: the upstream stopped, so there
 is nothing to refresh it from, and the disclosure is the honest substitute. A schema bump that
 changes the advisory RECORD's JSON (not the index) would need a converter before the frozen
