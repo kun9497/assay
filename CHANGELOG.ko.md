@@ -29,7 +29,7 @@
   채점한 데이터베이스와 빌드를 기록한다. `docs/compatibility.md`를 갱신했다.
 - 문서: 면제한 finding과 GitHub code scanning(QA 2026-12-03 L8).
   README와 `docs/integrations.md`에서 GitHub가 면제한 finding을
-  dismissed로 표시한다는 안내를 뺐습니다. 면제한 finding은 SARIF에서 원래 level의 결과로
+  dismissed로 표시한다는 안내를 뺐고, 한·영 로드맵 D102와 SARIF 렌더러 주석에서도 같은 설명을 고쳤습니다. 면제한 finding은 SARIF에서 원래 level의 결과로
   남고 `suppressions` 항목이 붙습니다. 경고를 닫을지는 GitHub가 정합니다. 활성 결과만
   업로드하는 방법도 안내합니다.
 - 문서: `status.json`(QA 2026-12-03 H10). `docs/integrations.md`는

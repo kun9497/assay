@@ -4249,8 +4249,11 @@ stderr에 경고합니다(waiver는 자신의 정당화보다 눈에 띄지 않�
 수 없습니다). 그리고 모든 렌더러는 억제를 '보여줍니다' — table은 "N
 suppressed"를 세고 finding과 이유 하나하나를 이름 붙인 블록을 찍으며,
 JSON은 이유를 담은 `suppressed[]` 배열을 나릅니다(스키마 9), SARIF는 그
-finding을 표준 `suppressions` 항목을 가진 result로 내보내서 GitHub가 그것을
-사라진 게 아니라 기각된 것으로 보여줍니다. 억제된 finding은 정확히
+finding을 표준 `suppressions` 항목을 가진 result로 내보내서 파일에서 사라지지 않고
+남게 합니다. (2026-12-04 QA L8 정정: 이전에는 GitHub가 이런 결과를 dismissed로 보여 준다고
+적었습니다. GitHub code scanning은 `suppressions`를 따른다고 문서화하지 않았고, 면제된 결과는
+열린 경고로 표시됩니다. 경고를 닫을지는 GitHub가 정하며, 활성 결과만 올리는 방법은
+`docs/integrations.ko.md`에 있습니다.) 억제된 finding은 정확히
 Findings를 떠났기 때문에 `--fail-on`을 걸지 않지만, 여전히 눈에 보입니다.
 
 **범위.** 로컬 ignore 규칙만입니다 — OpenVEX 문서-입력 절반(스캐너가 읽고

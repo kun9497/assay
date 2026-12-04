@@ -28,7 +28,8 @@ All notable changes to this project are documented here. The format follows
 - The `truthset` report is schema 4 (additive): `databaseBuiltAt` and `toolCommit` name the database
   and build a run scored. `docs/compatibility.md` is updated.
 - Docs: waived findings and GitHub code scanning (QA 2026-12-03 L8). The READMEs and
-  `docs/integrations.md` no longer say GitHub shows waived findings as dismissed. A waived finding
+  `docs/integrations.md` no longer say GitHub shows waived findings as dismissed, nor do the
+  roadmap's D102 (en and ko) or the SARIF renderer's comments. A waived finding
   stays a SARIF result at its level with a `suppressions` entry; whether GitHub closes the alert is
   GitHub's decision. The guide shows how to upload only the active results.
 - Docs: `status.json` (QA 2026-12-03 H10). `docs/integrations.md` now describes `published` as the

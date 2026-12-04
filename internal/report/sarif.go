@@ -79,8 +79,12 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	}
 
 	// Suppressed findings become results too, marked with SARIF suppressions
-	// so they show as dismissed rather than lost. They reuse the same rule the
-	// finding would have had, so the Security tab links them the same way.
+	// so the file keeps them, with their justification, rather than losing
+	// them. Whether a consumer then closes the alert is its own decision:
+	// GitHub code scanning does not document honouring the property, and
+	// QA 2026-12-03 L8 found the waived result shown as an open alert. They
+	// reuse the same rule the finding would have had, so the Security tab
+	// links them the same way.
 	for _, s := range res.Suppressed {
 		f := s.Finding
 		id := ruleID(f)
@@ -886,9 +890,11 @@ type sarifResult struct {
 	Level   string    `json:"level"`
 	Message sarifText `json:"message"`
 	// Suppressions is SARIF's own mechanism for a finding a user has waived
-	// (the VEX/ignore feature): GitHub code scanning reads it and shows the
-	// alert as dismissed rather than active, so a suppressed finding stays in
-	// the SARIF — visible, with its justification — instead of vanishing.
+	// (the VEX/ignore feature), so a suppressed finding stays in the SARIF --
+	// visible, with its justification -- instead of vanishing. It does not
+	// make GitHub dismiss the alert: code scanning does not document reading
+	// it, and a waived result shows as an open alert (QA 2026-12-03 L8;
+	// docs/integrations.md says how to upload only the active results).
 	//
 	// A pointer, so that "absent" and "an empty array" are two values: SARIF
 	// 2.1.0 section 3.27.23 has every result of a run carry the property or
