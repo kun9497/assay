@@ -71,6 +71,20 @@ Reading grype's prebuilt database instead was rejected: its schema is anchore's 
 contract and changes across major versions, and — decisively — **a schema we do not own
 cannot accept our own sources.** KISA rules it out.
 
+**Revised (2026-12-04, QA A6).** One Assay extension to the stored range, approved by the user:
+`ranges[].database_specific.introduced_operation`. Azure Linux's OVAL writes some lower bounds as
+`greater than` (strict), which OSV's `introduced` — always inclusive — cannot say, so a build at
+exactly the bound was judged affected. The provider keeps the bound in the standard `introduced`
+event and the vendor's operator, verbatim, in the range's `database_specific`; the range walk opens
+such a window above the bound (`greater than or equal` stays inclusive). The extension applies only
+to a range that carries it — every OSV-sourced range has none, and `introduced` keeps its standard
+meaning everywhere. Compatibility, measured on a two-definition fixture: a new binary on a database
+built before this reads the old inclusive range (the boundary false positive remains until the
+database is rebuilt); a binary built before this on a new database ignores the extension and keeps
+that same false positive, and nothing else changes (it also gains the `>=` ranges the old provider
+counted as unrecognized operations). The store schema is unchanged: the field is optional JSON on a
+stored record.
+
 ### D2 — Provider abstraction from day one
 
 Because KNVD data will not arrive in OSV format, some collection and normalization is
