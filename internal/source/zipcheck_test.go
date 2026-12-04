@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -194,5 +195,38 @@ func TestClassify_ADamagedPrefixedJavaArchiveSaysSo(t *testing.T) {
 	}
 	if _, _, err := Classify(unnamed); err == nil || errors.Is(err, ErrZipDamaged) || !strings.Contains(err.Error(), "and not a jar") {
 		t.Errorf("Classify(%s) = %v, want the not-a-jar input error", unnamed, err)
+	}
+	// A damaged zip that opens with the zip magic and has no Java archive's
+	// name reaches the structural test too, and is only not a jar: nothing
+	// said it was one.
+	bundle := filepath.Join(dir, "bundle.zip")
+	if err := os.WriteFile(bundle, jar[:len(jar)-10], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Classify(bundle); err == nil || errors.Is(err, ErrZipDamaged) || !strings.Contains(err.Error(), "and not a jar") {
+		t.Errorf("Classify(%s) = %v, want the not-a-jar input error", bundle, err)
+	}
+}
+
+// Past 65,535 entries archive/zip writes zip64 records, and the end record's
+// directory fields hold their 0xFFFFFFFF markers: the directory's place is
+// the zip64 record's, which archive/zip reads, and such an archive is whole.
+func TestOpenZip_AcceptsAZip64Directory(t *testing.T) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for i := range 1 << 16 {
+		if _, err := zw.CreateHeader(&zip.FileHeader{Name: "e" + strconv.Itoa(i), Method: zip.Store}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	if err := openZip(data); err != nil {
+		t.Errorf("OpenZip(zip64) = %v, want nil", err)
+	}
+	if err := openZip(data[:len(data)-5]); !errors.Is(err, ErrZipDamaged) {
+		t.Errorf("OpenZip(zip64, cut) = %v, want ErrZipDamaged", err)
 	}
 }

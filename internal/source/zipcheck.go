@@ -81,12 +81,16 @@ func checkZipWhole(r io.ReaderAt, size int64) error {
 		return err
 	}
 	end, sawEnd := -1, false
-	for i := len(tail) - zipEndLen; i >= 0; i-- {
+	// From the last four bytes, not the last 22: a record whose own tail was
+	// cut off is still a sign the file was a zip, and makes it damaged
+	// rather than none.
+	for i := len(tail) - 4; i >= 0; i-- {
 		if binary.LittleEndian.Uint32(tail[i:]) != zipEndSig {
 			continue
 		}
 		sawEnd = true
-		if i+zipEndLen+int(binary.LittleEndian.Uint16(tail[i+20:])) == len(tail) {
+		if i+zipEndLen <= len(tail) &&
+			i+zipEndLen+int(binary.LittleEndian.Uint16(tail[i+20:])) == len(tail) {
 			end = i
 			break
 		}
