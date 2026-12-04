@@ -22,7 +22,10 @@ type Evidence struct {
 	Introduced   string
 	Fixed        string
 	LastAffected string
-	Reason       string
+	// IntroducedExclusive says Introduced is a strict lower bound (the
+	// range's provider wrote "greater than", QA A6): v is above it, not at it.
+	IntroducedExclusive bool
+	Reason              string
 	// FixState is the matched range's own statement about why no fix exists,
 	// carried through UNRESOLVED (D13). A range whose upper bound this walk
 	// actually reached is fixed regardless of what it stores, and only the
@@ -314,17 +317,23 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	)
 	ev.RangeType = r.Type
 	ev.FixState = r.FixState
+	// QA 2026-12-02 A6: a strict lower bound (Azure Linux OVAL's "greater
+	// than") opens its window ABOVE the bound, not at it. Applied only to a
+	// range whose provider recorded that operator; every other introduced
+	// keeps OSV's inclusive meaning.
+	strict := r.ExclusiveIntroduced()
 
 	for _, e := range events {
 		switch {
 		case e.Introduced != "":
-			ge, err := atLeast(c, v, e.Introduced)
+			ge, err := opensAt(c, v, e.Introduced, strict)
 			if err != nil {
 				return false, Evidence{}, err
 			}
 			if ge {
 				inside = true
 				ev.Introduced = e.Introduced
+				ev.IntroducedExclusive = strict && e.Introduced != introducedSentinel
 				ev.Fixed, ev.LastAffected = "", ""
 			}
 
@@ -387,7 +396,7 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 		if inside {
 			break
 		}
-		ge, err := atLeast(c, v, w.open)
+		ge, err := opensAt(c, v, w.open, strict)
 		if err != nil {
 			return false, Evidence{}, err
 		}
@@ -405,6 +414,7 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 		if cmp < 0 || (w.inclusive && cmp == 0) {
 			inside = true
 			ev.Introduced, ev.Fixed, ev.LastAffected = w.open, "", ""
+			ev.IntroducedExclusive = strict && w.open != introducedSentinel
 			if w.inclusive {
 				ev.LastAffected = w.close
 			} else {
@@ -735,18 +745,36 @@ func atLeast(c Comparer, v, bound string) (bool, error) {
 	return cmp >= 0, nil
 }
 
+// opensAt is atLeast for a range's lower bound, strict when the range's
+// provider said so (QA A6): v must then be above the bound, not at it. The
+// sentinel stays negative infinity either way.
+func opensAt(c Comparer, v, bound string, strict bool) (bool, error) {
+	if !strict || bound == introducedSentinel {
+		return atLeast(c, v, bound)
+	}
+	cmp, err := c.Compare(v, bound)
+	if err != nil {
+		return false, unreadablePackageVersion(c, v, "introduced", bound, err)
+	}
+	return cmp > 0, nil
+}
+
 func describe(v string, ev Evidence) string {
 	lower := ev.Introduced
 	if lower == introducedSentinel {
 		lower = "any earlier version"
 	}
+	at := "at or above"
+	if ev.IntroducedExclusive {
+		at = "above"
+	}
 	switch {
 	case ev.Fixed != "":
-		return fmt.Sprintf("%s is at or above %s and below the fix %s", v, lower, ev.Fixed)
+		return fmt.Sprintf("%s is %s %s and below the fix %s", v, at, lower, ev.Fixed)
 	case ev.LastAffected != "":
-		return fmt.Sprintf("%s is at or above %s and at or below %s", v, lower, ev.LastAffected)
+		return fmt.Sprintf("%s is %s %s and at or below %s", v, at, lower, ev.LastAffected)
 	default:
-		return fmt.Sprintf("%s is at or above %s, with no fixed version recorded", v, lower)
+		return fmt.Sprintf("%s is %s %s, with no fixed version recorded", v, at, lower)
 	}
 }
 

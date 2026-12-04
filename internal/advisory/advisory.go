@@ -110,6 +110,32 @@ type Range struct {
 	// fact the events already carry — one that a later ingestion bug could make
 	// disagree with them. Derived at query time instead (D13).
 	FixState FixState `json:"fix_state,omitempty"`
+	// DatabaseSpecific carries what a provider's own range said that OSV's
+	// events cannot (QA 2026-12-02 A6, D1 revised 2026-12-04). Nil on every
+	// range whose source speaks OSV's semantics, which is all but one.
+	DatabaseSpecific *RangeSpecific `json:"database_specific,omitempty"`
+}
+
+// RangeSpecific is an Assay extension of OSV's range, kept in the record's own
+// database_specific object so an OSV reader that does not know it still reads
+// the standard events with their standard meaning.
+type RangeSpecific struct {
+	// IntroducedOperation is the vendor's operator for the lower bound,
+	// verbatim. Azure Linux's OVAL writes "greater than" (strict), which OSV's
+	// introduced (always inclusive) cannot say; the event keeps the bound and
+	// this keeps the operator, so a build at exactly the bound is not
+	// affected. Any other value, or none, is OSV's inclusive introduced.
+	IntroducedOperation string `json:"introduced_operation,omitempty"`
+}
+
+// IntroducedOperationGreater is the OVAL spelling of a strict lower bound.
+const IntroducedOperationGreater = "greater than"
+
+// ExclusiveIntroduced reports whether r's introduced bound excludes the
+// version it names. Only a range whose provider recorded a strict operator
+// does; nil-safe, so every OSV-sourced range answers false.
+func (r Range) ExclusiveIntroduced() bool {
+	return r.DatabaseSpecific != nil && r.DatabaseSpecific.IntroducedOperation == IntroducedOperationGreater
 }
 
 // FixState distinguishes "the vendor has decided never to fix this" from "no

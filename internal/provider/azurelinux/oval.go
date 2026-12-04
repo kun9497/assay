@@ -106,7 +106,8 @@ type rawObjectXML struct {
 // rawState is one <rpminfo_state>. Its <evr> child's operation attribute is
 // what tells apart a fixed bound ("less than"), an inclusive last-affected
 // bound ("less than or equal", cbl-mariner-2.0-oval.xml only) and a real
-// introduced bound ("greater than").
+// introduced bound ("greater than" -- strict, which the range keeps in its
+// database_specific since QA A6 -- or "greater than or equal", inclusive).
 type rawState struct {
 	ID  string      `xml:"id,attr"`
 	EVR *rawOpValue `xml:"evr"`
@@ -145,7 +146,7 @@ type stats struct {
 	SkippedNoPackage         int // no criterion resolved a package name at all (0 measured)
 	SkippedMixedPackageNames int // two criteria in one definition named different packages (0 measured)
 	SkippedNoUsableBound     int // a package resolved but neither "less than" nor "less than or equal" was found (0 measured)
-	UnrecognizedOperation    int // an <evr operation="..."> outside less-than/less-than-or-equal/greater-than (0 measured)
+	UnrecognizedOperation    int // an <evr operation="..."> outside less-than/less-than-or-equal/greater-than/greater-than-or-equal (0 measured)
 	UnrecognizedSeverity     int // a severity word outside recognizedSeverityWords (0 measured)
 	NestedCriteria           int // a <criteria> found nested inside another (0 measured, see rawCriteria's own comment)
 	StampedNotFixed          int // fix-less ranges stamped FixState = NotFixed from patchable=false (D52)
@@ -283,7 +284,7 @@ func buildAdvisory(release string, raw rawDefinitionXML, tests map[string]rawTes
 		return advisory.Advisory{}, false
 	}
 
-	pkg, introduced, fixed, lastAffected, ok := resolveCriteria(raw.Criteria, tests, objects, states, st)
+	pkg, introduced, lowerOp, fixed, lastAffected, ok := resolveCriteria(raw.Criteria, tests, objects, states, st)
 	if !ok {
 		return advisory.Advisory{}, false
 	}
@@ -296,6 +297,10 @@ func buildAdvisory(release string, raw rawDefinitionXML, tests map[string]rawTes
 	ev := advisory.Event{Introduced: "0"}
 	if introduced != "" {
 		ev.Introduced = introduced
+		// QA 2026-12-02 A6: OSV's introduced is inclusive; OVAL's "greater
+		// than" is not. The event keeps the bound and database_specific keeps
+		// the operator, so a build at exactly the bound is not affected.
+		rng.DatabaseSpecific = &advisory.RangeSpecific{IntroducedOperation: lowerOp}
 	}
 	rng.Events = append(rng.Events, ev)
 	if fixed != "" {
@@ -361,7 +366,7 @@ func buildAdvisory(release string, raw rawDefinitionXML, tests map[string]rawTes
 // branches on the operator, only facts to collect, and a definition never
 // mixes facts about two different packages in the live data (mismatch is
 // tracked, not guessed past).
-func resolveCriteria(c rawCriteria, tests map[string]rawTest, objects map[string]string, states map[string]rawState, st *stats) (pkg, introduced, fixed, lastAffected string, ok bool) {
+func resolveCriteria(c rawCriteria, tests map[string]rawTest, objects map[string]string, states map[string]rawState, st *stats) (pkg, introduced, lowerOp, fixed, lastAffected string, ok bool) {
 	var mismatch bool
 	var walk func(rawCriteria)
 	walk = func(c rawCriteria) {
@@ -389,8 +394,8 @@ func resolveCriteria(c rawCriteria, tests map[string]rawTest, objects map[string
 				fixed = val
 			case "less than or equal":
 				lastAffected = val
-			case "greater than":
-				introduced = val
+			case "greater than", "greater than or equal":
+				introduced, lowerOp = val, s.EVR.Operation
 			default:
 				st.UnrecognizedOperation++
 			}
@@ -404,11 +409,11 @@ func resolveCriteria(c rawCriteria, tests map[string]rawTest, objects map[string
 
 	if mismatch {
 		st.SkippedMixedPackageNames++
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
 	if pkg == "" {
 		st.SkippedNoPackage++
-		return "", "", "", "", false
+		return "", "", "", "", "", false
 	}
-	return pkg, introduced, fixed, lastAffected, true
+	return pkg, introduced, lowerOp, fixed, lastAffected, true
 }
