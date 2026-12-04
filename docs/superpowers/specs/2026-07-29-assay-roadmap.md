@@ -6803,6 +6803,13 @@ passes because that release's installer carries both keys. The README/CI-example
 through scripts/release-pins.py pin, which leaves a file whose pin names a newer release and
 re-plans after a rejected push, so an older release finishing late never rolls the pins back.
 
+**Revised (2026-12-04, release check).** The published notes are the tag's CHANGELOG.md section,
+extracted by scripts/release-notes.py and handed to GoReleaser as `--release-notes`, not GoReleaser's
+list of commit subjects. Before this every release's notes were pasted in by hand after publication,
+and nothing carried a section's schema statements (JSON report 25, provenance sidecar 2) to the
+release page. A tag whose section is missing -- `[Unreleased]` not renamed when the release is
+prepared -- fails before anything is built.
+
 ---
 
 ### D138 — A failing ops workflow pins an issue, and the nightly publishes status.json

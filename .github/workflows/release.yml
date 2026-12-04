@@ -6,6 +6,8 @@
 #
 #   sh scripts/prepare-release.sh vX.Y.Z   # sets install.sh's VERSION and
 #                                          # install.ps1's $DefaultVersion
+#   # rename CHANGELOG.md's (and .ko.md's) [Unreleased] to [X.Y.Z] - <date>:
+#   # that section becomes the release notes
 #   git commit -am "chore: prepare vX.Y.Z" && git push origin main
 #   # wait for CI on that commit (including the release matrix and installer defaults)
 #   git tag vX.Y.Z && git push origin vX.Y.Z
@@ -55,6 +57,13 @@ jobs:
       - name: Verify the tagged installers' platform versions
         run: sh scripts/prepare-release.sh --check "$GITHUB_REF_NAME"
 
+      # QA 2026-12-04: the release notes are the tag's CHANGELOG.md section
+      # (its schema and compatibility statements included), not GoReleaser's
+      # list of commit subjects. A tag whose section is missing -- [Unreleased]
+      # never renamed -- fails here, before anything is built.
+      - name: Release notes from CHANGELOG.md
+        run: python3 scripts/release-notes.py "$GITHUB_REF_NAME" >"$RUNNER_TEMP/release-notes.md"
+
       - uses: ./.github/actions/setup-cosign
 
       # Pinned by commit (v6 is a moving major tag): this job signs the
@@ -63,7 +72,7 @@ jobs:
       - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
         with:
           version: "v2.20.2"
-          args: release --clean
+          args: release --clean --release-notes=${{ runner.temp }}/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}

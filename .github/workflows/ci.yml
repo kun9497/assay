@@ -96,6 +96,8 @@ jobs:
         run: python3 scripts/test_release_pins.py
       - name: Release verification harness
         run: sh scripts/verify_release_test.sh
+      - name: Release notes harness
+        run: python3 scripts/test_release_notes.py
       - name: Ops-alert harness (D138)
         run: sh scripts/ops_alert_test.sh
       - name: Memwatch harness
