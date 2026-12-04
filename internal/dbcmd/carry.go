@@ -942,7 +942,9 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 			now.Uncertain = true
 			now.Reason += fmt.Sprintf("; still uncertain from earlier builds: %d withdrawn advisor(ies) kept as end-of-support cleanup and %d vanished with no withdrawal, none of them re-issued", keptLeft, len(seedGone))
 		}
-		now.Reason += fmt.Sprintf("; %s re-issued upstream under the key this run, so the withdrawal an earlier build recorded against it no longer stands", idList(back))
+		// Dated, not "this run": a quiet night inherits the reason word for
+		// word, and a date stays true.
+		now.Reason += fmt.Sprintf("; %s re-issued upstream under the key (seen %s), so the withdrawal an earlier build recorded against it no longer stands", idList(back), carryNow().UTC().Format("2006-01-02"))
 	case seed.Reason == "":
 	case len(now.Withdrawn) == 0 && len(now.Vanished) == 0 && !now.Uncertain:
 		now.Reason, now.Uncertain = seed.Reason, seed.Uncertain

@@ -77,13 +77,13 @@ func TestCarryForward_AReissuedAdvisoryLeavesTheBasis(t *testing.T) {
 			reason: []string{"1 more withdrawn on 2026-11-30, recorded by an earlier build"}, scans: map[string]int{"qa-2": 1}},
 		{name: "day 6: the first re-issued under the key with a new fix", feed: []map[string]any{rec("1", "", "0.5"), other}, frozen: true,
 			ids: []string{"DEBIAN-CVE-2026-70002"}, kept: 1, unsure: true,
-			reason: []string{"DEBIAN-CVE-2026-70001 re-issued upstream under the key this run", "still uncertain from earlier builds: 1 withdrawn advisor(ies) kept"},
+			reason: []string{"DEBIAN-CVE-2026-70001 re-issued upstream under the key (seen "+carryToday.Format("2006-01-02")+")", "still uncertain from earlier builds: 1 withdrawn advisor(ies) kept"},
 			scans:  map[string]int{"qa-1": 0, "qa-2": 1, "qa-3": 1}},
 		{name: "day 7: quiet after the re-issue", feed: []map[string]any{rec("1", "", "0.5"), other}, frozen: true,
 			ids: []string{"DEBIAN-CVE-2026-70002"}, kept: 1, unsure: true,
 			scans: map[string]int{"qa-1": 0, "qa-2": 1}},
 		{name: "day 8: the second re-issued too", feed: []map[string]any{rec("1", "", "0.5"), rec("2", "", "0.5"), other}, frozen: true,
-			reason: []string{"DEBIAN-CVE-2026-70002 re-issued upstream under the key this run"},
+			reason: []string{"DEBIAN-CVE-2026-70002 re-issued upstream under the key (seen "+carryToday.Format("2006-01-02")+")"},
 			absent: []string{"still uncertain"},
 			scans:  map[string]int{"qa-1": 0, "qa-2": 0, "qa-3": 1}},
 		{name: "day 9: the whole key served again", feed: all("2.0"), scans: map[string]int{"qa-1": 1, "qa-3": 1}},
@@ -205,7 +205,7 @@ func TestCarryForward_AReissuedVanishedAdvisoryLeavesTheBasis(t *testing.T) {
 	if _, frozen := prov.Frozen[key]; !frozen || !ok {
 		t.Fatalf("night 3: frozen %v basis %v, want both\n%s", frozen, ok, log)
 	}
-	if len(b.Vanished) != 0 || b.Uncertain || !strings.Contains(b.Reason, "DEBIAN-CVE-2026-71000 re-issued upstream under the key this run") {
+	if len(b.Vanished) != 0 || b.Uncertain || !strings.Contains(b.Reason, "DEBIAN-CVE-2026-71000 re-issued upstream under the key (seen "+carryToday.Format("2006-01-02")+")") {
 		t.Fatalf("night 3: basis %+v, want the re-issued id gone and the basis certain\n%s", b, log)
 	}
 	if rc, _ := wdScan(t, db, "qa-gone"); rc != 0 {
