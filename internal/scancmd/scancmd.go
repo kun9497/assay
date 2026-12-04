@@ -723,6 +723,18 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		for _, u := range manifests.Unusable {
 			fmt.Fprintf(stderr, "not pinned: %s: %s (%s)\n", report.Text(u.Path), report.Text(u.Line), report.Text(u.Reason))
 		}
+		// QA 2026-12-04 (the B5 follow-up). A workspace link confirmed to
+		// point inside this project is project code: neither a package nor a
+		// skip, so it reaches no count and no gate, and is named here so the
+		// reader can see what the lockfile held. A lockfile that held only
+		// such links says so outright -- "0 components" alone reads the same
+		// as a lockfile nobody looked inside.
+		for _, l := range manifests.Local {
+			fmt.Fprintf(stderr, "local link: %s: %s -> %s (%s)\n", report.Text(l.Path), report.Text(l.Name), report.Text(l.Target), report.Text(l.Reason))
+		}
+		for _, r := range manifests.LocalOnly() {
+			fmt.Fprintf(stderr, "local only: %s: public dependencies: 0, evaluated: 0 (only confirmed local workspace links)\n", report.Text(r.Path))
+		}
 		for _, u := range manifests.Unread {
 			// A tar entry's name may hold a newline, and a line of stderr
 			// that begins "error: " is what the provenance sidecar records

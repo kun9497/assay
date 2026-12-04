@@ -4484,6 +4484,26 @@ of a lockfile written against a mirror was refused. An entry on another host is 
 when it carries integrity, its key's version is a whole semver version, its name is a package
 name, and the host is not a git host.
 
+**Revised (2026-12-04, QA B5 follow-up).** `package-lock.json` now gives its workspace links the
+answer this decision gives pnpm's and berry's: project code, never counted. Since QA 2026-12-02 B5
+(#407) the member directory (`packages/local-impl`) was disclosed rather than cataloged as the
+public package it borrows a name from, but its `node_modules/<name>` link entry was still counted
+as a component nobody could evaluate, so a monorepo whose lockfile held only its own workspaces
+exited 2 under `--fail-on-incomplete` (and `=target`), and exited 2 outright when the lockfile
+held nothing else. A link is now **confirmed** only when the lockfile and the checkout both say
+so: `resolved` is a relative path that stays inside the lockfile's directory and is not an
+install path, the lockfile holds an entry keyed by it, and that directory exists with a
+`package.json` whose real location, after symlinks, is still inside the project. A confirmed
+link reaches no count and no gate; stderr names it (`local link: <lockfile>: <name> -> <dir>`),
+and a lockfile that yielded no component at all says `local only: <lockfile>: public
+dependencies: 0, evaluated: 0`. Registry packages installed beneath or beside a workspace are
+separate keys and are evaluated as before. A link that fails any condition — no `resolved`, a
+target outside the project or absolute, a target the lockfile or the checkout does not hold —
+keeps the old answer (counted, not evaluated, now with its reason named), and a lockfile that
+does not parse is still unread. No JSON report field changed. Requiring the directory on disk
+means a lockfile scanned without its checkout keeps the incomplete answer: the strict gate
+passes only on what the scan could see.
+
 ### D104 — OpenVEX input: a producer's exoneration, applied with assay's discipline
 
 **Decision.** A repeatable `--vex <path>` reads OpenVEX documents — both v0.2.0 and the
