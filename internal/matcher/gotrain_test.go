@@ -151,6 +151,20 @@ func TestMatch_GoAdviceWithNoFixOnTheInstalledLine(t *testing.T) {
 	if r := res.Findings[0].Evidence.Reason; strings.Contains(r, "release line") {
 		t.Errorf("reason %q speaks of release lines", r)
 	}
+
+	// An entry open on the version is the union's to settle (settleFix):
+	// no other line's fix is set against it.
+	open := advisory.Advisory{ID: "GO-2099-0002", Database: "GO", Kind: advisory.KindVulnerability, Affected: []advisory.Affected{
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "1.0.2"}),
+		goEntry(m, nil, advisory.Event{Introduced: "0"}),
+	}}
+	res = goMatch(t, m, "1.0.0", open)
+	if len(res.Findings) != 1 {
+		t.Fatalf("%+v", res.Findings)
+	}
+	if r := res.Findings[0].Evidence.Reason; strings.Contains(r, "release line") {
+		t.Errorf("open entry: reason %q speaks of release lines", r)
+	}
 }
 
 // Other ecosystems keep the union's advice:the npm order repro of QA
