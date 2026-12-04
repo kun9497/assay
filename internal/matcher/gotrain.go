@@ -73,9 +73,9 @@ func goReleaseLineAdvice(c version.Comparer, v, name string, entries []advisory.
 					if n, err := c.Compare(x.Fixed, v); err != nil || n > 0 {
 						continue
 					}
-					if !slices.ContainsFunc(own, func(o advisory.Affected) bool { return sameEntry(o, e) }) {
-						own = append(own, e)
-					}
+					// Appended once per fix rather than once per entry:
+					// importsOf takes the union, so a repeat changes nothing.
+					own = append(own, e)
 					if ownFix == "" {
 						ownFix = x.Fixed
 					} else if n, err := c.Compare(x.Fixed, ownFix); err == nil && n > 0 {
@@ -178,10 +178,6 @@ func importsOf(affs []advisory.Affected) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-func sameEntry(a, b advisory.Affected) bool {
-	return a.Name == b.Name && slices.Equal(a.Imports, b.Imports) && fmt.Sprint(a.Ranges) == fmt.Sprint(b.Ranges)
 }
 
 // goReleaseLine is a Go module version's major.minor ("0.38" for 0.38.17,

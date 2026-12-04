@@ -152,6 +152,20 @@ func TestMatch_GoAdviceWithNoFixOnTheInstalledLine(t *testing.T) {
 		t.Errorf("reason %q speaks of release lines", r)
 	}
 
+	// Two entries holding the version on its own line: the higher fix is
+	// the one that clears both.
+	two := advisory.Advisory{ID: "GO-2099-0003", Database: "GO", Kind: advisory.KindVulnerability, Affected: []advisory.Affected{
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "1.0.2"}),
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "1.0.4"}),
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "2.0.1"}),
+	}}
+	for _, ver := range []string{"1.0.0", "1.0.3"} {
+		res = goMatch(t, m, ver, two)
+		if len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "1.0.4" {
+			t.Errorf("%s: %+v, want 1.0.4 advised", ver, res.Findings)
+		}
+	}
+
 	// An entry open on the version is the union's to settle (settleFix):
 	// no other line's fix is set against it.
 	open := advisory.Advisory{ID: "GO-2099-0002", Database: "GO", Kind: advisory.KindVulnerability, Affected: []advisory.Affected{
