@@ -86,6 +86,9 @@ type fakeProvider struct {
 	covers []string
 	// keyAsOf is what this provider dates each key (D113).
 	keyAsOf map[string]time.Time
+	// withdrawals, when set, are reported as this run's explicit
+	// withdrawals, and the provider as one that reports them (QA I4).
+	withdrawals []store.Withdrawal
 }
 
 func (f fakeProvider) Name() string { return f.name }
@@ -102,6 +105,9 @@ func (f fakeProvider) Fetch(_ context.Context, emit func(advisory.Advisory) erro
 		DataAsOf:   time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC),
 		Records:    len(f.advs),
 		KeyAsOf:    f.keyAsOf,
+
+		Withdrawals:         f.withdrawals,
+		WithdrawalsReported: f.withdrawals != nil,
 	}, nil
 }
 
