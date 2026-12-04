@@ -273,6 +273,75 @@ type Rating struct {
 	KEV            bool
 	KEVDateAdded   string
 	KEVRansomware  string
+	// Assessments attributes this rating's vectors to the scorers that wrote
+	// them (QA 2026-12-04 H5, D27 revised): NIST's Primary and a CNA's
+	// Secondary arrive under one Database ("NVD"), and Severity/Score above
+	// are the highest across them, as before. Display only - nothing reads it
+	// to decide a band, so the verdict is exactly what it was without it.
+	// Empty for every OSV record and for a database built before the field.
+	Assessments []Assessment
+}
+
+// Assessment is one scorer's vector with the band derived from it at query
+// time (D13), beside the score the feed itself stated.
+type Assessment struct {
+	Scorer      string // "nvd@nist.gov", or the CNA's address or UUID
+	Type        string // "Primary" | "Secondary", verbatim
+	Version     string // "3.1"
+	Vector      string
+	Severity    severity.Band
+	Score       float64
+	StatedScore float64 // what the feed said; 0 when it said nothing
+}
+
+// assessmentsOf derives each stored assessment's band from its own vector,
+// with the same scorer the rating's band comes from, so a row cannot
+// disagree with the aggregate about what one vector is worth. Ordered
+// Primary first, then by scorer, newest version and vector, so the report
+// does not depend on the order NVD happened to list them in.
+func assessmentsOf(as []advisory.Assessment) []Assessment {
+	if len(as) == 0 {
+		return nil
+	}
+	out := make([]Assessment, 0, len(as))
+	for _, a := range as {
+		// HighestDetail over the one vector, not severity.Of: it is the
+		// path the rating's own band took, including D156's v2 fallback,
+		// which Of alone does not score. Unscorable is (Unknown, 0).
+		band, score, _ := severity.HighestDetail([]string{a.Vector})
+		out = append(out, Assessment{
+			Scorer:      a.Scorer,
+			Type:        a.Type,
+			Version:     a.Version,
+			Vector:      a.Vector,
+			Severity:    band,
+			Score:       score,
+			StatedScore: a.BaseScore,
+		})
+	}
+	rank := func(t string) int {
+		switch t {
+		case "Primary":
+			return 0
+		case "Secondary":
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if ra, rb := rank(a.Type), rank(b.Type); ra != rb {
+			return ra < rb
+		}
+		if a.Scorer != b.Scorer {
+			return a.Scorer < b.Scorer
+		}
+		if a.Version != b.Version {
+			return a.Version > b.Version
+		}
+		return a.Vector < b.Vector
+	})
+	return out
 }
 
 // KnownExploited returns the KEV-carrying rating, if any source attached one
@@ -1326,6 +1395,7 @@ func (m *Matcher) annotate(f *Finding, sevMemo map[string]sevScore) error {
 				KEV:               r.KEV,
 				KEVDateAdded:      r.KEVDateAdded,
 				KEVRansomware:     r.KEVRansomware,
+				Assessments:       assessmentsOf(r.Assessments),
 				// Fixed stays empty on purpose: see Rating.Fixed.
 			})
 			// An opinionless annotation (D86: EPSS/KEV) has nothing to raise

@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 25 |
+| `report` | `assay scan --output json` | `schemaVersion` | 26 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 1 |
@@ -104,6 +104,15 @@
 - 스키마 25 (추가): `provenance.policy.verifyDb` — `--verify-db`를 주었는지입니다. 요청을 기록합니다.
   검사에 실패한 데이터베이스는 리포트를 쓰기 전에 종료 2로 스캔을 끝내므로, `true`를 담은 리포트는
   데이터베이스가 검사를 통과한 것이고, 거부된 실행의 sidecar는 `run.error`에 원인을 적습니다.
+- 스키마 26 (추가): `findings[].ratings[].assessments` — rating이 담은 CVSS 벡터 각각을 누가
+  평가했는지입니다. `scorer`(NIST는 `nvd@nist.gov`, 그 밖에는 NVD가 게시한 CNA의 주소나 UUID),
+  `type`(`Primary` / `Secondary`, 원문 그대로), `version`, `vector`, 그 벡터에서 도출한 `severity`와
+  `score`, 피드가 게시한 점수인 `statedScore`를 담습니다. NVD의 행에만 있습니다. rating 자체의
+  `severity`와 `score`는 assessment 중 가장 높은 값으로 유지되고 finding의 것도 같으므로, 그 값을
+  읽는 게이트나 소비자는 스키마 25와 같은 값을 봅니다. 이 필드 이전에 빌드한 데이터베이스도
+  스캔됩니다. 그 NVD 행에는 `assessments` 키가 없고, 이는 "누가 평가했는지 기록되지 않음"이지
+  "아무도 평가하지 않음"이 아닙니다. seed 빌드는 NVD가 그 CVE를 다시 돌려줄 때까지 rating을
+  귀속 없이 유지합니다. (QA 2026-12-04 H5, D27)
 
 ## provenance sidecar, status.json, `db status`
 

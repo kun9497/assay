@@ -670,6 +670,10 @@ func helpText(f matcher.Finding) string {
 				fixed = "no fixed version"
 			}
 			fmt.Fprintf(&b, "  %s %s: %s, %s\n", r.Database, r.AdvisoryID, r.Severity, fixed)
+			// QA 2026-12-04 H5: who scored each of an NVD rating's vectors.
+			for _, a := range r.Assessments {
+				fmt.Fprintf(&b, "    scored by %s (%s): %s\n", orDash(a.Scorer), orDash(a.Type), formatSeverity(a.Severity, a.Score))
+			}
 		}
 	}
 	if other := otherIDs(f); len(other) > 0 {

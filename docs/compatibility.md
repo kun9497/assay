@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 25 |
+| `report` | `assay scan --output json` | `schemaVersion` | 26 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 1 |
@@ -115,6 +115,15 @@ it relied on:
   the request: a database that fails the check ends the scan with exit 2 before any report is
   written, so a report carrying `true` is one whose database passed, and the sidecar of a refused
   run names the cause in `run.error`.
+- Schema 26 (additive): `findings[].ratings[].assessments` — who scored each CVSS vector a
+  rating carries: `scorer` (`nvd@nist.gov` for NIST, otherwise the CNA's address or UUID as NVD
+  publishes it), `type` (`Primary` / `Secondary`, verbatim), `version`, `vector`, the `severity` and
+  `score` derived from that vector, and `statedScore`, the score the feed published. Only NVD's
+  rows carry it. The rating's own `severity` and `score` stay the highest across its assessments,
+  and so does the finding's, so a gate or consumer reading those sees what schema 25 said. A
+  database built before the field still scans: its NVD rows have no `assessments` key, which means
+  "not attributed", not "nobody scored this"; a seeded build keeps a rating unattributed until NVD
+  returns that CVE again. (QA 2026-12-04 H5, D27)
 
 ## The provenance sidecar, status.json and `db status`
 
