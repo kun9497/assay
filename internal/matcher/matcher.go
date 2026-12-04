@@ -1886,11 +1886,8 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 		m := &out[i]
 		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
 		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
-		for _, im := range aff.Imports {
-			if !slices.Contains(m.Imports, im) {
-				m.Imports = append(m.Imports[:len(m.Imports):len(m.Imports)], im)
-			}
-		}
+		// Imports are not merged: the merged entry's are never read, because
+		// goReleaseLineAdvice reads the record's own entries, one by one.
 		// Two entries for one package rate one package: each rating is kept
 		// and the highest wins at query time (D25).
 		for _, s := range aff.Severity {

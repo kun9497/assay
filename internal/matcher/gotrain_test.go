@@ -133,7 +133,27 @@ func TestMatch_GoAdviceSaysWhyTheVersionCannotSettleIt(t *testing.T) {
 	}
 }
 
-// Other ecosystems keep the union's advice: the npm order repro of QA
+// Entries whose fixes all lie on other lines, with none on the installed
+// one, keep the union's advice: that is a plain upgrade, not a line split.
+// And a fix on the installed line above the version, in an entry that does
+// not hold it, is not one the version has reached.
+func TestMatch_GoAdviceWithNoFixOnTheInstalledLine(t *testing.T) {
+	const m = "example.com/m"
+	adv := advisory.Advisory{ID: "GO-2099-0001", Database: "GO", Kind: advisory.KindVulnerability, Affected: []advisory.Affected{
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "2.0.0"}),
+		goEntry(m, nil, advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "3.0.0"}),
+		goEntry(m, nil, advisory.Event{Introduced: "1.0.5"}, advisory.Event{Fixed: "1.0.9"}),
+	}}
+	res := goMatch(t, m, "1.0.0", adv)
+	if len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "3.0.0" {
+		t.Fatalf("%+v", res.Findings)
+	}
+	if r := res.Findings[0].Evidence.Reason; strings.Contains(r, "release line") {
+		t.Errorf("reason %q speaks of release lines", r)
+	}
+}
+
+// Other ecosystems keep the union's advice:the npm order repro of QA
 // 2026-12-03 C8 at the lower fix is still advised the higher one.
 func TestMatch_ReleaseLineAdviceIsGoOnly(t *testing.T) {
 	entry := func(fixed string) advisory.Affected {
