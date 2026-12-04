@@ -165,6 +165,32 @@ func TestCarryForward_AKeyWithNothingLeftIsNotCovered(t *testing.T) {
 				if tc.want.withdrawn == 0 && strings.Contains(basis.Reason, "was withdrawn upstream") {
 					t.Fatalf("%s: a basis with no explicit withdrawal says one: %q", day, basis.Reason)
 				}
+				// The text status shows the same counts on the key's line.
+				var text bytes.Buffer
+				if code := Status(path, &text, &bytes.Buffer{}); code != 0 {
+					t.Fatalf("status = %d", code)
+				}
+				prefix := "basis:      Debian:6.0 (osv)"
+				if !tc.want.covered {
+					prefix = "retired:    Debian:6.0 (osv)"
+				}
+				var line string
+				for _, l := range strings.Split(text.String(), "\n") {
+					if strings.HasPrefix(l, prefix) {
+						line = l
+					}
+				}
+				if tc.want.withdrawn > 0 || tc.want.vanished > 0 || tc.want.uncertain {
+					if line == "" {
+						t.Fatalf("%s: no %q line:\n%s", day, prefix, text.String())
+					}
+					if got := strings.Contains(line, fmt.Sprintf("[vanished %d]", tc.want.vanished)); got != (tc.want.vanished > 0) {
+						t.Fatalf("%s: line %q, vanished %d", day, line, tc.want.vanished)
+					}
+					if got := strings.Contains(line, fmt.Sprintf("[withdrawn %d,", tc.want.withdrawn)); got != (tc.want.withdrawn > 0) {
+						t.Fatalf("%s: line %q, withdrawn %d", day, line, tc.want.withdrawn)
+					}
+				}
 				if !tc.want.covered {
 					// db status says the same as the metadata and the scan.
 					var out bytes.Buffer
