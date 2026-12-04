@@ -328,7 +328,7 @@ func TestCarryForward_BulkCountsTheSeedsOwnAdvisories(t *testing.T) {
 			if basis.Uncertain != tc.kept {
 				t.Errorf("uncertain = %v, want %v (%s)", basis.Uncertain, tc.kept, basis.Reason)
 			}
-			want := fmt.Sprintf("a bulk withdrawal after the release ended: %d of the %d advisories the seed held under it", tc.withdrawn, tc.held)
+			want := fmt.Sprintf("kept because it was a bulk withdrawal after the release ended (%d of the %d advisories the seed held under it)", tc.withdrawn, tc.held)
 			if tc.kept != strings.Contains(basis.Reason, want) {
 				t.Errorf("reason = %q, want it to name the bulk count only when kept", basis.Reason)
 			}
@@ -486,7 +486,7 @@ func TestStatus_ShowsTheFreezeBasisAndRetiredKeys(t *testing.T) {
 	frozen, _ := wdNight(t, seed, wdArchive(t, other))
 	kept, _ := wdNight(t, frozen, wdArchive(t, wdRecord("DEBIAN-CVE-2026-58000", "qa-q", true, key), other))
 	out := status(kept)
-	if want := "\nbasis:      Debian:6.0 (osv) [uncertain] [withdrawn 1, kept 1]: the upstream stopped serving the key; 1 of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept by the key was already frozen (since "; !strings.Contains(out, want) {
+	if want := "\nbasis:      Debian:6.0 (osv) [uncertain] [withdrawn 1, kept 1]: the upstream stopped serving the key; 1 of the carried advisories were then withdrawn upstream on 2026-12-01, read as end-of-support cleanup and kept because the key was already frozen (since "; !strings.Contains(out, want) {
 		t.Errorf("status lacks the basis line %q:\n%s", want, out)
 	}
 

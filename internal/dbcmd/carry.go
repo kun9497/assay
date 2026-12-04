@@ -503,10 +503,10 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	// the second keeps a single withdrawal that may be a real retraction.
 	cleanupWhy := func(name, key string) string {
 		if c, ok := bulkCount[key]; ok {
-			return fmt.Sprintf("a bulk withdrawal after the release ended: %d of the %d advisories the seed held under it", c[0], c[1])
+			return fmt.Sprintf("because it was a bulk withdrawal after the release ended (%d of the %d advisories the seed held under it)", c[0], c[1])
 		}
 		if frozenBefore(name, key) {
-			return fmt.Sprintf("the key was already frozen (since %s), so a withdrawal under it is read as cleanup however few", freezeSince(seedMeta, name, key).Format("2006-01-02"))
+			return fmt.Sprintf("because the key was already frozen (since %s), and a withdrawal under a frozen key is read as cleanup however few", freezeSince(seedMeta, name, key).Format("2006-01-02"))
 		}
 		return ""
 	}
@@ -530,6 +530,41 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		res.records += len(pending)
 		pending = pending[:0]
 		return err
+	}
+
+	// reissued are, per key, the ids an earlier build's basis recorded as
+	// withdrawn or vanished there that the key's provider emits under the
+	// SAME key tonight (QA 2026-12-04, crosscheck 3): the upstream has
+	// published the advisory again, so the earlier withdrawal no longer
+	// stands, and a basis that kept naming it -- withdrawn 1, kept 1,
+	// uncertain, for fourteen nights -- was stale. Read before carry-forward
+	// writes anything, so a record is tonight's upstream one, never a
+	// carried copy of the seed's: a kept withdrawal is itself carried back
+	// under the key and would otherwise look re-issued.
+	reissued := map[string]map[string]bool{}
+	for _, name := range sortedKeys(seedMeta.Providers) {
+		for _, key := range sortedKeys(seedMeta.Providers[name].FrozenBasis) {
+			if owner[key] != name {
+				continue
+			}
+			b := seedMeta.Providers[name].FrozenBasis[key]
+			ids := slices.Clone(b.Vanished)
+			for _, wd := range b.Withdrawn {
+				ids = append(ids, wd.ID)
+			}
+			for _, id := range ids {
+				cur, ok, err := w.Advisory(id)
+				if err != nil {
+					return carryResult{}, fmt.Errorf("read %s: %w", id, err)
+				}
+				if ok && slices.ContainsFunc(cur.Affected, func(x advisory.Affected) bool { return x.Ecosystem == key }) {
+					if reissued[key] == nil {
+						reissued[key] = map[string]bool{}
+					}
+					reissued[key][id] = true
+				}
+			}
+		}
 	}
 
 	err = src.EachAdvisory(func(a advisory.Advisory) error {
@@ -648,7 +683,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		return res, err
 	}
 
-	setFrozen := func(name, key string, basis store.FreezeBasis) time.Time {
+	setFrozen := func(name, key string, basis store.FreezeBasis) (time.Time, store.FreezeBasis) {
 		prov := running[name]
 		frozen := make(map[string]time.Time, len(prov.Frozen)+1)
 		for k, v := range prov.Frozen {
@@ -657,9 +692,10 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		since := freezeSince(seedMeta, name, key)
 		frozen[key] = since
 		prov.Frozen = frozen
-		prov.FrozenBasis = withBasis(prov.FrozenBasis, key, carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis))
+		final := carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, reissued[key])
+		prov.FrozenBasis = withBasis(prov.FrozenBasis, key, final)
 		running[name] = prov
-		return since
+		return since, final
 	}
 	for _, key := range sortedKeys(whole) {
 		name := whole[key]
@@ -713,7 +749,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
 			basis.Uncertain = true
 		case len(keptWithdrawn[key]) > 0:
-			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept by %s -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]), cleanupWhy(name, key))
+			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d of the carried advisories were then withdrawn upstream %s, read as end-of-support cleanup and kept %s -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]), withdrawnWhen(keptWithdrawn[key]), cleanupWhy(name, key))
 			basis.Uncertain = true
 			basis.Withdrawn = sortedWithdrawals(append(slices.Clone(basis.Withdrawn), keptMarked(keptWithdrawn[key])...))
 		case len(wholeWithdrawn[key]) > 0:
@@ -724,7 +760,11 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		default:
 			basis.Reason = "the upstream stopped serving the key and withdrew none of the advisories carried"
 		}
-		since := setFrozen(name, key, basis)
+		// The log states the basis the database stores, not this run's
+		// alone: on a night with nothing new the stored basis is the seed's,
+		// still uncertain, and a log that dropped it disagreed with db
+		// status for the same build (QA 2026-12-04, crosscheck 3).
+		since, final := setFrozen(name, key, basis)
 		// The carried key is dated by its freeze, in KeyAsOf as well as in
 		// Frozen: the provider did not fetch it this run, so this run's
 		// KeyAsOf has no entry for it, and a reader falling back to the
@@ -750,8 +790,8 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		if n := len(excluded[key]); n > 0 {
 			line += fmt.Sprintf("; %d withdrawn upstream, not carried (%s)", n, withdrawalIDs(basis.Withdrawn))
 		}
-		if basis.Uncertain {
-			line += "; basis uncertain: " + basis.Reason
+		if final.Uncertain {
+			line += "; basis uncertain: " + final.Reason
 		}
 		fmt.Fprintln(stderr, line)
 	}
@@ -775,6 +815,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			continue
 		}
 		var parts []string
+		var final store.FreezeBasis
 		if restored[key] > 0 || kept[key] > 0 {
 			basis := store.FreezeBasis{
 				Reason:    "past end of life; entries the upstream dropped from records it still publishes, or records it stopped serving, restored from the seed",
@@ -783,24 +824,34 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			switch {
 			case len(keptWithdrawn[key]) > 0:
 				basis.Uncertain = true
-				basis.Reason += fmt.Sprintf("; %d withdrawn upstream after the release ended, read as end-of-support cleanup and kept by %s -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]), cleanupWhy(owner[key], key))
+				basis.Reason += fmt.Sprintf("; %d withdrawn upstream %s, after the release ended, read as end-of-support cleanup and kept %s -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]), withdrawnWhen(keptWithdrawn[key]), cleanupWhy(owner[key], key))
 				basis.Withdrawn = sortedWithdrawals(append(slices.Clone(basis.Withdrawn), keptMarked(keptWithdrawn[key])...))
 			case !running[owner[key]].WithdrawalsReported && kept[key] > 0:
 				basis.Uncertain = true
 				basis.Reason += fmt.Sprintf("; %s reports no withdrawals, so a retraction cannot be ruled out", owner[key])
 			}
-			since := setFrozen(owner[key], key, basis)
-			parts = append(parts, fmt.Sprintf("restored its entry on %d advisories re-emitted without it, frozen since %s",
-				restored[key], since.Format("2006-01-02")))
+			var since time.Time
+			since, final = setFrozen(owner[key], key, basis)
+			if restored[key] > 0 {
+				parts = append(parts, fmt.Sprintf("restored its entry on %d advisories re-emitted without it, frozen since %s", restored[key], since.Format("2006-01-02")))
+			} else {
+				parts = append(parts, "frozen since "+since.Format("2006-01-02"))
+			}
 		}
 		if kept[key] > 0 {
-			parts = append(parts, fmt.Sprintf("%d not re-emitted at all, kept: the key was frozen and is served no more", kept[key]))
+			// The key may be live tonight -- a remnant, or a record re-issued
+			// under it -- so this says what happened to these records, not
+			// that the key is served no more.
+			parts = append(parts, fmt.Sprintf("%d not re-emitted at all, kept: the key is frozen past its end of life and the upstream emitted none of them this run", kept[key]))
 		}
 		if withdrawn[key] > 0 {
 			parts = append(parts, fmt.Sprintf("%d not re-emitted at all, left withdrawn (D16)", withdrawn[key]))
 		}
 		if n := len(excluded[key]); n > 0 {
 			parts = append(parts, fmt.Sprintf("%d of them withdrawn upstream (%s)", n, withdrawalIDs(sortedWithdrawals(excluded[key]))))
+		}
+		if final.Uncertain {
+			parts = append(parts, "basis uncertain: "+final.Reason)
 		}
 		why := "no record new to it this run"
 		if r, ok := remnant[key]; ok {
@@ -842,28 +893,98 @@ func withBasis(m map[string]store.FreezeBasis, key string, b store.FreezeBasis) 
 // withdrawal, were still carried. A run that withdraws more, or is itself
 // uncertain, states the newer evidence; an uncertain seed basis still keeps
 // it uncertain, with the earlier reason after the new one.
-func carriedBasis(seed, now store.FreezeBasis) store.FreezeBasis {
+func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.FreezeBasis {
+	// An id the upstream re-issued under the key tonight leaves the seed's
+	// evidence: its withdrawal no longer stands. Every other id -- another
+	// advisory still withdrawn, or this one under another key, whose basis
+	// is that key's -- stays (QA 2026-12-04, crosscheck 3).
+	var back []string
+	var seedWd []store.Withdrawal
+	for _, wd := range seed.Withdrawn {
+		if reissued[wd.ID] {
+			back = append(back, wd.ID)
+			continue
+		}
+		seedWd = append(seedWd, wd)
+	}
+	var seedGone []string
+	for _, id := range seed.Vanished {
+		if reissued[id] {
+			back = append(back, id)
+			continue
+		}
+		seedGone = append(seedGone, id)
+	}
+	back = sortedIDs(back)
+	seen := map[string]bool{}
+	for _, wd := range now.Withdrawn {
+		seen[wd.ID] = true
+	}
+	var earlier []store.Withdrawal
+	for _, wd := range seedWd {
+		if !seen[wd.ID] {
+			seen[wd.ID] = true
+			earlier = append(earlier, wd)
+		}
+	}
 	switch {
+	case len(back) > 0:
+		// The seed's reason described evidence the upstream has since
+		// reversed in part, so it is not inherited; what is left of that
+		// evidence is restated from the ids themselves.
+		keptLeft := 0
+		for _, wd := range seedWd {
+			if wd.Kept {
+				keptLeft++
+			}
+		}
+		if seed.Uncertain && !now.Uncertain && (keptLeft > 0 || len(seedGone) > 0) {
+			now.Uncertain = true
+			now.Reason += fmt.Sprintf("; still uncertain from earlier builds: %d withdrawn advisor(ies) kept as end-of-support cleanup and %d vanished with no withdrawal, none of them re-issued", keptLeft, len(seedGone))
+		}
+		now.Reason += fmt.Sprintf("; %s re-issued upstream under the key this run, so the withdrawal an earlier build recorded against it no longer stands", idList(back))
 	case seed.Reason == "":
-	case len(now.Withdrawn) == 0 && !now.Uncertain:
+	case len(now.Withdrawn) == 0 && len(now.Vanished) == 0 && !now.Uncertain:
 		now.Reason, now.Uncertain = seed.Reason, seed.Uncertain
 	case seed.Uncertain && !now.Uncertain:
 		now.Uncertain = true
 		now.Reason += "; still uncertain from an earlier build: " + seed.Reason
 	}
-	seen := map[string]bool{}
-	for _, wd := range now.Withdrawn {
-		seen[wd.ID] = true
+	// This run's reason counts this run's withdrawals, dated; the ones an
+	// earlier build recorded are counted apart, so a cumulative "withdrawn
+	// 2" never stands beside a sentence that names one and no period.
+	if len(earlier) > 0 && (len(now.Withdrawn) > 0 || len(back) > 0) {
+		now.Reason += fmt.Sprintf("; %d more withdrawn %s, recorded by an earlier build", len(earlier), withdrawnWhen(earlier))
 	}
-	for _, wd := range seed.Withdrawn {
-		if !seen[wd.ID] {
-			seen[wd.ID] = true
-			now.Withdrawn = append(now.Withdrawn, wd)
+	now.Withdrawn = sortedWithdrawals(append(now.Withdrawn, earlier...))
+	now.Vanished = sortedIDs(append(slices.Clone(now.Vanished), seedGone...))
+	return now
+}
+
+// withdrawnWhen dates a set of withdrawals for a reason a later build
+// inherits word for word: "on 2026-12-01", or "between 2026-11-30 and
+// 2026-12-01" -- a date stays true where "this run" would not.
+func withdrawnWhen(wds []store.Withdrawal) string {
+	var first, last time.Time
+	for _, wd := range wds {
+		if wd.At.IsZero() {
+			continue
+		}
+		if first.IsZero() || wd.At.Before(first) {
+			first = wd.At
+		}
+		if wd.At.After(last) {
+			last = wd.At
 		}
 	}
-	now.Withdrawn = sortedWithdrawals(now.Withdrawn)
-	now.Vanished = sortedIDs(append(slices.Clone(now.Vanished), seed.Vanished...))
-	return now
+	switch {
+	case first.IsZero():
+		return "on an unrecorded date"
+	case first.Format("2006-01-02") == last.Format("2006-01-02"):
+		return "on " + first.Format("2006-01-02")
+	default:
+		return "between " + first.Format("2006-01-02") + " and " + last.Format("2006-01-02")
+	}
 }
 
 // keptMarked is in with each withdrawal marked kept: carried as
