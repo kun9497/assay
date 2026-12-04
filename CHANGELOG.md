@@ -34,6 +34,18 @@ All notable changes to this project are documented here. The format follows
 - Docs: `status.json` (QA 2026-12-03 H10). `docs/integrations.md` now describes `published` as the
   last observation. Consumers check `publishedError` and `published.observedAt` before trusting
   `signed`, with examples for a current observation, a previous one, and none.
+- Release notes are the tag's CHANGELOG.md section, extracted by `scripts/release-notes.py`, instead
+  of GoReleaser's list of commit subjects; a tag whose section is missing fails before the build.
+- NVD ratings now say who scored each CVSS vector. NVD distributes NIST's own score next to a CNA's
+  score. Before this change both were filed under "NVD", so CVE-2023-52636 showed one row, NVD 8.2
+  high, and NIST's 5.5 could not be recovered. Each metric's scorer (`nvd@nist.gov`, or the CNA's
+  address or UUID), its type (`Primary` / `Secondary`), version, vector and stated score are now
+  stored. The JSON report shows them as `findings[].ratings[].assessments` (report schema 26,
+  additive). `--explain` and SARIF help text show them as `scored by` lines. The rating's band, and
+  the gate, are still the highest across the vectors, so verdicts and exit codes do not change. A
+  database built before this change still scans, and its NVD rows carry no `assessments` key. In a
+  seeded build, a CVE gains attribution only when NVD returns it again, or on a reconciliation
+  build. (QA 2026-12-04 H5, D27 revised)
 
 ### Fixed
 
@@ -341,6 +353,54 @@ All notable changes to this project are documented here. The format follows
 - The README and CI-example pins on `main` are never rolled back by an older release whose job
   finishes late. A push that loses a race re-reads `main` before deciding, and publishing computes
   GitHub's "latest" marker the same way (QA 2026-12-02 F15).
+- Azure Linux: a lower bound the OVAL feed writes as `greater than` is strict, so a build at exactly
+  that version is no longer reported affected (QA A6). The provider keeps the vendor's operator in
+  the range's `database_specific` (an Assay extension of OSV; `introduced` keeps its standard
+  meaning) and `greater than or equal` is read as inclusive. Takes effect with a database built by
+  this release; an older binary on a new database, or this binary on an older database, still
+  reports the boundary build.
+- `db build`: an advisory the upstream explicitly withdrew is no longer restored from the seed
+  database (QA I4). A release whose last advisory was withdrawn is retired -- not frozen -- and its
+  packages are reported not evaluated, as an unseeded build reports them. A withdrawal under a
+  release already frozen past its end of life, or a bulk one under a release past its end of life,
+  is read as an end-of-support cleanup and kept (D110). Every frozen key records its basis in the
+  database, uncertain where the evidence cannot tell the two apart; `db status` and the build log
+  mark such a key `[basis uncertain]`.
+- VEX: a statement that groups a subcomponent under a product that is not an image (a purl,
+  `name@version` or bom-ref) now applies only when the scanned SBOM's relationships put the package
+  inside that product: CycloneDX nesting or `dependencies[]`, or SPDX `CONTAINS`/`DEPENDS_ON` and
+  their `*_OF` inverses. No root or outside component may reach the package except through the
+  product. Before this, "lodash in vendor-console is not affected" also suppressed lodash in
+  other-console (QA K2, D124 revised). When the relationship cannot be shown, the finding stays and
+  stderr says why. A package two applications share stays reported under a statement scoped to one
+  of them. Image products and statements that name the package directly are unchanged. A scan with
+  no relationships to read (an image or lockfile directory) no longer applies a non-image product's
+  subcomponents. No report schema change.
+- A Java archive is inventoried only when it is whole. A jar whose last nested jar is stored
+  uncompressed, cut short (its last 200 bytes, or exactly where that nested jar ends), had been read
+  as that nested jar: the application's own component was missing and the scan did not fail on the
+  damage. That held for a plain jar and, since the launch-script change, for a jar with a launch
+  script in front. Both now fail as a damaged archive with exit 2, by bare path and with `jar:`. A
+  damaged nested jar is counted as skipped. Bytes appended after an archive are now refused as well
+  (QA 2026-12-04 L6).
+- Go findings: the advised fix now follows the installed release line (QA C8). When a Go record
+  splits a module into entries open from 0 (one per import path or per release line), a fix on
+  another line is no longer advised over the installed line's own fix. CometBFT 0.38.16 is now
+  advised 0.38.17, not 1.0.1. At 0.38.17, GO-2025-3442 is still reported, but no version is advised;
+  the reason says the module version alone cannot show whether the install is affected and names the
+  other entry's fix and import path. Verdicts, `ratings[].fixed` and `--fail-on-unfixable` are
+  unchanged. The database now stores Go import paths (`ecosystem_specific.imports`) per affected
+  entry (additive; it takes effect from the next database build). No JSON schema change.
+- **npm workspaces no longer fail the strict incomplete gates (QA B5 follow-up, D103 revised).** In
+  `package-lock.json`, a workspace link is confirmed when its `resolved` path stays inside the
+  project, the lockfile has the member entry, and the member directory exists with a `package.json`
+  whose real path is inside the project. A confirmed link is project code: it is not counted as a
+  component, so it does not reach `--fail-on-incomplete` or `=target`. Stderr names it (`local link:
+  <lockfile>: <name> -> <dir>`). A lockfile holding only such links prints `local only: <lockfile>:
+  public dependencies: 0, evaluated: 0` and exits 0. Registry packages installed beneath or beside a
+  workspace are still evaluated. A link with no target, an outside or absolute target, or a target
+  missing from the lockfile or the checkout is still counted as not evaluated (exit 2 under the
+  strict gates), and its reason is now named. The JSON report shape is unchanged.
 
 ## [0.19.2] - 2026-11-25
 
