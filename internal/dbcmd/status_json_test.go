@@ -45,8 +45,14 @@ func statusJSONFixture(t *testing.T, artifact *store.ArtifactRecord) string {
 		Providers: map[string]store.Provenance{
 			"osv": {Source: "https://osv.test/", DataAsOf: day(10, 19), Records: 40,
 				Ecosystems: []string{"Go", "Debian:11"},
-				Frozen:     map[string]time.Time{"Debian:11": day(8, 19)},
-				Renamed:    map[string]string{"Echo:PyPi": "Echo:PyPI"}},
+				Frozen:     map[string]time.Time{"Debian:11": day(8, 19), "Debian:6.0": day(7, 1)},
+				// Schema 2: a freeze with a basis, one recorded before bases
+				// were kept (Debian:6.0, no basis), and a retired key.
+				FrozenBasis: map[string]store.FreezeBasis{"Debian:11": {Reason: "kept as cleanup", Uncertain: true,
+					Withdrawn: []store.Withdrawal{{ID: "DLA-1", Kept: true}, {ID: "DLA-2"}}}},
+				Retired: map[string]store.FreezeBasis{"Debian:5.0": {Reason: "all withdrawn",
+					Withdrawn: []store.Withdrawal{{ID: "DSA-9"}}}},
+				Renamed: map[string]string{"Echo:PyPi": "Echo:PyPI"}},
 			"amazon": {Source: "https://alas.test/", DataAsOf: day(10, 18), Records: 7,
 				Ecosystems: []string{"Amazon Linux:2"},
 				Closed:     map[string]time.Time{"mono": day(7, 25), "selinux-ng": day(9, 25)}},
@@ -89,7 +95,7 @@ func TestStatusJSON_TheWholeDocument(t *testing.T) {
 	}
 	quoted, _ := json.Marshal(path)
 	want := `{
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "path": ` + string(quoted) + `,
   "schema": 9,
   "builtAt": "2026-10-20T03:00:00Z",
@@ -145,13 +151,34 @@ func TestStatusJSON_TheWholeDocument(t *testing.T) {
       "frozen": [
         {
           "key": "Debian:11",
-          "since": "2026-08-19T00:00:00Z"
+          "since": "2026-08-19T00:00:00Z",
+          "basis": {
+            "reason": "kept as cleanup",
+            "uncertain": true,
+            "withdrawn": 2,
+            "kept": 1
+          }
+        },
+        {
+          "key": "Debian:6.0",
+          "since": "2026-07-01T00:00:00Z"
         }
       ],
       "renamed": [
         {
           "from": "Echo:PyPi",
           "to": "Echo:PyPI"
+        }
+      ],
+      "retired": [
+        {
+          "key": "Debian:5.0",
+          "basis": {
+            "reason": "all withdrawn",
+            "uncertain": false,
+            "withdrawn": 1,
+            "kept": 0
+          }
         }
       ]
     }

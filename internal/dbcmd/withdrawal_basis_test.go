@@ -465,3 +465,35 @@ func TestCarryForward_BasisSurvivesQuietNights(t *testing.T) {
 		})
 	})
 }
+
+// db status says why, not only that a basis is uncertain (QA 2026-12-04):
+// the basis line for a kept withdrawal, and the retired line for a key whose
+// every advisory was withdrawn -- which no status line showed before.
+func TestStatus_ShowsTheFreezeBasisAndRetiredKeys(t *testing.T) {
+	pinCarryClock(t)
+	other := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	const key = "Debian:6.0"
+	status := func(db string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Status(db, &out, &errOut); code != 0 {
+			t.Fatalf("Status = %d: %s", code, errOut.String())
+		}
+		return out.String()
+	}
+
+	seed, _ := wdNight(t, "", wdArchive(t, wdRecord("DEBIAN-CVE-2026-58000", "qa-q", false, key), other))
+	frozen, _ := wdNight(t, seed, wdArchive(t, other))
+	kept, _ := wdNight(t, frozen, wdArchive(t, wdRecord("DEBIAN-CVE-2026-58000", "qa-q", true, key), other))
+	out := status(kept)
+	if want := "\nbasis:      Debian:6.0 (osv) [uncertain] [withdrawn 1, kept 1]: the upstream stopped serving the key; 1 of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept by the key was already frozen (since "; !strings.Contains(out, want) {
+		t.Errorf("status lacks the basis line %q:\n%s", want, out)
+	}
+
+	retiredSeed, _ := wdNight(t, "", wdArchive(t, wdRecord("DEBIAN-CVE-2026-58100", "qa-q", false, key), other))
+	retired, _ := wdNight(t, retiredSeed, wdArchive(t, wdRecord("DEBIAN-CVE-2026-58100", "qa-q", true, key), other))
+	out = status(retired)
+	if want := "\nretired:    Debian:6.0 (osv) [withdrawn 1, kept 0]: every advisory the seed held under it (1) was withdrawn upstream\n"; !strings.Contains(out, want) {
+		t.Errorf("status lacks the retired line %q:\n%s", want, out)
+	}
+}
