@@ -6399,6 +6399,12 @@ main의 README·CI 예제 고정은 scripts/release-pins.py pin을 거친다. �
 릴리스를 가리키는 파일은 그대로 두고, 푸시가 거부되면 다시 판단하므로 늦게 끝난 구버전 릴리스가 고정을 되돌리지
 않는다.
 
+**개정 (2026-12-04, 릴리스 점검).** 공개되는 릴리스 노트는 태그의 CHANGELOG.md 섹션이다.
+scripts/release-notes.py가 이를 추출해 GoReleaser에 `--release-notes`로 넘기며, GoReleaser의 커밋 제목
+목록은 쓰지 않는다. 이전에는 모든 릴리스의 노트를 공개 후 손으로 붙였고, 섹션의 스키마 설명(JSON 보고서 25,
+provenance sidecar 2)을 릴리스 페이지로 옮기는 장치가 없었다. 릴리스를 준비하면서 `[Unreleased]`의 이름을
+바꾸지 않아 섹션이 없는 태그는 아무것도 빌드하기 전에 실패한다.
+
 ---
 
 ### D138 — 실패한 운영 워크플로는 이슈를 고정하고, 나이틀리는 status.json 을 게시한다
