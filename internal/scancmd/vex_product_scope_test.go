@@ -179,6 +179,14 @@ func TestRun_K2_UnprovableParentKeepsTheFinding(t *testing.T) {
 			`{"name":"lodash","SPDXID":"SPDXRef-lodash","versionInfo":"4.17.20","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"` + lp + `"}]}],` +
 			`"relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-app"},` +
 			`{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-lodash"}]}`,
+		// The app contains lodash, but the document also describes lodash
+		// on its own: a second path that does not pass through the app.
+		"spdx described beside the product": `{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[` +
+			`{"name":"vendor-console","SPDXID":"SPDXRef-app","versionInfo":"1.0.0","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/vendor-console@1.0.0"}]},` +
+			`{"name":"lodash","SPDXID":"SPDXRef-lodash","versionInfo":"4.17.20","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"` + lp + `"}]}],` +
+			`"relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-app"},` +
+			`{"spdxElementId":"SPDXRef-app","relationshipType":"CONTAINS","relatedSpdxElement":"SPDXRef-lodash"},` +
+			`{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-lodash"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			format := "cyclonedx"
