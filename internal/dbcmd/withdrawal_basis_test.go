@@ -278,6 +278,31 @@ func TestCarryForward_BulkCountsTheSeedsOwnAdvisories(t *testing.T) {
 		}
 	})
 
+	t.Run("a majority of a small release withdrawn is not bulk below the floor of ten", func(t *testing.T) {
+		// Thirteen withdrawals in the run, so the provider passes the
+		// prefilter; four of them name the seed's six advisories.
+		var day1, day2 []map[string]any
+		for i := 0; i < 6; i++ {
+			id := fmt.Sprintf("DEBIAN-CVE-2026-%d", 56000+i)
+			day1 = append(day1, wdRecord(id, "qa-small", false, key))
+			if i < 4 {
+				day2 = append(day2, wdRecord(id, "qa-small", true, key))
+			}
+		}
+		for i := 0; i < 9; i++ {
+			day2 = append(day2, wdRecord(fmt.Sprintf("DEBIAN-CVE-2026-%d", 61000+i), "qa-never-seeded", true, key))
+		}
+		seed, _ := wdNight(t, "", wdArchive(t, append(day1, other)...))
+		db, logs := wdNight(t, seed, wdArchive(t, append(day2, other)...))
+		prov, b := wdMeta(t, db)
+		if has(t, b, "DEBIAN-CVE-2026-56000") || !has(t, b, "DEBIAN-CVE-2026-56005") {
+			t.Fatalf("want the four retractions out and the rest carried:\n%s", logs)
+		}
+		if basis := prov.FrozenBasis[key]; basis.Uncertain || len(basis.Withdrawn) != 4 {
+			t.Errorf("basis = %+v, want four left out, certain", basis)
+		}
+	})
+
 	// The thresholds, unchanged by the fix: at least ten seed advisories
 	// withdrawn and at least half of the seed's.
 	for _, tc := range []struct {
@@ -397,6 +422,36 @@ func TestCarryForward_BasisSurvivesQuietNights(t *testing.T) {
 				t.Errorf("day %d basis = %+v; want day 2's %q with the retraction still out", day, got, day2Basis.Reason)
 			}
 		})
+	})
+
+	t.Run("a new retraction under an uncertain freeze leaves it uncertain", func(t *testing.T) {
+		// Debian:12 is live in the catalog, so a withdrawal under its freeze
+		// is a retraction, left out and certain. The freeze was uncertain
+		// already: DEBIAN-CVE-2026-57001 vanished from Debian:6.0, which the
+		// upstream still served, with no withdrawal to say why.
+		const live = "Debian:12"
+		served := wdRecord("DEBIAN-CVE-2026-57009", "qa-served", false, key)
+		seed, _ := wdNight(t, "", wdArchive(t,
+			wdRecord("DEBIAN-CVE-2026-57000", "qa-q", false, live),
+			wdRecord("DEBIAN-CVE-2026-57001", "qa-q", false, live, key),
+			wdRecord("DEBIAN-CVE-2026-57002", "qa-q", false, live), served))
+		day2, _ := wdNight(t, seed, wdArchive(t, served))
+		prov2, b2 := wdMeta(t, day2)
+		earlier := prov2.FrozenBasis[live]
+		b2.Close()
+		if !earlier.Uncertain {
+			t.Fatalf("day 2 basis = %+v, want uncertain (a record left a served key unexplained)", earlier)
+		}
+		day3, _ := wdNight(t, day2, wdArchive(t, wdRecord("DEBIAN-CVE-2026-57000", "qa-q", true, live), served))
+		prov3, b3 := wdMeta(t, day3)
+		defer b3.Close()
+		got := prov3.FrozenBasis[live]
+		if has(t, b3, "DEBIAN-CVE-2026-57000") {
+			t.Error("the retraction under a live release was kept")
+		}
+		if !got.Uncertain || !strings.Contains(got.Reason, "still uncertain from an earlier build: "+earlier.Reason) {
+			t.Errorf("day 3 basis = %+v, want the new retraction stated and the earlier uncertainty kept", got)
+		}
 	})
 
 	t.Run("a plain omission stays certain", func(t *testing.T) {
