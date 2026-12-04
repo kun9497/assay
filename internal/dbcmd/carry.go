@@ -716,6 +716,12 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			}
 			nw, nv := len(basis.Withdrawn), len(basis.Vanished)
 			switch {
+			case nw == 0 && nv == 0:
+				// The seed already held the key with nothing under it -- a
+				// database built before this rule froze it empty -- so this
+				// run has no evidence of its own about why.
+				basis.Reason = "the seed held no advisory under it, so there is nothing to carry (an earlier build froze it empty)"
+				basis.Uncertain = true
 			case nv == 0:
 				basis.Reason = fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", nw)
 			case nw == 0:
@@ -725,9 +731,18 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 				basis.Reason = fmt.Sprintf("none of the %d advisories the seed held under it is left: %d withdrawn upstream, and %d also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nw+nv, nw, nv, name)
 				basis.Uncertain = true
 			}
+			// The seed's own basis for the key -- an earlier night's
+			// withdrawals and vanished advisories, and its uncertainty --
+			// is evidence about the same release and carries in, as it
+			// does for a key that stays frozen (review of the crosscheck-3
+			// fix: a retirement had recorded only tonight's).
+			basis = carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, nil)
 			prov.Retired = withBasis(prov.Retired, key, basis)
 			running[name] = prov
 			var why []string
+			if nw == 0 && nv == 0 {
+				why = append(why, "the seed held no advisory under it")
+			}
 			if nw > 0 {
 				why = append(why, fmt.Sprintf("withdrew %d (%s)", nw, withdrawalIDs(basis.Withdrawn)))
 			}
@@ -927,13 +942,17 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 			earlier = append(earlier, wd)
 		}
 	}
+	inherited := false
 	switch {
 	case len(back) > 0:
 		// The seed's reason described evidence the upstream has since
 		// reversed in part, so it is not inherited; what is left of that
-		// evidence is restated from the ids themselves.
+		// evidence is restated from the ids themselves -- the ones only an
+		// earlier build recorded, since tonight's run has re-judged any it
+		// withdraws again (a seed "kept" that tonight leaves out as a
+		// retraction is no longer kept).
 		keptLeft := 0
-		for _, wd := range seedWd {
+		for _, wd := range earlier {
 			if wd.Kept {
 				keptLeft++
 			}
@@ -948,15 +967,29 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 	case seed.Reason == "":
 	case len(now.Withdrawn) == 0 && len(now.Vanished) == 0 && !now.Uncertain:
 		now.Reason, now.Uncertain = seed.Reason, seed.Uncertain
+		inherited = true
 	case seed.Uncertain && !now.Uncertain:
 		now.Uncertain = true
 		now.Reason += "; still uncertain from an earlier build: " + seed.Reason
+		inherited = true
 	}
 	// This run's reason counts this run's withdrawals, dated; the ones an
 	// earlier build recorded are counted apart, so a cumulative "withdrawn
-	// 2" never stands beside a sentence that names one and no period.
-	if len(earlier) > 0 && (len(now.Withdrawn) > 0 || len(back) > 0) {
+	// 2" never stands beside a sentence that names one and no period. A
+	// reason taken from the seed already says them.
+	if len(earlier) > 0 && !inherited {
 		now.Reason += fmt.Sprintf("; %d more withdrawn %s, recorded by an earlier build", len(earlier), withdrawnWhen(earlier))
+	}
+	if len(seedGone) > 0 && !inherited {
+		var fresh []string
+		for _, id := range seedGone {
+			if !slices.Contains(now.Vanished, id) {
+				fresh = append(fresh, id)
+			}
+		}
+		if len(fresh) > 0 {
+			now.Reason += fmt.Sprintf("; %d more vanished with no withdrawal, recorded by an earlier build", len(fresh))
+		}
 	}
 	now.Withdrawn = sortedWithdrawals(append(now.Withdrawn, earlier...))
 	now.Vanished = sortedIDs(append(slices.Clone(now.Vanished), seedGone...))

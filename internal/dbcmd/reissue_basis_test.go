@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // QA 2026-12-04, crosscheck 3 (P2): an advisory withdrawn under a frozen key
@@ -213,5 +217,70 @@ func TestCarryForward_AReissuedVanishedAdvisoryLeavesTheBasis(t *testing.T) {
 	}
 	if rc, _ := wdScan(t, db, "qa-1"); rc != 1 {
 		t.Fatalf("night 3: scan of a frozen package = %d, want 1", rc)
+	}
+}
+
+// Review of the crosscheck-3 fix: on a re-issue night, the earlier evidence
+// restated is only what an earlier build alone recorded. A seed withdrawal
+// that tonight's run withdraws again and, the key being served, leaves out
+// as a retraction is no longer kept, and must not keep the basis uncertain
+// with a reason that claims a kept advisory.
+func TestCarryForward_AReissueNightCountsOnlyTheEarlierKeptWithdrawals(t *testing.T) {
+	pinCarryClock(t)
+	const key = "Debian:6.0"
+	other := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	rec := func(n, withdrawn, fixed string, ecos ...string) map[string]any {
+		return reRecord("DEBIAN-CVE-2026-7200"+n, "qa-"+n, withdrawn, fixed, ecos...)
+	}
+	const wdA, wdB = "2026-11-30T00:00:00Z", "2026-12-01T00:00:00Z"
+	db, _ := wdNight(t, "", wdArchive(t, rec("1", "", "2.0", key), rec("2", "", "2.0", key), rec("3", "", "2.0", key),
+		rec("4", "", "2.0", key), rec("5", "", "2.0", key), rec("6", "", "2.0", key), other))
+	db, _ = wdNight(t, db, wdArchive(t, other))
+	db, _ = wdNight(t, db, wdArchive(t, rec("1", wdA, "2.0", key), other))
+	db, _ = wdNight(t, db, wdArchive(t, rec("1", wdA, "2.0", key), rec("2", wdB, "2.0", key), other))
+	prov, _ := wdMeta(t, db)
+	if b := prov.FrozenBasis[key]; len(b.Withdrawn) != 2 || !b.Uncertain {
+		t.Fatalf("night 4: basis %+v, want two kept withdrawals, uncertain", b)
+	}
+	// Night 5: 72001 re-issued, 72002 still withdrawn, 72003 re-emitted under
+	// Debian:12 only, 72004-72006 served: four of six, so the key is served
+	// and 72002 is a retraction tonight.
+	db, log := wdNight(t, db, wdArchive(t, rec("1", "", "0.5", key), rec("2", wdB, "2.0", key), rec("3", "", "2.0", "Debian:12"),
+		rec("4", "", "2.0", key), rec("5", "", "2.0", key), rec("6", "", "2.0", key), other))
+	prov, _ = wdMeta(t, db)
+	b := prov.FrozenBasis[key]
+	if len(b.Withdrawn) != 1 || b.Withdrawn[0].ID != "DEBIAN-CVE-2026-72002" || b.Withdrawn[0].Kept {
+		t.Fatalf("night 5: withdrawn %+v, want 72002 left out: %+v %v\n%s", b.Withdrawn, b, prov.Frozen, log)
+	}
+	if b.Uncertain || strings.Contains(b.Reason, "still uncertain") {
+		t.Fatalf("night 5: basis uncertain=%v %q, want certain: no kept withdrawal is left\n%s", b.Uncertain, b.Reason, log)
+	}
+}
+
+// When tonight's run is uncertain on its own evidence and withdrew nothing,
+// the earlier build's withdrawals it still carries are named in the reason
+// with their date, not only counted.
+func TestCarryForward_AnUncertainNightNamesTheEarlierWithdrawals(t *testing.T) {
+	pinCarryClock(t)
+	at := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	seed := carrySeed(t, map[string]store.Provenance{
+		"osv": {
+			Ecosystems: []string{"Debian:11", "Debian:12"}, DataAsOf: seedFreezeTime,
+			Frozen: map[string]time.Time{"Debian:11": frozenEarlier},
+			FrozenBasis: map[string]store.FreezeBasis{"Debian:11": {
+				Reason: "an earlier night's reason", Uncertain: true,
+				Withdrawn: []store.Withdrawal{{ID: "REC-OLD", At: at, Kept: true}},
+			}},
+		},
+	}, adv("REC-ONLY", affects("Debian:11", "gpac")), adv("REC-LIVE", affects("Debian:12", "gpac")))
+	dst, code, log := buildWithEOL(t, seed, catalog(debian11Sep, debian12),
+		fakeProvider{name: "osv", covers: []string{"Debian:12"}, advs: []advisory.Advisory{adv("REC-LIVE", affects("Debian:12", "gpac"))}})
+	if code != 0 {
+		t.Fatalf("Update = %d:\n%s", code, log)
+	}
+	_, m := openOut(t, dst)
+	b := m.Providers["osv"].FrozenBasis["Debian:11"]
+	if !b.Uncertain || len(b.Withdrawn) != 1 || !strings.Contains(b.Reason, "1 more withdrawn on 2026-11-30, recorded by an earlier build") {
+		t.Fatalf("basis %+v\n%s", b, log)
 	}
 }

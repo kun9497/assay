@@ -78,6 +78,12 @@ func wdArchive(t *testing.T, recs ...map[string]any) []byte {
 // it, seeded from seed when seed is not empty.
 func wdNight(t *testing.T, seed string, archive []byte) (string, string) {
 	t.Helper()
+	return wdNightEOL(t, seed, archive, catalog(debian6, debian12))
+}
+
+// wdNightEOL is wdNight with its own end-of-life calendar.
+func wdNightEOL(t *testing.T, seed string, archive []byte, eol fakeEOLSource) (string, string) {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/Debian/all.zip" {
 			http.NotFound(w, r)
@@ -91,7 +97,7 @@ func wdNight(t *testing.T, seed string, archive []byte) (string, string) {
 	var errOut bytes.Buffer
 	code := Update(context.Background(), dst, seed, "", false,
 		[]provider.Provider{osv.New([]string{"Debian"}, srv.URL).WithProgress(io.Discard)},
-		nil, nil, catalog(debian6, debian12), io.Discard, &errOut)
+		nil, nil, eol, io.Discard, &errOut)
 	if code != 0 {
 		t.Fatalf("Update = %d:\n%s", code, errOut.String())
 	}
