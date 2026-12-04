@@ -69,7 +69,10 @@ func TestCarryForward_AReissuedAdvisoryLeavesTheBasis(t *testing.T) {
 			ids: []string{"DEBIAN-CVE-2026-70001", "DEBIAN-CVE-2026-70002"}, kept: 2, unsure: true,
 			reason: []string{"1 of the carried advisories were then withdrawn upstream on 2026-12-01", "1 more withdrawn on 2026-11-30, recorded by an earlier build"},
 			scans:  map[string]int{"qa-1": 1, "qa-2": 1}},
-		{name: "day 5: quiet", feed: []map[string]any{rec("2", wdB, "2.0"), other}, frozen: true,
+		{
+			// Nothing withdrawn in the feed at all: the stored basis is the
+			// seed's, still uncertain, and the log must say so too.
+			name: "day 5: quiet", feed: []map[string]any{other}, frozen: true,
 			ids: []string{"DEBIAN-CVE-2026-70001", "DEBIAN-CVE-2026-70002"}, kept: 2, unsure: true,
 			reason: []string{"1 more withdrawn on 2026-11-30, recorded by an earlier build"}, scans: map[string]int{"qa-2": 1}},
 		{name: "day 6: the first re-issued under the key with a new fix", feed: []map[string]any{rec("1", "", "0.5"), other}, frozen: true,
@@ -178,5 +181,37 @@ func TestCarryForward_AReissuedAdvisoryLeavesTheBasis(t *testing.T) {
 		if hasLine && !strings.Contains(text.String(), b.Reason) {
 			t.Fatalf("%s: text status lacks the stored reason:\n%s", n.name, text.String())
 		}
+	}
+}
+
+// A vanished advisory -- gone from a key the provider still serves, with no
+// withdrawal -- that the upstream later publishes again under the frozen key
+// leaves the basis the same way a withdrawn one does.
+func TestCarryForward_AReissuedVanishedAdvisoryLeavesTheBasis(t *testing.T) {
+	pinCarryClock(t)
+	const key = "Debian:6.0"
+	other := wdRecord("DEBIAN-CVE-2026-90000", "qa-other", false, "Debian:12")
+	gone := reRecord("DEBIAN-CVE-2026-71000", "qa-gone", "", "2.0", key, "Debian:12")
+	kept := func(n string) map[string]any { return reRecord("DEBIAN-CVE-2026-7100"+n, "qa-"+n, "", "2.0", key) }
+	db, _ := wdNight(t, "", wdArchive(t, gone, kept("1"), kept("2"), kept("3"), other))
+	db, _ = wdNight(t, db, wdArchive(t, other))
+	prov, _ := wdMeta(t, db)
+	if b := prov.FrozenBasis[key]; len(b.Vanished) != 1 || !b.Uncertain {
+		t.Fatalf("night 2: basis %+v, want one vanished, uncertain", b)
+	}
+	db, log := wdNight(t, db, wdArchive(t, reRecord("DEBIAN-CVE-2026-71000", "qa-gone", "", "0.5", key, "Debian:12"), other))
+	prov, _ = wdMeta(t, db)
+	b, ok := prov.FrozenBasis[key]
+	if _, frozen := prov.Frozen[key]; !frozen || !ok {
+		t.Fatalf("night 3: frozen %v basis %v, want both\n%s", frozen, ok, log)
+	}
+	if len(b.Vanished) != 0 || b.Uncertain || !strings.Contains(b.Reason, "DEBIAN-CVE-2026-71000 re-issued upstream under the key this run") {
+		t.Fatalf("night 3: basis %+v, want the re-issued id gone and the basis certain\n%s", b, log)
+	}
+	if rc, _ := wdScan(t, db, "qa-gone"); rc != 0 {
+		t.Fatalf("night 3: scan of the re-issued package = %d, want 0 (its new fix)", rc)
+	}
+	if rc, _ := wdScan(t, db, "qa-1"); rc != 1 {
+		t.Fatalf("night 3: scan of a frozen package = %d, want 1", rc)
 	}
 }
