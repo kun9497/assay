@@ -240,9 +240,14 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	lines = append(lines, fmt.Sprintf("comparer: %s", comparerName(f.Package.Ecosystem)))
 
 	ev := f.Evidence
+	introduced := fmt.Sprintf("%q", ev.Introduced)
+	if ev.IntroducedExclusive {
+		// QA A6: the provider wrote a strict lower bound ("greater than").
+		introduced += " (exclusive)"
+	}
 	lines = append(lines, fmt.Sprintf(
-		"range:    type=%s introduced=%q fixed=%q lastAffected=%q",
-		ev.RangeType, ev.Introduced, ev.Fixed, ev.LastAffected))
+		"range:    type=%s introduced=%s fixed=%q lastAffected=%q",
+		ev.RangeType, introduced, ev.Fixed, ev.LastAffected))
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"
