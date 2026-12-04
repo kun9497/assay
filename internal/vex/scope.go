@@ -49,6 +49,12 @@ type Target struct {
 	// the table does not know exempted a package keyed Ubuntu:22.04:LTS,
 	// while the numeric spelling of the same release was refused).
 	UbuntuCodenameKey string
+	// Components is the scanned SBOM's containment and dependency graph,
+	// nil for every other target and for an SBOM that states none. A
+	// statement that groups subcomponents under a product that is not an
+	// image applies to a package only where this graph places the package
+	// inside that product and nowhere else (QA 2026-12-03 K2, D124 revised).
+	Components *pkgmeta.ComponentGraph
 }
 
 // imageRef is one image product of a statement, reduced to what can be

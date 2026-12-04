@@ -40,6 +40,15 @@ type bom struct {
 	SerialNumber string      `json:"serialNumber"`
 	Metadata     metadata    `json:"metadata"`
 	Components   []component `json:"components"`
+	// Dependencies is read for the component graph only (QA 2026-12-03
+	// K2): which application a library is part of, for a VEX statement
+	// scoped to one of them. It never adds or removes a package.
+	Dependencies []dependency `json:"dependencies"`
+}
+
+type dependency struct {
+	Ref       string   `json:"ref"`
+	DependsOn []string `json:"dependsOn"`
 }
 
 // metadata carries the document's subject: metadata.component is the slot
@@ -56,6 +65,7 @@ type component struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	PURL    string `json:"purl"`
+	BOMRef  string `json:"bom-ref"`
 	// CycloneDX lets a component carry its own components array. Reading only
 	// the top level would make those packages invisible — not skipped, but
 	// absent from every counter, which is worse than a counted skip because
@@ -148,7 +158,58 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 		catalogSubject(*doc.Metadata.Component, top, &target, &stats, own)
 	}
 	stats.SerialNumber = doc.SerialNumber
+	target.Components = componentGraph(doc)
 	return target, stats, nil
+}
+
+// componentGraph is the document's own statement of which component is part
+// of which (QA 2026-12-03 K2): a nested component is its parent's child, and
+// a dependencies[] entry makes each dependsOn reference a child of its ref.
+// metadata.component and bom.components are both walked; a top-level
+// component no edge reaches is a root of its own -- CycloneDX does not make
+// bom.components children of the subject, and reading it so would place
+// every library inside whatever application the document is about. nil when
+// the document states no relationship at all.
+func componentGraph(doc bom) *pkgmeta.ComponentGraph {
+	g := pkgmeta.NewComponentGraph()
+	var walk func(c component) int
+	walk = func(c component) int {
+		n := pkgmeta.ComponentNode{Ref: c.BOMRef, Name: c.Name, Version: c.Version}
+		if c.PURL != "" {
+			n.PURLs = []string{c.PURL}
+		}
+		i := g.Add(n)
+		for _, child := range c.Components {
+			g.Link(i, walk(child))
+		}
+		return i
+	}
+	if doc.Metadata.Component != nil {
+		walk(*doc.Metadata.Component)
+	}
+	for _, c := range doc.Components {
+		walk(c)
+	}
+	for _, d := range doc.Dependencies {
+		if d.Ref == "" {
+			continue
+		}
+		from := g.Ref(d.Ref)
+		for _, on := range d.DependsOn {
+			if on == "" {
+				continue
+			}
+			for _, child := range g.Ref(on) {
+				for _, parent := range from {
+					g.Link(parent, child)
+				}
+			}
+		}
+	}
+	if g.Edges() == 0 {
+		return nil
+	}
+	return g
 }
 
 // catalogSubject reads metadata.component after bom.components (QA

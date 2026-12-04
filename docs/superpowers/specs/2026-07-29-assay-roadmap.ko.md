@@ -5725,6 +5725,33 @@ subcomponent만 적용됐기 때문입니다.
 **차이.** grype는 문서가 어떤 이미지를 지목하든 패키지 문장을 적용합니다(D18 표의 D121 행이 이미
 그렇게 적고 있음). 따라서 공유하는 동작은 바뀌지 않습니다.
 
+**개정 (2026-12-04, QA K2).** "그것이 묶는 subcomponent는 여전히 모든 곳에 적용됩니다"를
+철회합니다. 이미지가 아닌 product — purl, `name@version`, bom-ref — 가 subcomponent를 묶는 것은
+*그 product 안의* 패키지에 대한 주장이며, 이제 그 주장은 스캔한 SBOM이 패키지를 그 안에 두는
+경우에만 적용됩니다. QA는 이미지 없이 결함을 재현했습니다. 두 CycloneDX 문서가 각각 다른
+애플리케이션 아래에 lodash 4.17.20을 두고, `vendor-console` 안의 lodash가 `not_affected`라는
+문장이 `other-console`의 Critical finding까지 면제했습니다(exit 1이 0이 됐고 경고도 없었음).
+규칙(A안): SBOM 자신의 관계를 구성요소 그래프로 읽습니다 — CycloneDX 중첩
+(`components[].components`)과 `dependencies[]`(`ref` → `dependsOn`), SPDX `CONTAINS`,
+`DEPENDS_ON`, `DESCRIBES`는 적힌 방향대로, `CONTAINED_BY`, `*DEPENDENCY_OF`, `DESCRIBED_BY`는
+반대쪽 끝에서 읽습니다. 모든 간선은 상위에서 하위로, 전이적으로 이어집니다. product는 purl(패턴으로:
+버전과 qualifier는 적었을 때만), bom-ref 또는 SPDXID, 글자 그대로의 purl, 또는 `name@version`으로
+노드를 지목합니다. 이름만으로는 아무것도 지목하지 않습니다. subcomponent는 finding 패키지의 모든
+목록 항목이 product에서 도달 가능하고, product를 거치지 않고 그 패키지에 닿는 모든 구성요소가 그
+자체로 product 안에 있을 때 적용됩니다. 거꾸로 말하면, 문서의 어떤 루트도, product 밖의 어떤
+구성요소도 product를 거치지 않고는 그 패키지에 닿지 않아야 합니다. 그렇지 않으면 finding은
+남고, stderr가 문장과 패키지마다 한 번 이유를 말합니다. 스캔에 읽을 관계가 없음(이미지, 디렉터리,
+바이너리, 관계 없는 SBOM), product가 SBOM에 없음, 또는 패키지가 product 밖의 특정 구성요소를
+통해서도 도달됨. 두 애플리케이션이 공유하는 패키지는 두 경로로 도달되는 하나의 finding이므로, 한
+애플리케이션에 대한 문장은 그것을 면제하지 않습니다. 두 애플리케이션이 모두 속한 상위로 범위를
+지정하면 면제합니다. 면제 사유는 `(inside <product> per this SBOM's component relationships)`로
+끝나, 무엇에 묶여 적용됐는지를 증거로 남깁니다. 바뀌지 않는 것: 패키지를 직접 지목하는 문장, 이미지
+product(D121의 문장 단위 범위, 그 subcomponent는 그래프와 무관하게 이미지에서 적용), 그리고
+보고서 형태(스키마 변경 없음 — 그래프는 내부용이고 증거는 `reason`과 stderr에 있음). 비용은
+D124 자신의 이유로 받아들였습니다. 읽을 관계가 없는 스캔(이미지 스캔, lockfile 디렉터리)에서는
+이미지가 아닌 product의 subcomponent가 더는 적용되지 않습니다. 남는 오류는 경고가 붙은 보고된
+finding이지, 소리 없는 면제가 아닙니다.
+
 ---
 
 ### D125 — native Leap의 `known_not_affected` 항목은 D108 미러의 no-fix range를 멈춘다

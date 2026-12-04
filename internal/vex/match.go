@@ -62,6 +62,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 	var live []liveStatement
 	var owner []int // owner[i] is the document statement i came from
 	roles := revisionRoles(docs, warn)
+	ix := newComponentIndex(target.Components)
 	for n, d := range docs {
 		if roles[n] == roleSuperseded {
 			// QA 2026-12-03 L2: an older revision of a document given
@@ -73,7 +74,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 			}
 			continue
 		}
-		ls, st := d.liveStatements(target, warn)
+		ls, st := d.liveStatements(target, ix, warn)
 		stats[n] = st
 		for _, s := range ls {
 			s.index += len(owner)
@@ -88,11 +89,23 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 		}
 	}
 	matched := make([]bool, len(owner))
+	// K2: one warning per statement and package a product-scoped
+	// subcomponent named but could not be held to its product, however many
+	// findings or bundled CVEs that package carries.
+	warnedMiss := map[string]bool{}
+	missed := func(ls liveStatement, pkgPURL string, m scopeMiss) {
+		key := fmt.Sprintf("%d %s %s", ls.index, pkgPURL, m.product)
+		if warnedMiss[key] {
+			return
+		}
+		warnedMiss[key] = true
+		warn(m.message(statementLabel(ls.stmt), pkgPURL))
+	}
 
 	for _, f := range findings {
 		// The finding's own names first: a statement about the errata id, or
 		// about a record that IS one vulnerability, exonerates the finding.
-		if st, ok := resolve(live, f, ownIdentifiers(f), target, matched); ok {
+		if st, ok := resolve(live, f, ownIdentifiers(f), target, ix, matched, missed); ok {
 			suppressed = append(suppressed, matcher.Suppressed{
 				Finding: f,
 				Reason:  st.reason,
@@ -115,7 +128,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 			if f.IsWaived(cve) {
 				continue
 			}
-			if st, ok := resolve(live, f, f.BundledNames(cve), target, matched); ok {
+			if st, ok := resolve(live, f, f.BundledNames(cve), target, ix, matched, missed); ok {
 				f = f.WithWaived(matcher.Waived{CVE: cve, Reason: st.reason, Source: "vex"})
 				stats[st.doc].Waived++
 				waived[st.doc]++
@@ -202,6 +215,10 @@ type liveProduct struct {
 	// hashes are the product's (QA 2026-12-03 L3): when set, the product and
 	// its subcomponents match only a package whose own digests agree.
 	hashes map[string]string
+	// nodes are the scanned SBOM's components this product names, resolved
+	// once per Apply (QA 2026-12-03 K2): a non-image product's
+	// subcomponents apply only to a package the SBOM places inside them.
+	nodes []int
 }
 
 // buildLiveProduct resolves one Product into its matchable form. A product
@@ -267,6 +284,18 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 	}
 	lp.hashes = p.Hashes
 	return lp, true
+}
+
+// resolveNodes finds, for this product and each nested product, the
+// scanned SBOM's components it names (K2). Only a non-image product that
+// groups subcomponents needs them; an image scopes its statement instead.
+func (lp *liveProduct) resolveNodes(ix *componentIndex) {
+	if lp.image == nil && len(lp.subcomponents) > 0 {
+		lp.nodes = ix.productNodes(*lp)
+	}
+	for i := range lp.subcomponents {
+		lp.subcomponents[i].resolveNodes(ix)
+	}
 }
 
 // hashesAgree reports whether a package's digests identify the build a
@@ -343,9 +372,15 @@ func imageAlsoNamedByID(img imageRef, id string, warn func(string)) imageRef {
 // viaSource names the source package when the match was a marked source
 // statement's (D121), so the reason can say the binary was exonerated
 // through its source rather than by its own name.
-func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource string) {
+//
+// within names the product when the match was one of its subcomponents and
+// the product is not an image: K2's rule (D124 revised) holds such a match
+// to the scanned SBOM's own relationships -- the package must be reached
+// through the product and through nothing else -- and the reason says which
+// product it was held to.
+func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource, within string) {
 	if len(lp.hashes) > 0 && !hashesAgree(lp.hashes, s.pkg.Digests) {
-		return false, false, ""
+		return false, false, "", ""
 	}
 	switch {
 	case lp.image != nil:
@@ -353,38 +388,69 @@ func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource s
 	case lp.isPURL && lp.isSource:
 		if s.ok && !s.pkg.MixedDebVendors {
 			if m, vl := sourcePatternMatches(lp.purl, s); m {
-				return true, vl, lp.purl.Name
+				return true, vl, lp.purl.Name, ""
 			}
 		}
 	case lp.isPURL:
 		if s.ok && !s.pkg.MixedDebVendors {
 			if m, vl := purlPatternMatches(lp.purl, &s); m {
-				return true, vl, ""
+				return true, vl, "", ""
 			}
 		}
 	case lp.exactID != "" && lp.exactID == s.raw:
-		return true, false, ""
+		return true, false, "", ""
 	}
 	if len(lp.subcomponents) > 0 && s.raw != "" {
 		for _, sc := range lp.subcomponents {
-			if m, vl, via := sc.matches(s); m {
-				return true, vl, via
+			m, vl, via, in := sc.matches(s)
+			if !m {
+				continue
 			}
+			if lp.image == nil {
+				// QA 2026-12-03 K2 (D124 revised). An image product scoped
+				// the whole statement to the target already (D121); any
+				// other product is a claim about the package INSIDE that
+				// product, and holds only where the scanned SBOM shows it
+				// there and nowhere else. Before, "lodash in vendor-console
+				// is not affected" waived lodash in other-console too.
+				ok, why := lp.within(s)
+				if !ok {
+					if s.misses != nil {
+						*s.misses = append(*s.misses, scopeMiss{product: productLabel(lp), why: why})
+					}
+					continue
+				}
+				in = productLabel(lp)
+			}
+			return true, vl, via, in
 		}
 	}
-	return false, false, ""
+	return false, false, "", ""
 }
 
 // subject is one finding's package as a product is matched against it: the
 // purl as written, parsed once per finding (ok false when there is none or
 // it does not parse), the package itself for a source statement's
 // Source.Name, and the target's Ubuntu codename.
+//
+// components is the scanned SBOM's component graph (nil when there is
+// none), and misses collects each product-scoped subcomponent that named the package
+// but could not be held to its product (K2), for resolve's warning.
 type subject struct {
-	raw      string
-	parsed   pkgmeta.PURL
-	ok       bool
-	pkg      pkgmeta.Package
-	codename string
+	raw        string
+	parsed     pkgmeta.PURL
+	ok         bool
+	pkg        pkgmeta.Package
+	codename   string
+	components *componentIndex
+	misses     *[]scopeMiss
+}
+
+// pkgNodes is the package's listings in the component graph. Computed only
+// when a product-scoped subcomponent has already named the package, which
+// is rare enough not to cache.
+func (s subject) pkgNodes() []int {
+	return s.components.packageNodes(s)
 }
 
 // isSourcePURL reports whether a document purl marks itself a source
@@ -733,7 +799,10 @@ type liveStatement struct {
 // rest into liveStatement. This runs once per Apply call, not once per
 // finding — a document with 500 statements and 500 findings must produce a
 // bounded number of warnings, not 250,000.
-func (d *Document) liveStatements(target Target, warn func(string)) ([]liveStatement, Stats) {
+//
+// ix is the scanned SBOM's component graph: each non-image product that
+// groups subcomponents is resolved against it here, once (K2).
+func (d *Document) liveStatements(target Target, ix *componentIndex, warn func(string)) ([]liveStatement, Stats) {
 	live := make([]liveStatement, 0, len(d.Statements))
 	stats := Stats{Statements: len(d.Statements)}
 	for i, s := range d.Statements {
@@ -809,6 +878,7 @@ func (d *Document) liveStatements(target Target, warn func(string)) ([]liveState
 			if !ok {
 				continue
 			}
+			lp.resolveNodes(ix)
 			if lp.image != nil {
 				scoped = true
 				if !lp.image.matches(target) {
@@ -884,14 +954,20 @@ func (d *Document) liveStatements(target Target, warn func(string)) ([]liveState
 //
 // identifiers is the names the statements are matched against: the finding's
 // own, or one CVE it bundles (D171).
-func resolve(live []liveStatement, f matcher.Finding, identifiers []string, target Target, matched []bool) (result, bool) {
+//
+// ix is the component graph product-scoped subcomponents are held to (K2),
+// and missed receives each statement that named the package only through a
+// product the graph could not place it in, when no product of that
+// statement matched otherwise.
+func resolve(live []liveStatement, f matcher.Finding, identifiers []string, target Target, ix *componentIndex, matched []bool,
+	missed func(liveStatement, string, scopeMiss)) (result, bool) {
 	pkgPURL := f.Package.PURL
 	// Strict on this side too: a package purl repeating a qualifier key
 	// answers to neither of its values rather than to whichever came first.
 	pkgParsed, pkgErr := pkgmeta.ParsePURLStrict(pkgPURL)
 	s := subject{
 		raw: pkgPURL, parsed: pkgParsed, ok: pkgPURL != "" && pkgErr == nil,
-		pkg: f.Package, codename: target.UbuntuCodename,
+		pkg: f.Package, codename: target.UbuntuCodename, components: ix,
 	}
 	if target.UbuntuCodenameKey != "" && f.Package.Ecosystem != "" && f.Package.Ecosystem != target.UbuntuCodenameKey {
 		s.codename = ""
@@ -904,6 +980,7 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 		best     liveStatement
 		bestVL   bool
 		bestVia  string
+		bestIn   string
 		haveBest bool
 	)
 	for _, ls := range live {
@@ -913,15 +990,20 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 		var (
 			hit         bool
 			versionless bool
-			via         string
+			via, in     string
+			misses      []scopeMiss
 		)
+		s.misses = &misses
 		for _, p := range ls.products {
-			if m, vl, v := p.matches(s); m {
-				hit, versionless, via = true, vl, v
+			if m, vl, v, w := p.matches(s); m {
+				hit, versionless, via, in = true, vl, v, w
 				break
 			}
 		}
 		if !hit {
+			for _, m := range misses {
+				missed(ls, s.raw, m)
+			}
 			continue
 		}
 		matched[ls.index] = true
@@ -932,7 +1014,7 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 		// consequence of scanning forward, with no separate Order
 		// comparison needed.
 		if !haveBest || !ls.timestamp.Before(best.timestamp) {
-			best, bestVL, bestVia, haveBest = ls, versionless, via, true
+			best, bestVL, bestVia, bestIn, haveBest = ls, versionless, via, in, true
 		}
 	}
 	// The winning statement may be a valid "affected"/"under_investigation"
@@ -943,7 +1025,12 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 	if !haveBest || !best.suppresses {
 		return result{}, false
 	}
-	return result{reason: reasonFor(best, bestVL, bestVia), doc: best.doc}, true
+	reason := reasonFor(best, bestVL, bestVia)
+	if bestIn != "" {
+		// K2: the evidence that held the statement to its product.
+		reason += " (inside " + bestIn + " per this SBOM's component relationships)"
+	}
+	return result{reason: reason, doc: best.doc}, true
 }
 
 // inventoryPURLVersion is the version a version-less package purl stands
