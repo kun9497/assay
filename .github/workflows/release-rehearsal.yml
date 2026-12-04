@@ -1,0 +1,139 @@
+# Release rehearsal (QA 2026-12-04, never merged): the release path of
+# release.yml on a branch, with a throwaway signing key and no tag, release
+# or pin leaving the runner. This commit pins the rehearsal key in both
+# installers BEFORE the build, so the archives are verified by the
+# installers of the very commit that built them, with no key swapped in
+# between. The tag v0.19.3 exists only in the runner's clone. Nothing is
+# published: the publish and pin commands are printed, not run.
+name: release-rehearsal
+
+on:
+  push:
+    branches: ["rehearsal/**"]
+
+permissions:
+  contents: read
+
+env:
+  REHEARSAL_TAG: v0.19.3
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Hold the toolchain to go.mod's floor
+        run: sh scripts/check-go-toolchain.sh
+      - name: Tag locally only (never pushed)
+        run: |
+          git tag "$REHEARSAL_TAG" "$GITHUB_SHA"
+          git ls-remote --tags origin "$REHEARSAL_TAG" | grep . && { echo "the tag exists on origin -- not a rehearsal"; exit 1; } || true
+      - name: Verify the tagged installers' platform versions
+        run: sh scripts/prepare-release.sh --check "$REHEARSAL_TAG"
+      - name: Release notes from CHANGELOG.md
+        run: |
+          python3 scripts/release-notes.py "$REHEARSAL_TAG" >"$RUNNER_TEMP/release-notes.md"
+          grep -n "schema 25\|schemaVersion. 25\|25" "$RUNNER_TEMP/release-notes.md" | head -5
+          grep -n "sidecar" "$RUNNER_TEMP/release-notes.md" | head -5
+      - uses: ./.github/actions/setup-cosign
+      # .goreleaser.yaml signs with --key env://COSIGN_PRIVATE_KEY: the
+      # variable holds the key itself, as the release secret does.
+      - name: Load the rehearsal key the way the release secret is loaded
+        run: |
+          {
+            echo "COSIGN_PRIVATE_KEY<<REHEARSAL_KEY_END"
+            cat .rehearsal/rehearsal.key
+            echo "REHEARSAL_KEY_END"
+          } >>"$GITHUB_ENV"
+      - name: Build and sign with GoReleaser, publishing nothing
+        uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          version: "v2.20.2"
+          args: release --clean --skip=publish,announce --release-notes=${{ runner.temp }}/release-notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COSIGN_PASSWORD: assay-rehearsal-only
+      - name: The signature verifies against the rehearsal key, and not the production key
+        run: |
+          sums=$(ls dist/assay_*_checksums.txt)
+          cosign verify-blob --key .rehearsal/rehearsal.pub --signature "$sums.sig" --insecure-ignore-tlog "$sums"
+          if cosign verify-blob --key internal/dbcmd/trust/keys/*.pub --signature "$sums.sig" --insecure-ignore-tlog "$sums" 2>/dev/null; then
+            echo "the production key verified a rehearsal signature"; exit 1
+          fi
+          sha256sum dist/*.tar.gz dist/*.zip | tee "$RUNNER_TEMP/local-sums.txt"
+          diff <(sort -k2 "$RUNNER_TEMP/local-sums.txt" | sed 's#dist/##') <(sort -k2 "$sums")
+      - name: Verify the release with the tagged installer before publishing
+        run: sh scripts/verify-release.sh "$REHEARSAL_TAG" "$GITHUB_SHA" dist
+      - name: The publish and pin commands (printed, not run)
+        run: |
+          cp "$RUNNER_TEMP/release-notes.md" dist/release-notes.md
+          latest=$(python3 scripts/release-pins.py latest --tag "$REHEARSAL_TAG")
+          {
+            echo "NOT RUN: gh release edit $REHEARSAL_TAG --draft=false --latest=$latest"
+            echo "NOT RUN: python3 scripts/release-pins.py pin --sha $GITHUB_SHA --tag $REHEARSAL_TAG"
+          } | tee dist/not-run.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-dist
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*_checksums.txt
+            dist/*_checksums.txt.sig
+            dist/release-notes.md
+            dist/not-run.txt
+          retention-days: 7
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rehearsal-dist
+          path: rehearsal-dist
+      - name: install.sh at this commit, from the rehearsal assets
+        if: runner.os != 'Windows'
+        run: |
+          git show "$GITHUB_SHA:install.sh" >"$RUNNER_TEMP/install.sh"
+          env -u ASSAY_ALLOW_UNSIGNED ASSAY_RELEASE_DIR="$PWD/rehearsal-dist" sh "$RUNNER_TEMP/install.sh" -b "$RUNNER_TEMP/bin" "$REHEARSAL_TAG"
+          "$RUNNER_TEMP/bin/assay" version | tee "$RUNNER_TEMP/v.txt"
+          grep -q "assay ${REHEARSAL_TAG#v} (commit $GITHUB_SHA," "$RUNNER_TEMP/v.txt"
+      - name: install.ps1 at this commit, from the rehearsal assets (PowerShell 7)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git show "${env:GITHUB_SHA}:install.ps1" | Set-Content -Encoding ascii "$env:RUNNER_TEMP\install.ps1"
+          $env:ASSAY_RELEASE_DIR = "$PWD\rehearsal-dist"
+          & "$env:RUNNER_TEMP\install.ps1" -BinDir "$env:RUNNER_TEMP\bin" -Version $env:REHEARSAL_TAG
+          $v = & "$env:RUNNER_TEMP\bin\assay.exe" version
+          $v
+          if ($v -notlike "assay $($env:REHEARSAL_TAG.Substring(1)) (commit $env:GITHUB_SHA,*") { throw "wrong binary: $v" }
+      - name: install.ps1 under Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:ASSAY_RELEASE_DIR = "$PWD\rehearsal-dist"
+          & "$env:RUNNER_TEMP\install.ps1" -BinDir "$env:RUNNER_TEMP\bin51" -Version $env:REHEARSAL_TAG
+          $v = & "$env:RUNNER_TEMP\bin51\assay.exe" version
+          $v
+          if ($v -notlike "assay $($env:REHEARSAL_TAG.Substring(1)) (commit $env:GITHUB_SHA,*") { throw "wrong binary: $v" }
+      - name: A tampered archive is refused
+        if: runner.os != 'Windows'
+        run: |
+          cp -r rehearsal-dist tampered
+          for f in tampered/*.tar.gz; do printf 'x' >>"$f"; done
+          if env -u ASSAY_ALLOW_UNSIGNED ASSAY_RELEASE_DIR="$PWD/tampered" sh "$RUNNER_TEMP/install.sh" -b "$RUNNER_TEMP/bin2" "$REHEARSAL_TAG"; then
+            echo "a tampered archive installed"; exit 1
+          fi

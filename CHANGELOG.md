@@ -5,7 +5,7 @@ All notable changes to this project are documented here. The format follows
 [Semantic Versioning](https://semver.org/). Unless an entry says otherwise, the JSON report
 `schemaVersion` is unchanged. The database store schema has been 9 since v0.1.0.
 
-## [Unreleased]
+## [0.19.3] - 2026-12-04
 
 ### Changed
 

@@ -40,7 +40,7 @@ param(
 )
 
 # Set by scripts/prepare-release.sh when preparing a release.
-$DefaultVersion = 'v0.19.2'
+$DefaultVersion = 'v0.19.3'
 $Repo = 'kun9497/assay'
 
 # The public keys this installer trusts, PEM, one per release signing key.
@@ -48,8 +48,8 @@ $Repo = 'kun9497/assay'
 # BEGIN TRUSTED KEYS
 $TrustedKeys = @'
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIJp1pXQuHML8/s3OnIas+O/upoke
-VxyV0PZvba/q+F7T/1S10tKP7JL5QUE9DXJZPcYDVWoCyvM0NfUJuNvv0Q==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZArrQZWl/XOTy1FyEWu/YVl9lOuf
+SyJaZGgD+G/jb9JxSLsoyZu+w6/aBq6x2tsiEY7iwAZrjbo13xAk4Jtfgg==
 -----END PUBLIC KEY-----
 '@
 # END TRUSTED KEYS

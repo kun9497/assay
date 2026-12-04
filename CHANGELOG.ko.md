@@ -5,7 +5,7 @@
 [Semantic Versioning](https://semver.org/)을 사용합니다. 항목에 따로 적혀 있지 않은 한 JSON 보고서의
 `schemaVersion`은 바뀌지 않았습니다. 데이터베이스 저장소 스키마는 v0.1.0 이후 계속 9입니다.
 
-## [Unreleased]
+## [0.19.3] - 2026-12-04
 
 ### Changed
 
