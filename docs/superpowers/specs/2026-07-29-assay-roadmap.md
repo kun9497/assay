@@ -4803,6 +4803,27 @@ really retracted after a release froze stays reported on it. The count floors co
 (2.9% of the key, none of it on the differential's image); the rebuild of 2026-11-24 is seeded from
 `sha256:5b3e4a5e…`, which holds them.
 
+**Revised (2026-12-04, QA I4): a retraction is told from an end-of-support cleanup.** The OSV
+provider now hands carry-forward its explicit withdrawals — id, keys and the upstream's withdrawal
+time. A seed advisory withdrawn under a release the upstream still served is a retraction and is
+never restored, by the whole-key rule or the entry-level one; that holds when it was the key's last
+advisory, a 100% loss by count, so a count never decides it. Such a key is **retired**, not frozen:
+it leaves `Ecosystems`, a scan reports its packages not evaluated exactly as an unseeded build does,
+and `Provenance.Retired` keeps the withdrawals that emptied it. A withdrawal is read as an
+end-of-support cleanup, and the record kept as above, when the key was already frozen in the seed and
+is past its EOL (the 2026-11-24 shape), or when it comes in bulk under a release past its EOL — at
+least ten under the key in one run and at least half of what the seed held there. Every freeze now
+records its basis (`Provenance.FrozenBasis`: reason, `uncertain`, the withdrawals involved), carried
+into the next seeded build so the evidence survives an upstream that stops shipping the withdrawn
+record. A basis is **uncertain** where the evidence cannot separate the two: withdrawals kept as
+cleanup (a genuine retraction among them is indistinguishable), records gone from keys the provider
+still serves with no withdrawal to say why, and providers that report no withdrawals at all (every
+provider but OSV); the build log and `db status` mark such a key `[basis uncertain]`. Measured on the
+QA's own round-8 replay: the withdrawn Debian 6.0 advisory is absent seeded and unseeded alike (scan
+exit 2 both), a release that vanished with no withdrawal stays frozen (exit 1), and a withdrawn
+sibling beside a live one leaves exit 0. The basis is database metadata; the JSON report is
+unchanged.
+
 **What this does not do.** A frozen record is never refreshed: the upstream stopped, so there
 is nothing to refresh it from, and the disclosure is the honest substitute. A schema bump that
 changes the advisory RECORD's JSON (not the index) would need a converter before the frozen

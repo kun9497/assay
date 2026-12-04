@@ -419,6 +419,75 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	// seed counts printKeyCounts reports against, and those lines are the
 	// nightly's erosion signal on every seeded build, not only on one that
 	// carried.
+	// QA 2026-12-02 I4: each provider's explicit withdrawals this run, by
+	// advisory id. A seed advisory the upstream withdrew is never restored
+	// -- not under a key it stopped serving (whole-key), nor under a stopped
+	// past-EOL key (entry-level) -- whatever the counts say: a key whose last
+	// advisory was withdrawn is a 100% loss by count and still no
+	// end-of-support cleanup.
+	withdrawnBy := map[string]map[string]store.Withdrawal{}
+	for name, prov := range running {
+		for _, wd := range prov.Withdrawals {
+			if withdrawnBy[name] == nil {
+				withdrawnBy[name] = map[string]store.Withdrawal{}
+			}
+			withdrawnBy[name][wd.ID] = wd
+		}
+	}
+	// OSV's withdrawn retracts the record as a whole, so it answers for every
+	// key the seed holds the record under; Keys only count the bulk rule.
+	explicitly := func(name, id, _ string) (store.Withdrawal, bool) {
+		wd, ok := withdrawnBy[name][id]
+		return wd, ok
+	}
+	excluded := map[string][]store.Withdrawal{}
+	// keptWithdrawn are explicit withdrawals read as end-of-support cleanup
+	// and kept (D110 revised 2026-11-24): their basis is marked uncertain,
+	// since a genuine retraction among them cannot be told apart.
+	keptWithdrawn := map[string][]store.Withdrawal{}
+	// An explicit withdrawal is an end-of-support cleanup, not a retraction,
+	// when the upstream had already stopped serving the release (the key was
+	// frozen in the seed and is past EOL -- OSV withdrew 1,360 Debian:11
+	// records three months after it stopped serving bullseye), or when it
+	// withdraws in bulk under a release past its EOL: at least
+	// eosBulkWithdrawals records under the key in one run, and at least half
+	// of what the seed held there. A count alone never decides it: a key's
+	// last advisory withdrawn is a 100% loss and one record, and that is a
+	// retraction (QA I4).
+	eosCleanup := map[string]bool{}
+	{
+		under := map[string]int{}
+		for key := range past {
+			name := owner[key]
+			if name == "" {
+				name = whole[key]
+			}
+			for _, wd := range withdrawnBy[name] {
+				if slices.Contains(wd.Keys, key) {
+					under[key]++
+				}
+			}
+		}
+		var bulk []string
+		for _, key := range sortedKeys(under) {
+			if under[key] >= eosBulkWithdrawals {
+				bulk = append(bulk, key)
+			}
+		}
+		if len(bulk) > 0 {
+			held, err := seedRecordsUnder(src, bulk)
+			if err != nil {
+				return carryResult{}, fmt.Errorf("count seed %s: %w", label, err)
+			}
+			for _, key := range bulk {
+				if under[key]*2 >= held[key] {
+					eosCleanup[key] = true
+				}
+			}
+		}
+	}
+	cleanup := func(name, key string) bool { return eosCleanup[key] || frozenBefore(name, key) }
+
 	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed}
 	wholeN := map[string]int{}
 	wholeWithdrawn := map[string]int{}
@@ -479,6 +548,16 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			if !ok {
 				continue
 			}
+			if wd, ok := explicitly(name, a.ID, key); ok {
+				if !cleanup(name, key) {
+					excluded[key] = append(excluded[key], wd)
+					continue
+				}
+				keptWithdrawn[key] = append(keptWithdrawn[key], wd)
+				wholeN[key]++
+				carried = append(carried, entriesUnder(a, key)...)
+				continue
+			}
 			// Observable only by the provider that ran: a live key of ANOTHER
 			// provider was never this provider's record to re-emit, so it says
 			// nothing about whether this one was withdrawn.
@@ -503,8 +582,17 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			if err != nil {
 				return err
 			}
+			wd, gone := explicitly(owner[key], a.ID, key)
 			switch {
-			case !ok && stopped[key]:
+			case !ok && gone && !stopped[key] && !eosCleanup[key]:
+				// Withdrawn upstream under a release it still served: a
+				// retraction, never restored (QA I4).
+				withdrawn[key]++
+				excluded[key] = append(excluded[key], wd)
+			case !ok && (stopped[key] || (gone && eosCleanup[key])):
+				if gone {
+					keptWithdrawn[key] = append(keptWithdrawn[key], wd)
+				}
 				kept[key]++
 				carried = append(carried, entriesUnder(a, key)...)
 			case !ok:
@@ -534,7 +622,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		return res, err
 	}
 
-	setFrozen := func(name, key string) time.Time {
+	setFrozen := func(name, key string, basis store.FreezeBasis) time.Time {
 		prov := running[name]
 		frozen := make(map[string]time.Time, len(prov.Frozen)+1)
 		for k, v := range prov.Frozen {
@@ -543,17 +631,48 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		since := freezeSince(seedMeta, name, key)
 		frozen[key] = since
 		prov.Frozen = frozen
+		prov.FrozenBasis = withBasis(prov.FrozenBasis, key, carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis))
 		running[name] = prov
 		return since
 	}
 	for _, key := range sortedKeys(whole) {
 		name := whole[key]
+		if wholeN[key] == 0 && len(excluded[key]) > 0 {
+			// QA I4: every seed advisory under the key was explicitly
+			// withdrawn. Not frozen, not covered: a scan reports its packages
+			// not evaluated, exactly as a build with no seed would.
+			prov := running[name]
+			basis := store.FreezeBasis{
+				Reason:    fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", len(excluded[key])),
+				Withdrawn: sortedWithdrawals(excluded[key]),
+			}
+			prov.Retired = withBasis(prov.Retired, key, basis)
+			running[name] = prov
+			fmt.Fprintf(stderr, "%s emitted nothing for %s and withdrew every advisory seed %s held under it (%s); not carried, not frozen -- %s is no longer covered\n",
+				name, key, label, withdrawalIDs(basis.Withdrawn), key)
+			continue
+		}
 		prov := running[name]
 		ecos := append(slices.Clone(prov.Ecosystems), key)
 		slices.Sort(ecos)
 		prov.Ecosystems = ecos
 		running[name] = prov
-		since := setFrozen(name, key)
+		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key])}
+		switch {
+		case !running[name].WithdrawalsReported:
+			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
+			basis.Uncertain = true
+		case len(keptWithdrawn[key]) > 0:
+			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]))
+			basis.Uncertain = true
+			basis.Withdrawn = sortedWithdrawals(append(slices.Clone(basis.Withdrawn), keptWithdrawn[key]...))
+		case wholeWithdrawn[key] > 0:
+			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d advisor(ies) also left keys it still serves with no withdrawal to say why", wholeWithdrawn[key])
+			basis.Uncertain = true
+		default:
+			basis.Reason = "the upstream stopped serving the key and withdrew none of the advisories carried"
+		}
+		since := setFrozen(name, key, basis)
 		// The carried key is dated by its freeze, in KeyAsOf as well as in
 		// Frozen: the provider did not fetch it this run, so this run's
 		// KeyAsOf has no entry for it, and a reader falling back to the
@@ -576,7 +695,28 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		if n := wholeWithdrawn[key]; n > 0 {
 			line += fmt.Sprintf("; %d not re-emitted despite affecting a key %s still serves, left withdrawn (D16)", n, name)
 		}
+		if n := len(excluded[key]); n > 0 {
+			line += fmt.Sprintf("; %d withdrawn upstream, not carried (%s)", n, withdrawalIDs(basis.Withdrawn))
+		}
+		if basis.Uncertain {
+			line += "; basis uncertain: " + basis.Reason
+		}
 		fmt.Fprintln(stderr, line)
+	}
+	// A key retired by withdrawal stays recorded as such while nothing
+	// serves it again, so the next seeded build still says why it is gone.
+	for _, name := range sortedKeys(running) {
+		for _, key := range sortedKeys(seedMeta.Providers[name].Retired) {
+			if _, live := owner[key]; live {
+				continue
+			}
+			if _, now := running[name].Retired[key]; now {
+				continue
+			}
+			prov := running[name]
+			prov.Retired = withBasis(prov.Retired, key, seedMeta.Providers[name].Retired[key])
+			running[name] = prov
+		}
 	}
 	for _, key := range sortedKeys(entry) {
 		if restored[key] == 0 && withdrawn[key] == 0 && kept[key] == 0 {
@@ -584,7 +724,20 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		}
 		var parts []string
 		if restored[key] > 0 || kept[key] > 0 {
-			since := setFrozen(owner[key], key)
+			basis := store.FreezeBasis{
+				Reason:    "past end of life; entries the upstream dropped from records it still publishes, or records it stopped serving, restored from the seed",
+				Withdrawn: sortedWithdrawals(excluded[key]),
+			}
+			switch {
+			case len(keptWithdrawn[key]) > 0:
+				basis.Uncertain = true
+				basis.Reason += fmt.Sprintf("; %d withdrawn upstream after the release ended, read as end-of-support cleanup and kept -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]))
+				basis.Withdrawn = sortedWithdrawals(append(slices.Clone(basis.Withdrawn), keptWithdrawn[key]...))
+			case !running[owner[key]].WithdrawalsReported && kept[key] > 0:
+				basis.Uncertain = true
+				basis.Reason += fmt.Sprintf("; %s reports no withdrawals, so a retraction cannot be ruled out", owner[key])
+			}
+			since := setFrozen(owner[key], key, basis)
 			parts = append(parts, fmt.Sprintf("restored its entry on %d advisories re-emitted without it, frozen since %s",
 				restored[key], since.Format("2006-01-02")))
 		}
@@ -594,6 +747,9 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		if withdrawn[key] > 0 {
 			parts = append(parts, fmt.Sprintf("%d not re-emitted at all, left withdrawn (D16)", withdrawn[key]))
 		}
+		if n := len(excluded[key]); n > 0 {
+			parts = append(parts, fmt.Sprintf("%d of them withdrawn upstream (%s)", n, withdrawalIDs(sortedWithdrawals(excluded[key]))))
+		}
 		why := "no record new to it this run"
 		if r, ok := remnant[key]; ok {
 			why = r
@@ -601,6 +757,64 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		fmt.Fprintf(stderr, "%s (past EOL since %s, %s): %s\n", key, entry[key], why, strings.Join(parts, "; "))
 	}
 	return res, nil
+}
+
+// eosBulkWithdrawals is the fewest explicit withdrawals under one past-EOL
+// key in one run that can read as an end-of-support cleanup rather than
+// retractions (QA I4). The one measured cleanup withdrew 1,360; a retraction
+// is one record, or a handful. Ten keeps a small release's cleanup in reach
+// while no single retraction, nor a few, can trip it.
+const eosBulkWithdrawals = 10
+
+// withBasis returns m with key set to b, copied so a seed's map is never
+// written through.
+func withBasis(m map[string]store.FreezeBasis, key string, b store.FreezeBasis) map[string]store.FreezeBasis {
+	out := make(map[string]store.FreezeBasis, len(m)+1)
+	for k, v := range m {
+		out[k] = v
+	}
+	out[key] = b
+	return out
+}
+
+// carriedBasis is this run's basis plus the withdrawals the seed's basis for
+// the same key recorded (QA I4): an upstream that later stops publishing the
+// withdrawn record must not erase the evidence of why it is absent.
+func carriedBasis(seed, now store.FreezeBasis) store.FreezeBasis {
+	seen := map[string]bool{}
+	for _, wd := range now.Withdrawn {
+		seen[wd.ID] = true
+	}
+	for _, wd := range seed.Withdrawn {
+		if !seen[wd.ID] {
+			seen[wd.ID] = true
+			now.Withdrawn = append(now.Withdrawn, wd)
+		}
+	}
+	now.Withdrawn = sortedWithdrawals(now.Withdrawn)
+	return now
+}
+
+func sortedWithdrawals(in []store.Withdrawal) []store.Withdrawal {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b store.Withdrawal) int { return strings.Compare(a.ID, b.ID) })
+	return slices.CompactFunc(out, func(a, b store.Withdrawal) bool { return a.ID == b.ID })
+}
+
+// withdrawalIDs renders up to five ids, then a count.
+func withdrawalIDs(wds []store.Withdrawal) string {
+	var ids []string
+	for i, wd := range wds {
+		if i == 5 {
+			ids = append(ids, fmt.Sprintf("and %d more", len(wds)-5))
+			break
+		}
+		ids = append(ids, wd.ID+" withdrawn "+wd.At.Format("2006-01-02"))
+	}
+	return strings.Join(ids, ", ")
 }
 
 // seedRecordsUnder counts the seed's records carrying an entry under each of

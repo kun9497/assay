@@ -401,6 +401,10 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	// lines follow: a build that ran with neither Rocky Linux nor AlmaLinux
 	// enabled prints an honest all-zero line rather than staying silent,
 	// which is indistinguishable from "this counter does not exist".
+	// QA I4: the explicit withdrawals reach carry-forward, so a seed's copy
+	// of a withdrawn advisory is never restored under a key the upstream
+	// stopped serving.
+	prov.Withdrawals, prov.WithdrawalsReported = st.withdrawals, true
 	fmt.Fprintln(p.progress, "osv: "+st.String())
 	fmt.Fprintln(p.progress, revs.String())
 	if line := revs.conflictLine(); line != "" {

@@ -324,7 +324,9 @@ func TestCarryForward_T5_StatusListsFrozenKeys(t *testing.T) {
 	if code := Status(frozenDB, &out, &errOut); code != 0 {
 		t.Fatalf("Status = %d:\n%s", code, errOut.String())
 	}
-	const want = "frozen:     Retired-Eco since 2026-06-30 (osv)"
+	// The fake provider reports no withdrawals, so the freeze cannot rule a
+	// retraction out and the status line says so (QA I4).
+	const want = "frozen:     Retired-Eco since 2026-06-30 (osv) [basis uncertain]"
 	if !strings.Contains(out.String(), want+"\n") {
 		t.Errorf("status does not carry %q:\n%s", want, out.String())
 	}
@@ -385,7 +387,7 @@ func TestCarryForward_T6_LiveKeysAreNeverCarried(t *testing.T) {
 		t.Error("OSV-WD-BOTH is back under Go")
 	}
 	const line = "osv emitted nothing for Retired-Eco; carried 2 advisories from seed"
-	const withdrawn = "; 1 not re-emitted despite affecting a key osv still serves, left withdrawn (D16)\n"
+	const withdrawn = "; 1 not re-emitted despite affecting a key osv still serves, left withdrawn (D16)"
 	if !strings.Contains(logs, line) || !strings.Contains(logs, withdrawn) {
 		t.Errorf("stderr lacks %q ... %q:\n%s", line, withdrawn, logs)
 	}

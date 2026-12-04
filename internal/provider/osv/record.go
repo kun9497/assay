@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // SourceName identifies records this provider supplied (D15's groundwork for
@@ -320,7 +322,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 	// false positive. Dropped here rather than at query time so no lookup path
 	// can forget the check (D16).
 	if r.Withdrawn != nil {
-		st.countWithdrawn(data, wantEcosystem)
+		st.countWithdrawn(data, wantEcosystem, r.ID, *r.Withdrawn)
 		return advisory.Advisory{}, false, nil
 	}
 
@@ -705,6 +707,9 @@ type stats struct {
 	// and telling an upstream withdrawal from a parse or fetch fault took a
 	// re-download of the archive, a day after the fact.
 	Withdrawn map[string]int
+	// withdrawals is the same drop as ids, keys and withdrawal times, handed
+	// to carry-forward through Provenance.Withdrawals (QA I4).
+	withdrawals []store.Withdrawal
 }
 
 // entrySeverity is one affected entry's own ratings, deduplicated in order,
@@ -760,7 +765,7 @@ func uniformAffectedSeverity(affected []rawAffected) []advisory.Severity {
 // entries, the Echo sentinel (D92), GIT-only ranges -- applies here too,
 // with no second copy of it to drift (third review: the sentinel and
 // GIT-only entries had been counted though the live path stores neither).
-func (s *stats) countWithdrawn(data []byte, wantEcosystem string) {
+func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Time) {
 	if s == nil {
 		return
 	}
@@ -781,11 +786,17 @@ func (s *stats) countWithdrawn(data []byte, wantEcosystem string) {
 		s.Withdrawn = map[string]int{}
 	}
 	seen := map[string]bool{}
+	var keys []string
 	for _, af := range a.Affected {
 		if e := af.Ecosystem; familyMatches(e, wantEcosystem) && !seen[e] {
 			seen[e] = true
 			s.Withdrawn[e]++
+			keys = append(keys, e)
 		}
+	}
+	if len(keys) > 0 {
+		slices.Sort(keys)
+		s.withdrawals = append(s.withdrawals, store.Withdrawal{ID: id, Keys: keys, At: at.UTC()})
 	}
 }
 

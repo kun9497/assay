@@ -114,3 +114,53 @@ func TestCarryForward_AFrozenKeyThatIsNoEndedReleaseStillTakesWithdrawals(t *tes
 		t.Errorf("Lookup(Retired-Eco, beta) = %v, want none", got)
 	}
 }
+
+// QA I4 on D110's 2026-11-24 shape: the records OSV left out under a release
+// it had stopped serving were EXPLICITLY withdrawn. Under a key the seed held
+// frozen, that is an end-of-support cleanup: kept, and the basis says the
+// withdrawals were read so and cannot be told from a retraction. Under the
+// same key not yet frozen, the same two withdrawals are retractions.
+func TestCarryForward_ExplicitWithdrawalsUnderAFrozenReleaseAreKeptAsCleanup(t *testing.T) {
+	pinCarryClock(t)
+	wds := []store.Withdrawal{
+		{ID: "REC-ONLY", Keys: []string{"Debian:11"}, At: frozenEarlier.AddDate(0, 3, 0)},
+		{ID: "REC-BOTH", Keys: []string{"Debian:11", "Debian:12"}, At: frozenEarlier.AddDate(0, 3, 0)},
+	}
+	for _, tc := range []struct {
+		name   string
+		frozen map[string]time.Time
+		want   []string
+	}{
+		{"frozen", map[string]time.Time{"Debian:11": frozenEarlier}, []string{"REC-BOTH", "REC-ONLY"}},
+		{"not yet frozen", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := carrySeed(t, map[string]store.Provenance{
+				"osv": {Ecosystems: []string{"Debian:11", "Debian:12"}, DataAsOf: seedFreezeTime, Frozen: tc.frozen},
+			},
+				adv("REC-R1", affects("Debian:11", "libfoo"), affects("Debian:12", "libfoo")),
+				adv("REC-ONLY", affects("Debian:11", "gpac")),
+				adv("REC-BOTH", affects("Debian:11", "gpac"), affects("Debian:12", "gpac")),
+				adv("REC-LIVE", affects("Debian:12", "gpac")),
+				adv("REC-DLA", affects("Debian:11", "libbar")),
+			)
+			dst, code, logs := buildWithEOL(t, seed, catalog(debian11Sep, debian12),
+				fakeProvider{name: "osv", covers: []string{"Debian:11", "Debian:12"}, withdrawals: wds,
+					advs: []advisory.Advisory{adv("REC-R1", affects("Debian:12", "libfoo")), adv("REC-DLA", affects("Debian:11", "libbar"))}})
+			if code != 0 {
+				t.Fatalf("Update = %d:\n%s", code, logs)
+			}
+			db, m := openOut(t, dst)
+			if got := lookupIDs(t, db, "Debian:11", "gpac"); !slices.Equal(got, tc.want) {
+				t.Errorf("Lookup(Debian:11, gpac) = %v, want %v:\n%s", got, tc.want, logs)
+			}
+			basis := m.Providers["osv"].FrozenBasis["Debian:11"]
+			if tc.frozen != nil && (!basis.Uncertain || len(basis.Withdrawn) != 2) {
+				t.Errorf("basis = %+v, want uncertain with both withdrawals", basis)
+			}
+			if tc.frozen == nil && !strings.Contains(logs, "2 of them withdrawn upstream (REC-BOTH withdrawn 2026-11-19, REC-ONLY withdrawn 2026-11-19)") {
+				t.Errorf("stderr lacks the retractions:\n%s", logs)
+			}
+		})
+	}
+}
