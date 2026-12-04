@@ -9604,6 +9604,29 @@ the livepatch topic no longer drags AL2023's date, and D100's measurement that e
 advisory names a `kernel-livepatch-<version>` package (so none can match a mainline kernel) still
 holds. The trigger to reopen is an AL2 scan whose `coverage[].dataAsOf` is set by that topic.
 
+**Revised (2026-12-04, QA C8).** A Go finding's advised fix keeps to the installed version's own
+release line (major.minor). The Go database splits one module into several entries, one per import
+path or per release line, each open from 0: GO-2025-3442 lists CometBFT as `[0, 0.38.17)` for
+`.../blocksync` and `[0, 1.0.1)` for `.../internal/blocksync`, a package the 0.38 line does not
+have; GO-2025-3448 lists one wasmvm/v2 import path three times, fixed in 2.0.6, 2.1.5 and 2.2.2.
+Since QA 2026-12-03 C8 an advisory's entries for one package are judged as one union, so the order
+they are written in changes nothing; the union clears only at the last line's fix, and 0.38.16 was
+advised 1.0.1 while 0.38.17 — the vendor's fix for that line — was still found and advised 1.0.1.
+Now, when an entry holding the version is fixed on another line and some entry names a fix on the
+installed line: below that line's fix, the line's fix is advised; at or above it, `evidence.fixed`
+is empty and the reason says no version is advised because the module version alone cannot show
+whether the install is still affected. Either way the reason names the other entry's fix and, when
+the database recorded them, its import path (`Affected.Imports`, read from OSV's
+`ecosystem_specific.imports` at build — a database built before this change says it does not record
+them). The verdict is unchanged — the scan does not know which packages of a module a build imports,
+so the union still decides affected — and the record's own clearing fix stays on the rating
+(`ratings[].fixed`), so the finding is not unfixable and `--fail-on-unfixable` reads it as before.
+Other ecosystems keep the union's advice. No JSON field is added. **Gives up:** a split by import
+path whose entries are plain successive minors (path A fixed in 1.5.0, path B in 1.6.0, 1.5.3
+installed) is told "no version advised" where 1.6.0 would have been right; the data cannot tell that
+shape from a release line, and the reason still names 1.6.0. Reading the paths a binary actually
+imports (govulncheck's symbol reachability) is not built.
+
 ---
 
 ### D162 — A probed location names the OS package that owns its file (extends D160)
