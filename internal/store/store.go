@@ -383,6 +383,14 @@ type FreezeBasis struct {
 	// explicitly withdrew: left out of the carried data, kept here as the
 	// evidence, and carried into the next seeded build's basis.
 	Withdrawn []Withdrawal `json:"withdrawn,omitempty"`
+	// Vanished are the seed's advisories under the key that left it with no
+	// withdrawal to say why: absent from this run although they also affect
+	// a key the provider still serves, so read as withdrawn (D16) and not
+	// carried. Kept apart from Withdrawn because the two are different
+	// evidence -- an explicit retraction against an unexplained absence --
+	// and a basis that counted both as withdrawn said more than it knew
+	// (QA 2026-12-04, crosscheck 3).
+	Vanished []string `json:"vanished,omitempty"`
 }
 
 type Provenance struct {

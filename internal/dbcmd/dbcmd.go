@@ -765,7 +765,7 @@ func basisLines(providers map[string]store.Provenance) []string {
 		p := providers[name]
 		for _, eco := range sortedKeys(p.Frozen) {
 			b, ok := p.FrozenBasis[eco]
-			if !ok || (!b.Uncertain && len(b.Withdrawn) == 0) {
+			if !ok || (!b.Uncertain && len(b.Withdrawn) == 0 && len(b.Vanished) == 0) {
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("basis:      %s (%s)%s: %s", eco, name, basisCounts(b), b.Reason))
@@ -786,6 +786,9 @@ func basisCounts(b store.FreezeBasis) string {
 	}
 	if sb.Withdrawn > 0 {
 		s += fmt.Sprintf(" [withdrawn %d, kept %d]", sb.Withdrawn, sb.Kept)
+	}
+	if sb.Vanished > 0 {
+		s += fmt.Sprintf(" [vanished %d]", sb.Vanished)
 	}
 	return s
 }

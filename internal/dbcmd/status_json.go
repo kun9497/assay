@@ -90,10 +90,13 @@ type statusBasis struct {
 	Uncertain bool   `json:"uncertain"`
 	Withdrawn int    `json:"withdrawn"`
 	Kept      int    `json:"kept"`
+	// Vanished counts the advisories that left the key with no withdrawal
+	// to say why (store.FreezeBasis.Vanished), apart from Withdrawn.
+	Vanished int `json:"vanished"`
 }
 
 func toStatusBasis(b store.FreezeBasis) statusBasis {
-	out := statusBasis{Reason: b.Reason, Uncertain: b.Uncertain, Withdrawn: len(b.Withdrawn)}
+	out := statusBasis{Reason: b.Reason, Uncertain: b.Uncertain, Withdrawn: len(b.Withdrawn), Vanished: len(b.Vanished)}
 	for _, wd := range b.Withdrawn {
 		if wd.Kept {
 			out.Kept++

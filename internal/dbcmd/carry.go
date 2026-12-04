@@ -513,7 +513,10 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 
 	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed}
 	wholeN := map[string]int{}
-	wholeWithdrawn := map[string]int{}
+	// wholeWithdrawn are, per whole-key, the seed advisories that also left
+	// a key their provider still serves with no withdrawal to say why: read
+	// as withdrawn (D16), not carried, and recorded by id as Vanished.
+	wholeWithdrawn := map[string][]string{}
 	restored := map[string]int{}
 	withdrawn := map[string]int{}
 	kept := map[string]int{}
@@ -590,7 +593,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 					return err
 				}
 				if !ok && !frozenBefore(name, key) {
-					wholeWithdrawn[key]++
+					wholeWithdrawn[key] = append(wholeWithdrawn[key], a.ID)
 					continue
 				}
 			}
@@ -660,19 +663,43 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	}
 	for _, key := range sortedKeys(whole) {
 		name := whole[key]
-		if wholeN[key] == 0 && len(excluded[key]) > 0 {
-			// QA I4: every seed advisory under the key was explicitly
-			// withdrawn. Not frozen, not covered: a scan reports its packages
-			// not evaluated, exactly as a build with no seed would.
+		if wholeN[key] == 0 {
+			// Nothing is left to carry under a key the upstream stopped
+			// serving: every seed advisory under it was explicitly withdrawn
+			// (QA I4), or left with the advisories that also vanished from a
+			// key the provider still serves (D16), or some of each. Not
+			// frozen, not covered: a scan reports its packages not evaluated,
+			// exactly as a build with no seed would. Covering it would claim
+			// the provider examined the release and found nothing, and a
+			// strict CI gate passed on that claim (QA 2026-12-04, crosscheck
+			// 3: two packages, evaluated, exit 0).
 			prov := running[name]
 			basis := store.FreezeBasis{
-				Reason:    fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", len(excluded[key])),
 				Withdrawn: sortedWithdrawals(excluded[key]),
+				Vanished:  sortedIDs(wholeWithdrawn[key]),
+			}
+			nw, nv := len(basis.Withdrawn), len(basis.Vanished)
+			switch {
+			case nv == 0:
+				basis.Reason = fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", nw)
+			case nw == 0:
+				basis.Reason = fmt.Sprintf("none of the %d advisories the seed held under it is left: each also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nv, name)
+				basis.Uncertain = true
+			default:
+				basis.Reason = fmt.Sprintf("none of the %d advisories the seed held under it is left: %d withdrawn upstream, and %d also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nw+nv, nw, nv, name)
+				basis.Uncertain = true
 			}
 			prov.Retired = withBasis(prov.Retired, key, basis)
 			running[name] = prov
-			fmt.Fprintf(stderr, "%s emitted nothing for %s and withdrew every advisory seed %s held under it (%s); not carried, not frozen -- %s is no longer covered\n",
-				name, key, label, withdrawalIDs(basis.Withdrawn), key)
+			var why []string
+			if nw > 0 {
+				why = append(why, fmt.Sprintf("withdrew %d (%s)", nw, withdrawalIDs(basis.Withdrawn)))
+			}
+			if nv > 0 {
+				why = append(why, fmt.Sprintf("dropped %d with no withdrawal while still serving another key they affect (%s)", nv, idList(basis.Vanished)))
+			}
+			fmt.Fprintf(stderr, "%s emitted nothing for %s and nothing seed %s held under it is left: %s; not carried, not frozen -- %s is no longer covered\n",
+				name, key, label, strings.Join(why, "; "), key)
 			continue
 		}
 		prov := running[name]
@@ -680,7 +707,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		slices.Sort(ecos)
 		prov.Ecosystems = ecos
 		running[name] = prov
-		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key])}
+		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key]), Vanished: sortedIDs(wholeWithdrawn[key])}
 		switch {
 		case !running[name].WithdrawalsReported:
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
@@ -689,8 +716,8 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d of the carried advisories were then withdrawn upstream, read as end-of-support cleanup and kept by %s -- a genuine retraction among them cannot be told apart", len(keptWithdrawn[key]), cleanupWhy(name, key))
 			basis.Uncertain = true
 			basis.Withdrawn = sortedWithdrawals(append(slices.Clone(basis.Withdrawn), keptMarked(keptWithdrawn[key])...))
-		case wholeWithdrawn[key] > 0:
-			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d advisor(ies) also left keys it still serves with no withdrawal to say why", wholeWithdrawn[key])
+		case len(wholeWithdrawn[key]) > 0:
+			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d advisor(ies) also left keys it still serves with no withdrawal to say why", len(wholeWithdrawn[key]))
 			basis.Uncertain = true
 		case len(excluded[key]) > 0:
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %d advisor(ies) under it withdrawn upstream were left out as retractions (not a bulk withdrawal, and the key was not frozen before), and none of those carried was withdrawn", len(excluded[key]))
@@ -717,7 +744,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		running[name] = prov
 		line := fmt.Sprintf("%s emitted nothing for %s; carried %d advisories from seed %s, frozen since %s",
 			name, key, wholeN[key], label, since.Format("2006-01-02"))
-		if n := wholeWithdrawn[key]; n > 0 {
+		if n := len(wholeWithdrawn[key]); n > 0 {
 			line += fmt.Sprintf("; %d not re-emitted despite affecting a key %s still serves, left withdrawn (D16)", n, name)
 		}
 		if n := len(excluded[key]); n > 0 {
@@ -835,6 +862,7 @@ func carriedBasis(seed, now store.FreezeBasis) store.FreezeBasis {
 		}
 	}
 	now.Withdrawn = sortedWithdrawals(now.Withdrawn)
+	now.Vanished = sortedIDs(append(slices.Clone(now.Vanished), seed.Vanished...))
 	return now
 }
 
@@ -857,6 +885,24 @@ func sortedWithdrawals(in []store.Withdrawal) []store.Withdrawal {
 	out := slices.Clone(in)
 	slices.SortFunc(out, func(a, b store.Withdrawal) int { return strings.Compare(a.ID, b.ID) })
 	return slices.CompactFunc(out, func(a, b store.Withdrawal) bool { return a.ID == b.ID })
+}
+
+// sortedIDs is in sorted and deduplicated, nil when empty.
+func sortedIDs(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := slices.Clone(in)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// idList renders up to five ids, then a count.
+func idList(ids []string) string {
+	if len(ids) <= 5 {
+		return strings.Join(ids, ", ")
+	}
+	return strings.Join(ids[:5], ", ") + fmt.Sprintf(", and %d more", len(ids)-5)
 }
 
 // withdrawalIDs renders up to five ids, then a count.
