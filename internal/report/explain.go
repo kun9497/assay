@@ -235,6 +235,7 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 			continue
 		}
 		lines = append(lines, ratingLine(r))
+		lines = append(lines, assessmentLines(r)...)
 	}
 	lines = append(lines, epssKevLines(f.Ratings)...)
 	lines = append(lines, fmt.Sprintf("comparer: %s", comparerName(f.Package.Ecosystem)))
@@ -353,6 +354,28 @@ func ratingLine(r matcher.Rating) string {
 		line += "  " + r.URL
 	}
 	return line
+}
+
+// assessmentLines names who scored each vector under a rating that carries
+// scorer attribution (QA 2026-12-04 H5, D27 revised): NVD distributes NIST's
+// Primary score beside a CNA's Secondary one, and the rating line above shows
+// only the highest of them, which is the band the gate reads (D25). Indented
+// under that line so it reads as the rating's breakdown, not as another
+// source.
+func assessmentLines(r matcher.Rating) []string {
+	out := make([]string, 0, len(r.Assessments))
+	for _, a := range r.Assessments {
+		out = append(out, fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",
+			orDash(a.Scorer), orDash(a.Type), orDash(a.Version), formatSeverity(a.Severity, a.Score)))
+	}
+	return out
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // isExploitSignal reports whether r is one of D86's EPSS/KEV rows rather

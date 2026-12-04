@@ -60,7 +60,12 @@ import (
 // give.
 //
 // 25: provenance.policy gained `verifyDb` (QA 2026-12-02 G7).
-const schemaVersion = 25
+//
+// 26: RatingRecord gained `assessments` (QA 2026-12-04 H5, D27 revised):
+// who scored each vector an NVD rating carries, and whether it is NIST's
+// Primary or a CNA's Secondary. Additive; absent on a database built before
+// it.
+const schemaVersion = 26
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -364,6 +369,31 @@ type RatingRecord struct {
 	// omitempty for the EPSS/KEV fields' reason: false on almost every
 	// rating, and printing it on each would be a column of noise.
 	CVSSv2 bool `json:"cvssV2,omitempty"`
+	// Assessments names who scored each vector this rating carries (schema
+	// 26, QA 2026-12-04 H5, D27 revised): Database above is the feed that
+	// distributed the rating ("NVD"), which on one CVE carries NIST's own
+	// Primary score beside a CNA's Secondary one. Severity and Score above
+	// stay the highest across them, so a consumer reading only those sees
+	// exactly what schema 25 said.
+	//
+	// omitempty, for the EPSS/KEV reason: only NVD's rows carry it, and a
+	// database built before the field yields none - absent means "not
+	// attributed", never "nobody scored this".
+	Assessments []AssessmentRecord `json:"assessments,omitempty"`
+}
+
+// AssessmentRecord is one scorer's CVSS metric (schema 26). Severity and
+// Score are derived from Vector at scan time, like every other band here
+// (D13); StatedScore is the score the feed itself published, omitted when
+// it published none.
+type AssessmentRecord struct {
+	Scorer      string  `json:"scorer"`
+	Type        string  `json:"type"`
+	Version     string  `json:"version"`
+	Vector      string  `json:"vector"`
+	Severity    string  `json:"severity"`
+	Score       float64 `json:"score"`
+	StatedScore float64 `json:"statedScore,omitempty"`
 }
 
 type PackageRecord struct {
@@ -549,6 +579,7 @@ func findingRecord(f matcher.Finding) FindingRecord {
 			KEVDateAdded:   r.KEVDateAdded,
 			KEVRansomware:  r.KEVRansomware,
 			CVSSv2:         r.FromCVSSv2,
+			Assessments:    assessmentRecords(r.Assessments),
 		})
 	}
 	// Same reasoning as ratings above: an empty result encodes as
@@ -629,6 +660,27 @@ func packageRecord(p pkgmeta.Package) PackageRecord {
 // Derived rather than trusted, which is D13's reason for deriving anything: two
 // copies of one fact can disagree, and here the disagreement would be
 // published.
+// assessmentRecords reshapes matcher.Assessment for the document. nil stays
+// nil so omitempty drops the key from every rating that carries none.
+func assessmentRecords(as []matcher.Assessment) []AssessmentRecord {
+	if len(as) == 0 {
+		return nil
+	}
+	out := make([]AssessmentRecord, 0, len(as))
+	for _, a := range as {
+		out = append(out, AssessmentRecord{
+			Scorer:      a.Scorer,
+			Type:        a.Type,
+			Version:     a.Version,
+			Vector:      a.Vector,
+			Severity:    a.Severity.String(),
+			Score:       a.Score,
+			StatedScore: a.StatedScore,
+		})
+	}
+	return out
+}
+
 func ratingFixState(r matcher.Rating) string {
 	if r.Fixed != "" {
 		return advisory.FixStateFixed.String()

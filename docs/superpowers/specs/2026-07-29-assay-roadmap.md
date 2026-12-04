@@ -901,6 +901,25 @@ prevent.
 reaches them under any design. That is not a gap to close later; it is the honest ceiling on
 this decision, and it showed up as one of the three findings in the binary scan above.
 
+**Revised (2026-12-04, QA H5).** "What does NIST score this CVE?" was not answerable from what
+was stored. NVD's API distributes more than NIST's own score: each CVSS metric names its scorer
+(`source` — `nvd@nist.gov`, or a CNA's address or UUID) and whether it is that record's `Primary`
+or a `Secondary` assessment, and the provider kept only the vectors, filed under `"NVD"`, the feed
+that distributed them. CVE-2023-52636 carries NIST's 5.5 (Primary) beside a CNA's 8.2 (Secondary),
+and the report showed one row, `NVD 8.2 high`, with no way to recover NIST's number. Each metric
+is now stored as an `Assessment` beside the rating's vectors — scorer, type, CVSS version, vector,
+and the base score and severity word the feed stated (D13: stored as published, the band re-derived
+from the vector at scan time). `Database: "NVD"` still names the distributing feed, and the rating's
+band is still the highest across all its vectors, so the gate (D25) reads exactly what it read
+before: CVE-2023-52636 still trips `--fail-on high` on the CNA's 8.2, and the single-scorer control
+CVE-2024-26653 is still 7.8. The attribution is display only — JSON
+`findings[].ratings[].assessments` (report schema 26, additive), indented `scored by` lines under
+the rating in `--explain` and in SARIF's help text. Choosing NIST's Primary over a higher CNA score
+for the gate would be a different decision, and it was not made here. A database built before the
+field still scans and omits the attribution; because a seeded build carries ratings forward and NVD
+is fetched by window, a published database gains attribution for a CVE only when NVD returns it
+again, or on a reconciliation build (`NVD_SINCE_DAYS=120`, D136).
+
 ### D28 — The database is built centrally and published as an OCI artifact
 
 One machine builds the database on a schedule and publishes it to `ghcr.io/kun9497/assay-db`;

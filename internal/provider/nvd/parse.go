@@ -34,12 +34,23 @@ type rawMetrics struct {
 	CvssMetricV40 []rawCvssMetric `json:"cvssMetricV40"`
 }
 
+// rawCvssMetric is one scorer's metric. Source and Type say who wrote it and
+// whether it is the record's Primary or a Secondary assessment - NVD carries
+// a CNA's score beside NIST's own on the same record (CVE-2023-52636: a CNA's
+// 8.2 and NIST's 5.5), and both arrive under SourceName (QA 2026-12-04 H5).
+// v2 states its baseSeverity beside cvssData rather than inside it.
 type rawCvssMetric struct {
-	CvssData rawCvssData `json:"cvssData"`
+	Source       string      `json:"source"`
+	Type         string      `json:"type"`
+	CvssData     rawCvssData `json:"cvssData"`
+	BaseSeverity string      `json:"baseSeverity"`
 }
 
 type rawCvssData struct {
-	VectorString string `json:"vectorString"`
+	Version      string  `json:"version"`
+	VectorString string  `json:"vectorString"`
+	BaseScore    float64 `json:"baseScore"`
+	BaseSeverity string  `json:"baseSeverity"`
 }
 
 // cvssTypeV2, cvssTypeV3 and cvssTypeV4 match advisory.Severity.Type's own
@@ -75,26 +86,31 @@ const (
 // verdict.
 func convert(v rawVulnerability) (advisory.Rating, bool) {
 	var sev []advisory.Severity
-	for _, m := range v.CVE.Metrics.CvssMetricV2 {
-		if m.CvssData.VectorString != "" {
-			sev = append(sev, advisory.Severity{Type: cvssTypeV2, Score: m.CvssData.VectorString})
+	var who []advisory.Assessment
+	add := func(typ string, ms []rawCvssMetric) {
+		for _, m := range ms {
+			if m.CvssData.VectorString == "" {
+				continue
+			}
+			sev = append(sev, advisory.Severity{Type: typ, Score: m.CvssData.VectorString})
+			word := m.CvssData.BaseSeverity
+			if word == "" {
+				word = m.BaseSeverity
+			}
+			who = append(who, advisory.Assessment{
+				Scorer:       m.Source,
+				Type:         m.Type,
+				Version:      m.CvssData.Version,
+				Vector:       m.CvssData.VectorString,
+				BaseScore:    m.CvssData.BaseScore,
+				BaseSeverity: word,
+			})
 		}
 	}
-	for _, m := range v.CVE.Metrics.CvssMetricV30 {
-		if m.CvssData.VectorString != "" {
-			sev = append(sev, advisory.Severity{Type: cvssTypeV3, Score: m.CvssData.VectorString})
-		}
-	}
-	for _, m := range v.CVE.Metrics.CvssMetricV31 {
-		if m.CvssData.VectorString != "" {
-			sev = append(sev, advisory.Severity{Type: cvssTypeV3, Score: m.CvssData.VectorString})
-		}
-	}
-	for _, m := range v.CVE.Metrics.CvssMetricV40 {
-		if m.CvssData.VectorString != "" {
-			sev = append(sev, advisory.Severity{Type: cvssTypeV4, Score: m.CvssData.VectorString})
-		}
-	}
+	add(cvssTypeV2, v.CVE.Metrics.CvssMetricV2)
+	add(cvssTypeV3, v.CVE.Metrics.CvssMetricV30)
+	add(cvssTypeV3, v.CVE.Metrics.CvssMetricV31)
+	add(cvssTypeV4, v.CVE.Metrics.CvssMetricV40)
 	if len(sev) == 0 {
 		return advisory.Rating{}, false
 	}
@@ -112,5 +128,8 @@ func convert(v rawVulnerability) (advisory.Rating, bool) {
 		Source:   SourceName,
 		Severity: sev,
 		URL:      "https://nvd.nist.gov/vuln/detail/" + v.CVE.ID,
+		// In the feed's own order, one entry per vector above: the order is
+		// NVD's, deterministic per response, and a renderer sorts for display.
+		Assessments: who,
 	}, true
 }

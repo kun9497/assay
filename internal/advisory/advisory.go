@@ -239,4 +239,32 @@ type Rating struct {
 	KEV           bool   `json:",omitempty"`
 	KEVDateAdded  string `json:",omitempty"` // "2021-11-03"
 	KEVRansomware string `json:",omitempty"` // "Known" | "Unknown"
+
+	// Assessments says who wrote each vector in Severity (QA 2026-12-04 H5,
+	// D27 revised). Source above is the database that DISTRIBUTED the rating
+	// ("NVD"); NVD's API also distributes CNA scores beside NIST's own, and
+	// each metric names its scorer ("nvd@nist.gov" or a CNA's email/UUID)
+	// and whether it is that record's Primary or a Secondary assessment.
+	// Without this, CVE-2023-52636 (NIST 5.5, a CNA 8.2) stored as two bare
+	// vectors under "NVD" and the report could not say which one NIST wrote
+	// - the question D27 promised to answer.
+	//
+	// Kept BESIDE Severity, never instead of it: Severity is still every
+	// vector, and severity.Highest over it is still what sets the band (D25),
+	// so the gate reads exactly what it read before. Additive and omitempty
+	// for the D86 reason: a database built before this field decodes with
+	// none, and every renderer then omits the attribution.
+	Assessments []Assessment `json:",omitempty"`
+}
+
+// Assessment is one scorer's CVSS metric as the distributing feed carried it,
+// stored losslessly (D13): the stated base score and severity are kept even
+// though the band shown is re-derived from Vector at query time.
+type Assessment struct {
+	Scorer       string  `json:"scorer,omitempty"`       // "nvd@nist.gov", a CNA's address or UUID
+	Type         string  `json:"type,omitempty"`         // "Primary" | "Secondary", verbatim
+	Version      string  `json:"version,omitempty"`      // the CVSS version as stated: "2.0", "3.1", "4.0"
+	Vector       string  `json:"vector,omitempty"`       // the vector string, as in Severity
+	BaseScore    float64 `json:"baseScore,omitempty"`    // the score the feed stated
+	BaseSeverity string  `json:"baseSeverity,omitempty"` // the feed's own word: "MEDIUM"
 }
