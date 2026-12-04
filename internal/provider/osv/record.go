@@ -48,6 +48,11 @@ type rawAffected struct {
 	// Severity is where OSV 1.5+ lets a record rate one package; Bitnami
 	// rates nowhere else.
 	Severity []rawSeverity `json:"severity"`
+	// EcosystemSpecific is read for the Go database's import paths only
+	// (goImports). Raw, because its shape is each database's own: decoding
+	// it typed would fail a whole Debian or Ubuntu record over a field this
+	// reader never wanted.
+	EcosystemSpecific json.RawMessage `json:"ecosystem_specific"`
 }
 
 type rawRange struct {
@@ -466,6 +471,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 			Ecosystem: foldPackagistEcosystem(ra.Package.Ecosystem),
 			Name:      ra.Package.Name,
 			Versions:  ra.Versions, // verbatim: OSV publishes non-canonical forms (D13)
+			Imports:   goImports(ra.Package.Ecosystem, ra.EcosystemSpecific),
 		}
 		for _, rr := range ra.Ranges {
 			typ := advisory.RangeType(strings.ToUpper(rr.Type))

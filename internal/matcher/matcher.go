@@ -1202,6 +1202,18 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						continue
 					}
 					if hit {
+						// QA 2026-12-04 C8: a Go record's entries judged as
+						// one union are cleared only at the last release
+						// line's fix; the advice keeps to the installed
+						// line's (goReleaseLineAdvice). recordFixed is
+						// what the record itself clears at, kept on the
+						// Rating so a finding the advice declines to name a
+						// version for is not made unfixable by that.
+						recordFixed := ev.Fixed
+						if p.Ecosystem == goEcosystem {
+							ev = goReleaseLineAdvice(evalCmp, compareVersion, lookupName,
+								goEntriesFor(a, p.Ecosystem, wantName, pkgmeta.NormalizeName), ev)
+						}
 						// D95, rule 3: the Evidence must say the join was via
 						// provides and name the provide (D10) — without this a
 						// Liberica finding reads exactly like an ordinary direct
@@ -1234,14 +1246,18 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						}
 						ids := identifiers(a)
 						band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
+						ratingEv := ev
+						if ratingEv.Fixed == "" {
+							ratingEv.Fixed = recordFixed
+						}
 						r := Rating{
 							Database:   a.Database,
 							AdvisoryID: a.ID,
 							Severity:   band,
 							Score:      score,
 							FromCVSSv2: fromV2,
-							Fixed:      ev.Fixed,
-							FixState:   fixStateOf(ev),
+							Fixed:      ratingEv.Fixed,
+							FixState:   fixStateOf(ratingEv),
 						}
 						idx := -1
 						for _, g := range groupsOf(group, ids) {
@@ -1940,6 +1956,8 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 		m := &out[i]
 		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
 		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
+		// Imports are not merged: the merged entry's are never read, because
+		// goReleaseLineAdvice reads the record's own entries, one by one.
 		// Two entries for one package rate one package: each rating is kept
 		// and the highest wins at query time (D25).
 		for _, s := range aff.Severity {

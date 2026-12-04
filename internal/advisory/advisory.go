@@ -89,6 +89,18 @@ type Affected struct {
 	// package whose system architecture is one of these, or is unknown.
 	// Additive like ModuleStream.
 	Arches []string `json:"arches,omitempty"`
+	// Imports names the import paths a Go record writes this entry against
+	// (OSV's ecosystem_specific.imports[].path), or none when the record
+	// states none or the database predates the field. The Go database splits
+	// one module into several entries, one per import path or per release
+	// line, each open from version 0, and only these paths tell the two
+	// apart: CometBFT's GO-2025-3442 lists [0, 0.38.17) for .../blocksync and
+	// [0, 1.0.1) for .../internal/blocksync, a package 0.38 does not have
+	// (QA 2026-12-04 C8). The matcher reads them only to say why it cannot
+	// advise a version; they never decide a verdict, because the scan does
+	// not know which packages of a module a build imports. Additive like
+	// ModuleStream.
+	Imports []string `json:"imports,omitempty"`
 }
 
 // RangeType mirrors OSV. GIT ranges carry commit SHAs, not versions, and must
