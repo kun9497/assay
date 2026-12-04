@@ -363,6 +363,10 @@ type Withdrawal struct {
 	ID   string    `json:"id"`
 	Keys []string  `json:"keys,omitempty"`
 	At   time.Time `json:"at"`
+	// Kept is set in a FreezeBasis when carry-forward kept the withdrawn
+	// advisory as end-of-support cleanup rather than leaving it out
+	// (QA 2026-12-04), so a basis listing both says which is which.
+	Kept bool `json:"kept,omitempty"`
 }
 
 // FreezeBasis is why a key was frozen or retired by carry-forward (D110
