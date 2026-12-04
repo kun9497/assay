@@ -121,6 +121,11 @@ func checkZipWhole(r io.ReaderAt, size int64) error {
 		return nil
 	}
 	cdStart := endPos - cdSize
+	// Mutation table (QA L6): dropping the central-signature test here, or
+	// cdOffset > cdStart, leaves the suite green because a later check
+	// refuses the same archives -- firstLocalHeader requires a central
+	// signature on every entry, and a negative base puts start outside the
+	// file, where sigAt fails. Kept so the error names the actual fault.
 	if cdStart < 0 || cdOffset > cdStart || !sigAt(r, cdStart, zipCentralSig) {
 		return fmt.Errorf("%w: the central directory does not end where the "+
 			"end-of-central-directory record says", ErrZipDamaged)
@@ -134,6 +139,8 @@ func checkZipWhole(r io.ReaderAt, size int64) error {
 		return err
 	}
 	start := base + first
+	// start >= cdStart is held by sigAt too (the directory and end record
+	// hold no local signature at a header's place); kept for the message.
 	if start >= cdStart || !sigAt(r, start, zipLocalSig) {
 		return fmt.Errorf("%w: the central directory names no local header "+
 			"where its first entry should be", ErrZipDamaged)
@@ -193,7 +200,9 @@ func hasLocalSig(r io.ReaderAt, n int64) (bool, error) {
 	buf := make([]byte, chunk+3)
 	for off := int64(0); off < n; off += chunk {
 		// Each read overlaps the next by three bytes, so a signature split
-		// across two chunks is still seen; a match must START before n.
+		// across two chunks is still seen; a match must START before n. (The
+		// start bound is equivalent while reads stop at n+3: no four-byte
+		// match can begin at n or later. Mutation table, QA L6.)
 		want := min(int64(len(buf)), n+3-off)
 		got, err := r.ReadAt(buf[:want], off)
 		if err != nil && err != io.EOF {

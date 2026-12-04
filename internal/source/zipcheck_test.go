@@ -230,3 +230,21 @@ func TestOpenZip_AcceptsAZip64Directory(t *testing.T) {
 		t.Errorf("OpenZip(zip64, cut) = %v, want ErrZipDamaged", err)
 	}
 }
+
+// A rebased launch-script jar whose directory names a local header inside
+// the script, where none is: no local signature precedes that offset, so
+// only the check that a local header stands where the directory says
+// refuses it (mutation M18 on the L6 table survived without this case).
+func TestOpenZip_RefusesADirectoryPointingIntoThePrefix(t *testing.T) {
+	prefix := []byte("#!/bin/bash\n# launch script, no zip magic in here\nexec java -jar \"$0\" \"$@\"\n")
+	data := rebase(t, prefix, zipBytes(t, "", [2]string{"META-INF/MANIFEST.MF", "Manifest-Version: 1.0\n"}))
+	if err := openZip(data); err != nil {
+		t.Fatalf("the whole rebased archive: %v", err)
+	}
+	end := len(data) - zipEndLen
+	cd := int(binary.LittleEndian.Uint32(data[end+16:]))
+	binary.LittleEndian.PutUint32(data[cd+42:], 12) // inside the script
+	if err := openZip(data); !errors.Is(err, ErrZipDamaged) {
+		t.Fatalf("a directory naming a header inside the prefix: err = %v, want ErrZipDamaged", err)
+	}
+}
