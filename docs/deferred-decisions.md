@@ -2352,7 +2352,7 @@ Support is decided per language rather than promised as a category.
 
 ### Alpine tracker candidates (D179's second step)
 
-D179 decided that every Alpine result states it was judged on Alpine's recorded fixes, and that
+D179 decided that every Alpine result states that its scope is the fixes Alpine has recorded, and that
 the Alpine security tracker's `fixed=false` states may later be shown as a separate list of
 candidates the distribution has not confirmed. The statement is the first step; the candidates
 are deferred.
@@ -2361,7 +2361,10 @@ are deferred.
 CC BY-SA 4.0, the tracker program ISC). The only source in hand is the public
 security.alpinelinux.org, which must not become an operational dependency of `db build`. The
 tracker lists current state only, so its coverage of older end-of-support builds is unknown. Its
-internal schema is declared unstable before 1.0.
+internal schema is declared unstable before 1.0. The public branch list cannot show that a build
+was looked up and found nothing, so a `searched` with 0 needs per-build coverage evidence the
+public pages do not give. And closing a candidate on Alpine's not-affected record needs secdb's
+`secfixes["0"]` as a new input: OSV Alpine as ingested carries none.
 
 **Revisit when** the data's redistribution terms are confirmed and a tracker instance run by the
 project, or a snapshot whose use is permitted, can be rebuilt reproducibly at `db build`; or a
