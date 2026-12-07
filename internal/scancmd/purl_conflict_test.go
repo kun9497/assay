@@ -93,6 +93,7 @@ const (
 	libRawArmX86 = "pkg:rpm/ol/LibRaw@0.19.5-3.el8?arch=aarch64&arch=x86_64&distro=ol-8"
 	libRawX86Arm = "pkg:rpm/ol/LibRaw@0.19.5-3.el8?arch=x86_64&arch=aarch64&distro=ol-8"
 	libRawX86X86 = "pkg:rpm/ol/LibRaw@0.19.5-3.el8?arch=x86_64&arch=x86_64&distro=ol-8"
+	libRawNoArch = "pkg:rpm/ol/LibRaw@0.19.5-3.el8?distro=ol-8"
 	libRawArmArm = "pkg:rpm/ol/LibRaw@0.19.5-3.el8?arch=aarch64&distro=ol-8&arch=aarch64"
 )
 
