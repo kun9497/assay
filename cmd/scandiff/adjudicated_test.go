@@ -2,10 +2,10 @@ package main
 
 import (
 	"bytes"
-	"slices"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
