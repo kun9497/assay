@@ -2,6 +2,7 @@ package main
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -255,6 +256,9 @@ type grypeArtifact struct {
 	// tuple that is a data-source divergence on an OS package from one that
 	// sits in an application package assay never inventoried (D70).
 	Type string `json:"type"`
+	// Version is read only to match an adjudication (GrypeOnlyAdjudication),
+	// which names the exact version grype read.
+	Version string `json:"version"`
 }
 
 // inventoriedTypes are grype's artifact types for packages an image scan
@@ -294,6 +298,20 @@ func isInventoriedType(typ string) bool { return inventoriedTypes[typ] }
 // refuses an empty key, so its ceiling is always zero and it trips loudly
 // rather than hiding among the inventoried types.
 func grypeOnlyAppCounts(gdoc grypeDocument, aSet, gSet map[tuple]struct{}) map[string]int {
+	counts, _ := grypeOnlyAppCountsAdjudicated(gdoc, aSet, gSet, nil)
+	return counts
+}
+
+// grypeOnlyAppCountsAdjudicated is grypeOnlyAppCounts less the (tuple, type)
+// pairs an adjudication covers, which it returns, each once.
+func grypeOnlyAppCountsAdjudicated(gdoc grypeDocument, aSet, gSet map[tuple]struct{}, covered map[tuple]map[string]GrypeOnlyAdjudication) (map[string]int, []GrypeOnlyAdjudication) {
+	counts, applied, _ := grypeOnlyAppTuples(gdoc, aSet, gSet, covered)
+	return counts, applied
+}
+
+// grypeOnlyAppTuples is grypeOnlyAppCountsAdjudicated that also returns, per
+// type, the tuples it counted ("name CVE", sorted), so a breach can name them.
+func grypeOnlyAppTuples(gdoc grypeDocument, aSet, gSet map[tuple]struct{}, covered map[tuple]map[string]GrypeOnlyAdjudication) (map[string]int, []GrypeOnlyAdjudication, map[string][]string) {
 	types := make(map[tuple]map[string]bool)
 	note := func(t tuple, typ string) {
 		if types[t] == nil {
@@ -309,17 +327,28 @@ func grypeOnlyAppCounts(gdoc grypeDocument, aSet, gSet map[tuple]struct{}) map[s
 	}
 
 	counts := make(map[string]int)
+	var applied []GrypeOnlyAdjudication
+	named := map[string][]string{}
 	for t := range gSet {
 		if _, ok := aSet[t]; ok {
 			continue
 		}
 		for typ := range types[t] {
-			if !isInventoriedType(typ) {
-				counts[typ]++
+			if isInventoriedType(typ) {
+				continue
 			}
+			if a, ok := covered[t][typ]; ok {
+				applied = append(applied, a)
+				continue
+			}
+			counts[typ]++
+			named[typ] = append(named[typ], t.Subject+" "+t.ID)
 		}
 	}
-	return counts
+	for typ := range named {
+		sort.Strings(named[typ])
+	}
+	return counts, applied, named
 }
 
 // grypeTuples extracts the (artifact, CVE) set from one grype document,

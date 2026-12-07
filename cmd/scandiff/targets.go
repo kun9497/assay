@@ -88,6 +88,10 @@ type Target struct {
 	// zero (see judgeGrypeOnlyApp). Absent on most targets, which is exactly
 	// "no application-type grype-only tuple is expected here".
 	MaxGrypeOnlyApp map[string]int `json:"maxGrypeOnlyApp,omitempty"`
+	// GrypeOnlyAdjudicated are grype-only application tuples traced to the
+	// OS package that owns them and found fixed there, each with its
+	// evidence; the ceiling does not count them (GrypeOnlyAdjudication).
+	GrypeOnlyAdjudicated []GrypeOnlyAdjudication `json:"grypeOnlyAdjudicated,omitempty"`
 	// MaxAssayOnlyFixed is D146's ceiling on assay-only tuples that carry a
 	// fix: a tuple grype does not report, produced by a finding whose
 	// fixState is "fixed" (see assayOnlyFixed; not-fixed and wont-fix are the
@@ -192,6 +196,9 @@ func loadTargets(path string) ([]Target, error) {
 			return nil, fmt.Errorf("targets file %s: target %q: maxAssayOnlyFixed is negative (%d)", path, t.Name, t.MaxAssayOnlyFixed)
 		}
 		if err := validateGrypeOnlyApp(t.MaxGrypeOnlyApp); err != nil {
+			return nil, fmt.Errorf("targets file %s: target %q: %w", path, t.Name, err)
+		}
+		if err := validateAdjudications(t.GrypeOnlyAdjudicated); err != nil {
 			return nil, fmt.Errorf("targets file %s: target %q: %w", path, t.Name, err)
 		}
 		if err := validateApplicationPackages(t.MinApplicationPackages); err != nil {

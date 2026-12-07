@@ -299,7 +299,12 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		// one place that decides what -regressions-only skips decides it for
 		// this ceiling too.
 		measured := judge(t, agree, len(aSet), notEvaluated, adoc.Summary.Components)
-		measured = append(measured, judgeGrypeOnlyApp(t, grypeOnlyAppCounts(gdoc, aSet, gSet))...)
+		covered, unused := adjudicatedTuples(gdoc, t.GrypeOnlyAdjudicated)
+		appCounts, applied, counted := grypeOnlyAppTuples(gdoc, aSet, gSet, covered)
+		printAdjudications(stderr, t.Name, applied, unused)
+		appBreaches := judgeGrypeOnlyApp(t, appCounts)
+		printCounted(stderr, t, appCounts, counted)
+		measured = append(measured, appBreaches...)
 		measured = append(measured, judgeIncomplete(t, adoc.Summary)...)
 		measured = append(measured, judgeAssayOnlyFixed(t, assayOnlyFixed(adoc, gSet))...)
 		measured = append(measured, judgeApplicationPackages(t, adoc.Coverage)...)
