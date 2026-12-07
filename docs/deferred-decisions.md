@@ -2350,6 +2350,32 @@ Support is decided per language rather than promised as a category.
 
 ---
 
+### Alpine tracker candidates (D179's second step)
+
+D179 decided that every Alpine result states it was judged on Alpine's recorded fixes, and that
+the Alpine security tracker's `fixed=false` states may later be shown as a separate list of
+candidates the distribution has not confirmed. The statement is the first step; the candidates
+are deferred.
+
+**Why deferred.** No redistribution terms were found for the tracker's aggregated data (secdb is
+CC BY-SA 4.0, the tracker program ISC). The only source in hand is the public
+security.alpinelinux.org, which must not become an operational dependency of `db build`. The
+tracker lists current state only, so its coverage of older end-of-support builds is unknown. Its
+internal schema is declared unstable before 1.0.
+
+**Revisit when** the data's redistribution terms are confirmed and a tracker instance run by the
+project, or a snapshot whose use is permitted, can be rebuilt reproducibly at `db build`; or a
+customer reports a miss of the CVE-2026-38753 shape on a supported Alpine release.
+
+**Groundwork.** The 2026-12-07 measurement on main b335890 (D179) fixes the regression inputs:
+three digest-pinned layouts, the static verdicts per origin–CVE, the backport (38754), the
+subpackage duplication (`busybox-binsh`, `ssl_client`, `libssl3`) and the branch case (3.19 zlib
+against 3.25's `1.3.2-r0`). Direct NVD CPE matching on apk (Grype's way) was measured at the same
+time and is deferred with it: in that sample it found nothing the tracker did not, and adopting
+it would revise D27.
+
+---
+
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.
