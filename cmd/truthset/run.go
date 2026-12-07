@@ -351,6 +351,17 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	if total.Predates > 0 {
 		fmt.Fprintf(stderr, "note: %d label(s) not judged: the database's data predates their validFrom\n", total.Predates)
 	}
+	// QA 2026-12-07: every label of one family moved past the database's
+	// data and the run still exited 0 on the others. A family that judged
+	// no affected label, or no clean one, has no figure on that side, and a
+	// gate that passes on it passes on nothing for that family; one that
+	// lost only some labels to their validFrom is a note.
+	unjudged := unjudgedSides(results)
+	for _, f := range families {
+		if f.Predates > 0 && len(unjudged[f.Family]) == 0 {
+			fmt.Fprintf(stderr, "note: family %s: %d of its labels not judged (the database's data predates them); %d judged\n", f.Family, f.Predates, f.Labels)
+		}
+	}
 
 	if *outPath != "" {
 		rep := report{SchemaVersion: reportSchemaVersion, Labels: *labelsPath, Database: digest, BuiltAt: builtAt, Tool: tool, ToolCommit: toolCommit,
@@ -374,6 +385,12 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 	// not read "found nothing" as "held" (D11).
 	if total.Labels == 0 && len(results) > 0 {
 		fmt.Fprintln(stderr, "error: no label could be judged: the database's data predates every label's validFrom")
+		return exitError
+	}
+	if len(unjudged) > 0 {
+		for _, f := range sortedFamilies(unjudged) {
+			fmt.Fprintf(stderr, "error: family %s judged no %s label: every one predates the database's data or could not be scanned, so the run says nothing about it for the family\n", f, strings.Join(unjudged[f], " and no "))
+		}
 		return exitError
 	}
 	// Every ERROR row has a fatal entry today; this holds the exit to the
@@ -733,6 +750,42 @@ func findingNamesCVE(id string, aliases, upstream, related []string, ratings []r
 // rating is the slice of a finding's rating the CVE join reads.
 type rating struct {
 	AdvisoryID string `json:"advisoryId"`
+}
+
+// unjudgedSides names, per family, the expectation ("affected", "clean") the
+// family has matcher labels for and judged none of: every one PREDATES or
+// ERROR. A family with no label on a side is not listed for it.
+func unjudgedSides(rs []result) map[string][]string {
+	has := map[string]map[string]bool{}
+	judged := map[string]map[string]bool{}
+	for _, r := range rs {
+		f, side := r.Label.Family, r.Label.Expect.State
+		if has[f] == nil {
+			has[f], judged[f] = map[string]bool{}, map[string]bool{}
+		}
+		has[f][side] = true
+		if r.Outcome != outPredates && r.Outcome != outError {
+			judged[f][side] = true
+		}
+	}
+	out := map[string][]string{}
+	for f := range has {
+		for _, side := range []string{"affected", "clean"} {
+			if has[f][side] && !judged[f][side] {
+				out[f] = append(out[f], side)
+			}
+		}
+	}
+	return out
+}
+
+func sortedFamilies(m map[string][]string) []string {
+	out := make([]string, 0, len(m))
+	for f := range m {
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func metricsByFamily(rs []result) []familyMetrics {
