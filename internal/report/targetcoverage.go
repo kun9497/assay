@@ -146,8 +146,13 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				// npm trees are read at any depth under their roots; Go
 				// binaries only as direct children of their directories.
 				prep := " under "
-				if a.Ecosystem == "Go" {
+				switch a.Ecosystem {
+				case "Go":
 					prep = " directly in "
+				case "PyPI":
+					// D178: a distribution's metadata directly in a site
+					// directory, not a tree walked at any depth.
+					prep = " in "
 				}
 				what += prep + joinAnd(a.Roots)
 			}

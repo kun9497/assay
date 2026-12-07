@@ -13,6 +13,7 @@ import (
 	"github.com/kun9497/assay/internal/cataloger/dpkgdb"
 	"github.com/kun9497/assay/internal/cataloger/gobinary"
 	"github.com/kun9497/assay/internal/cataloger/npminstalled"
+	"github.com/kun9497/assay/internal/cataloger/pythoninstalled"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/source"
@@ -38,12 +39,14 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 
 // applicationEcosystemsNotRead are the application ecosystems the image path
 // knows exist inside images and does not read, named so the disclosure can
-// list them rather than say "others". Python's dist-info files on the
-// measured images are all OS-package-owned (reading them without the package
-// manager's file ownership would report every RPM-installed module twice),
-// and 0 grype-only java or python tuples were measured; each is the next
-// probe the day its D117 ceiling trips.
-var applicationEcosystemsNotRead = []string{"PyPI", "Maven"}
+// list them rather than say "others". 0 grype-only java tuples were
+// measured; it is the next probe the day its D117 ceiling trips. Python left
+// this list in D178 (QA 2026-12-07): a requests wheel in an image's
+// site-packages was 4 CVEs Grype and Trivy reported and the image scan did
+// not, under a strict gate that still exited 0. D162's file ownership, which
+// had not existed when Python was deferred, is what lets the probe drop the
+// distributions an OS package installed instead of reporting them twice.
+var applicationEcosystemsNotRead = []string{"Maven"}
 
 // isELF is the sniff the Go probe hands ExecutablesIn: the four-byte ELF
 // magic. A non-ELF executable in a bin directory (a shell script, a Python
@@ -81,6 +84,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// `files`, accepted unread like a package.json.
 	roots := append(append([]string{}, npminstalled.Roots...), goBinDirs...)
 	roots = append(roots, dpkgdb.InfoDir, pacmanLocalDir)
+	// D178: the Python site directories' prefixes. Broad as prefixes, but
+	// the match admits only a core-metadata file directly in a site
+	// directory (pythoninstalled.IsMetadata); everything else under them is
+	// declined at the header and never read.
+	roots = append(roots, pythoninstalled.Prefixes...)
 	// The exact names are the top-level layout links (D162) and the npm
 	// roots themselves: a root that is a symlink holds every package behind
 	// it, and the pass sees nothing under its name (PR #271 review).
@@ -113,6 +121,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	owned.links = topLevelLinks(links, owned.layerOf)
 	npmFiles := map[string][]byte{}
 	layerOf := map[string]string{}
+	pyFiles := map[string][]byte{}
 	type goBin struct {
 		path string
 		file source.FileFromLayer
@@ -123,6 +132,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		switch {
 		case isOwnershipList(p):
 			owned.addList(p, f, osPkgs)
+		case pythoninstalled.IsMetadata(p):
+			pyFiles[p] = f.Data
+			layerOf[p] = f.DiffID
 		case path.Base(p) == "package.json":
 			npmFiles[p] = f.Data
 			layerOf[p] = f.DiffID
@@ -169,6 +181,34 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		Ecosystem: "npm", State: npmState, Roots: npminstalled.Roots,
 	})
 
+	// D178: the Python distributions in the site directories, less the ones
+	// an OS package installed. Those are the OS package's files (Debian's
+	// python3-requests, an RPM's python3-urllib3): the distro's advisories
+	// judge them on the distro's backports, and a PyPI range read against
+	// the same files would report the backported fix as missing -- the
+	// double report that kept Python off the image path until D162 gave the
+	// probe the owner of every file. Trivy draws the same line.
+	pyPkgs, pyStats := pythoninstalled.Catalog(pyFiles)
+	for i := range pyPkgs {
+		for j := range pyPkgs[i].Locations {
+			pyPkgs[i].Locations[j].LayerDigest = layerOf[pyPkgs[i].Locations[j].Path]
+		}
+	}
+	owned.stamp(pyPkgs)
+	pyFound := pyStats.Components > 0
+	kept := pyPkgs[:0]
+	for _, p := range pyPkgs {
+		if osOwned(p) {
+			pyStats.Components--
+			pyStats.Cataloged--
+			continue
+		}
+		kept = append(kept, p)
+	}
+	pkgs = append(pkgs, kept...)
+	addStats(&stats, pyStats)
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: scopeState(pyFound), Roots: pythoninstalled.Roots})
+
 	// Sorted, so two scans of one image list the binaries' packages in one
 	// order (design goal #3 reaches the inventory too).
 	sort.Slice(bins, func(i, j int) bool { return bins[i].path < bins[j].path })
@@ -207,6 +247,15 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 // itself, so one match serves both probes; which root a name is under was
 // already decided by FilesProbed.
 func probeCandidate(name string, h *tar.Header) bool {
+	// D178: a Python distribution's core metadata, a regular file directly
+	// in a site directory's .dist-info or .egg-info.
+	if pythoninstalled.IsMetadata(name) {
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+			return h.Size <= source.MaxFileBytes
+		}
+		return false
+	}
 	// D162: a dpkg `.list` or a pacman `files` under its root, a regular
 	// file; anything else under those roots (a `.md5sums`, a `desc`) is
 	// declined here and never read.
@@ -266,7 +315,7 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
-	if isOwnershipList(name) || path.Base(name) == "package.json" {
+	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadata(name) {
 		return true
 	}
 	return isELF(head)
@@ -1081,6 +1130,19 @@ func underAny(name string, roots []string) bool {
 	return false
 }
 
+// osOwned reports whether an OS package owns every location of p (D162).
+func osOwned(p pkgmeta.Package) bool {
+	if len(p.Locations) == 0 {
+		return false
+	}
+	for _, l := range p.Locations {
+		if l.OwnedBy == nil {
+			return false
+		}
+	}
+	return true
+}
+
 // scopeState is ScopeRead when a probe found something and ScopeNone when it
 // ran and found nothing -- the D111 distinction catalogBitnami draws.
 func scopeState(found bool) string {
@@ -1111,7 +1173,7 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 			"packages installed in the image -- npm, Python, Java and Go binaries were not checked")
 	default:
 		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; the other application "+
-			"packages -- %s, node_modules elsewhere and Go binaries elsewhere -- were not checked\n", read, notRead)
+			"packages -- %s, node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked\n", read, notRead)
 	}
 	fmt.Fprintln(w, "  scan the application's lockfile, directory or binary, or an SBOM of the image, "+
 		"for those (D70, D160)")

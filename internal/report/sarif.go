@@ -279,7 +279,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// D160: the probes' half, in the record's own words, so the
 			// security tab says what WAS read and what still was not.
 			msg = "This image scan read OS packages plus " + read + "; the other application packages -- " +
-				notRead + ", node_modules elsewhere and Go binaries elsewhere -- were not checked."
+				notRead + ", node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked."
 		}
 		uri := target
 		if uri == "" {

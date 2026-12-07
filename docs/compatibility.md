@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 26 |
+| `report` | `assay scan --output json` | `schemaVersion` | 27 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -124,6 +124,12 @@ it relied on:
   database built before the field still scans: its NVD rows have no `assessments` key, which means
   "not attributed", not "nobody scored this"; a seeded build keeps a rating unattributed until NVD
   returns that CVE again. (QA 2026-12-04 H5, D27)
+- Schema 27 (additive, no new field): an image scan reads Python distributions in the standard
+  site directories (D178), so `inventoryScope.applicationScope` names `PyPI` as `read` or `none`
+  with its `roots`, where it was `not-read`, and `findings[]` can hold `pypi` packages located at a
+  `.dist-info/METADATA` or `.egg-info` path. A distribution an OS package installed is not listed:
+  its OS package already is. A virtual environment outside the roots is still not read.
+  (QA 2026-12-07)
 
 ## The provenance sidecar, status.json and `db status`
 
