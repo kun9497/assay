@@ -87,10 +87,11 @@ func lockMembers(p, name string) (map[string]bool, bool) {
 			return nil, true
 		}
 		keys := map[string]bool{}
+		// "" is the root and node_modules/... are installed packages; neither
+		// can equal a member directory the walk yields (it never descends
+		// into node_modules), so every key is kept as it is.
 		for k := range doc.Packages {
-			if k != "" && !strings.Contains("/"+k+"/", "/node_modules/") {
-				keys[k] = true
-			}
+			keys[k] = true
 		}
 		return keys, true
 	case "pnpm-lock.yaml":

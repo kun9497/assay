@@ -253,3 +253,31 @@ func TestWalk_AnUnreadableSubdirectoryIsReportedAndDoesNotAbortTheWalk(t *testin
 		t.Error("unread[0].Reason is empty; the disclosure would name a directory and no cause")
 	}
 }
+
+// The look's entry budget: past it, the first deep directory it stops at is
+// named, once, and nothing below is looked into.
+func TestWalk_TheLookStopsAtItsBudget(t *testing.T) {
+	old := lookBudget
+	lookBudget = 3
+	defer func() { lookBudget = old }()
+	files := map[string]string{"package-lock.json": "{}"}
+	for _, d := range []string{"x1", "x2", "x3", "x4", "x5"} {
+		files["a/b/c/d/e/f/"+d+"/package-lock.json"] = "{}"
+	}
+	_, unread, err := Walk(mkdir(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stops, deep := 0, 0
+	for _, u := range unread {
+		switch {
+		case strings.Contains(u.Reason, "stopped here after"):
+			stops++
+		case u.Reason == depthReason:
+			deep++
+		}
+	}
+	if stops != 1 || deep == 0 || deep == 5 {
+		t.Errorf("unread = %+v; want some deep lockfiles named, then one stop for the rest", unread)
+	}
+}

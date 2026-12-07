@@ -118,6 +118,10 @@ func TestRun_QA1207_AnIndependentAppBelowALockfileIsNamed(t *testing.T) {
 		{"sibling lockfile", map[string]string{"web/package.json": `{"name":"web"}`, "web/package-lock.json": lodashLock("4.17.21"), svc: `{"name":"billing"}`}, true},
 		{"npm workspace member", map[string]string{"package.json": `{"name":"root","workspaces":["services/*"]}`,
 			"package-lock.json": `{"lockfileVersion":3,"packages":{"":{"version":"1.0.0"},"services/billing":{"version":"1.0.0"},"node_modules/billing":{"link":true,"resolved":"services/billing"}}}`, svc: `{"name":"billing"}`}, false},
+		// The lockfile states its members, and a workspaces glob naming the
+		// app is not enough when the lockfile does not: its dependencies were
+		// never resolved into it.
+		{"stale npm lockfile, workspaces glob", map[string]string{"package.json": `{"name":"root","workspaces":["services/*"]}`, "package-lock.json": lodashLock("4.17.21"), svc: `{"name":"billing"}`}, true},
 		{"yarn workspace member", map[string]string{"package.json": `{"name":"root","workspaces":{"packages":["services/**"]}}`, "yarn.lock": "# yarn lockfile v1\n\nlodash@4.17.21:\n  version \"4.17.21\"\n", svc: `{"name":"billing"}`}, false},
 		{"pnpm importer", map[string]string{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n  services/billing: {}\n", svc: `{"name":"billing"}`}, false},
 		{"pnpm, not an importer", map[string]string{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n", svc: `{"name":"billing"}`}, true},

@@ -129,10 +129,11 @@ const maxDepth = 6
 // by the number of entries it visits -- so a maliciously deep or wide tree
 // still cannot make a scan slow; where either bound stops it, that directory
 // is named as not looked into.
-const (
-	lookDepth  = 32
-	lookBudget = 100000
-)
+const lookDepth = 32
+
+// lookBudget is a variable only so a test can reach it without writing
+// 100000 files.
+var lookBudget = 100000
 
 // depthReason is why a manifest past maxDepth is not read.
 const depthReason = "past the directory walk's depth limit (6 levels below the scanned root), so it was not read; scan its own directory to read it"
