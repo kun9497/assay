@@ -113,7 +113,8 @@ read and which were not — since D160 the probes read npm packages under the gl
 pass; `inventoryScope.applicationPackages` is `partial`, schema 18; `npm` and `go-module` are
 inventoried types in the differential; since D162 each probed location names the OS package
 whose file list owns it, `locations[].ownedBy`, schema 19 — rpm header tags, apk `F:`/`R:`,
-dpkg `info/*.list`, pacman `files`), and Python, Java and anything elsewhere stay unread. Findings
+dpkg `info/*.list`, pacman `files`; since D178 Python distributions in the standard site
+directories are read too, less the ones an OS package owns), and Java and anything elsewhere stay unread. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

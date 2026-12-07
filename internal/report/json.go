@@ -65,7 +65,7 @@ import (
 // who scored each vector an NVD rating carries, and whether it is NIST's
 // Primary or a CNA's Secondary. Additive; absent on a database built before
 // it.
-const schemaVersion = 26
+const schemaVersion = 27
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).

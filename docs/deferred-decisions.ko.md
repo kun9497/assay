@@ -1887,6 +1887,14 @@ ceiling이 트립할 때, 또는 사용자가 프로브 위치 밖의 이미지 
 모든 링크를 기록하므로(`source.FilesProbedLinks`), 모양 하나를 더 따르는 것은 새 패스가 아니라
 `resolveNpmLinks`의 규칙 후보다.
 
+**2026-12-07 재검토 — 표준 site 디렉터리의 Python(D178).** 새 정보: 2026-12-07 교차검증의 requests
+wheel이 `usr/lib/python3.11/site-packages`에 있었고(Grype·Trivy는 CVE 4건, 여기서는 0건,
+`--fail-on-incomplete=any`에서 종료 0), D162의 파일 소유 정보가 이 항목이 Python을 뺀 이유였던 이중 보고를
+없앤다. 프로브는 이제 고정 site 디렉터리 바로 아래의 dist-info·egg-info 메타데이터를 읽고 OS가 소유한 것은
+뺀다. 여기 남은 것: 그 디렉터리 밖의 가상 환경과 나머지, 그리고 Java. **언제 다시 볼까.** Python이 site
+디렉터리 밖에 있는 타깃에서 `python` `maxGrypeOnlyApp` 상한이 넘칠 때, 또는 사용자가 스캔이 읽지 않은
+venv의 CVE를 보고할 때.
+
 ---
 
 ### 외부에서 공급된 타깃의 안전한 처리

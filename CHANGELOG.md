@@ -9,6 +9,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Images: Python distributions in the interpreter's standard site directories are read (D178):
+  each `*.dist-info/METADATA`, `*.egg-info/PKG-INFO` and single-file `*.egg-info` directly in a
+  `python3*` `site-packages` or `dist-packages` under `usr/lib`, `usr/lib64` or `usr/local/lib`,
+  less the distributions an OS package installed (D162), which the distro's advisories already
+  judge (QA 2026-12-07). A requests 2.20.0 wheel there had scanned with PyPI `not-read` and exit 0
+  under `--fail-on-incomplete=any`; its four CVEs are now reported with the fixed versions Grype
+  and Trivy give. A virtual environment elsewhere and Java are still not read, and the scope
+  sentence says so. JSON report schema 27 (additive, no new field): `applicationScope` names
+  `PyPI` as `read` or `none` with its roots.
 - The weekly scanner differential prints `maxFindings` and `trivy.maxFindings` as `info:` lines
   instead of failing on them; it judges only the ceilings that count a disagreement,
   `maxAssayOnlyFixed` and `maxGrypeOnlyApp` (D177). The nightly gates on the Build step's memory:

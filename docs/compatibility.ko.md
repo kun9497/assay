@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 26 |
+| `report` | `assay scan --output json` | `schemaVersion` | 27 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -113,6 +113,11 @@
   스캔됩니다. 그 NVD 행에는 `assessments` 키가 없고, 이는 "누가 평가했는지 기록되지 않음"이지
   "아무도 평가하지 않음"이 아닙니다. seed 빌드는 NVD가 그 CVE를 다시 돌려줄 때까지 rating을
   귀속 없이 유지합니다. (QA 2026-12-04 H5, D27)
+- 스키마 27 (추가, 새 필드 없음): 이미지 스캔이 표준 site 디렉터리의 Python 배포본을 읽습니다(D178).
+  그래서 `inventoryScope.applicationScope`가 `PyPI`를 `not-read` 대신 `read`나 `none`으로, `roots`와
+  함께 적고, `findings[]`에 `.dist-info/METADATA`나 `.egg-info` 경로에 있는 `pypi` 패키지가 나올 수
+  있습니다. OS 패키지가 설치한 배포본은 그 OS 패키지가 이미 목록에 있으므로 따로 싣지 않습니다. roots
+  밖의 가상 환경은 여전히 읽지 않습니다. (QA 2026-12-07)
 
 ## provenance sidecar, status.json, `db status`
 

@@ -185,9 +185,11 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   (BerkeleyDB, SQLite, ndb).
 - **8 language ecosystems** — Go, npm, PyPI, crates.io, Maven, RubyGems, NuGet, Packagist,
   from binaries, directories, and thirteen lockfile formats — pnpm and yarn berry included.
-  Inside a container image, two fixed locations (D160): npm packages installed under the global
-  `node_modules` roots and Go binaries in the standard bin directories. Python, Java and
-  anything elsewhere in the image are not read (D70, [deferred](docs/deferred-decisions.md)),
+  Inside a container image, three fixed locations (D160, D178): npm packages installed under the
+  global `node_modules` roots, Go binaries in the standard bin directories, and Python
+  distributions in the interpreter's standard site directories (`usr/lib`, `usr/lib64`,
+  `usr/local/lib`), less those an OS package installed. Java, a virtual environment and anything
+  elsewhere in the image are not read (D70, [deferred](docs/deferred-decisions.md)),
   and every image scan says exactly what it read and did not on stderr, in SARIF and in the
   JSON's `inventoryScope` (D141).
 - **Releases the upstream stopped publishing stay, marked** — a key the upstream no longer

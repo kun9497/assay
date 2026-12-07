@@ -9541,6 +9541,33 @@ grype 의 증가가 bridge 를 거쳐 assay 열에 들어오므로 비율도 gry
 **포기하는 것.** `maxAssayOnlyFixed` 가 빼는 수정 없는 assay 전용 발견(wont-fix, not-fixed)의 폭증은 이제 아무것도
 실패시키지 않는다. `info:` 줄과 표의 `ONLY_ASSAY` 열에 보이고, 루틴이 매주 그 열을 읽는다.
 
+
+### D178 — 이미지의 표준 site 디렉터리에 있는 Python 배포본을 읽는다
+
+**결정 (2026-12-07).** 애플리케이션 탐색 패스(D160)가 site 디렉터리 바로 아래의 Python 배포본
+메타데이터도 받습니다. `<site>/<x>.dist-info/METADATA`, `<site>/<x>.egg-info/PKG-INFO`, 단일 파일
+`<site>/<x>.egg-info`이고, `<site>`는 `usr/lib`, `usr/lib64`, `usr/local/lib`, `usr/local/lib64` 아래의
+`python3` 또는 `python3.N`의 `site-packages`나 `dist-packages`입니다(`internal/cataloger/pythoninstalled`).
+`Name`과 `Version`만 읽고, 어떤 것도 import하거나 실행하지 않습니다. 메타데이터 파일을 모두 OS 패키지가
+소유한 배포본(D162)은 제외합니다. 그것은 그 패키지의 파일이고 배포판 공지로 판정됩니다. 범위 기록은
+`PyPI`를 `not-read` 대신 roots와 함께 `read`나 `none`으로 적습니다. JSON 보고서 스키마 27, 추가.
+
+**이유.** 2026-12-07 교차검증이 `usr/lib/python3.11/site-packages`에 requests 2.20.0 wheel을 둔 OCI
+이미지를 만들었습니다. Grype와 Trivy는 각각 CVE 4건을 보고했고, assay는 PyPI `not-read`,
+`targetIncomplete` 0을 보고하며 고객이 걸 엄격 게이트 `--fail-on-incomplete=any`에서 종료 0이었습니다. 같은
+패키지를 SBOM으로 주면 네 건 모두 같은 수정 버전으로 일치했으니, 데이터는 있었고 인벤토리가 없었습니다.
+D160은 scanner-diff 대상에서 측정한 dist-info 21개가 모두 RPM 소유였기 때문에 Python을 뺐습니다. 파일
+소유 정보 없이 읽으면 OS 패키지의 모듈을 모두 두 번 보고하기 때문입니다. 그 뒤 D162가 네 OS 데이터베이스
+모두에서 파일마다 소유자를 주었고, 이것이 그 보류가 걸었던 조건입니다.
+
+**다른 스캐너.** Trivy는 site-packages를 읽고 OS 패키지가 설치한 파일은 건너뜁니다. 이 결정도 같은
+선을 긋습니다. Grype는 OS 패키지와 Python 패키지를 둘 다 보고합니다.
+
+**포기하는 것.** 가상 환경(`/opt/venv`, `/app/.venv`), 심볼릭 링크 뒤의 site 디렉터리, Python 2,
+site 디렉터리 밖에 의존성을 넣어 둔 애플리케이션은 여전히 읽지 않습니다. "Python packages elsewhere"로
+공개하며 `partial`로 표시하지 않습니다. 파일 목록에 적지 않은 배포본을 설치하는 OS 패키지가 있으면 그
+배포본은 PyPI로도 한 번 보고됩니다.
+
 ---
 
 ## 6. 벤치마킹 노트

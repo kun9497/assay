@@ -1960,6 +1960,15 @@ nightly gate's `minApplicationPackages` floor (D167) is what would move first. G
 probe pass already records every link under the roots (`source.FilesProbedLinks`), so following
 one more shape is a candidate rule in `resolveNpmLinks`, not a new pass.
 
+**Revisited 2026-12-07 — Python in the standard site directories (D178).** New information: the
+2026-12-07 cross-check's requests wheel in `usr/lib/python3.11/site-packages` (4 CVEs Grype and
+Trivy reported, 0 here, exit 0 under `--fail-on-incomplete=any`), and D162's file ownership, which
+removes the double-report reason this entry gave for leaving Python out. The probe now reads
+dist-info and egg-info metadata directly in the fixed site directories and drops OS-owned ones.
+Still open here: virtual environments and anything else outside those directories, and Java.
+**Revisit when** a `python` `maxGrypeOnlyApp` ceiling trips on a target whose Python sits outside
+the site directories, or a user reports a CVE in a venv the scan did not read.
+
 ---
 
 ### Safe handling of externally supplied targets
