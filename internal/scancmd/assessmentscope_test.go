@@ -195,7 +195,12 @@ func TestRun_D179_ExplainSaysTheScopeForAnAlpinePackageOnly(t *testing.T) {
 	if !slicesContainLine(alp, "scope:    "+alpineScopeStatement) {
 		t.Errorf("--explain of an Alpine finding lacks the scope line:\n%s\nstderr: %s", alp, errOut)
 	}
-	npm, _, _ := provRun(t, db, sbom, Options{Explain: "CVE-2031-7002"})
+	npm, npmErr, _ := provRun(t, db, sbom, Options{Explain: "CVE-2031-7002"})
+	// Nor on stderr: an --explain run is about the one finding it prints, and
+	// the target-wide note beside an npm finding would read as being about it.
+	if strings.Contains(npmErr, "Alpine assessment") || strings.Contains(errOut, "Alpine assessment") {
+		t.Errorf("an --explain run printed the target-wide note on stderr: %q %q", npmErr, errOut)
+	}
 	if !strings.Contains(npm, "left-pad") || strings.Contains(npm, "Alpine assessment") {
 		t.Errorf("--explain of an npm finding carries the Alpine scope, or found nothing:\n%s", npm)
 	}
