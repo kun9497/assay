@@ -121,6 +121,23 @@ var manifestKinds = map[string]Kind{
 // arbitrarily slow.
 const maxDepth = 6
 
+// lookDepth and lookBudget bound the look past maxDepth (QA 2026-12-07): the
+// walk goes on below the cap reading names only, so a manifest there is
+// named as not read instead of vanishing. The same npm lockfile scanned with
+// 4 findings at depth 6 and with nothing, not even a note, at depth 7, while
+// Trivy and Grype both reported it. The look is bounded twice -- by depth and
+// by the number of entries it visits -- so a maliciously deep or wide tree
+// still cannot make a scan slow; where either bound stops it, that directory
+// is named as not looked into.
+const lookDepth = 32
+
+// lookBudget is a variable only so a test can reach it without writing
+// 100000 files.
+var lookBudget = 100000
+
+// depthReason is why a manifest past maxDepth is not read.
+const depthReason = "past the directory walk's depth limit (6 levels below the scanned root), so it was not read; scan its own directory to read it"
+
 // Walk returns every recognized manifest under root, sorted by Path, together
 // with every entry it could not read, also sorted by Path.
 //
@@ -148,7 +165,9 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 	// joined after the walk, since a directory's entries arrive in name
 	// order and the lockfile may come after the package.json it resolves.
 	var packageJSONs []string
-	npmLocked := map[string]bool{}
+	npmLocks := map[string][]string{}
+	looked := 0
+	lookStopped := false
 
 	// WalkDir does not follow a root that is a link or a Windows junction, so
 	// a scan of one saw a single non-directory entry and reported that it
@@ -201,14 +220,34 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 			// rather than relying only on the file-side check - is what
 			// keeps a maliciously deep tree from being walked at all.
 			if depth(rel) >= maxDepth {
-				return fs.SkipDir
+				// Past the cap: looked into for names only, within lookDepth
+				// and lookBudget; a directory either bound stops is named.
+				switch {
+				case depth(rel) >= lookDepth:
+					skipped = append(skipped, Unread{Path: filepath.ToSlash(rel), Failed: true,
+						Reason: "past the directory walk's depth limit, and too deep to look into for manifests; scan it directly"})
+					return fs.SkipDir
+				case looked >= lookBudget:
+					if !lookStopped {
+						lookStopped = true
+						skipped = append(skipped, Unread{Path: filepath.ToSlash(rel), Failed: true,
+							Reason: "past the directory walk's depth limit, and the look for manifests below it stopped here after 100000 entries; this and later deep directories were not looked into"})
+					}
+					return fs.SkipDir
+				}
+			}
+			if depth(rel) > maxDepth {
+				looked++
 			}
 			return nil
 		}
+		if depth(rel) > maxDepth {
+			looked++
+		}
 
-		// A manifest past the depth cap is neither read nor noted: the cap
-		// is the prune, and a note about a file beyond it would be a
-		// disclosure the prune itself does not get.
+		// Below the depth cap only the manifest check further down runs (it
+		// names a manifest there as not read); a package.json or lockfile
+		// there resolves nothing this scan reads.
 		if depth(rel) <= maxDepth {
 			slashed := filepath.ToSlash(rel)
 			if reason, known := notReadReasons[d.Name()]; known {
@@ -219,7 +258,7 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 				packageJSONs = append(packageJSONs, slashed)
 			}
 			if slices.Contains(npmLockNames, d.Name()) {
-				npmLocked[dir] = true
+				npmLocks[dir] = append(npmLocks[dir], d.Name())
 			}
 		}
 
@@ -243,6 +282,12 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 		// not count as a level). A manifest exactly at the cap is included;
 		// one level past it is not.
 		if depth(rel) > maxDepth {
+			// A manifest this scan would have read, had it been shallower,
+			// is named; requirements.txt and uv.lock are not read at any
+			// depth, so the cap changes nothing about them.
+			if kind != KindRequirements && kind != KindUVLock {
+				skipped = append(skipped, Unread{Path: filepath.ToSlash(rel), Reason: depthReason, Failed: true})
+			}
 			return nil
 		}
 		manifests = append(manifests, Manifest{Path: filepath.ToSlash(rel), Kind: kind})
@@ -253,10 +298,35 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 	}
 
 	for _, p := range packageJSONs {
-		if !lockedAbove(npmLocked, path.Dir(p)) {
+		dir := path.Dir(p)
+		switch lockDir, ok := lockedAbove(npmLocks, dir); {
+		case !ok:
 			skipped = append(skipped, Unread{Path: p, Reason: packageJSONReason})
+		case !resolvedAbove(root, npmLocks, dir):
+			skipped = append(skipped, Unread{Path: p, Reason: notMemberReason(lockDir, npmLocks[lockDir])})
 		}
 	}
+
+	// npm installs from npm-shrinkwrap.json when both it and
+	// package-lock.json sit in one directory, and does not read the other
+	// (QA 2026-12-07: a stale package-lock.json beside the shrinkwrap failed
+	// CI on 4 lodash advisories for a tree `npm ls` does not hold). The one
+	// npm ignores is named, not read.
+	shrinkwrapped := map[string]bool{}
+	for _, m := range manifests {
+		if m.Kind == KindNPMShrinkwrap {
+			shrinkwrapped[path.Dir(m.Path)] = true
+		}
+	}
+	kept := manifests[:0]
+	for _, m := range manifests {
+		if m.Kind == KindNPMLock && shrinkwrapped[path.Dir(m.Path)] {
+			skipped = append(skipped, Unread{Path: m.Path, Reason: shrinkwrapReason})
+			continue
+		}
+		kept = append(kept, m)
+	}
+	manifests = kept
 
 	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Path < manifests[j].Path })
 	sort.Slice(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
@@ -318,21 +388,46 @@ var notReadReasons = map[string]string{
 	"gradle.lockfile": "a Gradle lockfile, which this version does not read; scan the built jar or an SBOM",
 }
 
-// lockedAbove reports whether dir or any directory above it, up to the
-// scanned root, holds an npm lockfile. A workspace keeps one lockfile at its
-// root for every package.json beneath it, so "beside" alone would name each
-// member of a monorepo that is in fact resolved.
-func lockedAbove(locked map[string]bool, dir string) bool {
+// lockedAbove reports the nearest directory, dir itself or one above it up
+// to the scanned root, that holds an npm lockfile.
+func lockedAbove(locks map[string][]string, dir string) (string, bool) {
 	for {
-		if locked[dir] {
-			return true
+		if len(locks[dir]) > 0 {
+			return dir, true
 		}
 		if dir == "." || dir == "/" {
-			return false
+			return "", false
 		}
 		dir = path.Dir(dir)
 	}
 }
+
+// resolvedAbove reports whether a lockfile beside dir, or one above it that
+// names dir as a workspace member, resolves the package.json in dir. A
+// workspace keeps one lockfile at its root for every member, so "beside"
+// alone would name each member of a monorepo that is in fact resolved; and
+// "above" alone hid an independent app under someone else's lockfile.
+func resolvedAbove(root string, locks map[string][]string, dir string) bool {
+	d := dir
+	for {
+		if names := locks[d]; len(names) > 0 && memberOf(root, d, dir, names) {
+			return true
+		}
+		if d == "." || d == "/" {
+			return false
+		}
+		d = path.Dir(d)
+	}
+}
+
+// notMemberReason is why a package.json below a lockfile that does not name
+// it is not read.
+func notMemberReason(lockDir string, names []string) string {
+	return "no lockfile beside it, and " + path.Join(lockDir, names[0]) +
+		" above it does not list it as a workspace member: its ranges resolve to no one version"
+}
+
+const shrinkwrapReason = "ignored: npm-shrinkwrap.json beside it takes precedence, and npm installs from that file without reading this one"
 
 // npmLockNames are the lockfiles that resolve a package.json beside them.
 var npmLockNames = []string{"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}
