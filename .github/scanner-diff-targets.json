@@ -35,6 +35,14 @@
     "minFindings": 81,
     "maxFindings": 410,
     "maxAssayOnlyFixed": 78,
+    "grypeOnlyAdjudicated": [
+      {"type": "binary", "name": "gzip", "version": "1.10", "cve": "CVE-2022-1271", "ownedBy": "gzip 1.10-4ubuntu4.2 (dpkg)", "vendorFixed": "1.10-4ubuntu4", "source": "https://ubuntu.com/security/CVE-2022-1271"},
+      {"type": "binary", "name": "gzip", "version": "1.10", "cve": "CVE-2026-41991", "ownedBy": "gzip 1.10-4ubuntu4.2 (dpkg)", "vendorFixed": "1.10-4ubuntu4.2", "source": "https://ubuntu.com/security/CVE-2026-41991"},
+      {"type": "binary", "name": "gzip", "version": "1.10", "cve": "CVE-2026-41992", "ownedBy": "gzip 1.10-4ubuntu4.2 (dpkg)", "vendorFixed": "1.10-4ubuntu4.2", "source": "https://ubuntu.com/security/CVE-2026-41992"},
+      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2021-3995", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu2", "source": "https://ubuntu.com/security/CVE-2021-3995"},
+      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2021-3996", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu2", "source": "https://ubuntu.com/security/CVE-2021-3996"},
+      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2024-28085", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu3.4", "source": "https://ubuntu.com/security/CVE-2024-28085"}
+    ],
     "trivy": {
       "minAgree": 32,
       "minFindings": 32,

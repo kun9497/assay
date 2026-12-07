@@ -1,0 +1,144 @@
+package main
+
+import (
+	"bytes"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// QA 2026-12-07: grype-only binary tuples traced to the dpkg package that
+// owns the file and found fixed there are not counted, each with its
+// evidence; anything not traced, at any other version, still counts.
+
+func binMatch(name, version, cve string) grypeMatch {
+	return grypeMatch{Vulnerability: grypeVuln{ID: cve}, Artifact: grypeArtifact{Name: name, Type: "binary", Version: version}}
+}
+
+var gzipAdj = GrypeOnlyAdjudication{Type: "binary", Name: "gzip", Version: "1.10", CVE: "CVE-2022-1271",
+	OwnedBy: "gzip 1.10-4ubuntu4.2 (dpkg)", VendorFixed: "1.10-4ubuntu4", Source: "https://ubuntu.com/security/CVE-2022-1271"}
+
+func TestGrypeOnlyAdjudication_CoversExactlyWhatItNames(t *testing.T) {
+	gdoc := grypeDocument{Matches: []grypeMatch{
+		binMatch("gzip", "1.10", "CVE-2022-1271"),         // adjudicated
+		binMatch("util-linux", "2.37.2", "CVE-2022-0563"), // not traced: counts
+		binMatch("gzip", "1.12", "CVE-2022-1271"),         // the same CVE at another version: counts
+	}}
+	stale := gzipAdj
+	stale.CVE = "CVE-2099-0001"
+	covered, unused := adjudicatedTuples(gdoc, []GrypeOnlyAdjudication{gzipAdj, stale})
+	counts, applied, named := grypeOnlyAppTuples(gdoc, map[tuple]struct{}{}, grypeTuples(gdoc), covered)
+	// gzip CVE-2022-1271 is one tuple (name and CVE) behind two binaries;
+	// the adjudication names only the 1.10 one, so the 1.12 one keeps the
+	// tuple counted.
+	if !maps.Equal(counts, map[string]int{"binary": 2}) || len(applied) != 0 {
+		t.Errorf("counts %v applied %v; want 2 binary (gzip, util-linux) and nothing applied", counts, applied)
+	}
+	if len(named["binary"]) != 2 || named["binary"][0] != "gzip CVE-2022-1271" || named["binary"][1] != "util-linux CVE-2022-0563" {
+		t.Errorf("named %v; want gzip and util-linux", named)
+	}
+	// With only the 1.10 binary, the adjudication applies.
+	only110 := grypeDocument{Matches: []grypeMatch{binMatch("gzip", "1.10", "CVE-2022-1271"), binMatch("util-linux", "2.37.2", "CVE-2022-0563")}}
+	cov110, _ := adjudicatedTuples(only110, []GrypeOnlyAdjudication{gzipAdj})
+	c110, ap110, n110 := grypeOnlyAppTuples(only110, map[tuple]struct{}{}, grypeTuples(only110), cov110)
+	if c110["binary"] != 1 || len(ap110) != 1 || ap110[0] != gzipAdj || n110["binary"][0] != "util-linux CVE-2022-0563" {
+		t.Errorf("1.10 only: counts %v applied %v named %v; want util-linux counted, gzip applied", c110, ap110, n110)
+	}
+	if len(unused) != 1 || unused[0].CVE != "CVE-2099-0001" {
+		t.Errorf("unused %v; want the stale entry", unused)
+	}
+	// Without the adjudication the gzip tuple counts.
+	if c := grypeOnlyAppCounts(gdoc, map[tuple]struct{}{}, grypeTuples(gdoc)); c["binary"] != 2 {
+		t.Errorf("unadjudicated counts %v; want 2", c)
+	}
+	// A version the adjudication does not name covers nothing.
+	only112 := grypeDocument{Matches: []grypeMatch{binMatch("gzip", "1.12", "CVE-2022-1271")}}
+	cov, unused := adjudicatedTuples(only112, []GrypeOnlyAdjudication{gzipAdj})
+	if c, _ := grypeOnlyAppCountsAdjudicated(only112, map[tuple]struct{}{}, grypeTuples(only112), cov); c["binary"] != 1 || len(unused) != 1 {
+		t.Errorf("gzip 1.12: counts %v unused %v; want it counted and the 1.10 adjudication unused", c, unused)
+	}
+}
+
+func TestGrypeOnlyAdjudication_PrintsWhatItLeftOutAndWhatRemains(t *testing.T) {
+	var buf bytes.Buffer
+	tg := Target{Name: "ubuntu2204"}
+	printAdjudications(&buf, tg.Name, []GrypeOnlyAdjudication{gzipAdj}, []GrypeOnlyAdjudication{{Type: "binary", Name: "x", Version: "1", CVE: "CVE-2099-0001", OwnedBy: "x 1", VendorFixed: "1", Source: "https://e"}})
+	printCounted(&buf, tg, map[string]int{"binary": 1}, map[string][]string{"binary": {"util-linux CVE-2022-0563"}})
+	out := buf.String()
+	for _, want := range []string{
+		"info: target=ubuntu2204 grype-only binary gzip 1.10 CVE-2022-1271 (owned by gzip 1.10-4ubuntu4.2 (dpkg), fixed in 1.10-4ubuntu4, https://ubuntu.com/security/CVE-2022-1271) not counted: adjudicated a false positive",
+		"info: target=ubuntu2204 adjudication matched nothing this run",
+		"info: target=ubuntu2204 grype-only binary util-linux CVE-2022-0563 counted toward maxGrypeOnlyApp, not adjudicated",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	// Within its ceiling, a type's tuples are not listed.
+	buf.Reset()
+	printCounted(&buf, Target{Name: "t", MaxGrypeOnlyApp: map[string]int{"binary": 1}}, map[string]int{"binary": 1}, map[string][]string{"binary": {"a CVE-1"}})
+	if buf.Len() != 0 {
+		t.Errorf("printed %q within the ceiling", buf.String())
+	}
+}
+
+func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
+	base := `[{"name":"t","ref":"r@sha256:x","minAgree":1,"minFindings":1,"maxAssayOnlyFixed":1,"grypeOnlyAdjudicated":[%s]}]`
+	ok := `{"type":"binary","name":"gzip","version":"1.10","cve":"CVE-2022-1271","ownedBy":"gzip 1.10-4ubuntu4.2 (dpkg)","vendorFixed":"1.10-4ubuntu4","source":"https://ubuntu.com/security/CVE-2022-1271"}`
+	write := func(entries string) string {
+		p := filepath.Join(t.TempDir(), "targets.json")
+		if err := os.WriteFile(p, []byte(strings.Replace(base, "%s", entries, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if _, err := loadTargets(write(ok)); err != nil {
+		t.Fatalf("a complete entry is refused: %v", err)
+	}
+	for name, entry := range map[string]string{
+		"no source":        strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":""`, 1),
+		"no ownedBy":       strings.Replace(ok, `"ownedBy":"gzip 1.10-4ubuntu4.2 (dpkg)"`, `"ownedBy":""`, 1),
+		"no vendorFixed":   strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorFixed":""`, 1),
+		"no version":       strings.Replace(ok, `"version":"1.10"`, `"version":""`, 1),
+		"inventoried type": strings.Replace(ok, `"type":"binary"`, `"type":"deb"`, 1),
+		"not a CVE":        strings.Replace(ok, `"cve":"CVE-2022-1271"`, `"cve":"USN-1"`, 1),
+		"http source":      strings.Replace(ok, `"https://`, `"http://`, 1),
+		"duplicate":        ok + "," + ok,
+		"unknown field":    strings.Replace(ok, `"type":`, `"why":"x","type":`, 1),
+	} {
+		if _, err := loadTargets(write(entry)); err == nil {
+			t.Errorf("%s: loaded; want refused", name)
+		}
+	}
+}
+
+// The caller first: run reads the target's adjudications from the targets
+// file. Two grype-only binary tuples against a ceiling of 0; the one the
+// target adjudicates is printed and not counted, the other breaches and is
+// named.
+func TestRun_GrypeOnlyApp_AdjudicatedTuplesAreNotCounted(t *testing.T) {
+	_, dir := appFixture(t, "ub", nil, nil, []grypeMatch{
+		binMatch("gzip", "1.10", "CVE-2022-1271"),
+		binMatch("util-linux", "2.37.2", "CVE-2022-0563"),
+	})
+	target := Target{Name: "ub", Ref: "unused-in-offline-mode", MinAgree: 1, MinFindings: 1, MaxFindings: 50,
+		GrypeOnlyAdjudicated: []GrypeOnlyAdjudication{gzipAdj}}
+	targetsPath := writeTargetsFile(t, []Target{target})
+	var stdout, stderr bytes.Buffer
+	got := run([]string{"-targets", targetsPath, "-offline", dir}, &stdout, &stderr, noExec(t))
+	lines := stderrLines(stderr.String())
+	if got != exitFindings || !slices.Contains(lines, "breach: target=ub floor=maxGrypeOnlyApp.binary want=<=0 got=1") {
+		t.Fatalf("exit = %d, want 1 and the ceiling breached at 1\n%s", got, stderr.String())
+	}
+	for _, want := range []string{
+		"info: target=ub grype-only binary gzip 1.10 CVE-2022-1271 (owned by gzip 1.10-4ubuntu4.2 (dpkg), fixed in 1.10-4ubuntu4, https://ubuntu.com/security/CVE-2022-1271) not counted: adjudicated a false positive",
+		"info: target=ub grype-only binary util-linux CVE-2022-0563 counted toward maxGrypeOnlyApp, not adjudicated",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("stderr lacks the line %q:\n%s", want, stderr.String())
+		}
+	}
+}

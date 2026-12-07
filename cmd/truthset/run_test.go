@@ -122,8 +122,10 @@ func sha256Hex(b []byte) string {
 const fakeDataAsOf = "2026-11-09"
 
 // A label whose validFrom is after the database's data date is not judged:
-// listed under its own heading, out of the metrics and the exit code; one
-// at or before it is judged as usual.
+// listed under its own heading, out of the metrics; one at or before it is
+// judged as usual. Here it is the family's only clean label, so the family
+// judged no clean label and the run exits 2 saying so (QA 2026-12-07); the
+// next test predates an affected label beside judged ones, which is a note.
 func TestRun_ValidFromAfterTheDataDate_IsNotJudged(t *testing.T) {
 	labels := heldLabels()
 	labels[3].ValidFrom = "2026-12-01" // the clean label: with no finding it would otherwise be TN
@@ -131,8 +133,8 @@ func TestRun_ValidFromAfterTheDataDate_IsNotJudged(t *testing.T) {
 	exec, _ := fakeAssay(t, heldScans())
 	report := filepath.Join(t.TempDir(), "report.json")
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay", "-out", report}, &out, &errOut, exec); code != exitOK {
-		t.Fatalf("exit = %d, want 0\n%s\n%s", code, out.String(), errOut.String())
+	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay", "-out", report}, &out, &errOut, exec); code != exitError || !strings.Contains(errOut.String(), "error: family alpine judged no clean label:") {
+		t.Fatalf("exit = %d, want 2 and the family named\n%s\n%s", code, out.String(), errOut.String())
 	}
 	// Three judged (the TN is gone), TP 3 TN 0.
 	if !strings.Contains(out.String(), "alpine  3       3   0   0   0   0         0       0      1         1.000 (0.439-1.000)  1.000 (0.439-1.000)") {
@@ -170,7 +172,8 @@ func TestRun_ValidFrom_FrozenKeyIsDatedByItsFreeze(t *testing.T) {
 	scans[busyboxFixedPURL] = fakeScan{raw: `{"schemaVersion":18,"summary":{"components":1,"evaluated":1},"findings":[],"coverage":[{"ecosystem":"Alpine:v3.19","dataAsOf":"2026-11-09","state":"frozen","frozenSince":"2026-08-19"}],"provenance":{"tool":{"version":"v0.0-test"},"database":{"artifact":{"digest":"sha256:feed"}}}}`}
 	exec, _ := fakeAssay(t, scans)
 	var out, errOut bytes.Buffer
-	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitOK {
+	// The family's only clean label: exit 2 (see the test above).
+	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitError {
 		t.Fatalf("exit = %d\n%s", code, out.String())
 	}
 	if !strings.Contains(out.String(), "PREDATES    alpine-busybox-fixed/CVE-2024-58251 -- Alpine:v3.19 data is as of 2026-08-19, before the label's validFrom 2026-10-28") {
@@ -798,5 +801,29 @@ func TestLoadLabels_RefusesAnUnknownKey(t *testing.T) {
 	}
 	if _, err := loadLabels(p); err == nil || !strings.Contains(err.Error(), "fixd") {
 		t.Errorf("err = %v, want the unknown key named", err)
+	}
+}
+
+// QA 2026-12-07: a family that keeps judged labels on both sides while some
+// predate the database passes, with a note naming the family; one whose
+// every label of a side predates fails, naming the family and the side --
+// the run had exited 0 with all twenty alpine labels predated.
+func TestRun_AFamilyMustJudgeBothSides(t *testing.T) {
+	labels := heldLabels()
+	labels[0].ValidFrom = "2026-12-01" // one affected label of three
+	exec, _ := fakeAssay(t, heldScans())
+	var out, errOut bytes.Buffer
+	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitOK ||
+		!strings.Contains(errOut.String(), "note: family alpine: 1 of its labels not judged (the database's data predates them); 3 judged") {
+		t.Errorf("one affected label predated: exit = %d, want 0 and the family note\n%s", code, errOut.String())
+	}
+	for i := 0; i < 3; i++ {
+		labels[i].ValidFrom = "2026-12-01" // every affected label
+	}
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"-labels", writeLabels(t, labels), "-assay", "fake-assay"}, &out, &errOut, exec); code != exitError ||
+		!strings.Contains(errOut.String(), "error: family alpine judged no affected label") {
+		t.Errorf("every affected label predated: exit = %d, want 2 naming the family and the side\n%s", code, errOut.String())
 	}
 }

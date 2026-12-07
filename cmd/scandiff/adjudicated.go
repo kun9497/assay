@@ -1,0 +1,144 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+)
+
+// GrypeOnlyAdjudication is one grype-only application tuple a human has
+// traced to the distro package that owns it and found fixed there, with the
+// evidence (QA 2026-12-07). grype's binary cataloger reads an upstream
+// version out of a file (/usr/bin/gzip says 1.10) that the dpkg package
+// installed from a patched revision (1.10-4ubuntu4.2, past Canonical's fix
+// 1.10-4ubuntu4): a false positive the ceiling would otherwise count, where
+// raising the ceiling would hide the next real one with it.
+//
+// An adjudication matches one (type, name, version, CVE) exactly, so a new
+// image digest that changes the version, or a tuple nobody traced, still
+// counts. One that matches nothing in a run is printed, so a stale entry is
+// seen and removed rather than kept forever.
+type GrypeOnlyAdjudication struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	CVE     string `json:"cve"`
+	// OwnedBy is the OS package that owns the file, at its installed version
+	// ("gzip 1.10-4ubuntu4.2 (dpkg)").
+	OwnedBy string `json:"ownedBy"`
+	// VendorFixed is the vendor's fixed version for that package and release.
+	VendorFixed string `json:"vendorFixed"`
+	// Source is where the vendor states it.
+	Source string `json:"source"`
+}
+
+func (a GrypeOnlyAdjudication) key() string {
+	return a.Type + "\x00" + a.Name + "\x00" + a.Version + "\x00" + a.CVE
+}
+
+func (a GrypeOnlyAdjudication) String() string {
+	return fmt.Sprintf("%s %s %s %s (owned by %s, fixed in %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, a.VendorFixed, a.Source)
+}
+
+// validateAdjudications refuses an entry missing any of its evidence, one for
+// a type the ceiling never judges, an id that is not a CVE, or a duplicate.
+func validateAdjudications(as []GrypeOnlyAdjudication) error {
+	seen := map[string]bool{}
+	for i, a := range as {
+		switch {
+		case a.Type == "" || a.Name == "" || a.Version == "" || a.CVE == "" || a.OwnedBy == "" || a.VendorFixed == "" || a.Source == "":
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] is missing a field: type, name, version, cve, ownedBy, vendorFixed and source are all required", i)
+		case isInventoriedType(a.Type):
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] type %q is a type an image scan inventories, which the ceiling never judges", i, a.Type)
+		case !isCVE(a.CVE):
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] cve %q is not a CVE id", i, a.CVE)
+		case !strings.HasPrefix(a.Source, "https://"):
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] source %q is not an https URL", i, a.Source)
+		case seen[a.key()]:
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] repeats %s", i, a)
+		}
+		seen[a.key()] = true
+	}
+	return nil
+}
+
+// adjudicatedTuples splits the target's adjudications into the (tuple, type)
+// pairs they cover in this grype document and the ones that matched nothing.
+func adjudicatedTuples(gdoc grypeDocument, as []GrypeOnlyAdjudication) (covered map[tuple]map[string]GrypeOnlyAdjudication, unused []GrypeOnlyAdjudication) {
+	if len(as) == 0 {
+		return nil, nil
+	}
+	byKey := map[string]GrypeOnlyAdjudication{}
+	for _, a := range as {
+		byKey[a.key()] = a
+	}
+	used := map[string]bool{}
+	covered = map[tuple]map[string]GrypeOnlyAdjudication{}
+	// A tuple is one name and CVE; two binaries of one name at different
+	// versions make the same tuple, and an adjudication of one must not hide
+	// the other. A (tuple, type) is covered only when every match behind it
+	// is adjudicated.
+	open := map[tuple]map[string]bool{}
+	for _, m := range gdoc.Matches {
+		for t := range grypeTuples(grypeDocument{Matches: []grypeMatch{m}}) {
+			k := GrypeOnlyAdjudication{Type: m.Artifact.Type, Name: m.Artifact.Name, Version: m.Artifact.Version, CVE: t.ID}.key()
+			a, ok := byKey[k]
+			if !ok {
+				if open[t] == nil {
+					open[t] = map[string]bool{}
+				}
+				open[t][m.Artifact.Type] = true
+				continue
+			}
+			used[k] = true
+			if covered[t] == nil {
+				covered[t] = map[string]GrypeOnlyAdjudication{}
+			}
+			covered[t][m.Artifact.Type] = a
+		}
+	}
+	for t, typs := range open {
+		for typ := range typs {
+			delete(covered[t], typ)
+		}
+	}
+	for _, a := range as {
+		if !used[a.key()] {
+			unused = append(unused, a)
+		}
+	}
+	return covered, unused
+}
+
+// printCounted names the grype-only tuples of each application type whose
+// count is over its ceiling, so the breach says which tuples a human has to
+// trace -- the one left after the adjudicated ones, say -- rather than a bare
+// number.
+func printCounted(stderr io.Writer, t Target, counts map[string]int, named map[string][]string) {
+	typs := make([]string, 0, len(counts))
+	for typ := range counts {
+		typs = append(typs, typ)
+	}
+	sort.Strings(typs)
+	for _, typ := range typs {
+		if counts[typ] <= t.MaxGrypeOnlyApp[typ] {
+			continue
+		}
+		for _, n := range named[typ] {
+			fmt.Fprintf(stderr, "info: target=%s grype-only %s %s counted toward maxGrypeOnlyApp, not adjudicated\n", t.Name, typ, n)
+		}
+	}
+}
+
+// printAdjudications says, for one target, which grype-only tuples were left
+// out of the ceiling and why, and which adjudications matched nothing.
+func printAdjudications(stderr io.Writer, target string, applied []GrypeOnlyAdjudication, unused []GrypeOnlyAdjudication) {
+	sort.Slice(applied, func(i, j int) bool { return applied[i].key() < applied[j].key() })
+	for _, a := range applied {
+		fmt.Fprintf(stderr, "info: target=%s grype-only %s not counted: adjudicated a false positive\n", target, a)
+	}
+	for _, a := range unused {
+		fmt.Fprintf(stderr, "info: target=%s adjudication matched nothing this run, remove it if the image moved on: %s\n", target, a)
+	}
+}

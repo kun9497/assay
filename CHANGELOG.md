@@ -9,6 +9,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The weekly scanner differential (QA 2026-12-07): a target may list `grypeOnlyAdjudicated`
+  tuples, grype-only application matches traced to the OS package that owns the file and found
+  fixed there, each with the owning package and version, the vendor's fixed version and the
+  source. The ceiling does not count them and prints each; one matches only its exact type, name,
+  version and CVE, and only when every match behind the tuple is covered; one that matches
+  nothing is printed for removal. A breached ceiling names the tuples it counted. ubuntu2204 lists
+  six (grype's binary cataloger reading upstream gzip 1.10 and util-linux 2.37.2 from patched
+  dpkg builds); CVE-2022-0563 is not listed and stays counted. `truthset` exits 2 when a family
+  judged no affected label or no clean one, naming it; a family that lost only some labels to
+  their `validFrom` gets a note. These change only the project's own CI, not the binary.
 - Images: Python distributions in the interpreter's standard site directories are read (D178):
   each `*.dist-info/METADATA`, `*.egg-info/PKG-INFO` and single-file `*.egg-info` directly in a
   `python3*` `site-packages` or `dist-packages` under `usr/lib`, `usr/lib64` or `usr/local/lib`,
