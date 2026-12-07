@@ -9,6 +9,14 @@
 
 ### Changed
 
+- 이미지: 인터프리터의 표준 site 디렉터리에 있는 Python 배포본을 읽습니다(D178). `usr/lib`,
+  `usr/lib64`, `usr/local/lib` 아래 `python3*`의 `site-packages`나 `dist-packages` 바로 아래에 있는
+  `*.dist-info/METADATA`, `*.egg-info/PKG-INFO`, 단일 파일 `*.egg-info`이고, OS 패키지가 설치한
+  배포본(D162)은 배포판 공지가 이미 판정하므로 제외합니다(QA 2026-12-07). 그 위치의 requests 2.20.0
+  wheel이 PyPI `not-read`로 스캔되고 `--fail-on-incomplete=any`에서 종료 0이었습니다. 이제 CVE 4건을
+  Grype·Trivy와 같은 수정 버전으로 보고합니다. 다른 곳의 가상 환경과 Java는 여전히 읽지 않으며 범위
+  문장이 그렇게 밝힙니다. JSON 보고서 스키마 27(추가, 새 필드 없음): `applicationScope`가 `PyPI`를
+  roots와 함께 `read`나 `none`으로 적습니다.
 - `db status --output json` 스키마 2(추가형): `providers[].frozen[].basis`(사유, `uncertain`, 기록된 철회 수와 보존한 수, 철회 없이 키에서 사라진
   공지 수 `vanished`)와 `providers[].retired[]`(이월할 것이 남지 않아 은퇴한 키)를 냅니다(QA I4, QA 2026-12-04). JSON은 모든 근거를 담습니다. 텍스트 출력은
   불확실하거나 철회·소실 공지를 기록한 동결에만 `basis:` 줄을, 은퇴한 키마다 `retired:` 줄을 냅니다. 단순 동결은 `frozen:` 줄에만 나옵니다.
