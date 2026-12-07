@@ -65,6 +65,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Directory scans (QA 2026-12-07): a lockfile below the walk's six-level depth limit is named as
+  not read and counts as incomplete (`--fail-on-incomplete=target` exits 2). The walk looks there
+  for names only, bounded at 32 levels and 100000 entries; the same npm lockfile had scanned with 4
+  findings at depth 6 and silently at depth 7. A `package.json` below a lockfile is resolved by it
+  only when the lockfile (or, for yarn.lock, the root `workspaces`) lists it as a workspace member,
+  so an independent app under a root lockfile gets the "not read" note it already got beside a
+  sibling's. A `package-lock.json` beside `npm-shrinkwrap.json` is named as ignored and not read,
+  as npm ignores it; a stale one had failed CI on 4 lodash advisories.
 - SBOMs: a purl that states one qualifier twice with different values
   (`arch=aarch64&arch=x86_64`) is not evaluated, with the qualifier named, in CycloneDX and SPDX
   (QA 2026-12-07). It had been read first-value-wins, so an Oracle LibRaw purl scanned clean in one
