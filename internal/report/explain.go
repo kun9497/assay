@@ -254,6 +254,11 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 		reason = "matched an enumerated affected version, not a range"
 	}
 	lines = append(lines, fmt.Sprintf("result:   %s", reason))
+	if isAlpineEcosystem(f.Package.Ecosystem) {
+		// D179: the verdict above is against the fixes Alpine recorded; say
+		// so beside it, for the one package this output is about.
+		lines = append(lines, "scope:    "+alpineScopeStatement)
+	}
 	lines = append(lines, enrichmentLines(f.Enrichment)...)
 
 	_, err := fmt.Fprintln(w, strings.Join(lines, "\n")+"\n")

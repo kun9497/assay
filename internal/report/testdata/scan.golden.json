@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 27,
+  "schemaVersion": 28,
   "findings": [
     {
       "package": {
@@ -240,6 +240,17 @@
     "bitnami": "none",
     "applicationPackages": "not-read"
   },
+  "assessmentScope": [
+    {
+      "distribution": "Alpine",
+      "ecosystems": [
+        "Alpine:v3.19"
+      ],
+      "basis": "distribution-recorded-fixes",
+      "supplementary": "none",
+      "statement": "Assay's Alpine assessment covers the fixes the distribution has published. A CVE with no recorded fix may exist."
+    }
+  ],
   "image": {
     "platform": "linux/arm/v6",
     "requestedPlatform": "linux/arm/v7",

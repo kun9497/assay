@@ -860,6 +860,12 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		Image:          image,
 		Provenance:     prov,
 	}
+	// D179. On stderr for the table, JSON and SARIF runs; --explain prints it
+	// under the Alpine finding it explains instead, since that output is
+	// about one package and may be about another ecosystem's.
+	if opts.Explain == "" {
+		report.AssessmentScopeNote(stderr, cov)
+	}
 
 	// Three renderers, exactly one chosen: --explain replaces the report
 	// with one advisory's evidence, --output json replaces it with the

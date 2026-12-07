@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 27 |
+| `report` | `assay scan --output json` | `schemaVersion` | 28 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -129,6 +129,15 @@ it relied on:
   with its `roots`, where it was `not-read`, and `findings[]` can hold `pypi` packages located at a
   `.dist-info/METADATA` or `.egg-info` path. A distribution an OS package installed is not listed:
   its OS package already is. A virtual environment outside the roots is still not read.
+- Schema 28 (additive): `assessmentScope[]` (D179). A target whose inventory holds a package under
+  an `Alpine:` key carries one record: `distribution` (`Alpine`), `ecosystems` (those keys,
+  sorted), `basis` (`distribution-recorded-fixes`), `supplementary` (`none`) and `statement`, the
+  sentence a run prints on stderr. Alpine's data records the fixes it has published, so a CVE with
+  no recorded fix is not in it. The record describes that data, not the scan: it is there for a
+  release the database does not carry too, where `summary.evaluated` is 0. Read `summary`,
+  `skipped[]` and `coverage[]` for what was evaluated. It changes no counter and no exit code, and
+  is omitted when no key is an Alpine release's. `supplementary` is `none` until a second data
+  source exists; treat any other value as "more than the basis was consulted".
   (QA 2026-12-07)
 
 ## The provenance sidecar, status.json and `db status`
@@ -169,8 +178,9 @@ The output is SARIF 2.1.0. It carries no version of its own, so the stable parts
 here:
 
 - Finding rule ids are `<advisory id>-<package name>`.
-- The rules `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data` and
-  `assay/inventory-scope` keep their ids and meanings.
+- The rules `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data`,
+  `assay/inventory-scope` and `assay/assessment-scope` (D179, a note-level statement of what
+  Alpine packages are assessed against) keep their ids and meanings.
 - The `partialFingerprints` key `assay/pkg-advisory/v1` identifies Assay’s fingerprint
   scheme. A change to its calculation gets a new key. It leaves the installed version out, so an
   upgrade keeps the alert; when one advisory affects two installs of a package in one run (two
