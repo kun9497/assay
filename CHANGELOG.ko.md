@@ -17,6 +17,12 @@
   알림 `assay/assessment-scope`, `--explain`에서 Alpine finding 아래의 `scope:` 줄로 나옵니다. 스캔이
   아니라 데이터를 설명하므로 데이터베이스에 없는 릴리스에도 나오며, finding, 카운터, 종료 코드를 바꾸지
   않습니다. JSON 보고서 스키마 28 (추가).
+- 주간 스캐너 차등 검사: `grypeOnlyAdjudicated` 항목은 `vendorFixed`와 `vendorNotAffected` 중 정확히 하나를
+  적습니다. `vendorNotAffected`는 소유 패키지에 그 코드가 처음부터 없었다는 배포판의 사유이고, 적을 수정
+  버전이 없는 항목에 씁니다. ubuntu2204는 `CVE-2022-0563`을 이렇게 등록합니다. Canonical은 `chfn`과
+  `chsh`를 `passwd`에서 빌드하고, 고정한 이미지에서 두 파일은 `util-linux`가 아니라 `passwd`의 파일입니다.
+  grype는 `util-linux`의 `/usr/bin/getopt`에서 버전을 읽었습니다. 이 대상은 다시 `ok`입니다. 프로젝트 자체
+  CI만 바뀌고 바이너리는 그대로입니다.
 
 ## [0.20.0] - 2026-12-07
 

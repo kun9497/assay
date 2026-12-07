@@ -41,7 +41,8 @@
       {"type": "binary", "name": "gzip", "version": "1.10", "cve": "CVE-2026-41992", "ownedBy": "gzip 1.10-4ubuntu4.2 (dpkg)", "vendorFixed": "1.10-4ubuntu4.2", "source": "https://ubuntu.com/security/CVE-2026-41992"},
       {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2021-3995", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu2", "source": "https://ubuntu.com/security/CVE-2021-3995"},
       {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2021-3996", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu2", "source": "https://ubuntu.com/security/CVE-2021-3996"},
-      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2024-28085", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu3.4", "source": "https://ubuntu.com/security/CVE-2024-28085"}
+      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2024-28085", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorFixed": "2.37.2-4ubuntu3.4", "source": "https://ubuntu.com/security/CVE-2024-28085"},
+      {"type": "binary", "name": "util-linux", "version": "2.37.2", "cve": "CVE-2022-0563", "ownedBy": "util-linux 2.37.2-4ubuntu3.5 (dpkg)", "vendorNotAffected": "Canonical builds chfn and chsh from passwd, not util-linux (its note; bionic to impish are not-affected, code not compiled; no jammy row); in this image /usr/bin/chfn and /usr/bin/chsh are files of passwd 1:4.8.1-2ubuntu2.2", "source": "https://ubuntu.com/security/CVE-2022-0563"}
     ],
     "trivy": {
       "minAgree": 32,
