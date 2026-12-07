@@ -164,8 +164,8 @@ that publishes its version line (a livepatch split across core and its topic is 
 D175 a build naming a RHEL minor (`.el10_2`) is judged by that minor's fix alone, and the Red Hat
 provider keeps a support channel's second fix of a mainline minor; since D176 a Hummingbird fix
 stated without an epoch is read at the installed build's; since D177 the weekly differential prints
-`maxFindings` and `trivy.maxFindings` as information and judges only the disagreement ceilings. v0.19.2 is the latest release
-(2026-11-25). Not built: pep440 leniency (see
+`maxFindings` and `trivy.maxFindings` as information and judges only the disagreement ceilings. v0.20.0 is the latest release
+(2026-12-07). Not built: pep440 leniency (see
 `docs/DESIGN.md` and `docs/deferred-decisions.md`).
 
 **Check what exists before assuming — this paragraph has been wrong six times.** It claimed
