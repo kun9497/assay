@@ -2360,11 +2360,15 @@ are deferred.
 **Why deferred.** No redistribution terms were found for the tracker's aggregated data (secdb is
 CC BY-SA 4.0, the tracker program ISC). The only source in hand is the public
 security.alpinelinux.org, which must not become an operational dependency of `db build`. The
-tracker lists current state only, so its coverage of older end-of-support builds is unknown. Its
+tracker's public branch list is built around current, not superseded, vulnerable versions, so it
+alone cannot vouch for the coverage of older installed builds, though a CVE's detail can still
+hold their state. Its
 internal schema is declared unstable before 1.0. The public branch list cannot show that a build
 was looked up and found nothing, so a `searched` with 0 needs per-build coverage evidence the
 public pages do not give. And closing a candidate on Alpine's not-affected record needs secdb's
-`secfixes["0"]` as a new input: OSV Alpine as ingested carries none.
+`secfixes["0"]` as a new input: OSV Alpine as ingested carries none — 3.19's 34 such entries sit in
+withdrawn records, dropped under D16, and 3.25 has none — and a withdrawal is not a not-affected
+statement.
 
 **Revisit when** the data's redistribution terms are confirmed and a tracker instance run by the
 project, or a snapshot whose use is permitted, can be rebuilt reproducibly at `db build`; or a
@@ -2373,7 +2377,8 @@ customer reports a miss of the CVE-2026-38753 shape on a supported Alpine releas
 **Groundwork.** The 2026-12-07 measurement on main b335890 (D179) fixes the regression inputs:
 three digest-pinned layouts, the static verdicts per origin–CVE, the backport (38754), the
 subpackage duplication (`busybox-binsh`, `ssl_client`, `libssl3`) and the branch case (3.19 zlib
-against 3.25's `1.3.2-r0`). Direct NVD CPE matching on apk (Grype's way) was measured at the same
+against 3.25's `1.3.2-r0`), and the same-key case (3.25-main zlib `CVE-2026-22184` under both
+`secfixes["0"]` and `1.3.2-r0`). Direct NVD CPE matching on apk (Grype's way) was measured at the same
 time and is deferred with it: in that sample it found nothing the tracker did not, and adopting
 it would revise D27.
 

@@ -10382,16 +10382,32 @@ Alpine release, in two steps. The first does not wait for the second.
      candidate is closed. A fix recorded on another branch never closes a candidate: 3.25 records
      zlib `1.3.2-r0`, 3.19 records nothing, and 3.19's `1.3.1-r0` is vulnerable.
    - **A not-affected record needs its own input.** Closing a candidate because Alpine says the
-     package was never affected needs an explicit record. secdb has one: entries under
-     `secfixes["0"]` — 64 rows in 3.19 (main and community, 62 distinct ids) and 155 in 3.25
-     (150 ids); busybox `CVE-2021-42373` is one in both releases' main. OSV Alpine as ingested
-     carries none: the 2026-12-06 database holds no `fixed: "0"` entry for either release, and
-     assay's OSV reader drops no Alpine `"0"`, so they are absent upstream (inferred from the code,
-     not checked against OSV's raw records). `db build` must therefore read secdb's negative record,
-     or an equivalent explicit statement from the supplier, and keep it per branch, repository,
-     origin and CVE — a new input, decided with step 2. Neither another branch's record nor the
-     absence of a record closes a candidate. No false positive from this gap was observed in the
-     three images; it is a design issue to settle before the build.
+     package was never affected needs an explicit statement from the supplier. Three things are
+     kept apart:
+     - *What the source holds.* secdb lists such CVEs under `secfixes["0"]`. Counted over main
+       and community, 3.19 has 64 rows, 62 distinct row strings, 67 distinct whitespace-separated
+       identifiers and 62 distinct CVEs; 3.25 has 155 rows, 150 strings, 172 identifiers and 148
+       CVEs. One row can carry several identifiers (`CVE-2020-29568 XSA-349`) and some carry no CVE
+       at all (`TS-2024-007` in 3.25). The row is kept as written, each identifier in it is indexed
+       so a lookup by CVE finds it, and a row without a CVE is kept too.
+     - *Why the active database has none.* OSV's Alpine archive of 2026-12-05 holds 34 `affected`
+       entries for Alpine 3.19 with `fixed: "0"` (busybox `CVE-2021-42373` among them), every one in
+       a withdrawn record; it holds none for 3.25, withdrawn or not. assay drops withdrawn records at
+       ingestion (D16, `internal/provider/osv/record.go`), so the 2026-12-06 database has no
+       `fixed: "0"` for either release. A withdrawal is not a not-affected statement and never
+       closes a candidate.
+     - *What closing needs.* `db build` reads secdb's negative record, or an equivalent explicit
+       statement from the supplier, and keeps it with its source per branch, repository, origin and
+       CVE — a new input, decided with step 2. Another branch's record, the absence of a record and
+       a withdrawn OSV record close nothing.
+
+     A negative record and a fix can stand on the same key. 3.25-main's zlib lists
+     `CVE-2026-22184` under both `secfixes["0"]` and `secfixes["1.3.2-r0"]`, and the active OSV
+     record carries `fixed: 1.3.2-r0`. Both records are kept with their sources. The recorded fix
+     decides the existing finding; the negative record can only close a supplementary candidate and
+     never suppresses a finding that a fixed version on the same key still holds. The rule is for
+     every key of this shape, not for that CVE. No false positive from these gaps was observed in
+     the three images; they are design issues to settle before the build.
    - **`fixed=false` reads "unconfirmed by the distribution"**, not "affected".
    - **One candidate per origin and CVE** unless the evidence separates the APK that carries the
      implementation from a link to it (`busybox-binsh`) and a package that depends on it
@@ -10408,12 +10424,16 @@ Alpine release, in two steps. The first does not wait for the second.
        for builds the list no longer reaches (CVE-2025-60876 lists 3.19-main busybox from `r2` to
        `r21`).
      - `unavailable`, with its reason — data exists but whether the installed version was
-       assessed cannot be shown (the branch is not in the snapshot, the build is not listed).
+       assessed cannot be shown (the branch is not in the snapshot, or the snapshot holds no state for the build once
+       its coverage has been checked).
 
      One image can hold confirmed candidates for some APKs and `unavailable` for others; neither
      state is lifted to the whole image. Builds on different branches, or different builds, are
-     never merged because they share an origin and a CVE. The tracker lists current state only,
-     so an older build on an end-of-support branch often lands in `unavailable`. None of these is
+     never merged because they share an origin and a CVE. The public branch list alone cannot vouch for
+     the coverage of an older installed build — a CVE's detail can still hold its state
+     (CVE-2025-60876 keeps 3.19-main busybox `1.36.1-r20`) — so a build missing from the list is
+     neither `searched` with 0 nor `unavailable` until its state and the snapshot's coverage have
+     been checked. None of these is
      called "not evaluated", because that is the D21/D36 skip that `--fail-on-incomplete` gates
      on.
 
@@ -10525,13 +10545,28 @@ not generalised; Alpaquita (D95) was not measured.
    coverage evidence above; a branch list without the row is not enough.
 7. **Mixed image.** One image with confirmed candidates on some APKs and `unavailable` on others
    reports both, per build, without merging builds across branches.
-8. **Explicit not-affected.** A candidate on busybox `CVE-2021-42373` closes on its secdb
-   `secfixes["0"]` record for that branch and repository, and on nothing else — not another
-   branch's record, not the absence of one.
+8. **Explicit not-affected.** A candidate on busybox `CVE-2021-42373` closes on that branch and
+   repository's secdb `secfixes["0"]` record, or an equivalent explicit statement from the
+   supplier, and on nothing else — not another branch's record, not the absence of a record, not
+   a withdrawn OSV record (3.19's withdrawn `ALPINE-CVE-2021-42373` carries `fixed: "0"`). A row
+   with several identifiers is found by each CVE in it.
 9. **Tracker evidence.** A candidate keeps its `state[].id` URI and raw `fixed` value; one whose
    CPE match cannot be shown says "link unconfirmed".
 10. **The scope statement** appears on every Alpine target whatever the supplementary state, and
     the scan's success, partial evaluation or failure is still read from the existing counters.
+11. **A negative record beside a fix on the same key** — required before step 2 ships. The input
+    is Alpine 3.25-main zlib, which lists `CVE-2026-22184` under both `secfixes["0"]` and
+    `secfixes["1.3.2-r0"]`:
+
+    | Fixed input | That CVE at main 525570e | What step 2 must hold |
+    |---|---|---|
+    | Alpine 3.25, zlib 1.3.1-r0 | active, High | closing a supplementary candidate leaves the finding, its severity and the default CI verdict as they are |
+    | Alpine 3.25, zlib 1.3.2-r0 | not active | supplementary matching does not reactivate a CVE whose fix the installed version has reached |
+
+    Both inputs carry other findings and exit 1 under `--fail-on high` (4 and 2 findings), so the
+    test asserts that CVE's presence and severity and the overall exit code separately. Both
+    supplier records are kept with their sources. The rule is held on every input of this shape,
+    not on this CVE.
 
 Individual CVEs and versions are regression inputs only; no build or matcher carries a CVE or
 version exception.
@@ -10544,8 +10579,9 @@ patched 38754.
 
 **Gives up.** Until step 2 an Alpine scan still misses a CVE Alpine has not recorded; it now says
 so. By default a candidate does not fail CI, so a customer who reads only the exit code is not
-stopped by a real miss like CVE-2026-38753 until the opt-in policy exists. The tracker lists
-current state only, so older end-of-support builds will often be `unavailable`. See
+stopped by a real miss like CVE-2026-38753 until the opt-in policy exists. The public branch list alone
+does not vouch for older installed builds, so an end-of-support build needs its per-CVE state and
+the snapshot's coverage checked, and some will end `unavailable`. See
 `docs/deferred-decisions.md`, "Alpine tracker candidates".
 
 ---
