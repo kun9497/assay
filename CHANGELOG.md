@@ -65,6 +65,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Database builds (QA 2026-12-07, D110 revised): a seed that was uncertain and recorded nothing
+  that could be why (any seed built before `vanished` existed) keeps its doubt when a withdrawal it
+  recorded is re-issued; an advisory recorded as vanished and withdrawn upstream later moves to
+  `withdrawn` with its date, on a frozen key and on a retired one; an entry-level freeze records
+  the advisories it dropped with no withdrawal as `vanished`, uncertain, as its log already said;
+  and a retirement's log counts and names tonight's advisories, with earlier builds' counted apart.
+  Scan verdicts are unchanged.
 - SBOMs: a purl that states one qualifier twice with different values
   (`arch=aarch64&arch=x86_64`) is not evaluated, with the qualifier named, in CycloneDX and SPDX
   (QA 2026-12-07). It had been read first-value-wins, so an Oracle LibRaw purl scanned clean in one
