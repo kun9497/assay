@@ -8,8 +8,8 @@ import (
 )
 
 // GrypeOnlyAdjudication is one grype-only application tuple a human has
-// traced to the distro package that owns it and found fixed there, with the
-// evidence (QA 2026-12-07). grype's binary cataloger reads an upstream
+// traced to the distro package that owns it and found fixed there, or never
+// built into it, with the evidence (QA 2026-12-07). grype's binary cataloger reads an upstream
 // version out of a file (/usr/bin/gzip says 1.10) that the dpkg package
 // installed from a patched revision (1.10-4ubuntu4.2, past Canonical's fix
 // 1.10-4ubuntu4): a false positive the ceiling would otherwise count, where
@@ -28,7 +28,14 @@ type GrypeOnlyAdjudication struct {
 	// ("gzip 1.10-4ubuntu4.2 (dpkg)").
 	OwnedBy string `json:"ownedBy"`
 	// VendorFixed is the vendor's fixed version for that package and release.
-	VendorFixed string `json:"vendorFixed"`
+	// Exactly one of VendorFixed and VendorNotAffected is set.
+	VendorFixed string `json:"vendorFixed,omitempty"`
+	// VendorNotAffected is the vendor's reason the owning package never
+	// carried the vulnerable code, where there is no fixed version to name:
+	// Canonical builds chfn and chsh from passwd, so util-linux's
+	// CVE-2022-0563 is in no util-linux build, and /usr/bin/getopt, which
+	// grype read 2.37.2 from, is the wrong package's file to judge it by.
+	VendorNotAffected string `json:"vendorNotAffected,omitempty"`
 	// Source is where the vendor states it.
 	Source string `json:"source"`
 }
@@ -38,7 +45,11 @@ func (a GrypeOnlyAdjudication) key() string {
 }
 
 func (a GrypeOnlyAdjudication) String() string {
-	return fmt.Sprintf("%s %s %s %s (owned by %s, fixed in %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, a.VendorFixed, a.Source)
+	verdict := "fixed in " + a.VendorFixed
+	if a.VendorNotAffected != "" {
+		verdict = "not affected: " + a.VendorNotAffected
+	}
+	return fmt.Sprintf("%s %s %s %s (owned by %s, %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, verdict, a.Source)
 }
 
 // validateAdjudications refuses an entry missing any of its evidence, one for
@@ -47,8 +58,12 @@ func validateAdjudications(as []GrypeOnlyAdjudication) error {
 	seen := map[string]bool{}
 	for i, a := range as {
 		switch {
-		case a.Type == "" || a.Name == "" || a.Version == "" || a.CVE == "" || a.OwnedBy == "" || a.VendorFixed == "" || a.Source == "":
-			return fmt.Errorf("grypeOnlyAdjudicated[%d] is missing a field: type, name, version, cve, ownedBy, vendorFixed and source are all required", i)
+		case a.Type == "" || a.Name == "" || a.Version == "" || a.CVE == "" || a.OwnedBy == "" || a.Source == "":
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] is missing a field: type, name, version, cve, ownedBy and source are all required", i)
+		case (a.VendorFixed == "") == (a.VendorNotAffected == ""):
+			// Neither is an entry with no verdict; both is one that says the
+			// vendor fixed code it also says was never there.
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] needs exactly one of vendorFixed and vendorNotAffected", i)
 		case isInventoriedType(a.Type):
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] type %q is a type an image scan inventories, which the ceiling never judges", i, a.Type)
 		case !isCVE(a.CVE):

@@ -98,10 +98,16 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 	if _, err := loadTargets(write(ok)); err != nil {
 		t.Fatalf("a complete entry is refused: %v", err)
 	}
+	notAffected := strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorNotAffected":"code not compiled"`, 1)
+	if _, err := loadTargets(write(notAffected)); err != nil {
+		t.Fatalf("an entry with the vendor's not-affected reason in place of a fixed version is refused: %v", err)
+	}
 	for name, entry := range map[string]string{
 		"no source":        strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":""`, 1),
 		"no ownedBy":       strings.Replace(ok, `"ownedBy":"gzip 1.10-4ubuntu4.2 (dpkg)"`, `"ownedBy":""`, 1),
 		"no vendorFixed":   strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorFixed":""`, 1),
+		"neither verdict":  strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4",`, ``, 1),
+		"both verdicts":    strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorFixed":"1.10-4ubuntu4","vendorNotAffected":"code not compiled"`, 1),
 		"no version":       strings.Replace(ok, `"version":"1.10"`, `"version":""`, 1),
 		"inventoried type": strings.Replace(ok, `"type":"binary"`, `"type":"deb"`, 1),
 		"not a CVE":        strings.Replace(ok, `"cve":"CVE-2022-1271"`, `"cve":"USN-1"`, 1),
@@ -136,6 +142,37 @@ func TestRun_GrypeOnlyApp_AdjudicatedTuplesAreNotCounted(t *testing.T) {
 	for _, want := range []string{
 		"info: target=ub grype-only binary gzip 1.10 CVE-2022-1271 (owned by gzip 1.10-4ubuntu4.2 (dpkg), fixed in 1.10-4ubuntu4, https://ubuntu.com/security/CVE-2022-1271) not counted: adjudicated a false positive",
 		"info: target=ub grype-only binary util-linux CVE-2022-0563 counted toward maxGrypeOnlyApp, not adjudicated",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("stderr lacks the line %q:\n%s", want, stderr.String())
+		}
+	}
+}
+
+// The caller first, for the second verdict: a tuple the vendor never built
+// the vulnerable code into has no fixed version to name (Canonical builds
+// chfn and chsh from passwd, so util-linux's CVE-2022-0563 is not in the
+// util-linux package at all). The run leaves it out of the ceiling and
+// prints the reason in place of a fixed version.
+func TestRun_GrypeOnlyApp_NotAffectedAdjudicationIsNotCounted(t *testing.T) {
+	_, dir := appFixture(t, "ub", nil, nil, []grypeMatch{
+		binMatch("util-linux", "2.37.2", "CVE-2022-0563"),
+		binMatch("util-linux", "2.37.2", "CVE-2099-0001"),
+	})
+	adj := GrypeOnlyAdjudication{Type: "binary", Name: "util-linux", Version: "2.37.2", CVE: "CVE-2022-0563",
+		OwnedBy: "util-linux 2.37.2-4ubuntu3.5 (dpkg)", VendorNotAffected: "chfn and chsh come from passwd",
+		Source: "https://ubuntu.com/security/CVE-2022-0563"}
+	target := Target{Name: "ub", Ref: "unused-in-offline-mode", MinAgree: 1, MinFindings: 1, MaxFindings: 50,
+		GrypeOnlyAdjudicated: []GrypeOnlyAdjudication{adj}}
+	var stdout, stderr bytes.Buffer
+	got := run([]string{"-targets", writeTargetsFile(t, []Target{target}), "-offline", dir}, &stdout, &stderr, noExec(t))
+	lines := stderrLines(stderr.String())
+	if got != exitFindings || !slices.Contains(lines, "breach: target=ub floor=maxGrypeOnlyApp.binary want=<=0 got=1") {
+		t.Fatalf("exit = %d, want 1 with only the unadjudicated tuple counted\n%s", got, stderr.String())
+	}
+	for _, want := range []string{
+		"info: target=ub grype-only binary util-linux 2.37.2 CVE-2022-0563 (owned by util-linux 2.37.2-4ubuntu3.5 (dpkg), not affected: chfn and chsh come from passwd, https://ubuntu.com/security/CVE-2022-0563) not counted: adjudicated a false positive",
+		"info: target=ub grype-only binary util-linux CVE-2099-0001 counted toward maxGrypeOnlyApp, not adjudicated",
 	} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("stderr lacks the line %q:\n%s", want, stderr.String())
