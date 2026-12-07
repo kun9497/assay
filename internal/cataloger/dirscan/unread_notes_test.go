@@ -121,14 +121,18 @@ func TestWalk_NamesTheManifestsItDoesNotRead(t *testing.T) {
 		"locked/package.json":          "{}",
 		"locked/yarn.lock":             "",
 		"mono/package-lock.json":       "{}",
-		"mono/package.json":            "{}",
+		"mono/package.json":            `{"workspaces":["packages/*"]}`,
 		"mono/packages/a/package.json": "{}",
-		"node_modules/x/package.json":  "{}",
+		// QA 2026-12-07: an independent service below the workspace root's
+		// lockfile, which neither the lockfile nor workspaces names.
+		"mono/services/billing/package.json": "{}",
+		"node_modules/x/package.json":        "{}",
 	})
 	for path, wantIn := range map[string]string{
-		"java/pom.xml":         "a Maven project file",
-		"java/gradle.lockfile": "a Gradle lockfile",
-		"web/package.json":     "no lockfile beside or above it",
+		"java/pom.xml":                       "a Maven project file",
+		"java/gradle.lockfile":               "a Gradle lockfile",
+		"web/package.json":                   "no lockfile beside or above it",
+		"mono/services/billing/package.json": "mono/package-lock.json above it does not list it as a workspace member",
 	} {
 		if !strings.Contains(got[path], wantIn) {
 			t.Errorf("%s noted as %q, want a reason containing %q", path, got[path], wantIn)
@@ -141,8 +145,8 @@ func TestWalk_NamesTheManifestsItDoesNotRead(t *testing.T) {
 			t.Errorf("%s was noted (%s), want nothing said about it", path, r)
 		}
 	}
-	if len(got) != 3 {
-		t.Errorf("notes = %v, want exactly the three above", got)
+	if len(got) != 4 {
+		t.Errorf("notes = %v, want exactly the four above", got)
 	}
 }
 

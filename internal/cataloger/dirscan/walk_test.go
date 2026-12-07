@@ -3,6 +3,7 @@ package dirscan
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -135,13 +136,31 @@ func TestWalk_DepthIsCappedAtItsBoundary(t *testing.T) {
 		t.Errorf("found %v, want exactly %q — the cap must admit its own limit "+
 			"and exclude one past it", paths(got), atLimit)
 	}
-	// The depth cap is the same kind of decision as excludedDirs: a bounded
-	// walk, not a walk that hit something it could not read. Emitting an unread
-	// entry here would make every deeply nested repository report incomplete
-	// coverage it does not have.
-	if len(unread) != 0 {
-		t.Errorf("unread = %+v, want none — the depth cap is a decision, not a "+
-			"coverage failure", unread)
+	// QA 2026-12-07: a manifest past the cap is named as not read, and it is
+	// a coverage failure -- the lockfile is there and was not read (Trivy and
+	// Grype both reported the same one). A deep directory holding no
+	// manifest says nothing, so a deeply nested source tree is not made
+	// incomplete by its depth alone.
+	if len(unread) != 1 || unread[0].Path != pastLimit || !unread[0].Failed || unread[0].Reason != depthReason {
+		t.Errorf("unread = %+v, want only %q, failed, for the depth limit", unread, pastLimit)
+	}
+	root = mkdir(t, map[string]string{atLimit: "{}", "a/b/c/d/e/f/g/h/i/Main.java": "class Main {}", "a/b/c/d/e/f/g/requirements.txt": "x==1"})
+	if _, unread, err := Walk(root); err != nil || len(unread) != 0 {
+		t.Errorf("deep tree without a read manifest: unread = %+v, err = %v; want none", unread, err)
+	}
+}
+
+// The look past the cap is itself bounded: a directory at lookDepth is named
+// as not looked into, so a pathological tree costs a bounded walk.
+func TestWalk_TheLookPastTheCapIsBounded(t *testing.T) {
+	deep := strings.Repeat("d/", lookDepth+1) + "package-lock.json"
+	root := mkdir(t, map[string]string{"package-lock.json": "{}", deep: "{}"})
+	_, unread, err := Walk(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(unread) != 1 || !unread[0].Failed || unread[0].Path != strings.TrimSuffix(strings.Repeat("d/", lookDepth+1), "/") || !strings.Contains(unread[0].Reason, "too deep to look into") {
+		t.Errorf("unread = %+v; want the directory at the look's depth named as not looked into", unread)
 	}
 }
 
