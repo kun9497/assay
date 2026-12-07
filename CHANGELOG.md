@@ -56,6 +56,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- SBOMs: a purl that states one qualifier twice with different values
+  (`arch=aarch64&arch=x86_64`) is not evaluated, with the qualifier named, in CycloneDX and SPDX
+  (QA 2026-12-07). It had been read first-value-wins, so an Oracle LibRaw purl scanned clean in one
+  order and with two ELSAs in the other, both counted as evaluated; `--fail-on-incomplete=target`
+  now exits 2 in either order. The same value repeated is read as one. In SPDX, two purls of one
+  package that name different architectures are a contradiction too.
 - Debian and Ubuntu images: dpkg's journal (`/var/lib/dpkg/updates/NNNN`) is applied over
   `status` as dpkg reads its own database, so a package installed or removed after the last
   checkpoint is reported as it is (QA 2026-12-03 L1). A curl held only in the journal had scanned

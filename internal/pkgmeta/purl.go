@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -14,6 +15,25 @@ type PURL struct {
 	Name       string
 	Version    string
 	Qualifiers map[string]string
+	// Conflicting lists, sorted, each qualifier key ParsePURL saw more than
+	// once with different values (QA 2026-12-07). The lenient reader keeps
+	// the first value in Qualifiers, so that a purl stays usable for
+	// identity; a cataloger must not judge a package on it, because which
+	// value came first is the only thing that chose it -- an Oracle purl
+	// naming arch=aarch64&arch=x86_64 was judged clean in one order and
+	// vulnerable in the other, both counted as evaluated. The same value
+	// repeated states one thing and is not listed.
+	Conflicting []string
+}
+
+// ConflictReason is why a package whose purl p repeats a qualifier with
+// different values is not judged, "" when it does not.
+func (p PURL) ConflictReason(name, version string) string {
+	if len(p.Conflicting) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the purl for %s %s states the qualifier %s more than once with different values; it is not judged on any of them",
+		name, version, strings.Join(p.Conflicting, ", "))
 }
 
 var errNotPURL = errors.New("not a package URL")
@@ -105,7 +125,14 @@ func parsePURL(s string, strict bool) (PURL, error) {
 					return PURL{}, fmt.Errorf("parse purl %q qualifier %q: %w", s, key, ErrDuplicateQualifier)
 				}
 				// First value wins, matching url.Values' v[0] semantics — the
-				// behavior this replaces.
+				// behavior this replaces. A different value is recorded, so
+				// no caller judges on the order (Conflicting).
+				if val, err := url.PathUnescape(rawVal); err != nil || val != p.Qualifiers[key] {
+					if !slices.Contains(p.Conflicting, key) {
+						p.Conflicting = append(p.Conflicting, key)
+						sort.Strings(p.Conflicting)
+					}
+				}
 				continue
 			}
 			val, err := url.PathUnescape(rawVal)

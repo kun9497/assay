@@ -51,6 +51,11 @@
 
 ### Fixed
 
+- SBOM: 한 purl에 같은 한정자를 서로 다른 값으로 두 번 적으면(`arch=aarch64&arch=x86_64`) CycloneDX와
+  SPDX 모두 그 한정자를 밝혀 미평가로 보고합니다(QA 2026-12-07). 이전에는 먼저 적힌 값을 썼기 때문에
+  Oracle LibRaw purl이 순서에 따라 깨끗하게도, ELSA 2건으로도 나왔고 둘 다 평가 완료로 셌습니다. 이제
+  어느 순서든 `--fail-on-incomplete=target`에서 종료 2입니다. 같은 값을 반복한 것은 하나로 읽습니다.
+  SPDX에서 한 패키지의 두 purl이 서로 다른 아키텍처를 적은 경우도 모순으로 처리합니다.
 - Debian·Ubuntu 이미지: dpkg의 저널(`/var/lib/dpkg/updates/NNNN`)을 dpkg가 자기 데이터베이스를 읽는
   방식대로 `status` 위에 반영합니다. 마지막 체크포인트 이후에 설치하거나 제거한 패키지가 실제 상태대로
   보고됩니다(QA 2026-12-03 L1). 저널에만 있던 curl이 깨끗하다고 나왔었습니다. dpkg가 거부할 저널은

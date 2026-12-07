@@ -520,8 +520,9 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 // contradict each other, and the package is judged on neither, with a
 // reason that reads the same in either order.
 //
-// other is always a fresh resolvePURL result, which never carries an
-// Unevaluable of its own; the relationship's source is applied after this.
+// other is always a fresh resolvePURL result, whose only Unevaluable is its
+// own purl's repeated qualifier; the relationship's source is applied after
+// this.
 func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 	switch {
 	case other.Source == nil:
@@ -549,6 +550,18 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 		kept.ModuleStream = other.ModuleStream
 	case kept.ModuleStream != other.ModuleStream:
 		markContradiction(kept, "module stream", kept.ModuleStream, other.ModuleStream)
+	}
+	switch {
+	case other.Arch == "":
+	case kept.Arch == "":
+		kept.Arch = other.Arch
+	case !strings.EqualFold(kept.Arch, other.Arch):
+		markContradiction(kept, "architecture", kept.Arch, other.Arch)
+	}
+	// A purl that contradicted itself (resolvePURL) is a contradiction of the
+	// package whichever purl the document listed first.
+	if kept.Unevaluable == "" {
+		kept.Unevaluable = other.Unevaluable
 	}
 }
 
@@ -608,7 +621,13 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 			Source:       res.Source,
 			Upstream:     res.Upstream,
 			ModuleStream: res.ModuleStream,
-			Locations:    loc,
+			// The architecture the purl states, as CycloneDX keeps it: the
+			// matcher's architecture gate reads it, and two purls of one
+			// package that disagree on it are a contradiction
+			// (mergePURLEvidence), not a first-listed-wins choice.
+			Arch:        p.Qualifiers["arch"],
+			Unevaluable: p.ConflictReason(p.Name, res.Version),
+			Locations:   loc,
 		}, statusOK
 	default:
 		eco, ok := pkgmeta.EcosystemForPURLType(p.Type)
@@ -642,6 +661,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 		return pkgmeta.Package{
 			Name: name, Version: version, Type: p.Type, Ecosystem: eco,
 			PURL: raw, Locations: loc,
+			Unevaluable: p.ConflictReason(name, version),
 		}, statusOK
 	}
 }
