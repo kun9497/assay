@@ -10446,9 +10446,13 @@ snapshot is missing or damaged, or the target's branch cannot be assessed — th
 with the reason, which outranks 1 and 0 (D11). A policy under which a customer chooses to fail
 on candidates themselves is left to a later decision.
 
-**Why.** Alpine's secdb and aports `secfixes` record fixes. A CVE Alpine has not fixed is in
-neither, so OSV Alpine has no record of it and assay, reading OSV Alpine, cannot see it. Trivy
-has the same gap. Grype also matches apk packages against NVD CPEs and reports such CVEs with no fixed version: in
+**Why.** Alpine's secdb and aports `secfixes` record two things: the version that fixed a CVE,
+and under `"0"` a statement that the package was never affected — busybox `CVE-2021-42373` is
+there in 3.19 and 3.25, with no patch. A CVE Alpine has neither fixed nor declared not affected
+is in neither. The active OSV Alpine data carries the fixes only (the not-affected rule above
+says why), so assay, reading OSV Alpine, has no record of a CVE without a recorded fix. Trivy has
+the same gap. Grype also matches apk packages against NVD CPEs and reports such CVEs with no
+fixed version: in
 the three images' 17 `nvd:cpe` rows every `fix.versions` is `[]`, while `fix.state` is `"unknown"`
 on the two zlib rows and `""` on the fifteen busybox rows. A comparison selects these rows by
 `matchDetails[].searchedBy.namespace == "nvd:cpe"` with an empty `fix.versions`, never by
@@ -10567,6 +10571,23 @@ not generalised; Alpaquita (D95) was not measured.
     test asserts that CVE's presence and severity and the overall exit code separately. Both
     supplier records are kept with their sources. The rule is held on every input of this shape,
     not on this CVE.
+12. **The closing itself is shown, not inferred.** As measured, criteria 8 and 11 cannot fail on
+    a build whose closing step does nothing, because the public tracker holds no open state on
+    either key: `CVE-2026-22184` has 29 states, all `fixed: true`, none on 3.25-main;
+    `CVE-2021-42373` has 5, all `fixed: true`, none on 3.25-main and on 3.19-main only for
+    busybox `1.33.0-r5`. The real inputs hold the half that needs no candidate — the existing
+    finding is neither suppressed nor revived. The closing is held by a constructed fixture in
+    which the same branch, repository, origin and CVE carries a `fixed: false` state for the
+    installed build:
+    - with the negative record, the candidate is reported closed and names that record and its
+      source as the reason;
+    - with the negative record removed and nothing else changed, the same candidate stays open;
+    - with the negative record on another branch only, or only a withdrawn OSV record, it stays
+      open;
+    - with a negative record and a fix on the key (criterion 11's shape), the candidate closes
+      while the finding below the fix stays.
+
+    A test that still passes with the closing step deleted is not this test.
 
 Individual CVEs and versions are regression inputs only; no build or matcher carries a CVE or
 version exception.

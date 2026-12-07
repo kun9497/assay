@@ -2378,9 +2378,11 @@ customer reports a miss of the CVE-2026-38753 shape on a supported Alpine releas
 three digest-pinned layouts, the static verdicts per origin–CVE, the backport (38754), the
 subpackage duplication (`busybox-binsh`, `ssl_client`, `libssl3`) and the branch case (3.19 zlib
 against 3.25's `1.3.2-r0`), and the same-key case (3.25-main zlib `CVE-2026-22184` under both
-`secfixes["0"]` and `1.3.2-r0`). Direct NVD CPE matching on apk (Grype's way) was measured at the same
-time and is deferred with it: in that sample it found nothing the tracker did not, and adopting
-it would revise D27.
+`secfixes["0"]` and `1.3.2-r0`). The public tracker holds no open state on that key or on busybox
+`CVE-2021-42373`, so closing a candidate on a negative record has no real input yet and needs a
+constructed fixture (D179, criterion 12). Direct NVD CPE matching on apk (Grype's way) was
+measured at the same time and is deferred with it: in that sample it found nothing the tracker
+did not, and adopting it would revise D27.
 
 ---
 
