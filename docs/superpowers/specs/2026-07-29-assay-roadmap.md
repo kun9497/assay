@@ -10288,6 +10288,36 @@ through the bridge, so the ratio would move with grype's feed too.
 `maxAssayOnlyFixed` leaves out, now fails nothing; it shows as an `info:` line and in the table's
 `ONLY_ASSAY` column. The routine reads that column each week.
 
+### D178 — An image's Python distributions in the standard site directories are read
+
+**Decision (2026-12-07).** The application probe pass (D160) also admits a Python distribution's
+core metadata directly in a site directory: `<site>/<x>.dist-info/METADATA`,
+`<site>/<x>.egg-info/PKG-INFO` and the single file `<site>/<x>.egg-info`, where `<site>` is
+`python3` or `python3.N` `site-packages` or `dist-packages` under `usr/lib`, `usr/lib64`,
+`usr/local/lib` or `usr/local/lib64` (`internal/cataloger/pythoninstalled`). Only `Name` and
+`Version` are read; nothing is imported or run. A distribution whose every metadata file an OS
+package owns (D162) is dropped: it is that package's files, judged by the distro's advisories. The
+scope record names `PyPI` `read` or `none` with its roots, where it was `not-read`; JSON report
+schema 27, additive.
+
+**Why.** The 2026-12-07 cross-check built an OCI image holding the requests 2.20.0 wheel in
+`usr/lib/python3.11/site-packages`. Grype and Trivy each reported its four CVEs; assay reported
+PyPI `not-read`, `targetIncomplete` 0, and exited 0 under `--fail-on-incomplete=any`, the strict
+gate a customer would set. The same package as an SBOM matched all four with the same fixed
+versions, so the data was there and the inventory was not. D160 had left Python out because the
+21 dist-info files measured on the scanner-diff targets were all RPM-owned, and reading them
+without file ownership would report every OS-packaged module twice. D162 has since given the probe
+the owner of every file in all four OS databases, which is the condition that deferral named.
+
+**What other scanners do.** Trivy reads site-packages and skips files an OS package installed;
+this follows the same line. Grype reports both the OS package and the Python package.
+
+**Gives up.** A virtual environment (`/opt/venv`, `/app/.venv`), a site directory behind a
+symlink, Python 2 and an application that vendors its dependencies outside a site directory are
+still not read. They are disclosed as "Python packages elsewhere", never as `partial`. An OS
+package that installs a distribution it does not list in its file list is reported once as PyPI
+too.
+
 ---
 
 ## 6. Benchmarking notes
