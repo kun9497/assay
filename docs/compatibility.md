@@ -129,6 +129,7 @@ it relied on:
   with its `roots`, where it was `not-read`, and `findings[]` can hold `pypi` packages located at a
   `.dist-info/METADATA` or `.egg-info` path. A distribution an OS package installed is not listed:
   its OS package already is. A virtual environment outside the roots is still not read.
+  (QA 2026-12-07)
 - Schema 28 (additive): `assessmentScope[]` (D179). A target whose inventory holds a package under
   an `Alpine:` key carries one record: `distribution` (`Alpine`), `ecosystems` (those keys,
   sorted), `basis` (`distribution-recorded-fixes`), `supplementary` (`none`) and `statement`, the
@@ -138,7 +139,6 @@ it relied on:
   `skipped[]` and `coverage[]` for what was evaluated. It changes no counter and no exit code, and
   is omitted when no key is an Alpine release's. `supplementary` is `none` until a second data
   source exists; treat any other value as "more than the basis was consulted".
-  (QA 2026-12-07)
 
 ## The provenance sidecar, status.json and `db status`
 

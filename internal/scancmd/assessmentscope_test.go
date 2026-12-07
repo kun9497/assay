@@ -100,10 +100,15 @@ func TestRun_D179_SARIFCarriesTheAlpineScopeResult(t *testing.T) {
 				} `json:"driver"`
 			} `json:"tool"`
 			Results []struct {
-				RuleID       string                `json:"ruleId"`
-				Level        string                `json:"level"`
-				Message      struct{ Text string } `json:"message"`
-				Fingerprints map[string]string     `json:"partialFingerprints"`
+				RuleID    string                `json:"ruleId"`
+				Level     string                `json:"level"`
+				Message   struct{ Text string } `json:"message"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct{ URI string } `json:"artifactLocation"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+				Fingerprints map[string]string `json:"partialFingerprints"`
 			} `json:"results"`
 			Invocations []struct {
 				Notes []struct {
@@ -134,6 +139,10 @@ func TestRun_D179_SARIFCarriesTheAlpineScopeResult(t *testing.T) {
 		if res.Level != "note" || res.Message.Text != alpineScopeStatement+" (Alpine:v3.19)" {
 			t.Errorf("result = %+v", res)
 		}
+		// GitHub code scanning does not display a result with no location.
+		if len(res.Locations) != 1 || !strings.HasPrefix(res.Locations[0].PhysicalLocation.ArtifactLocation.URI, "docker-archive:") {
+			t.Errorf("result locations = %+v, want the scanned target", res.Locations)
+		}
 		if res.Fingerprints["assay/pkg-advisory/v1"] != hex.EncodeToString(sum[:]) {
 			t.Errorf("fingerprint %v is not keyed on the rule alone", res.Fingerprints)
 		}
@@ -149,6 +158,10 @@ func TestRun_D179_SARIFCarriesTheAlpineScopeResult(t *testing.T) {
 	}
 	if !noted {
 		t.Error("no assessment-scope notification")
+	}
+	// The person running the scan reads stderr whatever the output format.
+	if !slicesContainLine(errOut, alpineScopeNote) {
+		t.Errorf("a SARIF run printed no scope note on stderr: %q", errOut)
 	}
 }
 
