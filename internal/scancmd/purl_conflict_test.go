@@ -152,6 +152,12 @@ func TestRun_PURLConflictingArchIsNotJudgedInEitherOrder_SPDX(t *testing.T) {
 		{"two purls, aarch64 then x86_64", []string{libRawArm, libRawX86}, 2, 0, 1, "two architecture values, aarch64 and x86_64"},
 		{"two purls, x86_64 then aarch64", []string{libRawX86, libRawArm}, 2, 0, 1, "two architecture values, aarch64 and x86_64"},
 		{"two purls, the same arch", []string{libRawX86, libRawX86X86}, 1, 2, 0, ""},
+		// The second purl agrees on its first arch but repeats it with
+		// another: the package is set aside for that purl's own reason.
+		{"two purls, the second repeats arch", []string{libRawX86, libRawX86Arm}, 2, 0, 1, "qualifier arch more than once"},
+		// An arch-less purl first and an aarch64 one second: the package is
+		// aarch64, so the x86_64-only ELSAs do not apply.
+		{"two purls, only the second states aarch64", []string{libRawNoArch, libRawArm}, 0, 0, 0, ""},
 	} {
 		r := purlConflictRun(t, db, "sbom.spdx.json", libRawSPDX(tc.purls))
 		if r.code != tc.code || len(r.doc.Findings) != tc.findings || len(r.doc.Skipped) != tc.skipped {
