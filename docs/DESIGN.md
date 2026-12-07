@@ -243,8 +243,11 @@ entries, including nested and shaded archives; a jar carrying none is counted an
 never guessed from its filename.
 
 It walks subdirectories, so a `frontend/package-lock.json` is found, skipping `node_modules`,
-`vendor` and `.git` and stopping at six levels down. **Every manifest it recognizes but does
-not read is named, with the reason**, and so is every line it cannot use: `requirements.txt`
+`vendor` and `.git` and reading six levels down. Below that it looks for names only, and a
+lockfile there is named as not read and counts as incomplete, so a deeper one never just
+vanishes. A `package.json` is resolved by a lockfile beside it, or by one above it that lists it
+as a workspace member; a `package-lock.json` beside `npm-shrinkwrap.json` is named as ignored,
+as npm ignores it. **Every manifest it recognizes but does not read is named, with the reason**, and so is every line it cannot use: `requirements.txt`
 is read only for lines that pin exactly one version (D38), because `Django>=3.2` is a
 constraint, not a version, and matching a range against advisory ranges would quietly answer
 "not vulnerable" for anything unpinned. A lockfile that fails to parse says so rather than

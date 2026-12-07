@@ -51,6 +51,13 @@
 
 ### Fixed
 
+- 디렉터리 스캔(QA 2026-12-07): 여섯 단계 깊이 제한보다 아래에 있는 잠금 파일을 읽지 않았다고 밝히고
+  불완전으로 셉니다(`--fail-on-incomplete=target`은 종료 2). 그 아래는 이름만 살피며 32단계와 10만 항목으로
+  제한합니다. 같은 npm 잠금 파일이 깊이 6에서는 finding 4건, 깊이 7에서는 아무 말 없이 지나갔습니다.
+  잠금 파일 아래의 `package.json`은 그 잠금 파일(yarn.lock이면 루트의 `workspaces`)이 workspace 멤버로
+  적을 때만 해소된 것으로 봅니다. 그래서 루트 잠금 파일 아래의 독립 앱도 형제 잠금 파일 옆에서처럼 "not
+  read" 안내를 받습니다. `npm-shrinkwrap.json` 옆의 `package-lock.json`은 npm처럼 무시했다고 밝히고 읽지
+  않습니다. 오래된 그 파일이 lodash 공지 4건으로 CI를 실패시켰었습니다.
 - SBOM: 한 purl에 같은 한정자를 서로 다른 값으로 두 번 적으면(`arch=aarch64&arch=x86_64`) CycloneDX와
   SPDX 모두 그 한정자를 밝혀 미평가로 보고합니다(QA 2026-12-07). 이전에는 먼저 적힌 값을 썼기 때문에
   Oracle LibRaw purl이 순서에 따라 깨끗하게도, ELSA 2건으로도 나왔고 둘 다 평가 완료로 셌습니다. 이제
