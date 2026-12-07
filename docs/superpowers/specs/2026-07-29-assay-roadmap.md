@@ -4943,6 +4943,19 @@ build log states the stored basis rather than this run's alone, so a night with 
 logs the uncertainty the database carries. The entry-level line no longer says a key "is served no
 more" on a night the upstream re-issued part of it.
 
+**Revised (2026-12-07, fourth cross-check): the basis says what it can show.** Four cases where
+the stored basis, the log and the evidence disagreed. A seed that was uncertain and recorded
+nothing that could be why -- no withdrawal it kept, no vanished id, which is every seed built
+before `Vanished` existed and recorded a vanishing only in its reason -- keeps its doubt when an id
+it did record is re-issued: nothing shows that id was the doubt's only cause. An id recorded as
+vanished with no withdrawal that the upstream later withdraws with a date moves to `Withdrawn` with
+that date, on a frozen key and on a retired one, and the doubt it alone caused goes. An entry-level
+freeze records the ids it dropped under D16 as `Vanished`, uncertain, as the whole-key basis does;
+the log had said one was left out while the stored basis said none. A retirement's log counts and
+names tonight's ids, and the ones earlier builds recorded apart, and a re-issued id that only ever
+vanished is not said to have had a withdrawal. None of the three frozen keys in the public
+databases of 2026-12-04 to 12-06 showed the upgrade case; the reproductions are synthetic.
+
 **What this does not do.** A frozen record is never refreshed: the upstream stopped, so there
 is nothing to refresh it from, and the disclosure is the honest substitute. A schema bump that
 changes the advisory RECORD's JSON (not the index) would need a converter before the frozen

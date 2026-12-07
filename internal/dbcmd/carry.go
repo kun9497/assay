@@ -519,6 +519,12 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	wholeWithdrawn := map[string][]string{}
 	restored := map[string]int{}
 	withdrawn := map[string]int{}
+	// entryVanished are, per entry-level key, the seed advisories dropped
+	// with no withdrawal (D16), by id: the basis records them as the
+	// whole-key basis does, so a log that says one was left out and a
+	// stored basis that says none was are not two accounts of one build
+	// (QA 2026-12-07).
+	entryVanished := map[string][]string{}
 	kept := map[string]int{}
 	pending := make([]advisory.Advisory, 0, putBatchSize)
 	flush := func() error {
@@ -658,6 +664,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 				carried = append(carried, entriesUnder(a, key)...)
 			case !ok:
 				withdrawn[key]++
+				entryVanished[key] = append(entryVanished[key], a.ID)
 			case slices.ContainsFunc(cur.Affected, func(x advisory.Affected) bool { return x.Ecosystem == key }):
 				// Re-emitted with the key: the fresh entry wins.
 			default:
@@ -692,7 +699,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		since := freezeSince(seedMeta, name, key)
 		frozen[key] = since
 		prov.Frozen = frozen
-		final := carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, reissued[key])
+		final := carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, reissued[key], withdrawnBy[name])
 		prov.FrozenBasis = withBasis(prov.FrozenBasis, key, final)
 		running[name] = prov
 		return since, final
@@ -715,39 +722,31 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 				Vanished:  sortedIDs(wholeWithdrawn[key]),
 			}
 			nw, nv := len(basis.Withdrawn), len(basis.Vanished)
-			switch {
-			case nw == 0 && nv == 0:
-				// The seed already held the key with nothing under it -- a
-				// database built before this rule froze it empty -- so this
-				// run has no evidence of its own about why.
-				basis.Reason = "the seed held no advisory under it, so there is nothing to carry (an earlier build froze it empty)"
-				basis.Uncertain = true
-			case nv == 0:
-				basis.Reason = fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", nw)
-			case nw == 0:
-				basis.Reason = fmt.Sprintf("none of the %d advisories the seed held under it is left: each also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nv, name)
-				basis.Uncertain = true
-			default:
-				basis.Reason = fmt.Sprintf("none of the %d advisories the seed held under it is left: %d withdrawn upstream, and %d also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nw+nv, nw, nv, name)
-				basis.Uncertain = true
-			}
+			basis.Reason, basis.Uncertain = retiredReason(nw, nv, name)
+			tonight := store.FreezeBasis{Withdrawn: slices.Clone(basis.Withdrawn), Vanished: slices.Clone(basis.Vanished)}
 			// The seed's own basis for the key -- an earlier night's
 			// withdrawals and vanished advisories, and its uncertainty --
 			// is evidence about the same release and carries in, as it
 			// does for a key that stays frozen (review of the crosscheck-3
 			// fix: a retirement had recorded only tonight's).
-			basis = carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, nil)
+			basis = carriedBasis(seedMeta.Providers[name].FrozenBasis[key], basis, nil, withdrawnBy[name])
 			prov.Retired = withBasis(prov.Retired, key, basis)
 			running[name] = prov
+			// Tonight's counts name tonight's ids; what earlier builds
+			// recorded is counted apart (QA 2026-12-07: "withdrew 1" was
+			// followed by two ids, one of them an earlier night's).
 			var why []string
 			if nw == 0 && nv == 0 {
 				why = append(why, "the seed held no advisory under it")
 			}
 			if nw > 0 {
-				why = append(why, fmt.Sprintf("withdrew %d (%s)", nw, withdrawalIDs(basis.Withdrawn)))
+				why = append(why, fmt.Sprintf("withdrew %d (%s)", nw, withdrawalIDs(tonight.Withdrawn)))
 			}
 			if nv > 0 {
-				why = append(why, fmt.Sprintf("dropped %d with no withdrawal while still serving another key they affect (%s)", nv, idList(basis.Vanished)))
+				why = append(why, fmt.Sprintf("dropped %d with no withdrawal while still serving another key they affect (%s)", nv, idList(tonight.Vanished)))
+			}
+			if ew, ev := len(basis.Withdrawn)-nw, len(basis.Vanished)-nv; ew > 0 || ev > 0 {
+				why = append(why, fmt.Sprintf("an earlier build had recorded %d more withdrawn and %d more vanished with no withdrawal", ew, ev))
 			}
 			fmt.Fprintf(stderr, "%s emitted nothing for %s and nothing seed %s held under it is left: %s; not carried, not frozen -- %s is no longer covered\n",
 				name, key, label, strings.Join(why, "; "), key)
@@ -821,7 +820,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 				continue
 			}
 			prov := running[name]
-			prov.Retired = withBasis(prov.Retired, key, seedMeta.Providers[name].Retired[key])
+			prov.Retired = withBasis(prov.Retired, key, laterRetired(seedMeta.Providers[name].Retired[key], withdrawnBy[name], name))
 			running[name] = prov
 		}
 	}
@@ -835,6 +834,11 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 			basis := store.FreezeBasis{
 				Reason:    "past end of life; entries the upstream dropped from records it still publishes, or records it stopped serving, restored from the seed",
 				Withdrawn: sortedWithdrawals(excluded[key]),
+				Vanished:  sortedIDs(entryVanished[key]),
+			}
+			if n := len(entryVanished[key]); n > 0 {
+				basis.Uncertain = true
+				basis.Reason += fmt.Sprintf("; %d left the key with no withdrawal to say why, read as withdrawn (D16) and not restored", n)
 			}
 			switch {
 			case len(keptWithdrawn[key]) > 0:
@@ -908,29 +912,47 @@ func withBasis(m map[string]store.FreezeBasis, key string, b store.FreezeBasis) 
 // withdrawal, were still carried. A run that withdraws more, or is itself
 // uncertain, states the newer evidence; an uncertain seed basis still keeps
 // it uncertain, with the earlier reason after the new one.
-func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.FreezeBasis {
+func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool, withdrawnNow map[string]store.Withdrawal) store.FreezeBasis {
 	// An id the upstream re-issued under the key tonight leaves the seed's
 	// evidence: its withdrawal no longer stands. Every other id -- another
 	// advisory still withdrawn, or this one under another key, whose basis
 	// is that key's -- stays (QA 2026-12-04, crosscheck 3).
-	var back []string
+	var backWd, backGone []string
 	var seedWd []store.Withdrawal
 	for _, wd := range seed.Withdrawn {
 		if reissued[wd.ID] {
-			back = append(back, wd.ID)
+			backWd = append(backWd, wd.ID)
 			continue
 		}
 		seedWd = append(seedWd, wd)
 	}
+	// An id an earlier build recorded as vanished with no withdrawal that
+	// the upstream withdraws tonight has its reason now, and its date: it
+	// moves from Vanished to Withdrawn (QA 2026-12-07: the explicit
+	// withdrawal arrived and the basis kept saying "no withdrawal to say
+	// why").
 	var seedGone []string
+	var explained []store.Withdrawal
 	for _, id := range seed.Vanished {
 		if reissued[id] {
-			back = append(back, id)
+			backGone = append(backGone, id)
+			continue
+		}
+		if wd, ok := withdrawnNow[id]; ok {
+			explained = append(explained, wd)
 			continue
 		}
 		seedGone = append(seedGone, id)
 	}
-	back = sortedIDs(back)
+	backWd, backGone = sortedIDs(backWd), sortedIDs(backGone)
+	// untracked: the seed was uncertain and recorded nothing that could be
+	// why -- no withdrawal it kept, no advisory that vanished. A database
+	// built before Vanished existed recorded a vanished advisory only in its
+	// reason, so nothing tonight resolves can be shown to be the cause, and
+	// its doubt stands (QA 2026-12-07: an older seed's withdrawal re-issued
+	// cleared a doubt that was about another advisory).
+	untracked := seed.Uncertain && len(seed.Vanished) == 0 &&
+		!slices.ContainsFunc(seed.Withdrawn, func(wd store.Withdrawal) bool { return wd.Kept })
 	seen := map[string]bool{}
 	for _, wd := range now.Withdrawn {
 		seen[wd.ID] = true
@@ -942,9 +964,15 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 			earlier = append(earlier, wd)
 		}
 	}
+	for _, wd := range explained {
+		if !seen[wd.ID] {
+			seen[wd.ID] = true
+			now.Withdrawn = append(now.Withdrawn, wd)
+		}
+	}
 	inherited := false
 	switch {
-	case len(back) > 0:
+	case len(backWd)+len(backGone)+len(explained) > 0:
 		// The seed's reason described evidence the upstream has since
 		// reversed in part, so it is not inherited; what is left of that
 		// evidence is restated from the ids themselves -- the ones only an
@@ -957,13 +985,28 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 				keptLeft++
 			}
 		}
-		if seed.Uncertain && !now.Uncertain && (keptLeft > 0 || len(seedGone) > 0) {
+		switch {
+		case !seed.Uncertain || now.Uncertain:
+		case untracked:
 			now.Uncertain = true
-			now.Reason += fmt.Sprintf("; still uncertain from earlier builds: %d withdrawn advisor(ies) kept as end-of-support cleanup and %d vanished with no withdrawal, none of them re-issued", keptLeft, len(seedGone))
+			now.Reason += "; still uncertain from an earlier build whose record names none of the advisories behind its doubt: " + seed.Reason
+		case keptLeft > 0 || len(seedGone) > 0:
+			now.Uncertain = true
+			now.Reason += fmt.Sprintf("; still uncertain from earlier builds: %d withdrawn advisor(ies) kept as end-of-support cleanup and %d vanished with no withdrawal, none of them re-issued or since withdrawn", keptLeft, len(seedGone))
 		}
 		// Dated, not "this run": a quiet night inherits the reason word for
-		// word, and a date stays true.
-		now.Reason += fmt.Sprintf("; %s re-issued upstream under the key (seen %s), so the withdrawal an earlier build recorded against it no longer stands", idList(back), carryNow().UTC().Format("2006-01-02"))
+		// word, and a date stays true. A withdrawal and a vanishing are told
+		// apart: an id that never had a withdrawal is not said to have one.
+		day := carryNow().UTC().Format("2006-01-02")
+		if len(backWd) > 0 {
+			now.Reason += fmt.Sprintf("; %s re-issued upstream under the key (seen %s), so the withdrawal an earlier build recorded against it no longer stands", idList(backWd), day)
+		}
+		if len(backGone) > 0 {
+			now.Reason += fmt.Sprintf("; %s, which an earlier build recorded as vanished with no withdrawal, re-issued upstream under the key (seen %s), so it no longer counts as gone", idList(backGone), day)
+		}
+		if len(explained) > 0 {
+			now.Reason += fmt.Sprintf("; %s, which an earlier build recorded as vanished with no withdrawal, withdrawn upstream %s", withdrawalIDs(sortedWithdrawals(explained)), withdrawnWhen(explained))
+		}
 	case seed.Reason == "":
 	case len(now.Withdrawn) == 0 && len(now.Vanished) == 0 && !now.Uncertain:
 		now.Reason, now.Uncertain = seed.Reason, seed.Uncertain
@@ -994,6 +1037,52 @@ func carriedBasis(seed, now store.FreezeBasis, reissued map[string]bool) store.F
 	now.Withdrawn = sortedWithdrawals(append(now.Withdrawn, earlier...))
 	now.Vanished = sortedIDs(append(slices.Clone(now.Vanished), seedGone...))
 	return now
+}
+
+// retiredReason is a retired key's reason and uncertainty from how many of
+// the advisories the seed held under it were withdrawn (nw) and how many
+// vanished with no withdrawal (nv).
+func retiredReason(nw, nv int, name string) (string, bool) {
+	switch {
+	case nw == 0 && nv == 0:
+		// The seed already held the key with nothing under it -- a database
+		// built before this rule froze it empty -- so this run has no
+		// evidence of its own about why.
+		return "the seed held no advisory under it, so there is nothing to carry (an earlier build froze it empty)", true
+	case nv == 0:
+		return fmt.Sprintf("every advisory the seed held under it (%d) was withdrawn upstream", nw), false
+	case nw == 0:
+		return fmt.Sprintf("none of the %d advisories the seed held under it is left: each also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nv, name), true
+	default:
+		return fmt.Sprintf("none of the %d advisories the seed held under it is left: %d withdrawn upstream, and %d also left a key %s still serves with no withdrawal to say why (D16), so nothing was carried", nw+nv, nw, nv, name), true
+	}
+}
+
+// laterRetired is a retired key's basis on a later night: the seed's, unless
+// the upstream withdraws tonight an advisory the basis recorded as vanished
+// with no withdrawal. That one moves to Withdrawn with its date, and the
+// reason is restated from the counts (QA 2026-12-07: the retired basis had
+// kept "no withdrawal to say why" after the withdrawal arrived).
+func laterRetired(seed store.FreezeBasis, withdrawnNow map[string]store.Withdrawal, name string) store.FreezeBasis {
+	var gone []string
+	var explained []store.Withdrawal
+	for _, id := range seed.Vanished {
+		if wd, ok := withdrawnNow[id]; ok {
+			explained = append(explained, wd)
+			continue
+		}
+		gone = append(gone, id)
+	}
+	if len(explained) == 0 {
+		return seed
+	}
+	out := store.FreezeBasis{
+		Withdrawn: sortedWithdrawals(append(slices.Clone(seed.Withdrawn), explained...)),
+		Vanished:  sortedIDs(gone),
+	}
+	out.Reason, out.Uncertain = retiredReason(len(out.Withdrawn), len(out.Vanished), name)
+	out.Reason += fmt.Sprintf("; %s, which an earlier build recorded as vanished with no withdrawal, withdrawn upstream %s", withdrawalIDs(sortedWithdrawals(explained)), withdrawnWhen(explained))
+	return out
 }
 
 // withdrawnWhen dates a set of withdrawals for a reason a later build

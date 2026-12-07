@@ -209,7 +209,7 @@ func TestCarryForward_AReissuedVanishedAdvisoryLeavesTheBasis(t *testing.T) {
 	if _, frozen := prov.Frozen[key]; !frozen || !ok {
 		t.Fatalf("night 3: frozen %v basis %v, want both\n%s", frozen, ok, log)
 	}
-	if len(b.Vanished) != 0 || b.Uncertain || !strings.Contains(b.Reason, "DEBIAN-CVE-2026-71000 re-issued upstream under the key (seen "+carryToday.Format("2006-01-02")+")") {
+	if len(b.Vanished) != 0 || b.Uncertain || !strings.Contains(b.Reason, "DEBIAN-CVE-2026-71000, which an earlier build recorded as vanished with no withdrawal, re-issued upstream under the key (seen "+carryToday.Format("2006-01-02")+"), so it no longer counts as gone") || strings.Contains(b.Reason, "withdrawal an earlier build recorded") {
 		t.Fatalf("night 3: basis %+v, want the re-issued id gone and the basis certain\n%s", b, log)
 	}
 	if rc, _ := wdScan(t, db, "qa-gone"); rc != 0 {
