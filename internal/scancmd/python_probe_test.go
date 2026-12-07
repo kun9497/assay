@@ -181,8 +181,16 @@ func TestRun_D178_OSOwnedDistributionIsNotListedTwice(t *testing.T) {
 		{name: "usr/local/lib/python3.11/site-packages/requests-2.20.0.dist-info/METADATA", body: pyRequestsMeta},
 	})
 	r := pyRun(t, img, Options{})
-	if len(r.pypi) != 1 || r.pypi["requests@2.20.0"] != "usr/local/lib/python3.11/site-packages/requests-2.20.0.dist-info/METADATA" {
-		t.Errorf("pypi findings = %v; want only the pip-installed copy in usr/local", r.pypi)
+	var paths []string
+	for _, f := range r.doc.Findings {
+		if f.Package.Ecosystem == "PyPI" {
+			for _, l := range f.Package.Locations {
+				paths = append(paths, l.Path)
+			}
+		}
+	}
+	if len(paths) != 1 || paths[0] != "usr/local/lib/python3.11/site-packages/requests-2.20.0.dist-info/METADATA" {
+		t.Errorf("PyPI finding locations = %v; want only the pip-installed copy in usr/local", paths)
 	}
 	if state, _, _ := r.doc.scopeOf("PyPI"); state != "read" {
 		t.Errorf("PyPI scope = %q; want read", state)
