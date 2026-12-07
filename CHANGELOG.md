@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The weekly scanner differential: a `grypeOnlyAdjudicated` entry states exactly one of
+  `vendorFixed` and `vendorNotAffected`, the vendor's reason the owning package never carried the
+  code, for a tuple with no fixed version to name. ubuntu2204 lists `CVE-2022-0563` that way:
+  Canonical builds `chfn` and `chsh` from `passwd`, and in the pinned image both files are
+  `passwd`'s, not `util-linux`'s, whose `/usr/bin/getopt` grype read the version from. The target
+  is back to `ok`. This changes only the project's own CI, not the binary.
+
 ## [0.20.0] - 2026-12-07
 
 ### Changed
