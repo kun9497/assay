@@ -2354,8 +2354,8 @@ Support is decided per language rather than promised as a category.
 
 D179 decided that every Alpine result states that its scope is the fixes Alpine has recorded, and that
 the Alpine security tracker's `fixed=false` states may later be shown as a separate list of
-candidates the distribution has not confirmed. The statement is the first step; the candidates
-are deferred.
+candidates the distribution has not confirmed. The statement is the first step, built 2026-12-07
+(report schema 28); the candidates are deferred.
 
 **Why deferred.** No redistribution terms were found for the tracker's aggregated data (secdb is
 CC BY-SA 4.0, the tracker program ISC). The only source in hand is the public

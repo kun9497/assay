@@ -10333,7 +10333,7 @@ too.
 
 ### D179 — An Alpine result states that its scope is Alpine's recorded fixes; tracker candidates are a separate list that never gates by default
 
-**Decision (2026-12-07; decided, not built).** One rule for a supported and an end-of-support
+**Decision (2026-12-07; step 1 built the same day, step 2 not built).** One rule for a supported and an end-of-support
 Alpine release, in two steps. The first does not wait for the second.
 
 1. **Scope statement, first.** Every target with packages keyed to an `Alpine:` ecosystem says
@@ -10353,8 +10353,12 @@ Alpine release, in two steps. The first does not wait for the second.
    inventory-scope lines (stdout stays byte-identical), JSON as a field, SARIF as a note-level
    result, and `--explain` for an Alpine package. Until step 2 the supplementary state is always
    `none`. The statement is not a skip and not incompleteness: it changes no
-   `summary.notEvaluated`, no `targetIncomplete` and no exit code. The JSON field bumps
-   `schemaVersion` when it is built, with its `docs/compatibility.md` row and CHANGELOG entry.
+   `summary.notEvaluated`, no `targetIncomplete` and no exit code. As built: `assessmentScope[]`
+   in the JSON (`distribution`, `ecosystems`, `basis`, `supplementary`, `statement`; report
+   schema 28, additive), the rule `assay/assessment-scope` in SARIF with a notification beside
+   its result, a `note:` line on stderr for the table, JSON and SARIF runs, and a `scope:` line
+   under an Alpine finding in `--explain`, whose run prints no target-wide note. A key is
+   Alpine's when it starts with `Alpine:`, so Alpaquita is not included.
 
 2. **Tracker candidates, under conditions.** Before anything is built:
    - the redistribution terms of the data are confirmed — secdb is CC BY-SA 4.0 and the tracker

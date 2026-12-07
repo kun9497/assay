@@ -9580,7 +9580,7 @@ site 디렉터리 밖에 의존성을 넣어 둔 애플리케이션은 여전히
 
 ### D179 — Alpine 결과는 평가 범위가 Alpine이 기록한 수정임을 밝히고, 트래커 후보는 기본으로 게이트를 걸지 않는 별도 목록이다
 
-**결정 (2026-12-07, 결정만 하고 구현하지 않음).** 지원 중인 Alpine과 지원 종료 Alpine에 같은 규칙을
+**결정 (2026-12-07, 1단계는 같은 날 구현, 2단계는 미구현).** 지원 중인 Alpine과 지원 종료 Alpine에 같은 규칙을
 두 단계로 적용합니다. 첫 단계는 둘째 단계를 기다리지 않습니다.
 
 1. **평가 범위 표시를 먼저.** `Alpine:` 생태계로 키가 잡힌 패키지가 있는 대상은 모두, assay의 Alpine
@@ -9597,8 +9597,12 @@ site 디렉터리 밖에 의존성을 넣어 둔 애플리케이션은 여전히
    이를 싣습니다. 표 실행에서는 D141의 inventory-scope 줄 옆에 stderr로(stdout은 바이트 단위로 그대로),
    JSON에서는 필드로, SARIF에서는 note 수준 결과로, `--explain`에서는 Alpine 패키지에 대해 표시합니다.
    2단계 전까지 보조 상태는 항상 `none`입니다. 이 표시는 skip도 불완전성도 아니어서 `summary.notEvaluated`,
-   `targetIncomplete`, 종료 코드 어느 것도 바꾸지 않습니다. JSON 필드는 구현할 때 `schemaVersion`을 올리고
-   `docs/compatibility.md`의 행과 CHANGELOG 항목을 함께 남깁니다.
+   `targetIncomplete`, 종료 코드 어느 것도 바꾸지 않습니다. 구현한 모습은 이렇습니다. JSON의
+   `assessmentScope[]`(`distribution`, `ecosystems`, `basis`, `supplementary`, `statement`; 보고서
+   스키마 28, 추가), SARIF의 규칙 `assay/assessment-scope`와 그 결과 옆의 알림, 표·JSON·SARIF 실행의
+   stderr `note:` 줄, `--explain`에서 Alpine finding 아래의 `scope:` 줄입니다. `--explain` 실행은 대상
+   전체에 대한 note를 찍지 않습니다. 키가 `Alpine:`으로 시작하면 Alpine의 키이므로 Alpaquita는 들어가지
+   않습니다.
 
 2. **조건이 갖춰지면 트래커 후보.** 구현 전에 다음을 갖춥니다.
    - 데이터의 재배포 조건을 확인합니다. secdb는 CC BY-SA 4.0, 트래커 프로그램은 ISC이지만 트래커가
