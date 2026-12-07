@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"maps"
 	"os"
 	"path/filepath"
@@ -110,6 +111,34 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 	} {
 		if _, err := loadTargets(write(entry)); err == nil {
 			t.Errorf("%s: loaded; want refused", name)
+		}
+	}
+}
+
+// The caller first: run reads the target's adjudications from the targets
+// file. Two grype-only binary tuples against a ceiling of 0; the one the
+// target adjudicates is printed and not counted, the other breaches and is
+// named.
+func TestRun_GrypeOnlyApp_AdjudicatedTuplesAreNotCounted(t *testing.T) {
+	_, dir := appFixture(t, "ub", nil, nil, []grypeMatch{
+		binMatch("gzip", "1.10", "CVE-2022-1271"),
+		binMatch("util-linux", "2.37.2", "CVE-2022-0563"),
+	})
+	target := Target{Name: "ub", Ref: "unused-in-offline-mode", MinAgree: 1, MinFindings: 1, MaxFindings: 50,
+		GrypeOnlyAdjudicated: []GrypeOnlyAdjudication{gzipAdj}}
+	targetsPath := writeTargetsFile(t, []Target{target})
+	var stdout, stderr bytes.Buffer
+	got := run([]string{"-targets", targetsPath, "-offline", dir}, &stdout, &stderr, noExec(t))
+	lines := stderrLines(stderr.String())
+	if got != exitFindings || !slices.Contains(lines, "breach: target=ub floor=maxGrypeOnlyApp.binary want=<=0 got=1") {
+		t.Fatalf("exit = %d, want 1 and the ceiling breached at 1\n%s", got, stderr.String())
+	}
+	for _, want := range []string{
+		"info: target=ub grype-only binary gzip 1.10 CVE-2022-1271 (owned by gzip 1.10-4ubuntu4.2 (dpkg), fixed in 1.10-4ubuntu4, https://ubuntu.com/security/CVE-2022-1271) not counted: adjudicated a false positive",
+		"info: target=ub grype-only binary util-linux CVE-2022-0563 counted toward maxGrypeOnlyApp, not adjudicated",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("stderr lacks the line %q:\n%s", want, stderr.String())
 		}
 	}
 }
