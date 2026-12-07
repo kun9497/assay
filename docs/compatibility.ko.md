@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 27 |
+| `report` | `assay scan --output json` | `schemaVersion` | 28 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -118,6 +118,14 @@
   함께 적고, `findings[]`에 `.dist-info/METADATA`나 `.egg-info` 경로에 있는 `pypi` 패키지가 나올 수
   있습니다. OS 패키지가 설치한 배포본은 그 OS 패키지가 이미 목록에 있으므로 따로 싣지 않습니다. roots
   밖의 가상 환경은 여전히 읽지 않습니다. (QA 2026-12-07)
+- 스키마 28 (추가): `assessmentScope[]` (D179). 인벤토리에 `Alpine:` 키의 패키지가 있는 대상은 레코드
+  하나를 싣습니다. `distribution`(`Alpine`), `ecosystems`(그 키들, 정렬됨),
+  `basis`(`distribution-recorded-fixes`), `supplementary`(`none`), 그리고 실행이 stderr에 찍는 문장인
+  `statement`입니다. Alpine의 데이터는 게시한 수정을 기록하므로 수정 기록이 없는 CVE는 거기에 없습니다.
+  이 레코드는 스캔이 아니라 그 데이터를 설명합니다. 데이터베이스에 없는 릴리스에도 나오며, 그때
+  `summary.evaluated`는 0입니다. 무엇을 평가했는지는 `summary`, `skipped[]`, `coverage[]`로 읽으십시오.
+  카운터와 종료 코드를 바꾸지 않고, Alpine 릴리스의 키가 없으면 생략됩니다. `supplementary`는 둘째 데이터
+  출처가 생기기 전까지 `none`이며, 다른 값은 "basis 외의 것도 참조했다"로 다루십시오.
 
 ## provenance sidecar, status.json, `db status`
 
@@ -154,7 +162,8 @@
 출력은 SARIF 2.1.0입니다. 자체 버전이 없으므로 안정적인 부분을 여기 적습니다.
 
 - finding 규칙 id는 `<advisory id>-<package name>`입니다.
-- 규칙 `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data`, `assay/inventory-scope`는 id와
+- 규칙 `assay/not-evaluated`, `assay/not-read`, `assay/frozen-data`, `assay/inventory-scope`,
+  `assay/assessment-scope`(D179, Alpine 패키지를 무엇으로 평가하는지 밝히는 note 수준 진술)는 id와
   의미를 유지합니다.
 - `partialFingerprints`의 `assay/pkg-advisory/v1`은 Assay의 지문 계산 방식입니다.
   계산 방식이 바뀌면 새 키를 사용합니다. 설치 버전은 넣지 않으므로 업그레이드해도 경고가 유지됩니다.

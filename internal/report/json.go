@@ -65,7 +65,14 @@ import (
 // who scored each vector an NVD rating carries, and whether it is NIST's
 // Primary or a CNA's Secondary. Additive; absent on a database built before
 // it.
-const schemaVersion = 27
+//
+// 27: an image scan reads Python distributions in the standard site
+// directories (D178); no new field.
+//
+// 28: Document gained `assessmentScope` (D179): for a target with Alpine
+// packages, what the assessment is made of and where it stops. Additive;
+// omitted when the inventory holds no such key.
+const schemaVersion = 28
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -124,6 +131,11 @@ type Document struct {
 	// (D111). Omitted for every other target kind, which has no OS database or
 	// /opt/bitnami to have read or not.
 	InventoryScope *InventoryScopeRecord `json:"inventoryScope,omitempty"`
+	// AssessmentScope says, per distribution whose data has a known limit,
+	// what its packages are assessed against (D179). Omitted when the
+	// inventory holds no key of such a distribution. A statement about the
+	// data, never about whether this scan evaluated anything.
+	AssessmentScope []AssessmentScopeRecord `json:"assessmentScope,omitempty"`
 	// Image is which platform's image an image scan read and how it was
 	// chosen (D119). Omitted for every other target kind, which has no
 	// platform to have chosen.
@@ -530,6 +542,7 @@ func JSON(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan
 		Image:          cov.Image,
 		Provenance:     cov.Provenance,
 	}
+	doc.AssessmentScope = cov.AssessmentScope()
 	for _, f := range res.Findings {
 		doc.Findings = append(doc.Findings, findingRecord(f))
 	}

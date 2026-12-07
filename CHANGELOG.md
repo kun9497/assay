@@ -9,6 +9,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A target with Alpine packages states what they are assessed against (D179): "Assay's Alpine
+  assessment covers the fixes the distribution has published. A CVE with no recorded fix may
+  exist." Alpine's security data records its published fixes, so a CVE Alpine has recorded no fix
+  for is not in it; on a supported Alpine 3.25 image two such busybox CVEs were measured while
+  the scan reported no apk finding. The statement is a `note:` on stderr for table, JSON and
+  SARIF runs, `assessmentScope[]` in the JSON, an `assay/assessment-scope` note-level result and
+  notification in SARIF, and a `scope:` line under an Alpine finding in `--explain`. It describes
+  the data, not the scan: it appears for a release the database does not carry too, and changes
+  no finding, no counter and no exit code. JSON report schema 28 (additive).
 - The weekly scanner differential: a `grypeOnlyAdjudicated` entry states exactly one of
   `vendorFixed` and `vendorNotAffected`, the vendor's reason the owning package never carried the
   code, for a tuple with no fixed version to name. ubuntu2204 lists `CVE-2022-0563` that way:

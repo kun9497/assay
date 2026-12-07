@@ -302,6 +302,27 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		notes = append(notes, sarifNotification{Level: "note", Message: sarifText{Text: msg}})
 	}
 
+	// D179: the same shape for the limit of a distribution's data. Keyed on
+	// the rule alone for the reason above; the keys are in the message.
+	for _, s := range cov.AssessmentScope() {
+		rules = append(rules, assessmentScopeRule())
+		msg := assessmentScopeMessage(s)
+		uri := target
+		if uri == "" {
+			uri = "target"
+		}
+		results = append(results, sarifResult{
+			RuleID:  assessmentScopeRuleID,
+			Level:   "note",
+			Message: sarifText{Text: msg},
+			Locations: []sarifLocation{{
+				PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}},
+			}},
+			PartialFingerprints: map[string]string{fingerprintKey: hash(assessmentScopeRuleID)},
+		})
+		notes = append(notes, sarifNotification{Level: "note", Message: sarifText{Text: msg}})
+	}
+
 	separateInstalls(results, instances)
 	addPrimaryLocationLineHash(results)
 	markUnsuppressed(results)
