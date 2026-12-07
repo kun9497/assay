@@ -10331,6 +10331,223 @@ still not read. They are disclosed as "Python packages elsewhere", never as `par
 package that installs a distribution it does not list in its file list is reported once as PyPI
 too.
 
+### D179 — An Alpine result states that its scope is Alpine's recorded fixes; tracker candidates are a separate list that never gates by default
+
+**Decision (2026-12-07; decided, not built).** One rule for a supported and an end-of-support
+Alpine release, in two steps. The first does not wait for the second.
+
+1. **Scope statement, first.** Every target with packages keyed to an `Alpine:` ecosystem says
+   where assay's Alpine assessment comes from and where it stops: the fixes Alpine has published
+   — aports `secfixes`, carried through secdb into OSV Alpine — so a CVE for which the
+   distribution has recorded no fix may exist. The statement describes the scope of the data, not
+   the outcome of this scan; it never says the packages were evaluated. Whether they were — fully,
+   partly or not at all — stays with the existing counters and reasons: `summary.evaluated` and
+   `notEvaluated`, `skipped[]` with its cause, and an advisory-scoped skip, which the table shows
+   even when its package is otherwise evaluated (`TestTable_AdvisoryScopedSkipIsAlwaysShown`). A
+   package can be evaluated while one advisory for it could not be judged. A release the database
+   does not carry shows why the two must not be mixed: the Node 22 image's 19 APKs, relabelled
+   Alpine 3.99, evaluate 0 of 19 and exit 2 (`ecosystem "Alpine:v3.99" is not in this database`),
+   and the statement there must not read as if an assessment had happened. The customer text is
+   "Assay's Alpine assessment covers the fixes the distribution has published. A CVE with no
+   recorded fix may exist." Every renderer carries it: the table run on stderr beside D141's
+   inventory-scope lines (stdout stays byte-identical), JSON as a field, SARIF as a note-level
+   result, and `--explain` for an Alpine package. Until step 2 the supplementary state is always
+   `none`. The statement is not a skip and not incompleteness: it changes no
+   `summary.notEvaluated`, no `targetIncomplete` and no exit code. The JSON field bumps
+   `schemaVersion` when it is built, with its `docs/compatibility.md` row and CHANGELOG entry.
+
+2. **Tracker candidates, under conditions.** Before anything is built:
+   - the redistribution terms of the data are confirmed — secdb is CC BY-SA 4.0 and the tracker
+     program ISC, but no terms were found for the aggregated tracker data;
+   - the data comes from a source that can be reproduced: a tracker instance run by the project,
+     or a snapshot whose use is permitted. Bulk queries against the public
+     security.alpinelinux.org are never an operational dependency; Alpine's security team pointed
+     bulk users at secdb or their own instance in 2021;
+   - it is collected only at `db build` (D14), and the scan reads it offline.
+
+   Once built, the rules are:
+   - **Stored, never matched as `affected`.** A candidate is kept in OSV shape (D1) but in a place
+     the matcher does not read as an affected range, so it never becomes a finding. It is kept
+     whole (D13): source, the tracker's state URI (`state[].id`, for example
+     `…/vuln/CVE-2025-60876#state/416499`), observation time, branch, repository
+     (`main`/`community`), installed origin, full APK version with its revision, the state's raw
+     `fixed` value, and its uncertainty. The CPE evidence is kept as found: the tracker attaches
+     `cpeMatch` to the CVE, not to a state, and a state names no match that produced it. A match's
+     `package` and version range sometimes let the link be inferred; some matches name no package
+     (`srcpkg/n/a`, an empty `cpeUri`). Where the link cannot be shown it is recorded as
+     "link unconfirmed", never guessed.
+   - **The distribution's own record decides first.** Where Alpine has a record for the same
+     release, repository, package lineage and CVE, the installed version is judged by that record
+     with the apk comparer. Below its fix it is the existing finding; at or above the fix, the
+     candidate is closed. A fix recorded on another branch never closes a candidate: 3.25 records
+     zlib `1.3.2-r0`, 3.19 records nothing, and 3.19's `1.3.1-r0` is vulnerable.
+   - **A not-affected record needs its own input.** Closing a candidate because Alpine says the
+     package was never affected needs an explicit record. secdb has one: entries under
+     `secfixes["0"]` — 64 rows in 3.19 (main and community, 62 distinct ids) and 155 in 3.25
+     (150 ids); busybox `CVE-2021-42373` is one in both releases' main. OSV Alpine as ingested
+     carries none: the 2026-12-06 database holds no `fixed: "0"` entry for either release, and
+     assay's OSV reader drops no Alpine `"0"`, so they are absent upstream (inferred from the code,
+     not checked against OSV's raw records). `db build` must therefore read secdb's negative record,
+     or an equivalent explicit statement from the supplier, and keep it per branch, repository,
+     origin and CVE — a new input, decided with step 2. Neither another branch's record nor the
+     absence of a record closes a candidate. No false positive from this gap was observed in the
+     three images; it is a design issue to settle before the build.
+   - **`fixed=false` reads "unconfirmed by the distribution"**, not "affected".
+   - **One candidate per origin and CVE** unless the evidence separates the APK that carries the
+     implementation from a link to it (`busybox-binsh`) and a package that depends on it
+     (`libssl3` on `libcrypto3`). A candidate is never counted once per subpackage of the origin.
+   - **Three supplementary states**, distinct from each other and from a scan-level skip, kept
+     per installed build:
+     - `none` — the database carries no supplementary data (an older database, or not collected).
+     - `searched`, with a count. `searched` with 0 is allowed only where the snapshot shows, for
+       that branch, repository, origin and full APK version, which states it covers and that the
+       lookup succeeded. The tracker's public branch list cannot show that: it selects CVEs that
+       have a potentially vulnerable published, not yet superseded version on the branch
+       (`published`, not `succeeded`, `is_vulnerable()`), each item embedding the CVE's states on
+       every branch, so a missing row is not 0 candidates. And a CVE's detail still holds states
+       for builds the list no longer reaches (CVE-2025-60876 lists 3.19-main busybox from `r2` to
+       `r21`).
+     - `unavailable`, with its reason — data exists but whether the installed version was
+       assessed cannot be shown (the branch is not in the snapshot, the build is not listed).
+
+     One image can hold confirmed candidates for some APKs and `unavailable` for others; neither
+     state is lifted to the whole image. Builds on different branches, or different builds, are
+     never merged because they share an origin and a CVE. The tracker lists current state only,
+     so an older build on an end-of-support branch often lands in `unavailable`. None of these is
+     called "not evaluated", because that is the D21/D36 skip that `--fail-on-incomplete` gates
+     on.
+
+**The gate.** By default a candidate trips none of `--fail-on`, `--fail-on-unknown` and
+`--fail-on-incomplete`. Three things are kept apart: impact unconfirmed (a candidate),
+CVSS severity unknown (a finding with no rating, D17), and a scan that could not be done (exit 2,
+D11). `--fail-on-eol` keeps its end-of-support rule and applies independently. If a customer
+later makes the supplementary assessment explicitly required and it cannot be done — the
+snapshot is missing or damaged, or the target's branch cannot be assessed — the scan exits 2
+with the reason, which outranks 1 and 0 (D11). A policy under which a customer chooses to fail
+on candidates themselves is left to a later decision.
+
+**Why.** Alpine's secdb and aports `secfixes` record fixes. A CVE Alpine has not fixed is in
+neither, so OSV Alpine has no record of it and assay, reading OSV Alpine, cannot see it. Trivy
+has the same gap. Grype also matches apk packages against NVD CPEs and reports such CVEs with no fixed version: in
+the three images' 17 `nvd:cpe` rows every `fix.versions` is `[]`, while `fix.state` is `"unknown"`
+on the two zlib rows and `""` on the fifteen busybox rows. A comparison selects these rows by
+`matchDetails[].searchedBy.namespace == "nvd:cpe"` with an empty `fix.versions`, never by
+`fix.state == "unknown"`, which would miss busybox.
+The 2026-12-07 measurement on main b335890 read three digest-pinned OCI
+layouts on linux/amd64 and compared two ways of finding what OSV Alpine does not hold: (A)
+Grype 0.116.1's `apk-matcher` rows with namespace `nvd:cpe`, and (B) the Alpine security
+tracker's branch lists joined to the installed origin and full APK version where the state is
+`fixed=false`. Each count excludes the APK–CVE pairs assay already reports.
+
+| Image | Installed APK / origin | A adds, APK–CVE / origin–CVE | B adds, APK–CVE / origin–CVE |
+|---|---:|---:|---:|
+| Alpine 3.19.9 | 15 / 10 | 4 / 2 | 6 / 3 |
+| Node 22 (Alpine 3.25.0, supported) | 19 / 11 | 9 / 3 | 9 / 3 |
+| Python (Alpine 3.19.9) | 15 / 10 | 4 / 2 | 6 / 3 |
+
+The Python image's installed-APK ledger hashes the same as the first image's, so there are two
+independent bases, not three: A adds 13 APK–CVE pairs over 5 origin–CVE pairs, B adds 15 over 6.
+A found nothing B did not; B's two extra rows are one OpenSSL origin. Every one of those pairs
+was judged statically against the installed source (the aports commit of the installed APK, its
+patches, upstream fixes, CNA and NVD ranges):
+
+| Base, origin–CVE | Found by | Static verdict |
+|---|---|---|
+| 3.19 zlib 1.3.1-r0, CVE-2026-27171 | A, B | `zlib` TP: no backport at the installed aports commit, inside the CNA range (< 1.3.2) |
+| 3.19 busybox 1.36.1-r20, CVE-2025-60876 | A, B | `busybox` TP; `busybox-binsh` and `ssl_client` carry no implementation. Upstream fix commit not identified |
+| 3.25 busybox 1.38.0-r9, CVE-2026-38753 and CVE-2026-38755 | A, B | `busybox` TP for each: the fixes apply forward only to the installed source, with awk and ash built in. The merge commit of the upstream proposed fix was not confirmed |
+| 3.25 busybox 1.38.0-r9, CVE-2026-38754 | A, B | FP on all three APKs: the installed `0040` patch's 24 changed lines match upstream `a448b6d5`, though `secfixes` names no CVE |
+| 3.19 openssl 3.1.8-r1, CVE-2025-15467 | B only | `libcrypto3` TP by our own comparison (OpenSSL did not analyse end-of-support 3.1); `libssl3` depends on it and carries no implementation |
+
+Over the two bases B is TP 5 / FP 1 by origin–CVE and TP 5 / FP 10 by APK–CVE; A is 4 / 1 and
+4 / 9. The FPs by APK are mostly subpackages that carry no implementation, which is why a
+candidate is one per origin; the one FP by origin is a patched build with no `secfix`, which
+grouping by origin does not remove. These are counts for two chosen bases and their candidates,
+not a rate for Alpine at large or for customers' CI. Hiding candidates misses 38753, 38755,
+15467 and the zlib CVE; promoting every candidate to a finding fails a build Alpine has already
+patched (38754) and multiplies one defect by its subpackages.
+
+**What CI would see.** The three images already exit 1 under `--fail-on high`, so promoting
+candidates changes 0 of 3 exit codes there — a number that says nothing about customers. The
+control that does show the effect is the Node image's 19 installed APKs alone as an SBOM: 19 of
+19 evaluated, 0 findings, exit 0 under `--fail-on high`; promoting A's candidates at Grype's High
+would make it 1 (a hypothetical policy, computed from stored values, not a built matcher). The
+image's 49 npm findings had hidden that. Severity is a separate axis from confidence: all 21
+tracker rows carry no vector, so as findings they would trip `--fail-on-unknown` on all three
+images; joining the database's own ratings instead rates the OpenSSL CVE Critical (9.8) and trips
+`--fail-on critical` on both 3.19 images. Grype's High for the 3.25 busybox CVEs is CISA-ADP's
+7.5, where the CNA gives 4.9, 5.1 and 2.9.
+
+**Direct CPE matching (A) is deferred.** In this sample it found nothing the tracker did not,
+and it would make assay answer for CPE naming, NVD configuration logic and the product-to-origin
+mapping. The tracker itself derives its state from NVD CPEs and `secfix` data (its importer,
+v0.9.1), so agreement between A and B is not two independent confirmations.
+
+**Scope: Alpine only.** In the 2026-12-06 public database every Alpine 3.19 and 3.25 `affected`
+entry carries a real fixed version: no `fixed: "0"`, no open range. Wolfi, Chainguard and MinimOS
+carry open ranges (23,699, 245,682 and 136,762 entries): their feeds state what is unfixed, so the
+apk format does not imply Alpine's gap. CleanStart held no open range in that snapshot, which is
+not generalised; Alpaquita (D95) was not measured.
+
+**Relation to earlier decisions.**
+- **D27 holds.** NVD is a rating source and assay never matches on it. A candidate is the
+  tracker's state, computed by the tracker; assay stores and shows it and does not match CPEs.
+  Adopting A would revise D27; this decision does not.
+- **D1, D13, D14** as above: OSV shape, kept whole and judged at query time, collected at
+  `db build` only.
+- **D17.** A candidate is not an unknown-severity finding and carries no band into a gate.
+- **D11.** 2 > 1 > 0 is unchanged; a required supplementary assessment that cannot be done is a 2.
+- **D93, D114, D117, D146, D177.** `cmd/scandiff` reads findings, so it counts no candidate:
+  alpine319's `minAgree` 8, `minFindings` 8, `maxFindings` 25, `maxAssayOnlyFixed` 25 (trivy
+  8 / 8 / 20) and the nightly regression floors (D114) are unchanged. D117 leaves apk out anyway,
+  D146 counts only assay-only tuples that carry a fix, and D177 reports total ceilings as
+  information, so none of them would notice candidates growing either. Candidates are measured
+  on their own instead, never folded into a floor: the weekly run records per-branch origin–CVE
+  candidates, those only A or only B finds, patched-build FPs, subpackage duplication, TPs and
+  the undetermined; the nightly checks the snapshot's integrity, that expected branches are
+  present, parse errors, and that default gate results are unchanged.
+
+**Acceptance criteria for the build.**
+1. **Existing CLI verdicts are kept.** On the same database and thresholds, every exit code,
+   finding count and summary on the differential targets and the three fixed layouts is
+   unchanged (at main b335890 under `--fail-on high`: Alpine 3.19 10 findings, Node 22 49,
+   Python 14, each exit 1); candidates add 0 findings. The Alpine 3.99 control still evaluates
+   0 of 19 and exits 2, and the scope statement there claims no assessment.
+2. **Backport.** A patched build with no `secfix` (the 38754 shape) is an unconfirmed candidate,
+   never a finding.
+3. **Subpackages.** `busybox`, `busybox-binsh` and `ssl_client` yield one origin candidate (or the
+   owner plus named relationships), not three counts.
+4. **Another branch's fix.** 3.19's zlib candidate is not closed by 3.25's `1.3.2-r0`.
+5. **Old versions.** An installed end-of-support version the snapshot does not list is
+   `unavailable` with its reason — neither clean nor a skip.
+6. **No data, nothing found, cannot tell.** `none`, `searched` with 0 and `unavailable` are
+   distinct in the table, JSON and SARIF, and `searched` with 0 appears only with the per-build
+   coverage evidence above; a branch list without the row is not enough.
+7. **Mixed image.** One image with confirmed candidates on some APKs and `unavailable` on others
+   reports both, per build, without merging builds across branches.
+8. **Explicit not-affected.** A candidate on busybox `CVE-2021-42373` closes on its secdb
+   `secfixes["0"]` record for that branch and repository, and on nothing else — not another
+   branch's record, not the absence of one.
+9. **Tracker evidence.** A candidate keeps its `state[].id` URI and raw `fixed` value; one whose
+   CPE match cannot be shown says "link unconfirmed".
+10. **The scope statement** appears on every Alpine target whatever the supplementary state, and
+    the scan's success, partial evaluation or failure is still read from the existing counters.
+
+Individual CVEs and versions are regression inputs only; no build or matcher carries a CVE or
+version exception.
+
+**What other scanners do.** Trivy reads secdb alone: the same gap, not disclosed. Grype adds NVD
+CPE matching for apk; across the 17 NVD rows in the three images none overlapped a `secfix` on the
+same branch, origin and CVE and none was printed twice, and busybox 1.36.1-r20 was correctly not
+reported for the four CVEs 3.19 fixed in r16–r19 (CVE-2023-42363 to 42366). It does report the
+patched 38754.
+
+**Gives up.** Until step 2 an Alpine scan still misses a CVE Alpine has not recorded; it now says
+so. By default a candidate does not fail CI, so a customer who reads only the exit code is not
+stopped by a real miss like CVE-2026-38753 until the opt-in policy exists. The tracker lists
+current state only, so older end-of-support builds will often be `unavailable`. See
+`docs/deferred-decisions.md`, "Alpine tracker candidates".
+
 ---
 
 ## 6. Benchmarking notes

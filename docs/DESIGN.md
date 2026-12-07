@@ -1148,6 +1148,8 @@ exited 0 while 24 findings went unmentioned.
       of that minor
 - [x] A Hummingbird fix stated without an epoch is read at the installed build's (D176)
 - [x] A ceiling on a total finding count is information in the weekly differential too (D177)
+- [ ] An Alpine result states that its scope is Alpine's recorded fixes (D179) — decided 2026-12-07,
+      not built; tracker candidates wait for redistributable data and never gate by default
 - [x] An image-scoped VEX statement names exactly the image it names (D121, QA 2026-12-02/03) —
       an image product's `arch`/`os`/`platform` qualifiers are held to the platform the scan
       selected, so an index digest no longer waives every platform it lists; a digest in either
