@@ -1372,6 +1372,11 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
 		}
 	}
+	// A qualifier repeated with different values (arch=aarch64&arch=x86_64)
+	// leaves only the order to choose between them; judged on neither.
+	if r := p.ConflictReason(name, version); r != "" && pkg.Unevaluable == "" {
+		pkg.Unevaluable = r
+	}
 	switch p.Type {
 	case "deb":
 		// syft writes dpkg's source version twice: in the purl's upstream
