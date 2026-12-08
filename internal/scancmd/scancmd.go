@@ -928,7 +928,11 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// scanned: a SARIF file is read in a web UI detached from the
 		// command that produced it, where "libc6 is affected" alone does
 		// not say which image.
-		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, sarifTargetPath(stderr, target, kind, path), opts.Version, eolStatus, cov)
+		localPath := sarifTargetPath(target, kind, path)
+		if localPath == report.NoFileLocation && report.SARIFHasTargetResults(cat, cov) {
+			warnNoTargetLocation(stderr, target)
+		}
+		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, localPath, opts.Version, eolStatus, cov)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
 			return 2
@@ -2296,11 +2300,10 @@ func nothingRead(kind source.TargetKind, m dirscan.Manifests) bool {
 
 // sarifTargetPath is the scanned target as the path SARIF's run-level
 // locations are written from: "" for a registry reference, which is a name;
-// report.NoFileLocation, with a warning, for a target no file URI names
-// safely; otherwise a path. Silent, a placeholder would read as a file named
-// "target".
-func sarifTargetPath(stderr io.Writer, target string, kind source.TargetKind, path string) string {
-	local, isDir := path, kind == source.TargetDirectory
+// report.NoFileLocation for a target no file URI names safely; otherwise a
+// path.
+func sarifTargetPath(target string, kind source.TargetKind, path string) string {
+	local, isDir, selector := path, kind == source.TargetDirectory, ""
 	if kind == source.TargetImage {
 		rest, layout := strings.CutPrefix(target, "oci-dir:")
 		if !layout {
@@ -2313,19 +2316,30 @@ func sarifTargetPath(stderr io.Writer, target string, kind source.TargetKind, pa
 		if layout {
 			// `path@which` picks one image of the layout; the layout is the
 			// path. Checked whole, the name is no directory and nothing
-			// would be compared.
+			// would be compared. The selector goes back on whatever path is
+			// written: two images of one layout are two targets, and a
+			// location without it names neither (QA 2026-12-08: rescanned,
+			// `oci-dir:C:/.../layout` for a two-image layout exits 2).
 			local = source.LayoutPath(rest)
+			selector = rest[len(local):]
 		}
 	}
 	checked, named := checkedLocalPath(local, isDir)
 	if !named {
-		fmt.Fprintf(stderr, "warning: SARIF locations do not name %s: no file URI for it opens, in every reader, the file that was scanned "+
-			"(Windows drops a trailing dot or space from a name unless the path is extended-length), so the run-level results point at a placeholder\n", target)
 		return report.NoFileLocation
 	}
 	if kind == source.TargetImage && checked == local {
 		// Unchanged: the renderer writes the target's own path, as before.
 		return ""
 	}
-	return checked
+	return checked + selector
+}
+
+// warnNoTargetLocation says on stderr what the SARIF run says in a
+// notification: its results about the target carry no location. Only when
+// the run has such a result; a clean scan of an awkward path has nothing
+// that needed one.
+func warnNoTargetLocation(stderr io.Writer, target string) {
+	fmt.Fprintf(stderr, "warning: SARIF results about %s carry no location: no file URI for it opens, in every reader, the file that was scanned "+
+		"(Windows drops a trailing dot or space from a name unless the path is extended-length)\n", target)
 }

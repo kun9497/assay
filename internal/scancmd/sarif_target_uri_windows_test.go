@@ -15,6 +15,8 @@ import (
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"golang.org/x/sys/windows"
@@ -116,6 +118,10 @@ func sarifRunLevel(t *testing.T, target string) (uris []string, stderr string) {
 	for _, r := range doc.Runs[0].Results {
 		switch r.RuleID {
 		case alpineScopeRule, "assay/not-evaluated", "assay/inventory-scope":
+			if len(r.Locations) == 0 {
+				uris = append(uris, "") // no location: the run must say so
+				continue
+			}
 			uris = append(uris, r.Locations[0].PhysicalLocation.ArtifactLocation.URI)
 		}
 	}
@@ -174,8 +180,18 @@ func checkTarget(t *testing.T, target, cwd string, files map[string]string) {
 		}
 	}
 	uris, stderr := sarifRunLevel(t, target)
-	warned := strings.Contains(stderr, "warning: SARIF locations do not name "+target)
+	warned := strings.Contains(stderr, "warning: SARIF results about "+target+" carry no location")
 	for _, raw := range uris {
+		if raw == "" {
+			// No location is the safe outcome; silent, it would be a gap.
+			if !warned {
+				t.Errorf("%q: a result has no location and the run did not say so\nstderr: %s", target, stderr)
+			}
+			continue
+		}
+		if warned {
+			t.Errorf("%q: warned that its results have no location, yet one points at %q", target, raw)
+		}
 		resolved := uriPath(t, raw, cwd)
 		// Two streams of one file are one file to SameFile, so a file's
 		// content is compared as well.
@@ -191,8 +207,6 @@ func checkTarget(t *testing.T, target, cwd string, files map[string]string) {
 			case fi == nil && !warned:
 				t.Errorf("%q read %q; uri %q, %s, opens nothing (%s) and the run did not say so\nstderr: %s",
 					target, filepath.Base(readPath), raw, reader, resolved, stderr)
-			case fi != nil && warned:
-				t.Errorf("%q: warned that it has no location, yet uri %q opens the file", target, raw)
 			}
 		}
 	}
@@ -272,11 +286,11 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_SBOM(t *testing.T) {
 	// The two outcomes are both reached, so neither arm above is idle: a
 	// name only the prefix reaches is warned about, and a name Win32
 	// rewrites is located.
-	if _, stderr := sarifRunLevel(t, extended(plain+".")); !strings.Contains(stderr, "SARIF locations do not name") {
+	if _, stderr := sarifRunLevel(t, extended(plain+".")); !strings.Contains(stderr, "carry no location") {
 		t.Errorf("a name only the prefix reaches was not warned about\nstderr: %s", stderr)
 	}
 	uris, stderr := sarifRunLevel(t, plain+".")
-	if strings.Contains(stderr, "SARIF locations do not name") || !strings.HasPrefix(uris[0], "file:///") {
+	if strings.Contains(stderr, "carry no location") || !strings.HasPrefix(uris[0], "file:///") {
 		t.Errorf("a name Win32 rewrites: uri %q, stderr %s; want the file that was read, located", uris[0], stderr)
 	}
 	if vol := volumeNameOf(t, plain); vol != "" {
@@ -299,7 +313,7 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_SBOM(t *testing.T) {
 		checkTarget(t, unc+".", dir, files)
 		// An ordinary path on a share has a location; a warning here would
 		// satisfy checkTarget and say nothing was wrong.
-		if uris, stderr := sarifRunLevel(t, unc); strings.Contains(stderr, "SARIF locations do not name") || !strings.HasPrefix(uris[0], "file://") {
+		if uris, stderr := sarifRunLevel(t, unc); strings.Contains(stderr, "carry no location") || !strings.HasPrefix(uris[0], "file://") {
 			t.Errorf("%s: uri %q, stderr %s; want it located", unc, uris[0], stderr)
 		}
 	}
@@ -361,7 +375,7 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_DockerArchive(t *testing.T) {
 			checkTarget(t, target, dir, files)
 		}
 	}
-	if _, stderr := sarifRunLevel(t, "docker-archive:"+extended(plain+".")); !strings.Contains(stderr, "SARIF locations do not name") {
+	if _, stderr := sarifRunLevel(t, "docker-archive:"+extended(plain+".")); !strings.Contains(stderr, "carry no location") {
 		t.Errorf("an archive only the prefix reaches was not warned about\nstderr: %s", stderr)
 	}
 	if uris, _ := sarifRunLevel(t, "docker-archive:img.tar"); uris[0] != "docker-archive:img.tar" {
@@ -456,7 +470,14 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 		}
 		for _, r := range s.Runs[0].Results {
 			if r.RuleID == frozenDataRule || r.RuleID == "assay/inventory-scope" {
-				return r.Locations[0].PhysicalLocation.ArtifactLocation.URI, strings.Contains(errOut.String(), "SARIF locations do not name")
+				warned := strings.Contains(errOut.String(), "carry no location")
+				if len(r.Locations) == 0 {
+					if !warned {
+						t.Errorf("%q: a result has no location and the run did not say so", target)
+					}
+					return "", warned
+				}
+				return r.Locations[0].PhysicalLocation.ArtifactLocation.URI, warned
 			}
 		}
 		t.Fatalf("%q: no run-level result to check\nstderr: %s", target, errOut.String())
@@ -466,6 +487,9 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 	// scan's children came from.
 	check := func(t *testing.T, raw string, warned bool, prefix, cwd, readDir string) {
 		t.Helper()
+		if raw == "" {
+			return // no location: nothing can open another directory
+		}
 		read, err := os.Stat(extended(readDir))
 		if err != nil {
 			t.Fatal(err)
@@ -619,4 +643,212 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 			}
 		}
 	})
+}
+
+// sarifDocOf scans target as SARIF and returns each result's rule and
+// locations, the run's notifications, and stderr.
+func sarifDocOf(t *testing.T, db, target string) (results [][2]string, notes []string, stderr string) {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), db, target, Options{Output: "sarif"}, &out, &errOut); code != 0 {
+		t.Fatalf("%q: Run = %d\nstderr: %s", target, code, errOut.String())
+	}
+	var doc struct {
+		Runs []struct {
+			Results []struct {
+				RuleID    string `json:"ruleId"`
+				Locations []struct {
+					PhysicalLocation struct {
+						ArtifactLocation struct {
+							URI string `json:"uri"`
+						} `json:"artifactLocation"`
+					} `json:"physicalLocation"`
+				} `json:"locations"`
+			} `json:"results"`
+			Invocations []struct {
+				Notifications []struct {
+					Message struct {
+						Text string `json:"text"`
+					} `json:"message"`
+				} `json:"toolExecutionNotifications"`
+			} `json:"invocations"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("%q: SARIF does not parse: %v", target, err)
+	}
+	for _, r := range doc.Runs[0].Results {
+		uri := ""
+		if len(r.Locations) > 0 {
+			uri = r.Locations[0].PhysicalLocation.ArtifactLocation.URI
+		}
+		results = append(results, [2]string{r.RuleID, uri})
+	}
+	for _, inv := range doc.Runs[0].Invocations {
+		for _, n := range inv.Notifications {
+			notes = append(notes, n.Message.Text)
+		}
+	}
+	return results, notes, errOut.String()
+}
+
+// The 5fbb08c review (QA 2026-12-08). A target with no safe file URI used to
+// get a placeholder for a location: `target`, `sbom`. Those are relative
+// paths, and here the working directory holds real files by those names.
+// No location in the document may open them, and the document itself must
+// say that its results about the target have none.
+func TestRun_SARIFNoLocationBesideFilesNamedLikeThePlaceholders(t *testing.T) {
+	dir := t.TempDir()
+	scanned := filepath.Join(dir, "bill.cdx.json.")
+	const sbom = `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[` +
+		`{"type":"library","name":"busybox","version":"1.36.1-r15","purl":"pkg:apk/alpine/busybox@1.36.1-r15?arch=x86_64&distro=alpine-3.19.1"},` +
+		`{"type":"library","name":"noversion","purl":"pkg:npm/noversion"}]}`
+	if err := os.WriteFile(extended(scanned), []byte(sbom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"target", "sbom", "image", "bill.cdx.json"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("another file"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(dir)
+	results, notes, stderr := sarifDocOf(t, d179DB(t), "sbom:"+extended(scanned))
+	seen := 0
+	for _, r := range results {
+		if r[0] != alpineScopeRule && r[0] != "assay/not-evaluated" {
+			continue
+		}
+		seen++
+		if r[1] != "" {
+			t.Errorf("%s points at %q; with no safe URI it must point nowhere", r[0], r[1])
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(r[1]))); err == nil {
+				t.Errorf("%s: and %q is a real file here, which is not the one scanned", r[0], r[1])
+			}
+		}
+	}
+	if seen != 2 {
+		t.Errorf("%d run-level results, want the scope statement and the not-evaluated one kept", seen)
+	}
+	said := false
+	for _, n := range notes {
+		said = said || strings.Contains(n, "carry no location")
+	}
+	if !said {
+		t.Errorf("the SARIF document does not say its results have no location\nnotifications: %q", notes)
+	}
+	if !strings.Contains(stderr, "carry no location") {
+		t.Errorf("stderr does not say it either: %s", stderr)
+	}
+}
+
+// A run with no result about the target has no location to be missing, so
+// it warns about none: the same awkward name, an SBOM with nothing to say.
+func TestRun_SARIFNoLocationWarningNeedsAResult(t *testing.T) {
+	dir := t.TempDir()
+	const sbom = `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[` +
+		`{"type":"library","name":"is-quiet","version":"1.3.0","purl":"pkg:npm/is-quiet@1.3.0"}]}`
+	for _, name := range []string{"app.cdx.json", "app.cdx.json."} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(extended(path), []byte(sbom), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		results, notes, stderr := sarifDocOf(t, d179DB(t), "sbom:"+extended(path))
+		if len(results) != 0 {
+			t.Fatalf("%s: %d results, want a clean run: %v", name, len(results), results)
+		}
+		if strings.Contains(stderr, "carry no location") || strings.Contains(strings.Join(notes, "\n"), "carry no location") {
+			t.Errorf("%s: warned about locations in a run with no result\nstderr: %s\nnotifications: %q", name, stderr, notes)
+		}
+	}
+}
+
+// Two images in one layout are two targets. Named through a drive-relative
+// path, the layout's location is rewritten to its final path, and the
+// `@which` that picks the image has to come with it: scanned again from the
+// location each run wrote, each must be the image it was.
+func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
+	dir := t.TempDir()
+	layoutDir := filepath.Join(dir, "layout")
+	lp, err := layout.Write(layoutDir, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := func(marker string) v1.Image {
+		tmp := filepath.Join(t.TempDir(), "image.tar")
+		content := alpine319Files()
+		content["etc/marker"] = marker
+		writeImageTar(t, tmp, content)
+		img, err := tarball.ImageFromPath(tmp, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	for _, name := range []string{"one", "two"} {
+		if err := lp.AppendImage(image(name), layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": name})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A directory whose own name holds an "@" is a path, selector and all.
+	atDir := filepath.Join(dir, "lay@x")
+	ap, err := layout.Write(atDir, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ap.AppendImage(image("at")); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	db := testDB(t)
+	digestOf := func(target string) string {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), db, target, Options{Output: "json"}, &out, &errOut); code != 0 {
+			t.Fatalf("%q: Run = %d\nstderr: %s", target, code, errOut.String())
+		}
+		var doc struct {
+			Provenance struct {
+				Target struct {
+					Image struct {
+						ManifestDigest string `json:"manifestDigest"`
+					} `json:"image"`
+				} `json:"target"`
+			} `json:"provenance"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc.Provenance.Target.Image.ManifestDigest
+	}
+	drive := filepath.VolumeName(dir)
+	written := map[string]string{}
+	for _, target := range []string{
+		"oci-dir:" + drive + "layout@one", "oci-dir:" + drive + "layout@two", // drive-relative: rewritten
+		"oci-dir:layout@one", "oci-dir:" + layoutDir + "@two", // written as typed
+		"oci-dir:" + drive + "lay@x", "oci-dir:lay@x",
+	} {
+		want := digestOf(target)
+		results, _, _ := sarifDocOf(t, db, target)
+		uri := ""
+		for _, r := range results {
+			if r[0] == "assay/inventory-scope" {
+				uri = r[1]
+			}
+		}
+		rest, ok := strings.CutPrefix(uri, "oci-dir:")
+		if !ok {
+			t.Fatalf("%q: location %q is not an oci-dir: one", target, uri)
+		}
+		again, err := url.PathUnescape(rest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := digestOf("oci-dir:" + again); got != want {
+			t.Errorf("%q is image %s, but its location %q scans as %s", target, want, uri, got)
+		}
+		written[target] = uri
+	}
+	if a, b := written["oci-dir:"+drive+"layout@one"], written["oci-dir:"+drive+"layout@two"]; a == b {
+		t.Errorf("two images of one layout share the location %q", a)
+	}
 }

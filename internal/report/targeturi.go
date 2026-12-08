@@ -94,8 +94,7 @@ func fileURI(p string, windows bool) string {
 
 // NoFileLocation is the localPath a caller passes when the scanned target has
 // no file URI that is safe to write (QA 2026-12-08): the run-level results
-// then point at the placeholder each uses for a target with no name. It is a
-// NUL, which no path holds.
+// then carry no location. It is a NUL, which no path holds.
 //
 // Windows is where this happens. Under the extended-length prefix `\\?\`
 // every name is taken as written, so `bill.cdx.json.` is a file of its own
