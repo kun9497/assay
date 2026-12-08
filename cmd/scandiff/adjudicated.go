@@ -111,7 +111,10 @@ func isHTTPSURL(s string) bool {
 // joiner rules, punycode both ways. Hyphen positions are left to the label
 // check below, which holds a leading or trailing one for every label; a
 // browser allows hyphens in the middle (`r3---sn-abc`), and so does this.
-var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckJoiners(true), idna.CheckHyphens(false), idna.Transitional(false))
+// StrictDomainName is the STD3 rule: an ASCII character that is not a
+// letter, a digit or a hyphen (`_`, `*`) is refused, where a browser lets
+// some through; a vendor's advisory host has none.
+var hostProfile = idna.New(idna.MapForLookup(), idna.StrictDomainName(true), idna.BidiRule(), idna.CheckJoiners(true), idna.CheckHyphens(false), idna.Transitional(false))
 
 // isURLHost reports whether h, a URL's host with its port and brackets
 // removed, is an address or a name someone could open.
@@ -138,14 +141,12 @@ func isURLHost(h string, bracketed bool) bool {
 		addr, err := netip.ParseAddr(h)
 		return err == nil && addr.Is4() && !addr.IsUnspecified()
 	}
+	// Which characters a label may hold is the profile's STD3 rule: letters,
+	// digits and hyphens once the name is ASCII. What is left for here is
+	// where a hyphen may not be, and a label that is not there at all.
 	for _, l := range labels {
 		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
 			return false
-		}
-		for i := 0; i < len(l); i++ {
-			if !isAlnum(l[i]) && l[i] != '-' {
-				return false
-			}
 		}
 	}
 	return true
@@ -160,10 +161,6 @@ func isNumberLabel(l string) bool {
 		return strings.Trim(rest, "0123456789abcdef") == ""
 	}
 	return strings.Trim(l, "0123456789") == ""
-}
-
-func isAlnum(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // blankButSet reports whether any value is non-empty and only whitespace.
