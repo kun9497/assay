@@ -54,7 +54,9 @@ All notable changes to this project are documented here. The format follows
   about the target carry no location, and a notification in the run and a line on stderr say so
   when the run has such a result. An `oci-dir:` target keeps its `@` selector on the path that
   is written, unless that path with the selector is read back as a directory of its own
-  (`layout@stable.` beside a directory `layout@stable`), which gets no location.
+  (`layout@stable.` beside a directory `layout@stable`), which gets no location. A location is
+  a URI and `assay scan` takes a path: `docs/compatibility.md` shows how to decode one once to
+  scan the same image again.
 - The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an

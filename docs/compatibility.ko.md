@@ -202,9 +202,32 @@
   어떤 경로를 쓰든 `@` 선택자를 유지하므로, 한 레이아웃의 두 이미지는 위치가 서로 다르고 각 위치로 다시
   스캔하면 같은 이미지가 나옵니다. 쓰는 경로에 선택자를 붙인 이름이 실제 디렉터리로 읽히면, 위치가 그
   디렉터리를 가리키게 되므로 위와 같이 위치를 싣지 않습니다. 이 판단은 `\\?\` 접두사가 없는, 실제로 쓰는
-  경로로 합니다. 거기서는 `layout@stable.`이 `layout@stable`로 읽힙니다. `localhost`의 UNC 경로는 빈
-  authority로 쓰며(`file:////localhost/share/...`), Python과 .NET은 열고 Node는 거부합니다.
-  (QA 2026-12-08)
+  경로로 합니다. 거기서는 `layout@stable.`이 `layout@stable`로 읽힙니다. (QA 2026-12-08)
+- 위치로 같은 이미지를 다시 스캔하기. 위치는 URI이고 `assay scan`은 경로를 받습니다. 그래서 위치를
+  한 번 퍼센트 디코딩해 인자 하나로 넘겨야 합니다. 대상을 대신 디코딩해 주는 것은 없습니다. `%20`이 실제
+  이름의 일부일 수 있기 때문입니다. `QA images` 디렉터리의 레이아웃은 `oci-dir:QA%20images@stable`로
+  기록됩니다. 이것을 그대로 붙여 넣으면 `QA%20images`라는 디렉터리가 되고, 그런 디렉터리가 실제로 있어 다른
+  이미지를 담고 있을 수 있습니다. 두 디렉터리가 모두 있고 각각 `stable` 이미지를 가진 상태에서 측정하니,
+  그대로 붙여 넣은 위치는 다른 이미지를 스캔했고 두 스캔 모두 종료 0이었습니다. 한 번 디코딩하면 원래
+  스캔한 대상입니다.
+
+  ```powershell
+  $uri = 'oci-dir:QA%20images@stable'
+  assay scan ([uri]::UnescapeDataString($uri)) --output json
+  ```
+
+  ```sh
+  uri='oci-dir:QA%20images@stable'
+  assay scan "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' "$uri")" --output json
+  ```
+
+  두 보고서의 `provenance.target.image.manifestDigest`가 같으면 같은 이미지입니다. (QA 2026-12-08)
+- `localhost` 서버의 경로는 읽는 쪽에 따라 두 가지로 씁니다. 파일이나 디렉터리는 authority가 빈 파일
+  URI `file:////localhost/share/sbom.json`으로 씁니다. 파일 URI에서 `localhost`는 공유가 아니라 이 기계
+  자신의 경로를 뜻하기 때문입니다. Python과 .NET은 이것을 열고 Node는 거부합니다. 이미지는 파일 URI가
+  아닙니다. `oci-dir://localhost/share/layout@stable`과 `docker-archive://localhost/share/image.tar`는
+  UNC 경로처럼 서버를 제자리에 두며, 한 번 디코딩하면 다시 스캔할 대상입니다
+  (`oci-dir://localhost/share/layout@stable`은 레이아웃 `\\localhost\share\layout`). (QA 2026-12-08)
 - 한 실행에서 면제된 결과가 하나라도 있으면 다른 모든 결과도 빈 `suppressions` 배열을 담습니다
   (SARIF 2.1.0 §3.27.23). 면제된 결과가 없는 실행에서는 어느 결과에도 이 속성이 없습니다.
 
