@@ -128,6 +128,21 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"not a URL":      "https://ubuntu.com/%zz",
 		"scheme-shaped":  "https:ubuntu.com/security/CVE-2022-1271",
 		"http with host": "http://ubuntu.com/security/CVE-2022-1271",
+		// net/url takes each of these for a host.
+		"pasted twice":        "https://https://ubuntu.com/security/CVE-2022-1271",
+		"no-break space":      "https://" + string(rune(0xa0)) + "/security/CVE-2022-1271",
+		"encoded space host":  "https://%E3%80%80/security/CVE-2022-1271",
+		"dot":                 "https://./security/CVE-2022-1271",
+		"hyphen":              "https://-/security/CVE-2022-1271",
+		"punctuation":         "https://*/security/CVE-2022-1271",
+		"empty port":          "https://ubuntu.com:/security/CVE-2022-1271",
+		"a port":              "https://ubuntu.com:99999999/security/CVE-2022-1271",
+		"trailing space":      "https://ubuntu.com/security/CVE-2022-1271 ",
+		"one label":           "https://ubuntu/security/CVE-2022-1271",
+		"empty label":         "https://ubuntu..com/security/CVE-2022-1271",
+		"label ends hyphen":   "https://ubuntu-.com/security/CVE-2022-1271",
+		"label starts hyphen": "https://-ubuntu.com/security/CVE-2022-1271",
+		"underscore":          "https://ubu_ntu.com/security/CVE-2022-1271",
 	} {
 		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
 		_, err := loadTargets(write(entry))

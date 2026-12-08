@@ -88,8 +88,7 @@ func fileURI(p string, windows bool) string {
 // `C:\work\s.json` and `\\?\UNC\srv\share\s.json` is `\\srv\share\s.json`;
 // read as an ordinary UNC path, the first had "?" for its server and came out
 // as `file://%3F/C:/...`, which a URI parser refuses. A prefix in front of
-// anything else (a volume GUID) is left for afterScheme, which has no host to
-// make of it.
+// anything else (a volume GUID) stays, and afterScheme keeps it whole.
 func windowsPath(p string) string {
 	p = strings.ReplaceAll(p, `\`, "/")
 	for _, prefix := range []string{"//?/", "//./"} {
@@ -110,30 +109,37 @@ func windowsPath(p string) string {
 // afterScheme is what follows a scheme's colon for a path that starts with
 // two slashes. A Windows UNC path's server is the URI's authority when it can
 // be one. Everything else gets an empty authority in front of the whole path,
-// so no part of the path is taken for a host: a POSIX path keeps both of its
-// slashes (`file:////tmp/qa.json` has the path `//tmp/qa.json`), and a
-// Windows path with no usable server keeps its segments under one.
+// both slashes kept, so no part of the path is taken for a host and the path
+// that comes back is the path that went in: `file:////tmp/qa.json` has the
+// path `//tmp/qa.json`, and `file:////%3F/Volume%7B..%7D/s.json` the path
+// `//?/Volume{..}/s.json`, which is the volume path again once its slashes
+// are turned.
+//
+// One spelling has no faithful form: the device namespace `\\.\pipe\x`. Its
+// "." is a dot segment to any resolver, and percent-encoding a dot changes
+// nothing. A scan target is a file or a directory, never one of these.
 func afterScheme(p string, windows bool) string {
-	if !windows {
-		return "//" + escapeSegments(p)
+	if windows {
+		if host, _, _ := strings.Cut(p[2:], "/"); isURIHost(host) {
+			return escapeSegments(p)
+		}
 	}
-	host, _, _ := strings.Cut(p[2:], "/")
-	if isURIHost(host) {
-		return escapeSegments(p)
-	}
-	return "///" + escapeSegments(strings.TrimLeft(p, "/"))
+	return "//" + escapeSegments(p)
 }
 
-// isURIHost reports whether a UNC server name can be written as a URI's host
-// with no encoding: letters, digits, "-", "_" and "." only, and not "."
-// alone, which is the device namespace and not a server.
+// isURIHost reports whether a UNC server name can stand as a URI's host:
+// letters, digits, "-", "_", "." and bytes outside ASCII, which a host may
+// carry percent-encoded (a server named in Korean stays a server). Not "?" or
+// a space, which no parser accepts there; not "." alone, the device
+// namespace; and not "localhost", which a file URI reads as this machine's
+// own path and not as the share `\\localhost\share`.
 func isURIHost(h string) bool {
-	if h == "" || h == "." {
+	if h == "" || h == "." || strings.EqualFold(h, "localhost") {
 		return false
 	}
 	for i := 0; i < len(h); i++ {
 		c := h[i]
-		if !isDriveLetter(c) && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+		if c < 0x80 && !isDriveLetter(c) && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
 			return false
 		}
 	}

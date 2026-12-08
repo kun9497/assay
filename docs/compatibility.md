@@ -204,7 +204,7 @@ here:
   that names the scanned target does the same when the target is a file or a directory
   (`clean%20Alpine%20%231.cdx.json`; a Windows drive or UNC path under the `file` scheme,
   `file:///C:/work/sbom.json`, with an extended-length `\\?\` prefix left out and a drive-relative
-  path resolved; a POSIX path that starts with two slashes as `file:////tmp/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
+  or drive-less rooted path resolved; a POSIX path that starts with two slashes as `file:////tmp/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
   registry reference is carried as it was typed, and a `docker-archive:` or `oci-dir:` target
   keeps its prefix with the path behind it encoded. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`

@@ -41,15 +41,16 @@ All notable changes to this project are documented here. The format follows
   `docker-archive:` or `oci-dir:` target keeps its prefix with the path encoded. A path with
   nothing to encode is written as before, except on Windows and except that a `sbom:`, `dir:`,
   `file:` or `jar:` prefix is no longer part of it. A Windows extended-length path (`\\?\C:\...`)
-  is written as the drive or UNC path it names, a drive-relative path (`C:sbom.json`) is resolved
-  first, and a POSIX path that starts with two slashes is written under the `file` scheme with an
-  empty host, so none of the three resolves to another file or to a host.
+  is written as the drive or UNC path it names, a drive-relative path (`C:sbom.json`) or a rooted
+  one with no drive is resolved first, and a POSIX path that starts with two slashes is written
+  under the `file` scheme with an empty host, as is a UNC path whose server cannot be a URI host
+  (`localhost` among them), so none of these resolves to another file or to a host.
 - The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an
   entry with neither already was. The other required fields are held the same way, and `source`
-  must parse as an https URL that names a host: `https://` and `https:///ubuntu.com/...` had
-  passed a prefix check. This changes only the project's own CI, not the binary.
+  must parse as an https URL that names a host, a dotted name with no port: `https://`,
+  `https:///ubuntu.com/...` and a URL pasted twice had passed a prefix check. This changes only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 

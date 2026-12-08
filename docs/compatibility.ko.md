@@ -183,7 +183,7 @@
   (`services/%23legacy/package-lock.json`). 따라서 원래 파일로 해석됩니다. 스캔 대상을 가리키는
   결과도 대상이 파일이나 디렉터리이면 같은 방식으로 씁니다(`clean%20Alpine%20%231.cdx.json`, Windows
   드라이브 경로와 UNC 경로는 `file` 스킴 아래에 `file:///C:/work/sbom.json`, 확장 길이 접두사 `\\?\`는
-  빼고 드라이브 상대 경로는 절대 경로로 풀어서 씁니다. 슬래시 두 개로 시작하는 POSIX 경로는
+  빼고 드라이브 상대 경로와 드라이브 없는 루트 경로는 절대 경로로 풀어서 씁니다. 슬래시 두 개로 시작하는 POSIX 경로는
   `file:////tmp/sbom.json`). `sbom:`, `dir:`, `file:`,
   `jar:` 접두사는 뺍니다. 레지스트리 참조는 입력한 그대로 담고, `docker-archive:`와 `oci-dir:` 대상은
   접두사를 유지한 채 그 뒤의 경로를 인코딩합니다. (QA 2026-12-08)

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // GrypeOnlyAdjudication is one grype-only application tuple a human has
@@ -58,9 +59,43 @@ func (a GrypeOnlyAdjudication) String() string {
 // `https:///ubuntu.com/security/CVE-2022-0563` both passed: a source nobody
 // can open, standing as the evidence for an exception. Nothing is fetched;
 // this run is offline as often as not.
+//
+// net/url takes almost anything for a host, so the host is held here: a
+// dotted name of letters, digits and hyphens, each label starting and ending
+// with a letter or digit, and no port. That refuses a URL pasted twice
+// (`https://https://...`, host "https" with an empty port), a host that is a
+// space or punctuation, and `https://ubuntu.com:/x`. A vendor's advisory page
+// has such a name; an entry that needs a port or an address can widen this
+// when it exists.
 func isHTTPSURL(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
 	u, err := url.Parse(s)
-	return err == nil && u.Scheme == "https" && u.Hostname() != ""
+	if err != nil || u.Scheme != "https" || u.Host != u.Hostname() {
+		return false
+	}
+	labels := strings.Split(u.Host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" || !isAlnum(l[0]) || !isAlnum(l[len(l)-1]) {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			if !isAlnum(l[i]) && l[i] != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // blankButSet reports whether any value is non-empty and only whitespace.

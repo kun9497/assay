@@ -30,6 +30,11 @@ func resolveSARIFURI(t *testing.T, raw, cwd string) string {
 			t.Fatalf("uri %q names the host %q", raw, u.Host)
 		}
 		if strings.HasPrefix(u.Path, "/") {
+			if runtime.GOOS == "windows" {
+				// This process would find it on its own current drive; a
+				// consumer on another drive would not.
+				t.Fatalf("uri %q is rooted and names no drive", raw)
+			}
 			return filepath.FromSlash(u.Path)
 		}
 		return filepath.Join(cwd, filepath.FromSlash(u.Path))
@@ -87,6 +92,8 @@ func TestRun_SARIFRunLevelLocationsResolveToTheScannedFile(t *testing.T) {
 		targets["extended-length"] = `\\?\` + abs
 		targets["drive-relative"] = filepath.VolumeName(abs) + name
 		targets["forward slashes"] = filepath.ToSlash(abs)
+		// Rooted, no drive: the current drive's, which the URI must name.
+		targets["rooted, no drive"] = strings.TrimPrefix(abs, filepath.VolumeName(abs))
 	} else {
 		targets["two leading slashes"] = "/" + abs
 	}
