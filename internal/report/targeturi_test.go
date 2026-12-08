@@ -204,3 +204,31 @@ func TestSARIF_UnnameableTargetGetsThePlaceholders(t *testing.T) {
 		t.Errorf("%d results, want the four run-level rules", len(doc.Runs[0].Results))
 	}
 }
+
+// WindowsURIPath is the path a reader of the URI opens, which scancmd checks
+// against the scanned file: a drive path or a UNC path, and nothing else.
+func TestWindowsURIPath(t *testing.T) {
+	for in, want := range map[string]string{
+		`C:\d\s.json`:              `C:\d\s.json`,
+		`c:/d/s.json`:              `c:\d\s.json`,
+		`\\?\C:\d\s.json.`:         `C:\d\s.json.`,
+		`\\.\C:\d\s.json`:          `C:\d\s.json`,
+		`//?/C:/d/s.json`:          `C:\d\s.json`,
+		`\\srv\share\s.json`:       `\\srv\share\s.json`,
+		`\\?\UNC\srv\share\s.json`: `\\srv\share\s.json`,
+		// No drive or server to open it by.
+		`\\?\Volume{ab}\s.json`: "",
+		`\\.\pipe\s`:            "",
+		`\??\C:\d\s.json`:       "",
+		`C:s.json`:              "",
+		`\d\s.json`:             "",
+		`d\s.json`:              "",
+		`\\`:                    "",
+		`\\\srv\share`:          "",
+	} {
+		got, ok := WindowsURIPath(in)
+		if got != want || ok != (want != "") {
+			t.Errorf("WindowsURIPath(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}

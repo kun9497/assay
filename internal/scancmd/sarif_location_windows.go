@@ -28,8 +28,11 @@ import (
 // was written before and stays a relative path when it was one; then the
 // file's own final path as Windows reports it, which is where a name Win32
 // rewrote (`bill.cdx.json.` read as `bill.cdx.json`), a volume-GUID path and
-// a device-prefixed path come out as an ordinary drive path. When neither
-// passes there is no safe location, and the caller says so.
+// a device-prefixed path come out as an ordinary drive path. So does a
+// drive-relative path (`C:sbom.json`) or a rooted one with no drive: a URI
+// can carry neither a drive's current directory nor the current drive, so
+// the typed form of those never passes. When neither candidate passes there
+// is no safe location, and the caller says so.
 //
 // A path that cannot be opened at all is passed through: the scan has its
 // own error for that, and there is nothing to compare with.
@@ -38,15 +41,7 @@ func checkedLocalPath(local string, isDir bool) (string, bool) {
 	if err != nil {
 		return local, true
 	}
-	typed := local
-	if typed != "" && !filepath.IsAbs(typed) && (filepath.VolumeName(typed) != "" || os.IsPathSeparator(typed[0])) {
-		// Drive-relative (`C:sbom.json`) or rooted with no drive: a URI can
-		// carry neither the drive's current directory nor the current drive.
-		if abs, err := filepath.Abs(typed); err == nil {
-			typed = abs
-		}
-	}
-	for _, candidate := range []string{typed, finalPath(scanSpelling(local, isDir))} {
+	for _, candidate := range []string{local, finalPath(scanSpelling(local, isDir))} {
 		if candidate != "" && everyReaderOpens(candidate, read) {
 			return candidate, true
 		}
