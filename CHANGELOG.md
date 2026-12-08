@@ -49,8 +49,10 @@ All notable changes to this project are documented here. The format follows
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an
   entry with neither already was. The other required fields are held the same way, and `source`
-  must parse as an https URL that names a host, a dotted name with no port: `https://`,
-  `https:///ubuntu.com/...` and a URL pasted twice had passed a prefix check. This changes only the project's own CI, not the binary.
+  must be an https URL that names a host: `https://`, `https:///ubuntu.com/...` and a URL pasted
+  twice had passed a prefix check. The host is a name, an IPv4 address that is a valid one
+  (`256.256.256.256` is refused) or a bracketed IPv6 address; a port, when written, is a number
+  from 1 to 65535, so `https://ubuntu.com:443/...` is the same source as the URL without it. This changes only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 
