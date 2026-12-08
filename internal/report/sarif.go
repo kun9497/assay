@@ -1074,10 +1074,17 @@ func groupRule(id string, fs []matcher.Finding) sarifRule {
 // about the whole target have no location (QA 2026-12-08). A reader of the
 // SARIF file alone sees results that point nowhere; this says it is on
 // purpose, and why. scancmd prints the same on stderr.
+//
+// It names no one cause: a name ending in a dot or a space, an alternate data
+// stream and a volume with no drive letter all end here, and the renderer is
+// not told which. It makes no claim about what a consumer does with a result
+// that has no location either. GitHub documents `locations[]` as required and
+// nobody has uploaded such a file to find out.
 const noTargetLocationNote = "The results about the scanned target as a whole carry no location: no file URI for the target " +
 	"opens, in every reader, the file that was scanned, and a location that could open another file is not written. " +
-	"On Windows this is a name that ends in a dot or a space, or another name that only an extended-length path reaches. " +
-	"GitHub code scanning does not display a result without a location; the same statements are in this run's notifications."
+	"This happens on Windows, for a path that readers resolve differently (a name ending in a dot or a space, " +
+	"an alternate data stream, a volume with no drive letter). " +
+	"A consumer that requires a location may not show these results; the same statements are in this run's notifications."
 
 // SARIFHasTargetResults reports whether a SARIF run for this scan carries a
 // result about the scanned target as a whole: a catalog skip, a frozen key,

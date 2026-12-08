@@ -695,7 +695,9 @@ func sarifDocOf(t *testing.T, db, target string) (results [][2]string, notes []s
 // The 5fbb08c review (QA 2026-12-08). A target with no safe file URI used to
 // get a placeholder for a location: `target`, `sbom`. Those are relative
 // paths, and here the working directory holds real files by those names.
-// No location in the document may open them, and the document itself must
+// No run-level location may open them (a finding from an SBOM component
+// still points at the cataloger's own `sbom`, which is older than this and
+// not what is tested here), and the document itself must
 // say that its results about the target have none.
 func TestRun_SARIFNoLocationBesideFilesNamedLikeThePlaceholders(t *testing.T) {
 	dir := t.TempDir()
@@ -850,5 +852,69 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	}
 	if a, b := written["oci-dir:"+drive+"layout@one"], written["oci-dir:"+drive+"layout@two"]; a == b {
 		t.Errorf("two images of one layout share the location %q", a)
+	}
+
+	// A sibling directory named `layout@one`: a path that exists as written
+	// is a path, so `...\layout@one` scanned again is that directory, not
+	// image "one" of `layout`. The rewritten location must not name it.
+	sibling := filepath.Join(dir, "layout@one")
+	sp, err := layout.Write(sibling, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sp.AppendImage(image("sibling")); err != nil {
+		t.Fatal(err)
+	}
+	// With that sibling present, image "two" still scans again as itself:
+	// `layout@two` is no directory, so the selector is still a selector.
+	want := digestOf("oci-dir:" + drive + "layout@two")
+	results, notes, stderr := sarifDocOf(t, db, "oci-dir:"+drive+"layout@two")
+	for _, r := range results {
+		if r[0] != "assay/inventory-scope" || r[1] == "" {
+			continue
+		}
+		again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := digestOf("oci-dir:" + again); got != want {
+			t.Errorf("image two's location %q scans as %s, want %s", r[1], got, want)
+		}
+	}
+	// And the case itself: make `layout@two` a directory too, so the
+	// rewritten path with its selector IS a directory. No location then,
+	// and the run says so.
+	second := filepath.Join(dir, "layout@two")
+	tp, err := layout.Write(second, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tp.AppendImage(image("second sibling")); err != nil {
+		t.Fatal(err)
+	}
+	// `oci-dir:<abs>/layout/.@two` names image two of `layout` whatever
+	// siblings exist: `layout\.@two` is not a directory.
+	target := "oci-dir:" + drive + `layout\.@two`
+	if got := digestOf(target); got != want {
+		t.Fatalf("%q is not image two of the layout (%s, want %s)", target, got, want)
+	}
+	results, notes, stderr = sarifDocOf(t, db, target)
+	for _, r := range results {
+		if r[0] != "assay/inventory-scope" {
+			continue
+		}
+		if r[1] != "" {
+			again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := digestOf("oci-dir:" + again); got != want {
+				t.Errorf("%q: location %q scans as %s, the sibling directory, want %s", target, r[1], got, want)
+			}
+			continue
+		}
+		if !strings.Contains(stderr, "carry no location") || !strings.Contains(strings.Join(notes, "\n"), "carry no location") {
+			t.Errorf("%q: no location and nothing says so\nstderr: %s", target, stderr)
+		}
 	}
 }
