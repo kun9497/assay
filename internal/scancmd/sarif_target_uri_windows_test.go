@@ -279,6 +279,11 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_SBOM(t *testing.T) {
 		}
 		checkTarget(t, unc, dir, files)
 		checkTarget(t, unc+".", dir, files)
+		// An ordinary path on a share has a location; a warning here would
+		// satisfy checkTarget and say nothing was wrong.
+		if uris, stderr := sarifRunLevel(t, unc); strings.Contains(stderr, "SARIF locations do not name") || !strings.HasPrefix(uris[0], "file://") {
+			t.Errorf("%s: uri %q, stderr %s; want it located", unc, uris[0], stderr)
+		}
 	}
 	// A relative path with nothing odd about it stays relative.
 	if uris, _ := sarifRunLevel(t, "bill.cdx.json"); uris[0] != "bill.cdx.json" {
