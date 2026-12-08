@@ -160,6 +160,9 @@ func isURLHost(h string, bracketed bool) bool {
 		addr, err := netip.ParseAddr(h)
 		return err == nil && addr.Is6() && addr.Zone() == "" && !addr.IsUnspecified()
 	}
+	// The library encodes a stray byte as if it were a character. The
+	// round trip below would refuse the result too; said here because it is
+	// the reason, not a consequence.
 	if !utf8.ValidString(h) {
 		return false
 	}
