@@ -222,9 +222,12 @@ here:
   line on stderr say that they point nowhere and why, when the run has such a result. GitHub
   documents `locations[]` as required, so it may not show these results; that has not been
   tested by an upload. A location is never written that opens
-  a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
-  path is written, so two images of one layout have two locations; if the path as written, with its selector, is read back as a directory of its own, the
-  location is left out as above, because it would name that directory. That is judged on the
+  a file other than the one scanned. An `oci-dir:` target keeps the `@` selector it was typed with on
+  whichever path is written. A location is that path and that selector and nothing more, so two
+  scans typed with the same selector share a location even when they read different images:
+  `@app:1.0` on a multi-platform entry, scanned as `linux/amd64` and as `linux/arm64`, is one
+  location and two manifests. If the path as written, with its selector, is read back as a
+  directory of its own, the location is left out as above, because it would name that directory. That is judged on the
   written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. (QA 2026-12-08)
 - Scanning the same image again. A location says which target a result is about; it is not
   the handle for scanning that target again. It is a URI where `assay scan` takes a path, it is
@@ -257,9 +260,10 @@ here:
   was, and whether the command ran at all, confirm nothing by themselves.
 
   The command is not always usable for the image that was scanned. It is refused (exit 2, no
-  report) when the image sits more than one index deep, because the report's `indexDigest` is
-  then an inner index and names no top-level entry, and when the report's `platform` is empty,
-  because the image's config names none. It can also be refused when the layout's `index.json`
+  report) when the report's `indexDigest` is not an entry of the layout's top-level `index.json`,
+  and when the report's `platform` is empty, because the image's config names none. The first
+  happens to an image more than one index deep, whose `indexDigest` is the inner index; where
+  the layout also lists that inner index at the top, the command selects it and works. It can also be refused when the layout's `index.json`
   gives an entry a platform its image's config does not have. In each of these nothing is
   confirmed. A `docker-archive:` target has no entry to select: scan it again as
   `docker-archive:` and the file's path, and compare `manifestDigest` in the same way. Assay
