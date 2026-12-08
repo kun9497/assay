@@ -224,8 +224,9 @@ here:
   tested by an upload. A location is never written that opens
   a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
   path is written, so two images of one layout have two locations and each scans again as
-  itself; if the rewritten path with its selector happens to be a directory of its own, the
-  location is left out as above, because it would name that directory. A UNC path on `localhost` is written with an
+  itself; if the path as written, with its selector, is read back as a directory of its own, the
+  location is left out as above, because it would name that directory. That is judged on the
+  written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. A UNC path on `localhost` is written with an
   empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
   refuses. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`

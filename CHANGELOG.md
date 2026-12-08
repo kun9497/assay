@@ -53,7 +53,8 @@ All notable changes to this project are documented here. The format follows
   alike (measured: each form opened `bill.cdx.json` in at least one of them), so its results
   about the target carry no location, and a notification in the run and a line on stderr say so
   when the run has such a result. An `oci-dir:` target keeps its `@` selector on the path that
-  is written.
+  is written, unless that path with the selector is read back as a directory of its own
+  (`layout@stable.` beside a directory `layout@stable`), which gets no location.
 - The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an
@@ -64,7 +65,8 @@ All notable changes to this project are documented here. The format follows
   from 1 to 65535, so `https://ubuntu.com:443/...` is the same source as the URL without it.
   The rule is one-sided: a host a browser's URL parser refuses is never accepted. The host is
   put through IDNA (UTS #46) and taken only in a form that leaves it unchanged, so an
-  internationalised name written the ordinary way passes (`안녕.example`, or its `xn--` form),
+  internationalised name written the ordinary way passes (`안녕.example`, or its `xn--` form,
+  label by label, so `예시.xn--3e0b707e` is the same host as `예시.한국`),
   and `256.256.256.0ｘ10` with a fullwidth x, a label that mixes Hebrew and Latin and an `xn--`
   label that is not the encoding of its own name are refused. A host with a right-to-left
   character or a joiner is refused outright, as is one written with characters a browser would
