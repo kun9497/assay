@@ -223,42 +223,57 @@ here:
   documents `locations[]` as required, so it may not show these results; that has not been
   tested by an upload. A location is never written that opens
   a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
-  path is written, so two images of one layout have two locations and each scans again as
-  itself; if the path as written, with its selector, is read back as a directory of its own, the
+  path is written, so two images of one layout have two locations; if the path as written, with its selector, is read back as a directory of its own, the
   location is left out as above, because it would name that directory. That is judged on the
   written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. (QA 2026-12-08)
-- Scanning an image again from its location. The location is a URI and `assay scan` takes a
-  path, so the location is percent-decoded once and passed as one argument; nothing decodes a
-  target for you, because `%20` can be part of a real name. A layout in a directory `QA images`
-  is located as `oci-dir:QA%20images@stable`. Pasted as it stands, that is the directory
-  `QA%20images`, which may exist and hold another image: measured with both directories present
-  and a `stable` image in each, the pasted location scanned a different image, and both scans
-  exited 0. Decoded once, it is the target that was scanned:
+- Scanning the same image again. A location says which target a result is about; it is not
+  the handle for scanning that target again. It is a URI where `assay scan` takes a path, it is
+  relative to the directory the scan ran in when the target was typed that way, and it carries
+  neither the platform nor the image that was chosen. Measured: the location of a scan made with
+  `--platform linux/arm64` scanned again as `linux/amd64`; a relative location scanned from
+  another directory was another layout of the same name; and `oci-dir:QA%20images@stable` pasted
+  as it stands was the directory `QA%20images`. Each of those scanned another image and exited 0.
+
+  What identifies the image is in the report: `provenance.target.image` in a JSON report, and
+  `runs[0].properties.provenance.target.image` in a SARIF one. Scan the layout by its own path,
+  wherever it is now, select the entry by digest, and give the platform that was read:
+  `indexDigest` names the entry when the report has one (the image sat inside a multi-platform
+  entry), `manifestDigest` when it has none. The last line is the check, and it is the part that
+  matters: the same image is the same `manifestDigest`.
 
   ```powershell
-  $uri = 'oci-dir:QA%20images@stable'
-  assay scan ([uri]::UnescapeDataString($uri)) --output json
+  $report = 'report.sarif'      # the SARIF report
+  $layout = 'C:\images\layout'  # where the layout is now
+  $image = (Get-Content -Raw $report | ConvertFrom-Json).runs[0].properties.provenance.target.image
+  $entry = if ($image.indexDigest) { $image.indexDigest } else { $image.manifestDigest }
+  $again = assay scan "oci-dir:$layout@$entry" --platform $image.platform --output json | ConvertFrom-Json
+  $again.provenance.target.image.manifestDigest -eq $image.manifestDigest
   ```
 
   ```sh
-  uri='oci-dir:QA%20images@stable'
-  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
+  report='report.sarif'     # the SARIF report
+  layout='/images/layout'   # where the layout is now
+  values=$(python3 -c 'import json, sys
+  i = json.load(open(sys.argv[1], encoding="utf-8-sig"))["runs"][0]["properties"]["provenance"]["target"]["image"]
+  print(i.get("indexDigest") or i["manifestDigest"], i["platform"], i["manifestDigest"])' "$report") &&
+  set -- $values &&
+  assay scan "oci-dir:$layout@$1" --platform "$2" --output json > again.json &&
+  python3 -c 'import json, sys
+  print(json.load(open(sys.argv[1], encoding="utf-8"))["provenance"]["target"]["image"]["manifestDigest"] == sys.argv[2])' again.json "$3"
   ```
 
-  The sh line writes the decoded bytes as they are, so a name outside ASCII arrives whole
-  whatever the terminal's encoding is. The two runs are the same image when their manifest
-  digests are equal: `provenance.target.image.manifestDigest` in a JSON report, and
-  `runs[0].properties.provenance.target.image.manifestDigest` in the SARIF report the location
-  came from. One kind of name these two decoders do not restore: a name that is not valid
-  Unicode (a lone surrogate on Windows; on Linux the sh line does restore a byte that is not
-  UTF-8, and PowerShell does not). (QA 2026-12-08)
+  Both print `True` for the same image. A digest that names no entry of the layout is refused
+  (exit 2, and the message lists the entries the layout holds), so a layout that is not the one
+  that was scanned does not pass for it. A `docker-archive:` file holds one image and needs only
+  its path and the same check; a file or a directory target has `provenance.target.sha256` to
+  compare. (QA 2026-12-08)
 - A path on the server `localhost` is written two ways, by what reads it. A file or a directory
   is a file URI with an empty authority, `file:////localhost/share/sbom.json`, because a file
   URI's `localhost` means this machine's own path and not a share; Python and .NET open it and
   Node refuses it. An image is not a file URI: `oci-dir://localhost/share/layout@stable` and
-  `docker-archive://localhost/share/image.tar` keep the server where a UNC path has it, and
-  decoded once they are the target to scan again (`oci-dir://localhost/share/layout@stable` is
-  the layout `\\localhost\share\layout`). (QA 2026-12-08)
+  `docker-archive://localhost/share/image.tar` keep the server where a UNC path has it
+  (`oci-dir://localhost/share/layout@stable` is about the layout `\\localhost\share\layout`).
+  (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
   array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 
