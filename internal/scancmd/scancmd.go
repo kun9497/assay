@@ -2328,11 +2328,21 @@ func sarifTargetPath(target string, kind source.TargetKind, path string) string 
 	if !named {
 		return report.NoFileLocation
 	}
-	if kind == source.TargetImage && checked == local {
+	if selector != "" && checked != local {
+		// A layout path that exists as written is a path, "@" and all
+		// (source.LayoutPath). So if the rewritten path with the selector on
+		// it happens to be a directory, the location would name that
+		// directory, a different layout, and there is no way to write
+		// "this path, then this selector" that a scan reads otherwise.
+		if _, err := os.Stat(checked + selector); err == nil {
+			return report.NoFileLocation
+		}
+	}
+	if kind == source.TargetImage && checked == local && selector == "" {
 		// Unchanged: the renderer writes the target's own path, as before.
 		return ""
 	}
-	return checked + selector
+	return report.LayoutLocation(checked, selector)
 }
 
 // warnNoTargetLocation says on stderr what the SARIF run says in a
@@ -2341,5 +2351,5 @@ func sarifTargetPath(target string, kind source.TargetKind, path string) string 
 // that needed one.
 func warnNoTargetLocation(stderr io.Writer, target string) {
 	fmt.Fprintf(stderr, "warning: SARIF results about %s carry no location: no file URI for it opens, in every reader, the file that was scanned "+
-		"(Windows drops a trailing dot or space from a name unless the path is extended-length)\n", target)
+		"(a name ending in a dot or a space, an alternate data stream, or a volume with no drive letter)\n", target)
 }

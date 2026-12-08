@@ -219,11 +219,13 @@ here:
   results about the target as a whole carry no `locations` at all: a placeholder such as `target`
   would be a relative path, and beside a file of that name it opened that file. The statements
   themselves stay, as results and as notifications; a `warning` notification in the run and a
-  line on stderr say that they point nowhere and why, when the run has such a result. GitHub code
-  scanning does not display a result without a location. A location is never written that opens
+  line on stderr say that they point nowhere and why, when the run has such a result. GitHub
+  documents `locations[]` as required, so it may not show these results; that has not been
+  tested by an upload. A location is never written that opens
   a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
   path is written, so two images of one layout have two locations and each scans again as
-  itself. A UNC path on `localhost` is written with an
+  itself; if the rewritten path with its selector happens to be a directory of its own, the
+  location is left out as above, because it would name that directory. A UNC path on `localhost` is written with an
   empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
   refuses. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
