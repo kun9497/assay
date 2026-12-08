@@ -536,7 +536,7 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 		dir := t.TempDir()
 		plain := filepath.Join(dir, "lay")
 		digests := map[string]string{} // layout directory -> its image's manifest digest
-		for i, name := range []string{plain, plain + "."} {
+		for i, name := range []string{plain, plain + ".", plain + " "} {
 			tmpTar := filepath.Join(t.TempDir(), "image.tar")
 			content := alpine319Files()
 			content["etc/marker"] = fmt.Sprint(i)
@@ -580,6 +580,8 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 			"oci-dir:" + extended(plain+"."), "oci-dir:" + extended(plain),
 			"oci-dir:" + plain + ".@" + digests[plain], "oci-dir:" + extended(plain+".") + "@" + digests[plain+"."],
 			"oci-dir:lay@" + digests[plain],
+			// A layout is read through its children, so the space stays.
+			"oci-dir:" + plain + " ", "oci-dir:lay ", "oci-dir:" + extended(plain+" "),
 		} {
 			// Which layout the scan reads, from its own report.
 			var out, errOut bytes.Buffer
@@ -609,6 +611,9 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
 			}
 			raw, warned := frozenLocation(t, db, target)
 			check(t, raw, warned, "oci-dir:", dir, readDir)
+			if readDir == plain+" " && !warned {
+				t.Errorf("%q read the layout %q, which no path names to a reader that drops the space, yet has a location %q", target, readDir, raw)
+			}
 			if strings.Contains(target, extended(plain+".")) && !warned {
 				t.Errorf("%q: the layout only the prefix reaches has a location %q", target, raw)
 			}
