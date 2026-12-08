@@ -33,8 +33,10 @@ import (
 // toolExecutionNotifications[] — and GitHub does not support it. So the skips
 // go BOTH places (D55): the notification for a consumer that honours the spec,
 // and a note-level result so the one consumer that matters actually shows them.
-func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread, target, version string, eol EOLStatus, cov Coverage) (Summary, error) {
+func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread, target, localPath, version string, eol EOLStatus, cov Coverage) (Summary, error) {
 	sum := Summarize(res, cat, unread, cov)
+	// Where the run-level results point: the target, as a URI (QA 2026-12-08).
+	targetURI := targetLocationURI(target, localPath)
 
 	rules := make([]sarifRule, 0, len(res.Findings)+1)
 	results := make([]sarifResult, 0, len(res.Findings)+len(res.Suppressed)+len(res.Skipped))
@@ -151,7 +153,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		if len(res.Skipped) == 0 {
 			rules = append(rules, notEvaluatedRule())
 		}
-		uri := target
+		uri := targetURI
 		if uri == "" {
 			uri = "sbom"
 		}
@@ -239,7 +241,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// D111 emits this result precisely because GitHub shows only
 			// results. The target is the artifact the invocation scanned, which
 			// is what the frozen key is a fact about.
-			uri := target
+			uri := targetURI
 			if uri == "" {
 				uri = k.Ecosystem
 			}
@@ -281,7 +283,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			msg = "This image scan read OS packages plus " + read + "; the other application packages -- " +
 				notRead + ", node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked."
 		}
-		uri := target
+		uri := targetURI
 		if uri == "" {
 			uri = "image"
 		}
@@ -307,7 +309,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	for _, s := range cov.AssessmentScope() {
 		rules = append(rules, assessmentScopeRule())
 		msg := assessmentScopeMessage(s)
-		uri := target
+		uri := targetURI
 		if uri == "" {
 			uri = "target"
 		}
@@ -763,7 +765,8 @@ func hash(parts ...string) string {
 // first segment holds a colon would parse as a scheme (RFC 3986 section 4.2),
 // so the colon is encoded there too; an ecosystem fallback such as
 // "Debian:12/curl" is one. Only paths go through here: the run-level results
-// that name the scanned target keep the target as the caller typed it.
+// that name the scanned target go through targetLocationURI, which keeps a
+// registry reference as the caller typed it.
 func pathURI(p string) string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {

@@ -11,8 +11,10 @@ All notable changes to this project are documented here. The format follows
 
 - A target with Alpine packages states what they are assessed against (D179): "Assay's Alpine
   assessment covers the fixes the distribution has published. A CVE with no recorded fix may
-  exist." Alpine's security data records its published fixes, so a CVE Alpine has recorded no fix
-  for is not in it; on a supported Alpine 3.25 image two such busybox CVEs were measured while
+  exist." Assay's database holds the fixes Alpine has published. Alpine's own data also lists,
+  with no fixed version, CVEs it judged never affected a package (busybox `CVE-2021-42373`), and
+  the database does not hold those either, so a CVE with no published fix has no record there to
+  match; on a supported Alpine 3.25 image two busybox CVEs with no fix there were measured while
   the scan reported no apk finding. The statement is a `note:` on stderr for table, JSON and
   SARIF runs, `assessmentScope[]` in the JSON, an `assay/assessment-scope` note-level result and
   notification in SARIF, and a `scope:` line under an Alpine finding in `--explain`. It describes
@@ -24,6 +26,24 @@ All notable changes to this project are documented here. The format follows
   Canonical builds `chfn` and `chsh` from `passwd`, and in the pinned image both files are
   `passwd`'s, not `util-linux`'s, whose `/usr/bin/getopt` grype read the version from. The target
   is back to `ok`. This changes only the project's own CI, not the binary.
+
+### Fixed
+
+- SARIF: a result about the whole scanned target points at the file that was scanned (QA
+  2026-12-08). The target was written into `artifactLocation.uri` as typed, so the SBOM
+  `clean Alpine #1.cdx.json` parsed as the path `clean Alpine ` and the fragment `1.cdx.json`, and
+  a Windows drive path as the scheme `c`. The not-evaluated results for components with no purl or
+  version, `assay/frozen-data`, `assay/inventory-scope` and `assay/assessment-scope` all did this.
+  A file or directory target is now a URI reference whose path decodes to the path, with a Windows
+  drive or UNC path under the `file` scheme; a registry reference is unchanged, and a
+  `docker-archive:` or `oci-dir:` target keeps its prefix with the path encoded. A path with
+  nothing to encode is written as before, except on Windows and except that a `sbom:`, `dir:`,
+  `file:` or `jar:` prefix is no longer part of it.
+- The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
+  `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
+  taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an
+  entry with neither already was. The other required fields are held the same way. This changes
+  only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 

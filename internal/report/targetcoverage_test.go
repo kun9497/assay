@@ -315,7 +315,7 @@ func TestSARIF_FrozenDataResultsPerKey(t *testing.T) {
 		t.Helper()
 		var buf bytes.Buffer
 		if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{Components: 3, Cataloged: 3}, nil,
-			target, "v0", debianBookwormEOL, cov); err != nil {
+			target, "", "v0", debianBookwormEOL, cov); err != nil {
 			t.Fatal(err)
 		}
 		var doc sarifDocument

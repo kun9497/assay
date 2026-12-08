@@ -133,10 +133,14 @@ it relied on:
 - Schema 28 (additive): `assessmentScope[]` (D179). A target whose inventory holds a package under
   an `Alpine:` key carries one record: `distribution` (`Alpine`), `ecosystems` (those keys,
   sorted), `basis` (`distribution-recorded-fixes`), `supplementary` (`none`) and `statement`, the
-  sentence a run prints on stderr. Alpine's data records the fixes it has published, so a CVE with
-  no recorded fix is not in it. The record describes that data, not the scan: it is there for a
-  release the database does not carry too, where `summary.evaluated` is 0. Read `summary`,
-  `skipped[]` and `coverage[]` for what was evaluated. It changes no counter and no exit code, and
+  sentence a run prints on stderr. Assay's database holds the fixes Alpine has published. Alpine's
+  own data also lists, with no fixed version, CVEs it judged never affected a package, and the
+  database does not hold those either, so a CVE with no published fix has no record there. The
+  record describes that data, not the scan: it is there for a release the database does not carry
+  too. Whether those packages were evaluated is the `evaluated` count of the Alpine key in
+  `coverage[]`, with `skipped[]` beside it; `summary.evaluated` counts every ecosystem in the
+  target, so one Alpine 3.99 package beside one npm package is 0 under `Alpine:v3.99` and 1 in
+  the summary. It changes no counter and no exit code, and
   is omitted when no key is an Alpine release's. `supplementary` is `none` until a second data
   source exists; treat any other value as "more than the basis was consulted".
 
@@ -194,7 +198,11 @@ here:
   and keeps Assay’s. [GitHub SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 - A result's `artifactLocation.uri` for a file path is the path with each segment
   percent-encoded (`services/%23legacy/package-lock.json`), so it resolves to the file. A result
-  that names the scanned target carries the target as it was typed.
+  that names the scanned target does the same when the target is a file or a directory
+  (`clean%20Alpine%20%231.cdx.json`; a Windows drive or UNC path under the `file` scheme,
+  `file:///C:/work/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
+  registry reference is carried as it was typed, and a `docker-archive:` or `oci-dir:` target
+  keeps its prefix with the path behind it encoded. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
   array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 

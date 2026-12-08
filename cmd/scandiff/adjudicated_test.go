@@ -119,6 +119,21 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 			t.Errorf("%s: loaded; want refused", name)
 		}
 	}
+	// QA 2026-12-08: a value of spaces is not a value. Each is refused for
+	// that, by name of the cause, so no later check can be what refused it:
+	// the first three pass every one of them.
+	for name, entry := range map[string]string{
+		"blank not-affected reason":   strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorNotAffected":"   "`, 1),
+		"blank fixed version":         strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorFixed":"  "`, 1),
+		"blank ownedBy":               strings.Replace(ok, `"ownedBy":"gzip 1.10-4ubuntu4.2 (dpkg)"`, `"ownedBy":"  "`, 1),
+		"fixed beside a blank reason": strings.Replace(ok, `"vendorFixed":"1.10-4ubuntu4"`, `"vendorFixed":"1.10-4ubuntu4","vendorNotAffected":" "`, 1),
+		"blank version":               strings.Replace(ok, `"version":"1.10"`, `"version":" "`, 1),
+	} {
+		_, err := loadTargets(write(entry))
+		if err == nil || !strings.Contains(err.Error(), "only whitespace") {
+			t.Errorf("%s: err = %v; want refused as only whitespace", name, err)
+		}
+	}
 }
 
 // The caller first: run reads the target's adjudications from the targets

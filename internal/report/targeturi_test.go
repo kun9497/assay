@@ -1,0 +1,119 @@
+package report
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/url"
+	"testing"
+
+	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/matcher"
+)
+
+// Each spelling of a target, on each path convention, and what a URI parser
+// makes of the result. An image reference is the one that must come out as
+// it went in.
+func TestTargetLocationURI(t *testing.T) {
+	const hard = "clean Alpine #1?50%.cdx.json"
+	for _, tc := range []struct {
+		name              string
+		target, localPath string
+		windows           bool
+		want              string
+		scheme, host      string
+		path, opaque      string
+	}{
+		{name: "relative file", target: hard, localPath: hard,
+			want: "clean%20Alpine%20%231%3F50%25.cdx.json", path: hard},
+		{name: "prefix stripped by the caller", target: "sbom:" + hard, localPath: hard,
+			want: "clean%20Alpine%20%231%3F50%25.cdx.json", path: hard},
+		{name: "relative with directories", target: "out/a b/s#1.json", localPath: "out/a b/s#1.json",
+			want: "out/a%20b/s%231.json", path: "out/a b/s#1.json"},
+		{name: "posix absolute", target: "/work/a b/s#1.json", localPath: "/work/a b/s#1.json",
+			want: "/work/a%20b/s%231.json", path: "/work/a b/s#1.json"},
+		{name: "posix plain path is unchanged", target: "/work/sbom.json", localPath: "/work/sbom.json",
+			want: "/work/sbom.json", path: "/work/sbom.json"},
+		{name: "posix backslash is a name character", target: `a\b #1.json`, localPath: `a\b #1.json`,
+			want: "a%5Cb%20%231.json", path: `a\b #1.json`},
+		{name: "relative first segment with a colon", target: "a:b/c.json", localPath: "a:b/c.json",
+			want: "a%3Ab/c.json", path: "a:b/c.json"},
+		{name: "windows drive", target: `C:\work\a b\s#1.json`, localPath: `C:\work\a b\s#1.json`, windows: true,
+			want: "file:///C:/work/a%20b/s%231.json", scheme: "file", path: "/C:/work/a b/s#1.json"},
+		{name: "windows drive, forward slashes", target: "c:/work/s.json", localPath: "c:/work/s.json", windows: true,
+			want: "file:///c:/work/s.json", scheme: "file", path: "/c:/work/s.json"},
+		{name: "windows relative", target: `out\a b\s#1.json`, localPath: `out\a b\s#1.json`, windows: true,
+			want: "out/a%20b/s%231.json", path: "out/a b/s#1.json"},
+		{name: "windows UNC", target: `\\srv\share\a b\s#1.json`, localPath: `\\srv\share\a b\s#1.json`, windows: true,
+			want: "file://srv/share/a%20b/s%231.json", scheme: "file", host: "srv", path: "/share/a b/s#1.json"},
+		{name: "windows drive-relative is not a scheme", target: `C:s#1.json`, localPath: `C:s#1.json`, windows: true,
+			want: "C%3As%231.json", path: "C:s#1.json"},
+
+		{name: "registry tag", target: "alpine:3.19", want: "alpine:3.19", scheme: "alpine", opaque: "3.19"},
+		{name: "registry digest", target: "mirror.gcr.io/library/ubuntu@sha256:2edb", want: "mirror.gcr.io/library/ubuntu@sha256:2edb",
+			path: "mirror.gcr.io/library/ubuntu@sha256:2edb"},
+		{name: "registry port", target: "localhost:5000/a/b:1", want: "localhost:5000/a/b:1", scheme: "localhost", opaque: "5000/a/b:1"},
+		{name: "registry on windows", target: "alpine:3.19", windows: true, want: "alpine:3.19", scheme: "alpine", opaque: "3.19"},
+
+		{name: "oci layout", target: "oci-dir:out/my layout#1", want: "oci-dir:out/my%20layout%231",
+			scheme: "oci-dir", opaque: "out/my%20layout%231"},
+		{name: "oci layout on a windows drive", target: `oci-dir:C:\qa\my layout#1`, windows: true,
+			want: "oci-dir:C:/qa/my%20layout%231", scheme: "oci-dir", opaque: "C:/qa/my%20layout%231"},
+		{name: "docker archive", target: "docker-archive:/tmp/a b.tar", want: "docker-archive:/tmp/a%20b.tar",
+			scheme: "docker-archive", path: "/tmp/a b.tar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := targetLocationURIFor(tc.target, tc.localPath, tc.windows)
+			if got != tc.want {
+				t.Fatalf("uri = %q, want %q", got, tc.want)
+			}
+			u, err := url.Parse(got)
+			if err != nil {
+				t.Fatalf("%q does not parse: %v", got, err)
+			}
+			if u.Scheme != tc.scheme || u.Host != tc.host || u.Path != tc.path || u.Opaque != tc.opaque || u.Fragment != "" || u.RawQuery != "" {
+				t.Errorf("%q parses to scheme %q host %q path %q opaque %q query %q fragment %q; want scheme %q host %q path %q opaque %q and no query or fragment",
+					got, u.Scheme, u.Host, u.Path, u.Opaque, u.RawQuery, u.Fragment, tc.scheme, tc.host, tc.path, tc.opaque)
+			}
+		})
+	}
+}
+
+// All four run-level results point at the same place: the not-evaluated
+// result of a catalog skip, the frozen-data result, the inventory-scope
+// result and the assessment-scope result. One of them left on the raw target
+// would be the defect again for that rule alone.
+func TestSARIF_EveryRunLevelResultUsesTheTargetURI(t *testing.T) {
+	cov := Coverage{
+		Keys: []CoverageRecord{
+			{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"},
+		},
+		InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead},
+	}
+	cat := cyclonedx.Stats{Components: 2, Cataloged: 1, SkippedNoVersion: 1}
+	const path = "out/my sbom #1.json"
+	const want = "out/my%20sbom%20%231.json"
+	// The message still names the target as it was typed.
+	var buf bytes.Buffer
+	if _, err := SARIF(&buf, matcher.Result{}, cat, nil, "sbom:"+path, path, "v0", EOLStatus{}, cov); err != nil {
+		t.Fatal(err)
+	}
+	var doc sarifDocument
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range doc.Runs[0].Results {
+		if len(r.Locations) != 1 {
+			t.Fatalf("%s has %d locations", r.RuleID, len(r.Locations))
+		}
+		got[r.RuleID] = r.Locations[0].PhysicalLocation.ArtifactLocation.URI
+	}
+	for _, rule := range []string{notEvaluatedRuleID, frozenDataRuleID, inventoryScopeRuleID, assessmentScopeRuleID} {
+		if got[rule] != want {
+			t.Errorf("%s location = %q, want %q", rule, got[rule], want)
+		}
+	}
+	if len(got) != 4 {
+		t.Errorf("results = %v, want the four run-level rules", got)
+	}
+}

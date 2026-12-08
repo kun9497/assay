@@ -36,7 +36,7 @@ func TestSARIF_ARuleIsBuiltFromEveryFindingThatSharesIt(t *testing.T) {
 		{Findings: []matcher.Finding{high, unrated}, Suppressed: []matcher.Suppressed{{Finding: crit, Reason: "r", Source: "vex"}}},
 	} {
 		var buf bytes.Buffer
-		if _, err := SARIF(&buf, res, cyclonedx.Stats{Components: 3, Cataloged: 3}, nil, "t", "v", EOLStatus{}, Coverage{}); err != nil {
+		if _, err := SARIF(&buf, res, cyclonedx.Stats{Components: 3, Cataloged: 3}, nil, "t", "", "v", EOLStatus{}, Coverage{}); err != nil {
 			t.Fatal(err)
 		}
 		var doc struct {
@@ -107,7 +107,7 @@ func TestSARIF_ASuppressedOnlyFindingDeclaresItsRule(t *testing.T) {
 	}
 	var buf bytes.Buffer
 	if _, err := SARIF(&buf, matcher.Result{Suppressed: []matcher.Suppressed{{Finding: f, Reason: "r"}}},
-		cyclonedx.Stats{Components: 1, Cataloged: 1}, nil, "t", "v", EOLStatus{}, Coverage{}); err != nil {
+		cyclonedx.Stats{Components: 1, Cataloged: 1}, nil, "t", "", "v", EOLStatus{}, Coverage{}); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {

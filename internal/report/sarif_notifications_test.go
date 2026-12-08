@@ -25,7 +25,7 @@ func TestSARIF_NotificationsCarryTheNoFixCountsAndCatalogerSkips(t *testing.T) {
 	}
 	res := matcher.Result{Findings: []matcher.Finding{f("A-1", advisory.FixStateNotFixed), f("A-2", advisory.FixStateNotFixed), f("A-3", advisory.FixStateWontFix)}}
 	var buf bytes.Buffer
-	if _, err := SARIF(&buf, res, cyclonedx.Stats{Components: 3, Cataloged: 1, SkippedNoVersion: 1, SkippedNoPURL: 1}, nil, "t", "v", EOLStatus{}, Coverage{}); err != nil {
+	if _, err := SARIF(&buf, res, cyclonedx.Stats{Components: 3, Cataloged: 1, SkippedNoVersion: 1, SkippedNoPURL: 1}, nil, "t", "", "v", EOLStatus{}, Coverage{}); err != nil {
 		t.Fatal(err)
 	}
 	var doc struct {

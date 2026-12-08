@@ -928,7 +928,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// scanned: a SARIF file is read in a web UI detached from the
 		// command that produced it, where "libc6 is affected" alone does
 		// not say which image.
-		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, opts.Version, eolStatus, cov)
+		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, sarifLocalPath(kind, path), opts.Version, eolStatus, cov)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
 			return 2
@@ -2292,4 +2292,14 @@ const (
 // could not be read, and nothing was.
 func nothingRead(kind source.TargetKind, m dirscan.Manifests) bool {
 	return kind == source.TargetDirectory && m.AnyFailed() && len(m.Read) == 0
+}
+
+// sarifLocalPath is the scanned target as a path for SARIF's run-level
+// locations, or "" for an image: a registry reference is a name, and the
+// local image schemes keep their prefix, which the renderer handles.
+func sarifLocalPath(kind source.TargetKind, path string) string {
+	if kind == source.TargetImage {
+		return ""
+	}
+	return path
 }

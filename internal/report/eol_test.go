@@ -108,7 +108,7 @@ func TestJSON_OmitsEOLKeyWhenUnknown(t *testing.T) {
 // actually carry what EOLStatus.Properties() computes.
 func TestSARIF_AttachesEOLProperties(t *testing.T) {
 	var buf bytes.Buffer
-	if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{}, nil, "img:1", "v0", debianBookwormEOL, Coverage{}); err != nil {
+	if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{}, nil, "img:1", "", "v0", debianBookwormEOL, Coverage{}); err != nil {
 		t.Fatal(err)
 	}
 	var doc map[string]any
@@ -143,7 +143,7 @@ func TestSARIF_AttachesEOLProperties(t *testing.T) {
 // EOL must not carry an empty or null properties key either.
 func TestSARIF_OmitsPropertiesWhenEOLUnknown(t *testing.T) {
 	var buf bytes.Buffer
-	if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{}, nil, "img:1", "v0", EOLStatus{}, Coverage{}); err != nil {
+	if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{}, nil, "img:1", "", "v0", EOLStatus{}, Coverage{}); err != nil {
 		t.Fatal(err)
 	}
 	var doc map[string]any
