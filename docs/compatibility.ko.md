@@ -211,36 +211,38 @@
   열렸습니다. 세 경우 모두 다른 이미지를 스캔했고 종료 코드는 0이었습니다.
 
   이미지를 식별하는 값은 보고서에 있습니다. JSON 보고서에서는 `provenance.target.image`, SARIF
-  보고서에서는 `runs[0].properties.provenance.target.image`입니다. 레이아웃은 지금 있는 실제 경로로
-  지정하고, 항목은 다이제스트로 고르고, 읽었던 플랫폼을 함께 넘기십시오. 보고서에 `indexDigest`가
-  있으면(이미지가 멀티플랫폼 항목 안에 있던 경우) 그것이 항목의 이름이고, 없으면 `manifestDigest`가
-  이름입니다. 마지막 줄이 확인이며 가장 중요한 부분입니다. 같은 이미지라면 `manifestDigest`가 같습니다.
+  보고서에서는 `runs[0].properties.provenance.target.image` 아래의 `platform`, `manifestDigest`, 그리고
+  이미지를 멀티플랫폼 항목에서 읽었을 때의 `indexDigest`입니다. OCI 레이아웃을 다시 스캔하려면 세 가지를
+  넘깁니다.
 
-  ```powershell
-  $report = 'report.sarif'      # the SARIF report
-  $layout = 'C:\images\layout'  # where the layout is now
-  $image = (Get-Content -Raw $report | ConvertFrom-Json).runs[0].properties.provenance.target.image
-  $entry = if ($image.indexDigest) { $image.indexDigest } else { $image.manifestDigest }
-  $again = assay scan "oci-dir:$layout@$entry" --platform $image.platform --output json | ConvertFrom-Json
-  $again.provenance.target.image.manifestDigest -eq $image.manifestDigest
+  ```
+  assay scan "oci-dir:/srv/images/app@sha256:1c1c7e4d075a4a3fcd4b54931a38221d007766c708866a3c42f7b599bdf847d1" --platform linux/arm64 --output json
   ```
 
-  ```sh
-  report='report.sarif'     # the SARIF report
-  layout='/images/layout'   # where the layout is now
-  values=$(python3 -c 'import json, sys
-  i = json.load(open(sys.argv[1], encoding="utf-8-sig"))["runs"][0]["properties"]["provenance"]["target"]["image"]
-  print(i.get("indexDigest") or i["manifestDigest"], i["platform"], i["manifestDigest"])' "$report") &&
-  set -- $values &&
-  assay scan "oci-dir:$layout@$1" --platform "$2" --output json > again.json &&
-  python3 -c 'import json, sys
-  print(json.load(open(sys.argv[1], encoding="utf-8"))["provenance"]["target"]["image"]["manifestDigest"] == sys.argv[2])' again.json "$3"
-  ```
+  - 레이아웃은 지금 보관된 곳의 절대 경로로 지정합니다. 보고서는 스캔을 실행한 디렉터리를 기록하지
+    않습니다.
+  - `@` 뒤에는 레이아웃 최상위 `index.json`에 있는 항목의 다이제스트를 씁니다. 보고서에 `indexDigest`가
+    없으면 보고서의 `manifestDigest`이고, `indexDigest`가 있고 그 인덱스가 최상위 항목이면 그
+    `indexDigest`입니다.
+  - `--platform`에는 보고서의 `platform`을 넘깁니다.
 
-  같은 이미지이면 둘 다 `True`를 출력합니다. 레이아웃에 없는 다이제스트는 거부되므로(종료 2, 메시지에
-  레이아웃이 가진 항목이 나열됨), 스캔했던 것과 다른 레이아웃이 같은 것으로 통과하지 않습니다.
-  `docker-archive:` 파일은 이미지 하나를 담으므로 경로와 같은 확인만 있으면 됩니다. 파일이나 디렉터리
-  대상은 `provenance.target.sha256`을 비교하면 됩니다. (QA 2026-12-08)
+  두 스캔이 같은 이미지를 읽었다고 확인되는 것은, 원래 보고서와 새 보고서 양쪽에서 `manifestDigest`를
+  실제로 읽었고 두 값이 전체가 같을 때뿐입니다. 그에 못 미치면 확인된 것이 아닙니다. 보고서를 읽지
+  못했거나, 보고서에 `manifestDigest`가 없거나, 스캔이 종료 0으로 끝나지 않았다면 답은 아직 모르는
+  것이고, 양쪽 값이 모두 비어 있는 것은 일치가 아닙니다.
+
+  이 명령을 쓸 수 없는 경우가 있고, 그때 스캔은 답을 내지 않고 거부됩니다. 이미지가 인덱스 두 단계
+  이상 안에 있을 때(보고서의 `indexDigest`는 안쪽 인덱스라서 최상위 항목의 이름이 아니며, 거부 메시지가
+  레이아웃이 가진 항목을 나열합니다), 보고서의 `platform`이 비어 있을 때(이미지 설정에 플랫폼이 없음),
+  레이아웃의 `index.json`이 항목에 준 플랫폼이 그 이미지 설정의 플랫폼과 다를 때입니다. 레이아웃에 없는
+  다이제스트도 같은 식으로 거부되므로(종료 2), 스캔했던 것과 다른 레이아웃이 같은 것으로 통과하지
+  않습니다. `docker-archive:` 파일은 이미지 하나를 담습니다. 파일을 경로로 스캔하고 같은 방식으로
+  `manifestDigest`를 비교하면 됩니다. (QA 2026-12-08)
+- 다른 대상에는 선택할 이미지가 없고, 보고서로 비교할 수 있는 범위도 더 좁습니다. 파일 대상(SBOM, Go
+  바이너리, jar)은 파일의 해시인 `provenance.target.sha256`을 담습니다. 해시가 같으면 파일 내용이
+  같습니다. 디렉터리 대상은 스캔이 읽은 매니페스트마다 `path`와 `sha256`을 하나씩 가진
+  `provenance.target.manifests[]`를 담습니다. 해시가 같으면 그 매니페스트들이 같다는 뜻이고, 디렉터리의
+  나머지에 대해서는 아무것도 말해 주지 않습니다. (QA 2026-12-08)
 - `localhost` 서버의 경로는 읽는 쪽에 따라 두 가지로 씁니다. 파일이나 디렉터리는 authority가 빈 파일
   URI `file:////localhost/share/sbom.json`으로 씁니다. 파일 URI에서 `localhost`는 공유가 아니라 이 기계
   자신의 경로를 뜻하기 때문입니다. Python과 .NET은 이것을 열고 Node는 거부합니다. 이미지는 파일 URI가

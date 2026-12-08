@@ -234,39 +234,41 @@ here:
   another directory was another layout of the same name; and `oci-dir:QA%20images@stable` pasted
   as it stands was the directory `QA%20images`. Each of those scanned another image and exited 0.
 
-  What identifies the image is in the report: `provenance.target.image` in a JSON report, and
-  `runs[0].properties.provenance.target.image` in a SARIF one. Scan the layout by its own path,
-  wherever it is now, select the entry by digest, and give the platform that was read:
-  `indexDigest` names the entry when the report has one (the image sat inside a multi-platform
-  entry), `manifestDigest` when it has none. The last line is the check, and it is the part that
-  matters: the same image is the same `manifestDigest`.
+  What identifies the image is in the report, under `provenance.target.image` in a JSON report
+  and `runs[0].properties.provenance.target.image` in a SARIF one: `platform`, `manifestDigest`,
+  and `indexDigest` when the image was read out of a multi-platform entry. To scan an OCI layout
+  again, give three things:
 
-  ```powershell
-  $report = 'report.sarif'      # the SARIF report
-  $layout = 'C:\images\layout'  # where the layout is now
-  $image = (Get-Content -Raw $report | ConvertFrom-Json).runs[0].properties.provenance.target.image
-  $entry = if ($image.indexDigest) { $image.indexDigest } else { $image.manifestDigest }
-  $again = assay scan "oci-dir:$layout@$entry" --platform $image.platform --output json | ConvertFrom-Json
-  $again.provenance.target.image.manifestDigest -eq $image.manifestDigest
+  ```
+  assay scan "oci-dir:/srv/images/app@sha256:1c1c7e4d075a4a3fcd4b54931a38221d007766c708866a3c42f7b599bdf847d1" --platform linux/arm64 --output json
   ```
 
-  ```sh
-  report='report.sarif'     # the SARIF report
-  layout='/images/layout'   # where the layout is now
-  values=$(python3 -c 'import json, sys
-  i = json.load(open(sys.argv[1], encoding="utf-8-sig"))["runs"][0]["properties"]["provenance"]["target"]["image"]
-  print(i.get("indexDigest") or i["manifestDigest"], i["platform"], i["manifestDigest"])' "$report") &&
-  set -- $values &&
-  assay scan "oci-dir:$layout@$1" --platform "$2" --output json > again.json &&
-  python3 -c 'import json, sys
-  print(json.load(open(sys.argv[1], encoding="utf-8"))["provenance"]["target"]["image"]["manifestDigest"] == sys.argv[2])' again.json "$3"
-  ```
+  - the layout by its absolute path, wherever it is kept now. The report does not record the
+    directory the scan ran in;
+  - after the `@`, the digest of an entry of the layout's top-level `index.json`: the report's
+    `manifestDigest` when the report has no `indexDigest`, and its `indexDigest` when it has one
+    and that index is itself a top-level entry;
+  - `--platform` with the report's `platform`.
 
-  Both print `True` for the same image. A digest that names no entry of the layout is refused
-  (exit 2, and the message lists the entries the layout holds), so a layout that is not the one
-  that was scanned does not pass for it. A `docker-archive:` file holds one image and needs only
-  its path and the same check; a file or a directory target has `provenance.target.sha256` to
-  compare. (QA 2026-12-08)
+  The two scans read the same image when a `manifestDigest` was read from both reports, the
+  original one and the new one, and the two values are equal in full. Anything less is not a
+  confirmation: a report that cannot be read, a report with no `manifestDigest`, or a scan that
+  did not exit 0 leaves the question open, and an empty value on both sides is not a match.
+
+  The command does not apply, and the scan is refused rather than answered, when the image sits
+  more than one index deep (the report's `indexDigest` is then an inner index and names no
+  top-level entry; the refusal lists the entries the layout holds), when the report's `platform`
+  is empty (the image's config names none), and when the layout's `index.json` gives an entry a
+  platform its image's config does not have. A digest that names no entry of the layout is
+  refused the same way (exit 2), so a layout other than the one that was scanned does not pass
+  for it. A `docker-archive:` file holds one image: scan the file by its path and compare
+  `manifestDigest` in the same way. (QA 2026-12-08)
+- Other targets have no image to select, and what a report lets you compare is narrower. A file
+  target (an SBOM, a Go binary, a jar) carries `provenance.target.sha256`, the hash of the file:
+  equal hashes are the same file content. A directory target carries
+  `provenance.target.manifests[]`, one `path` and `sha256` for each manifest the scan read: equal
+  hashes say those manifests are the same, and say nothing of the rest of the directory.
+  (QA 2026-12-08)
 - A path on the server `localhost` is written two ways, by what reads it. A file or a directory
   is a file URI with an empty authority, `file:////localhost/share/sbom.json`, because a file
   URI's `localhost` means this machine's own path and not a share; Python and .NET open it and
