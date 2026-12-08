@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -929,6 +930,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// scanned: a SARIF file is read in a web UI detached from the
 		// command that produced it, where "libc6 is affected" alone does
 		// not say which image.
+		warnSARIFTargetUnnamed(stderr, target, kind, path)
 		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, sarifLocalPath(kind, path), opts.Version, eolStatus, cov)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
@@ -2312,8 +2314,45 @@ func sarifLocalPath(kind source.TargetKind, path string) string {
 	// with a separator is absolute already and nothing has a volume name.
 	if path != "" && !filepath.IsAbs(path) && (filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0])) {
 		if abs, err := filepath.Abs(path); err == nil {
-			return abs
+			path = abs
 		}
 	}
-	return path
+	if runtime.GOOS != "windows" || report.UnnameableWindowsPath(path) {
+		return path
+	}
+	// Win32 drops a trailing dot or space from a name before it opens the
+	// file, so the scan of `bill.cdx.json.` read `bill.cdx.json` (QA
+	// 2026-12-08). Abs asks Windows for the path it will open, and the URI
+	// names that; a reader that takes names as written would otherwise open
+	// the other file when both exist.
+	if report.Win32RewritesPath(path) {
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
+	}
+	// A volume-GUID path has a URI only Python reads; the same file under the
+	// volume's drive letter has one every reader does.
+	return volumeMountPath(path)
+}
+
+// warnSARIFTargetUnnamed says, for a SARIF run, that the run-level results
+// do not point at the scanned file, and why. Silent, the placeholder would
+// read as a file named "target".
+func warnSARIFTargetUnnamed(stderr io.Writer, target string, kind source.TargetKind, path string) {
+	if runtime.GOOS != "windows" {
+		return
+	}
+	p := path
+	if kind == source.TargetImage {
+		p = ""
+		for _, prefix := range []string{"docker-archive:", "oci-dir:"} {
+			if rest, ok := strings.CutPrefix(target, prefix); ok {
+				p = rest
+			}
+		}
+	}
+	if p != "" && report.UnnameableWindowsPath(p) {
+		fmt.Fprintf(stderr, "warning: SARIF locations do not name %s: a name ending in a dot or a space, or a reserved device name, "+
+			"has no file URI that opens the same file in every reader, so the run-level results point at a placeholder\n", target)
+	}
 }

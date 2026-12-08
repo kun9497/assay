@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
@@ -58,6 +60,24 @@ func TestTargetLocationURI(t *testing.T) {
 			want: "file://srv/share/s.json", scheme: "file", host: "srv", path: "/share/s.json"},
 		{name: "windows device drive", target: `\\.\C:\work\s.json`, localPath: `\\.\C:\work\s.json`, windows: true,
 			want: "file:///C:/work/s.json", scheme: "file", path: "/C:/work/s.json"},
+		// The e43f00f cross-check: under the prefix a trailing dot or space is
+		// part of the name, and no file URI opens that file in every reader.
+		// "" sends the renderer to its placeholder.
+		{name: "windows extended-length, trailing dot", target: `\\?\C:\d\bill.cdx.json.`, localPath: `\\?\C:\d\bill.cdx.json.`, windows: true, want: ""},
+		{name: "windows extended-length, trailing space", target: `\\?\C:\d\bill.cdx.json `, localPath: `\\?\C:\d\bill.cdx.json `, windows: true, want: ""},
+		{name: "windows extended-length, dotted directory", target: `\\?\C:\d.\bill.cdx.json`, localPath: `\\?\C:\d.\bill.cdx.json`, windows: true, want: ""},
+		{name: "windows extended-length, device name", target: `\\?\C:\d\nul.json`, localPath: `\\?\C:\d\nul.json`, windows: true, want: ""},
+		{name: "windows extended-length, COM port name", target: `\\?\C:\d\com1`, localPath: `\\?\C:\d\com1`, windows: true, want: ""},
+		{name: "windows extended-length UNC, trailing dot", target: `\\?\UNC\srv\share\s.`, localPath: `\\?\UNC\srv\share\s.`, windows: true, want: ""},
+		{name: "oci layout, windows extended-length, trailing dot", target: `oci-dir:\\?\C:\qa\layout.`, windows: true, want: ""},
+		// Names that only look like them.
+		{name: "windows extended-length, a name that starts like a device", target: `\\?\C:\d\console.json`, localPath: `\\?\C:\d\console.json`, windows: true,
+			want: "file:///C:/d/console.json", scheme: "file", path: "/C:/d/console.json"},
+		{name: "windows extended-length, COM with no digit", target: `\\?\C:\d\comx`, localPath: `\\?\C:\d\comx`, windows: true,
+			want: "file:///C:/d/comx", scheme: "file", path: "/C:/d/comx"},
+		// On any other host a trailing dot is an ordinary character.
+		{name: "posix trailing dot", target: "/d/bill.cdx.json.", localPath: "/d/bill.cdx.json.",
+			want: "/d/bill.cdx.json.", path: "/d/bill.cdx.json."},
 		{name: "windows volume GUID has no host", target: `\\?\Volume{ab}\s.json`, localPath: `\\?\Volume{ab}\s.json`, windows: true,
 			want: "file:////%3F/Volume%7Bab%7D/s.json", scheme: "file", path: "//?/Volume{ab}/s.json"},
 		{name: "windows UNC server that is not a host", target: `\\srv name\share\s.json`, localPath: `\\srv name\share\s.json`, windows: true,
@@ -155,5 +175,36 @@ func TestSARIF_EveryRunLevelResultUsesTheTargetURI(t *testing.T) {
 	}
 	if len(got) != 4 {
 		t.Errorf("results = %v, want the four run-level rules", got)
+	}
+}
+
+// A target with no file URI still gets a location on every run-level result:
+// the placeholder each uses for a target with no name, never the raw path.
+func TestSARIF_UnnameableTargetGetsThePlaceholders(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("the path is unnameable under Windows' rules only")
+	}
+	cov := Coverage{
+		Keys:           []CoverageRecord{{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"}},
+		InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead},
+	}
+	cat := cyclonedx.Stats{Components: 2, Cataloged: 1, SkippedNoVersion: 1}
+	path := strings.Join([]string{"", "", "?", "C:", "d", "bill.cdx.json."}, string(rune(92)))
+	var buf bytes.Buffer
+	if _, err := SARIF(&buf, matcher.Result{}, cat, nil, path, path, "v0", EOLStatus{}, cov); err != nil {
+		t.Fatal(err)
+	}
+	var doc sarifDocument
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{notEvaluatedRuleID: "sbom", frozenDataRuleID: "Alpine:v3.19", inventoryScopeRuleID: "image", assessmentScopeRuleID: "target"}
+	for _, r := range doc.Runs[0].Results {
+		if got := r.Locations[0].PhysicalLocation.ArtifactLocation.URI; got != want[r.RuleID] {
+			t.Errorf("%s location = %q, want the placeholder %q", r.RuleID, got, want[r.RuleID])
+		}
+	}
+	if len(doc.Runs[0].Results) != 4 {
+		t.Errorf("%d results, want the four run-level rules", len(doc.Runs[0].Results))
 	}
 }
