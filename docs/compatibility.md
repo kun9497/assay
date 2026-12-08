@@ -207,17 +207,20 @@ here:
   or drive-less rooted path resolved; a POSIX path that starts with two slashes as `file:////tmp/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
   registry reference is carried as it was typed, and a `docker-archive:` or `oci-dir:` target
   keeps its prefix with the path behind it encoded. (QA 2026-12-08)
-- Windows paths a file URI cannot carry faithfully (measured with Python, Node and .NET as
-  readers, QA 2026-12-08). A name Win32 rewrites, such as `bill.cdx.json.` typed with no
-  `\\?\` prefix, is located by the file that was read (`bill.cdx.json`). A volume-GUID path is
-  located under the volume's drive letter; a volume with none keeps
-  `file:////%3F/Volume%7B...%7D/...`, which Python opens and Node and .NET refuse. A name that
-  only the `\\?\` prefix reaches (one ending in a dot or a space, or a reserved device name) has
-  no URI that opens the same file in every reader, so the run-level results point at the
-  placeholder used for a target with no name (`sbom`, `image`, `target` or the ecosystem key) and
-  the run says so on stderr. A UNC path on `localhost`, or on a server that cannot be a URI host,
-  is written with an empty authority (`file:////localhost/share/...`): Python and .NET open the
-  file and Node refuses the URI. No form here opens a file other than the one scanned.
+- On Windows a path does not name one file to every reader: Win32 drops a trailing dot or space
+  from a name, and does not under the `\\?\` prefix, so `bill.cdx.json.` can be a file of its
+  own. A reader of a file URI opens its path one way or the other (measured: Python and .NET as
+  Win32 does, Node as written). So before a location for a file, directory, `docker-archive:` or
+  `oci-dir:` target is written, the path it would carry is opened both ways and compared with the
+  file the scan read. The path as typed is written when it passes, as before. Otherwise the
+  file's own final path is tried, which is how `bill.cdx.json.` typed with no prefix is located
+  by the file that was read (`bill.cdx.json`) and a volume-GUID path under its drive letter. When
+  neither passes (a name only the `\\?\` prefix reaches; a volume with no drive letter), the
+  run-level results point at the placeholder used for a target with no name (`sbom`, `image`,
+  `target` or the ecosystem key) and the run says so on stderr. A location is never written
+  that opens a file other than the one scanned. A UNC path on `localhost` is written with an
+  empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
+  refuses. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
   array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 

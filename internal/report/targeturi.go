@@ -36,18 +36,17 @@ func targetLocationURI(target, localPath string) string {
 // targetLocationURIFor takes the host's path convention as an argument so
 // both conventions are testable on either host.
 func targetLocationURIFor(target, localPath string, windows bool) string {
-	if localPath != "" {
-		if windows && UnnameableWindowsPath(localPath) {
-			return ""
-		}
-		return fileURI(localPath, windows)
+	if localPath == NoFileLocation {
+		return ""
 	}
 	for _, prefix := range localImagePrefixes {
 		if rest, ok := strings.CutPrefix(target, prefix); ok {
+			// A caller that checked the path (scancmd, on Windows) passes the
+			// one to write; otherwise the path is the target's own.
+			if localPath != "" {
+				rest = localPath
+			}
 			if windows {
-				if UnnameableWindowsPath(rest) {
-					return ""
-				}
 				rest = windowsPath(rest)
 			}
 			if strings.HasPrefix(rest, "//") {
@@ -55,6 +54,9 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 			}
 			return prefix + escapeSegments(rest)
 		}
+	}
+	if localPath != "" {
+		return fileURI(localPath, windows)
 	}
 	return target
 }
@@ -89,73 +91,39 @@ func fileURI(p string, windows bool) string {
 	return pathURI(p)
 }
 
-// UnnameableWindowsPath reports whether a Windows path names a file that no
-// file URI opens as the same file in every reader (QA 2026-12-08, measured).
+// NoFileLocation is the localPath a caller passes when the scanned target has
+// no file URI that is safe to write (QA 2026-12-08): the run-level results
+// then point at the placeholder each uses for a target with no name. It is a
+// NUL, which no path holds.
 //
-// Under the extended-length prefix `\\?\` Windows takes every name as
-// written, so `bill.cdx.json.` and `bill.cdx.json ` are files of their own
-// beside `bill.cdx.json`. Without the prefix Win32 drops the trailing dot or
-// space and all three are one name. A file URI carries no prefix, so what a
-// reader opens depends on the reader. For `\\?\C:\d\bill.cdx.json.`:
+// Windows is where this happens. Under the extended-length prefix `\\?\`
+// every name is taken as written, so `bill.cdx.json.` is a file of its own
+// beside `bill.cdx.json`; without the prefix Win32 drops the trailing dot. A
+// file URI carries no prefix, so what a reader opens depends on the reader.
+// Measured for `\\?\C:\d\bill.cdx.json.`:
 //
 //	file:///C:/d/bill.cdx.json.       Node the file; Python and .NET bill.cdx.json
 //	file:////%3F/C:/d/bill.cdx.json.  Node and .NET refuse it; Python bill.cdx.json
 //
 // Each form opens another file somewhere, and a location that opens another
-// file is worse than none. Such a target gets "" here, the renderer points
-// its run-level results at the placeholder it uses for a target with no
-// name, and scancmd says so on stderr. A reserved device name (`NUL`,
-// `COM1`) is in the same position.
-//
-// It is exported for scancmd's warning; the path is the caller's, as typed.
-func UnnameableWindowsPath(p string) bool {
-	rest, ok := strings.CutPrefix(strings.ReplaceAll(p, `\`, "/"), "//?/")
-	if !ok {
-		return false
-	}
-	for _, seg := range strings.Split(rest, "/") {
-		if win32Alters(seg) {
-			return true
-		}
-	}
-	return false
-}
+// file is worse than none. Which targets are in that position is not decided
+// from the spelling, here or anywhere: scancmd opens the path a URI would
+// carry both ways and compares the file with the one the scan read.
+var NoFileLocation = string(rune(0))
 
-// Win32RewritesPath reports whether a Windows path written WITHOUT the
-// extended-length prefix holds a name Win32 changes before it opens the
-// file: the scan of `bill.cdx.json.` read `bill.cdx.json`. The URI must name
-// the file that was read, so scancmd resolves such a path first, which
-// applies the same rewrite. "." and ".." are directory references here, not
-// names.
-func Win32RewritesPath(p string) bool {
-	p = strings.ReplaceAll(p, `\`, "/")
-	if strings.HasPrefix(p, "//?/") {
-		return false
+// WindowsURIPath is the absolute Windows path the URI written for p carries,
+// separators turned back, and whether there is one: a drive path or a UNC
+// path. It is what a reader of that URI opens, so it is what scancmd checks
+// against the scanned file before the URI is written.
+func WindowsURIPath(p string) (string, bool) {
+	p = windowsPath(p)
+	switch {
+	case isDriveAbsolute(p):
+	case strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "//?/") && !strings.HasPrefix(p, "//./") && len(p) > 2 && p[2] != '/':
+	default:
+		return "", false
 	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg != "." && seg != ".." && win32Alters(seg) {
-			return true
-		}
-	}
-	return false
-}
-
-// win32Alters reports whether Win32 path normalisation changes a path
-// segment: it drops trailing dots and spaces, and takes a reserved device
-// name, with any extension, for the device.
-func win32Alters(seg string) bool {
-	if seg == "" {
-		return false
-	}
-	if last := seg[len(seg)-1]; last == '.' || last == ' ' {
-		return true
-	}
-	base, _, _ := strings.Cut(seg, ".")
-	switch base = strings.ToUpper(strings.TrimRight(base, " ")); base {
-	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
-		return true
-	}
-	return len(base) == 4 && (strings.HasPrefix(base, "COM") || strings.HasPrefix(base, "LPT")) && base[3] >= '0' && base[3] <= '9'
+	return strings.ReplaceAll(p, "/", `\`), true
 }
 
 // windowsPath turns a Windows path's separators and drops the extended-length

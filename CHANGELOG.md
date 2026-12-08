@@ -44,8 +44,10 @@ All notable changes to this project are documented here. The format follows
   is written as the drive or UNC path it names, a drive-relative path (`C:sbom.json`) or a rooted
   one with no drive is resolved first, and a POSIX path that starts with two slashes is written
   under the `file` scheme with an empty host, as is a UNC path whose server cannot be a URI host
-  (`localhost` among them), so none of these resolves to another file or to a host. A name
-  Win32 rewrites (`bill.cdx.json.` with no `\\?\` prefix) is located by the file that was read,
+  (`localhost` among them), so none of these resolves to another file or to a host. On
+  Windows the path a location would carry is now opened both as Win32 reads it and as written,
+  and written only when both are the file the scan read; otherwise the file's own final path is
+  tried. So `bill.cdx.json.` typed with no `\\?\` prefix is located by the file that was read,
   and a volume-GUID path under its drive letter. A name only the `\\?\` prefix reaches, one
   ending in a dot or a space, has no URI that opens the same file in Python, Node and .NET
   alike (measured: each form opened `bill.cdx.json` in at least one of them), so its run-level
