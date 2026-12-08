@@ -61,7 +61,11 @@ All notable changes to this project are documented here. The format follows
   must be an https URL that names a host: `https://`, `https:///ubuntu.com/...` and a URL pasted
   twice had passed a prefix check. The host is a name, an IPv4 address that is a valid one
   (`256.256.256.256` is refused) or a bracketed IPv6 address; a port, when written, is a number
-  from 1 to 65535, so `https://ubuntu.com:443/...` is the same source as the URL without it. This changes only the project's own CI, not the binary.
+  from 1 to 65535, so `https://ubuntu.com:443/...` is the same source as the URL without it.
+  The host is normalised the way a browser normalises it (IDNA, UTS #46) before it is judged,
+  so an internationalised name passes, and `256.256.256.0ｘ10` with a fullwidth x, a label that
+  breaks the Bidi rule and an `xn--` label that does not decode are refused; this adds
+  `golang.org/x/net` as a direct dependency, used by this tool alone. This changes only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 

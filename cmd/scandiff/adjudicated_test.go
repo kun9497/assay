@@ -161,11 +161,17 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"unspecified IPv4":       "https://0.0.0.0/security",
 		"unspecified IPv6":       "https://[::]/security",
 		"a label that is a mark": "https://" + string(rune(0x301)) + ".example/security",
-		"symbol in a label":      "https://ubu" + string(rune(0x2603)) + "ntu.com/security",
-		"empty label":            "https://ubuntu..com/security/CVE-2022-1271",
-		"label ends hyphen":      "https://ubuntu-.com/security/CVE-2022-1271",
-		"label starts hyphen":    "https://-ubuntu.com/security/CVE-2022-1271",
-		"underscore":             "https://ubu_ntu.com/security/CVE-2022-1271",
+		// The review of 5fbb08c: judged after the host is normalised the way a
+		// browser normalises it, not as typed.
+		"fullwidth x in a number":    "https://256.256.256.0" + string(rune(0xff58)) + "10/advisory",
+		"Hebrew and Latin mixed":     "https://" + string(rune(0x5d0)) + "a.example/advisory",
+		"not punycode":               "https://xn--a.example/advisory",
+		"punycode of nothing valid":  "https://xn--abcdef.example/advisory",
+		"fullwidth dot, empty label": "https://ubuntu" + string(rune(0xff0e)) + string(rune(0xff0e)) + "com/security",
+		"empty label":                "https://ubuntu..com/security/CVE-2022-1271",
+		"label ends hyphen":          "https://ubuntu-.com/security/CVE-2022-1271",
+		"label starts hyphen":        "https://-ubuntu.com/security/CVE-2022-1271",
+		"underscore":                 "https://ubu_ntu.com/security/CVE-2022-1271",
 	} {
 		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
 		_, err := loadTargets(write(entry))
@@ -195,6 +201,16 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"https://files.0xyz/security",
 		"https://x0.example0x/security",
 		"https://[::1]/security",
+		// What a browser folds to an ordinary name is that name: the
+		// ideographic full stop is a dot, an encoded label that decodes is
+		// its name, hyphens may run in the middle, and a symbol UTS #46
+		// allows is allowed.
+		"https://security" + string(rune(0x3002)) + "ubuntu.com/advisory",
+		"https://xn--caf-dma.example/security",
+		"https://r3---sn-abc.example/security",
+		"https://" + string([]rune{0x5d0, 0x5d1}) + ".example/security",
+		"https://ubu" + string(rune(0x2603)) + "ntu.com/security",
+		"https://UBUNTU.com/security",
 		"https://ubuntu.com./security/CVE-2022-0563",
 		"https://xn--9t4b11yi5a.example/security",
 		"https://ubuntu.com/security/a%20b",

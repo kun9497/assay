@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 // GrypeOnlyAdjudication is one grype-only application tuple a human has
@@ -104,12 +106,31 @@ func isHTTPSURL(s string) bool {
 	return isURLHost(u.Hostname(), strings.HasPrefix(u.Host, "["))
 }
 
+// hostProfile is how a browser turns a host into the name it looks up: UTS
+// #46 mapping (case, width, the dots that are not "."), the Bidi rule, the
+// joiner rules, punycode both ways. Hyphen positions are left to the label
+// check below, which holds a leading or trailing one for every label; a
+// browser allows hyphens in the middle (`r3---sn-abc`), and so does this.
+var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.CheckJoiners(true), idna.CheckHyphens(false), idna.Transitional(false))
+
 // isURLHost reports whether h, a URL's host with its port and brackets
 // removed, is an address or a name someone could open.
+//
+// The host is normalised FIRST and judged after (QA 2026-12-08). Judged as
+// typed, `256.256.256.0ｘ10` with a fullwidth x was a name of letters and
+// digits, while a browser folds the x, reads the last label as a number and
+// refuses the address; a label mixing Hebrew and Latin passed although the
+// Bidi rule forbids it; and a host written with the ideographic full stop,
+// which is a dot to a browser, was one label holding a symbol. After
+// normalisation the host is ASCII and the rules below are about ASCII only.
 func isURLHost(h string, bracketed bool) bool {
 	if bracketed {
 		addr, err := netip.ParseAddr(h)
 		return err == nil && addr.Is6() && addr.Zone() == "" && !addr.IsUnspecified()
+	}
+	h, err := hostProfile.ToASCII(h)
+	if err != nil {
+		return false
 	}
 	h = strings.TrimSuffix(h, ".")
 	labels := strings.Split(h, ".")
@@ -121,16 +142,8 @@ func isURLHost(h string, bracketed bool) bool {
 		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
 			return false
 		}
-		for i, r := range l {
-			switch {
-			case r == '-':
-			case r < 0x80:
-				if !isAlnum(byte(r)) {
-					return false
-				}
-			case unicode.IsLetter(r):
-			case unicode.IsMark(r) && i > 0:
-			default:
+		for i := 0; i < len(l); i++ {
+			if !isAlnum(l[i]) && l[i] != '-' {
 				return false
 			}
 		}
