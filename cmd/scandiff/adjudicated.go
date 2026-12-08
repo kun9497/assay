@@ -139,11 +139,10 @@ func isURLHost(h string, bracketed bool) bool {
 }
 
 // isNumberLabel reports whether a host's last label makes the host a number
-// to a URL parser: decimal digits, or `0x` and hex digits.
+// to a URL parser: decimal digits, or `0x` and hex digits. An empty label
+// counts as one, and then fails as an address, which is the right answer for
+// a host that ends in two dots or is empty.
 func isNumberLabel(l string) bool {
-	if l == "" {
-		return false
-	}
 	if rest, ok := strings.CutPrefix(strings.ToLower(l), "0x"); ok {
 		return strings.Trim(rest, "0123456789abcdef") == ""
 	}
