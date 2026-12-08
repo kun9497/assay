@@ -10,9 +10,11 @@
 ### Changed
 
 - Alpine 패키지가 있는 대상은 그 패키지를 무엇으로 평가하는지 밝힙니다(D179). "Assay's Alpine assessment
-  covers the fixes the distribution has published. A CVE with no recorded fix may exist." Alpine의 보안
-  데이터는 게시한 수정을 기록하므로, Alpine이 수정을 기록하지 않은 CVE는 거기에 없습니다. 지원 중인 Alpine
-  3.25 이미지에서 그런 busybox CVE 두 건을 측정했고, 그때 스캔은 apk finding을 하나도 보고하지 않았습니다.
+  covers the fixes the distribution has published. A CVE with no recorded fix may exist." Assay의
+  데이터베이스에는 Alpine이 게시한 수정이 들어 있습니다. Alpine의 자체 데이터는 패키지가 처음부터 영향이
+  없다고 판단한 CVE도 수정 버전 없이 적어 두지만(busybox `CVE-2021-42373`), 데이터베이스에는 그것도 없습니다.
+  그래서 게시된 수정이 없는 CVE는 데이터베이스에 매칭할 기록이 없습니다. 지원 중인 Alpine 3.25 이미지에서
+  데이터베이스에 수정이 없는 busybox CVE 두 건을 측정했고, 그때 스캔은 apk finding을 하나도 보고하지 않았습니다.
   이 문장은 표·JSON·SARIF 실행의 stderr `note:`, JSON의 `assessmentScope[]`, SARIF의 note 수준 결과와
   알림 `assay/assessment-scope`, `--explain`에서 Alpine finding 아래의 `scope:` 줄로 나옵니다. 스캔이
   아니라 데이터를 설명하므로 데이터베이스에 없는 릴리스에도 나오며, finding, 카운터, 종료 코드를 바꾸지
@@ -23,6 +25,22 @@
   `chsh`를 `passwd`에서 빌드하고, 고정한 이미지에서 두 파일은 `util-linux`가 아니라 `passwd`의 파일입니다.
   grype는 `util-linux`의 `/usr/bin/getopt`에서 버전을 읽었습니다. 이 대상은 다시 `ok`입니다. 프로젝트 자체
   CI만 바뀌고 바이너리는 그대로입니다.
+
+### Fixed
+
+- SARIF: 스캔 대상 전체에 대한 결과가 실제로 스캔한 파일을 가리킵니다(QA 2026-12-08). 대상 문자열을
+  `artifactLocation.uri`에 입력한 그대로 썼기 때문에 SBOM `clean Alpine #1.cdx.json`은 경로
+  `clean Alpine `과 fragment `1.cdx.json`으로, Windows 드라이브 경로는 스킴 `c`로 해석됐습니다. purl이나
+  버전이 없는 컴포넌트의 not-evaluated 결과, `assay/frozen-data`, `assay/inventory-scope`,
+  `assay/assessment-scope`가 모두 그랬습니다. 이제 파일·디렉터리 대상은 경로로 되돌아가는 URI 참조로
+  쓰고, Windows 드라이브 경로와 UNC 경로는 `file` 스킴 아래에 씁니다. 레지스트리 참조는 그대로이고,
+  `docker-archive:`와 `oci-dir:` 대상은 접두사를 유지한 채 경로를 인코딩합니다. 인코딩할 문자가 없는
+  경로는 전과 같이 쓰되, Windows에서는 달라지고 `sbom:`, `dir:`, `file:`, `jar:` 접두사는 더 이상
+  포함하지 않습니다.
+- 주간 스캐너 차등 검사는 `vendorFixed`나 `vendorNotAffected`가 공백뿐인 `grypeOnlyAdjudicated` 항목을
+  거부합니다(QA 2026-12-08). `"vendorNotAffected": "   "`를 사유가 있는 것으로 받아 그 튜플을 세지
+  않았습니다. 이제 둘 다 없는 항목과 마찬가지로 설정 오류입니다. 다른 필수 필드도 같은 방식으로
+  확인합니다. 프로젝트 자체 CI만 바뀌고 바이너리는 그대로입니다.
 
 ## [0.20.0] - 2026-12-07
 

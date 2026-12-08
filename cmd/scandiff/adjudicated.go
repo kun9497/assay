@@ -52,12 +52,28 @@ func (a GrypeOnlyAdjudication) String() string {
 	return fmt.Sprintf("%s %s %s %s (owned by %s, %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, verdict, a.Source)
 }
 
+// blankButSet reports whether any value is non-empty and only whitespace.
+func blankButSet(values ...string) bool {
+	for _, v := range values {
+		if v != "" && strings.TrimSpace(v) == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // validateAdjudications refuses an entry missing any of its evidence, one for
 // a type the ceiling never judges, an id that is not a CVE, or a duplicate.
 func validateAdjudications(as []GrypeOnlyAdjudication) error {
 	seen := map[string]bool{}
 	for i, a := range as {
 		switch {
+		case blankButSet(a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, a.Source, a.VendorFixed, a.VendorNotAffected):
+			// QA 2026-12-08: `"vendorNotAffected": "   "` passed the checks
+			// below as a stated reason and took its tuple out of the ceiling
+			// with no reason given. A value that is only whitespace states
+			// nothing, in any field.
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] has a field that is only whitespace", i)
 		case a.Type == "" || a.Name == "" || a.Version == "" || a.CVE == "" || a.OwnedBy == "" || a.Source == "":
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] is missing a field: type, name, version, cve, ownedBy and source are all required", i)
 		case (a.VendorFixed == "") == (a.VendorNotAffected == ""):

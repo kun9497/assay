@@ -121,9 +121,12 @@
 - 스키마 28 (추가): `assessmentScope[]` (D179). 인벤토리에 `Alpine:` 키의 패키지가 있는 대상은 레코드
   하나를 싣습니다. `distribution`(`Alpine`), `ecosystems`(그 키들, 정렬됨),
   `basis`(`distribution-recorded-fixes`), `supplementary`(`none`), 그리고 실행이 stderr에 찍는 문장인
-  `statement`입니다. Alpine의 데이터는 게시한 수정을 기록하므로 수정 기록이 없는 CVE는 거기에 없습니다.
-  이 레코드는 스캔이 아니라 그 데이터를 설명합니다. 데이터베이스에 없는 릴리스에도 나오며, 그때
-  `summary.evaluated`는 0입니다. 무엇을 평가했는지는 `summary`, `skipped[]`, `coverage[]`로 읽으십시오.
+  `statement`입니다. Assay의 데이터베이스에는 Alpine이 게시한 수정이 들어 있습니다. Alpine의 자체
+  데이터는 패키지가 처음부터 영향이 없다고 판단한 CVE도 수정 버전 없이 적어 두지만, 데이터베이스에는 그것도
+  없습니다. 그래서 게시된 수정이 없는 CVE는 데이터베이스에 기록이 없습니다. 이 레코드는 스캔이 아니라 그
+  데이터를 설명하며, 데이터베이스에 없는 릴리스에도 나옵니다. 그 패키지를 평가했는지는 `coverage[]`에서
+  Alpine 키의 `evaluated`와 그 옆의 `skipped[]`로 읽으십시오. `summary.evaluated`는 대상의 모든 생태계를
+  세므로, Alpine 3.99 패키지 하나와 npm 패키지 하나가 있으면 `Alpine:v3.99`에서는 0이고 summary에서는 1입니다.
   카운터와 종료 코드를 바꾸지 않고, Alpine 릴리스의 키가 없으면 생략됩니다. `supplementary`는 둘째 데이터
   출처가 생기기 전까지 `none`이며, 다른 값은 "basis 외의 것도 참조했다"로 다루십시오.
 
@@ -176,7 +179,10 @@
   자신이 계산한 해시와 다르다는 경고를 남기고 Assay의 값을 유지합니다. [GitHub의 SARIF 지원 문서](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 - 파일 경로를 가리키는 결과의 `artifactLocation.uri`는 경로의 각 요소를 퍼센트 인코딩한 값입니다
   (`services/%23legacy/package-lock.json`). 따라서 원래 파일로 해석됩니다. 스캔 대상을 가리키는
-  결과는 입력한 대상 문자열을 그대로 담습니다.
+  결과도 대상이 파일이나 디렉터리이면 같은 방식으로 씁니다(`clean%20Alpine%20%231.cdx.json`, Windows
+  드라이브 경로와 UNC 경로는 `file` 스킴 아래에 `file:///C:/work/sbom.json`). `sbom:`, `dir:`, `file:`,
+  `jar:` 접두사는 뺍니다. 레지스트리 참조는 입력한 그대로 담고, `docker-archive:`와 `oci-dir:` 대상은
+  접두사를 유지한 채 그 뒤의 경로를 인코딩합니다. (QA 2026-12-08)
 - 한 실행에서 면제된 결과가 하나라도 있으면 다른 모든 결과도 빈 `suppressions` 배열을 담습니다
   (SARIF 2.1.0 §3.27.23). 면제된 결과가 없는 실행에서는 어느 결과에도 이 속성이 없습니다.
 
