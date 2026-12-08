@@ -377,6 +377,11 @@ func TestCheckedLocalPath_ADirectoryIsTheOneItsChildrenAreReadFrom(t *testing.T)
 	if _, named := checkedLocalPath(plain+" ", true); named {
 		t.Errorf("the directory %q has a location; no path names it to a reader that drops the space", plain+" ")
 	}
+	// Win32 drops the dot here, so `proj.` reads `proj`, which has a name;
+	// finding it takes the directory's final path.
+	if got, named := checkedLocalPath(plain+".", true); !named || !strings.HasSuffix(got, `proj`) {
+		t.Errorf("checkedLocalPath(%q) = %q, %v; want the directory that was read, located", plain+".", got, named)
+	}
 	if got, named := checkedLocalPath("proj", true); !named || got != "proj" {
 		t.Errorf("checkedLocalPath(proj) = %q, %v; want it unchanged", got, named)
 	}
