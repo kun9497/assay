@@ -251,18 +251,19 @@ here:
   - `--platform` with the report's `platform`.
 
   The two scans read the same image when a `manifestDigest` was read from both reports, the
-  original one and the new one, and the two values are equal in full. Anything less is not a
-  confirmation: a report that cannot be read, a report with no `manifestDigest`, or a scan that
-  did not exit 0 leaves the question open, and an empty value on both sides is not a match.
+  original one and the new one, and the two values are equal in full. That comparison is the
+  only confirmation. A report that cannot be read, or one with no `manifestDigest`, leaves the
+  question open, and an empty value on both sides is not a match. What the new scan's exit code
+  was, and whether the command ran at all, confirm nothing by themselves.
 
-  The command does not apply, and the scan is refused rather than answered, when the image sits
-  more than one index deep (the report's `indexDigest` is then an inner index and names no
-  top-level entry; the refusal lists the entries the layout holds), when the report's `platform`
-  is empty (the image's config names none), and when the layout's `index.json` gives an entry a
-  platform its image's config does not have. A digest that names no entry of the layout is
-  refused the same way (exit 2), so a layout other than the one that was scanned does not pass
-  for it. A `docker-archive:` file holds one image: scan the file by its path and compare
-  `manifestDigest` in the same way. (QA 2026-12-08)
+  The command is not always usable for the image that was scanned. It is refused (exit 2, no
+  report) when the image sits more than one index deep, because the report's `indexDigest` is
+  then an inner index and names no top-level entry, and when the report's `platform` is empty,
+  because the image's config names none. It can also be refused when the layout's `index.json`
+  gives an entry a platform its image's config does not have. In each of these nothing is
+  confirmed. A `docker-archive:` target has no entry to select: scan it again as
+  `docker-archive:` and the file's path, and compare `manifestDigest` in the same way. Assay
+  scans an archive that holds exactly one image and refuses any other. (QA 2026-12-08)
 - Other targets have no image to select, and what a report lets you compare is narrower. A file
   target (an SBOM, a Go binary, a jar) carries `provenance.target.sha256`, the hash of the file:
   equal hashes are the same file content. A directory target carries
