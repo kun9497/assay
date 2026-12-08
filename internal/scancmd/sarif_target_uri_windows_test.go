@@ -12,10 +12,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/kun9497/assay/internal/report"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // The e43f00f cross-check and the review of its first fix (QA 2026-12-08),
@@ -162,10 +167,23 @@ func checkTarget(t *testing.T, target, cwd string, files map[string]string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantBytes, isFile := []byte(nil), !read.IsDir()
+	if isFile {
+		if wantBytes, err = os.ReadFile(extended(readPath)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	uris, stderr := sarifRunLevel(t, target)
 	warned := strings.Contains(stderr, "warning: SARIF locations do not name "+target)
 	for _, raw := range uris {
 		resolved := uriPath(t, raw, cwd)
+		// Two streams of one file are one file to SameFile, so a file's
+		// content is compared as well.
+		for _, spelling := range []string{resolved, extended(resolved)} {
+			if got, err := os.ReadFile(spelling); isFile && err == nil && !bytes.Equal(got, wantBytes) {
+				t.Errorf("%q read %q, but uri %q opens other content at %s", target, filepath.Base(readPath), raw, spelling)
+			}
+		}
 		for reader, fi := range twoReaders(resolved) {
 			switch {
 			case fi != nil && !os.SameFile(fi, read):
@@ -285,6 +303,28 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_SBOM(t *testing.T) {
 			t.Errorf("%s: uri %q, stderr %s; want it located", unc, uris[0], stderr)
 		}
 	}
+	// Alternate data streams: `s.cdx.json:alt` and `s.cdx.json:alt.` are two
+	// contents of one file, and Win32 drops the dot of the second.
+	host := filepath.Join(dir, "s.cdx.json")
+	if err := os.WriteFile(host, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	streams := map[string]string{}
+	for i, name := range []string{host + ":alt", host + ":alt."} {
+		body := fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.5","components":[`+
+			`{"type":"library","name":"busybox","version":"1.36.1-r2%d","purl":"pkg:apk/alpine/busybox@1.36.1-r2%d?arch=x86_64&distro=alpine-3.19.1"},`+
+			`{"type":"library","name":"noversion","purl":"pkg:npm/noversion"}]}`, i, i)
+		if err := os.WriteFile(extended(name), []byte(body), 0o644); err != nil {
+			t.Skipf("no alternate data streams here: %v", err)
+		}
+		streams[scanIdentity(t, "sbom:"+extended(name))] = name
+	}
+	if len(streams) != 2 {
+		t.Fatalf("the two streams do not read as two: %v", streams)
+	}
+	for _, target := range []string{"sbom:" + host + ":alt.", "sbom:" + extended(host+":alt."), "sbom:" + host + ":alt", `sbom:s.cdx.json:alt.`} {
+		checkTarget(t, target, dir, streams)
+	}
 	// A relative path with nothing odd about it stays relative.
 	if uris, _ := sarifRunLevel(t, "bill.cdx.json"); uris[0] != "bill.cdx.json" {
 		t.Errorf("a plain relative path: uri %q, want it unchanged", uris[0])
@@ -385,4 +425,193 @@ func TestCheckedLocalPath_ADirectoryIsTheOneItsChildrenAreReadFrom(t *testing.T)
 	if got, named := checkedLocalPath("proj", true); !named || got != "proj" {
 		t.Errorf("checkedLocalPath(proj) = %q, %v; want it unchanged", got, named)
 	}
+}
+
+// The same through Run for the two kinds of target that are directories: a
+// directory scan, located by its frozen-data result, and an OCI layout,
+// with and without the `@which` that picks one of its images.
+func TestRun_SARIFLocationNeverOpensAnotherFile_Directories(t *testing.T) {
+	frozenLocation := func(t *testing.T, db, target string) (string, bool) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), db, target, Options{Output: "sarif"}, &out, &errOut); code != 0 {
+			t.Fatalf("%q: Run = %d\nstderr: %s", target, code, errOut.String())
+		}
+		var s struct {
+			Runs []struct {
+				Results []struct {
+					RuleID    string `json:"ruleId"`
+					Locations []struct {
+						PhysicalLocation struct {
+							ArtifactLocation struct {
+								URI string `json:"uri"`
+							} `json:"artifactLocation"`
+						} `json:"physicalLocation"`
+					} `json:"locations"`
+				} `json:"results"`
+			} `json:"runs"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &s); err != nil {
+			t.Fatalf("%q: SARIF does not parse: %v", target, err)
+		}
+		for _, r := range s.Runs[0].Results {
+			if r.RuleID == frozenDataRule || r.RuleID == "assay/inventory-scope" {
+				return r.Locations[0].PhysicalLocation.ArtifactLocation.URI, strings.Contains(errOut.String(), "SARIF locations do not name")
+			}
+		}
+		t.Fatalf("%q: no run-level result to check\nstderr: %s", target, errOut.String())
+		return "", false
+	}
+	// check holds the invariant for a directory: marker says which one the
+	// scan's children came from.
+	check := func(t *testing.T, raw string, warned bool, prefix, cwd, readDir string) {
+		t.Helper()
+		read, err := os.Stat(extended(readDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := url.PathUnescape(strings.TrimPrefix(strings.TrimPrefix(raw, prefix), "file:///"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := strings.LastIndex(p, "@"); prefix != "" && i > 0 {
+			p = p[:i]
+		}
+		p = filepath.FromSlash(p)
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		for reader, fi := range twoReaders(p) {
+			switch {
+			case fi != nil && !os.SameFile(fi, read):
+				t.Errorf("read %q, but uri %q, %s, opens another directory (%s)", readDir, raw, reader, p)
+			case fi == nil && !warned:
+				t.Errorf("read %q; uri %q, %s, opens nothing (%s) and the run did not say so", readDir, raw, reader, p)
+			}
+		}
+	}
+
+	t.Run("directory", func(t *testing.T) {
+		db := d111DB(t, map[string]store.Provenance{"osv": {
+			Ecosystems: []string{"Go"}, DataAsOf: d111DataAsOf, Frozen: map[string]time.Time{"Go": d111FrozenSince},
+		}})
+		dir := t.TempDir()
+		plain := filepath.Join(dir, "proj")
+		for i, name := range []string{plain, plain + ".", plain + " "} {
+			if err := os.Mkdir(extended(name), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mod := fmt.Sprintf("module example.com/m%d\n\ngo 1.22\n\nrequire example.com/dep v1.0.%d\n", i, i)
+			if err := os.WriteFile(extended(name)+`\go.mod`, []byte(mod), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Chdir(plain)
+		for _, target := range []string{plain, plain + ".", plain + " ", "dir:" + plain + " ", extended(plain + " "), extended(plain + "."),
+			filepath.VolumeName(plain), "dir:" + filepath.VolumeName(plain), ".", `..\proj`, `..\proj `} {
+			// Which directory the scan reads: the one whose go.mod this
+			// spelling opens, as the scan opens it.
+			typed := strings.TrimPrefix(target, "dir:")
+			child := typed + `\go.mod`
+			if typed == filepath.VolumeName(plain) {
+				child = typed + "go.mod" // drive-relative: the current directory's
+			}
+			mod, err := os.ReadFile(child)
+			if err != nil {
+				continue
+			}
+			readDir := []string{plain, plain + ".", plain + " "}[mod[len("module example.com/m")]-'0']
+			raw, warned := frozenLocation(t, db, target)
+			check(t, raw, warned, "", plain, readDir)
+			if target == filepath.VolumeName(plain) && (warned || !strings.HasSuffix(raw, "/proj")) {
+				t.Errorf("a bare drive: uri %q, warned %v; want the current directory, not the drive's root", raw, warned)
+			}
+			if target == plain+" " && !warned {
+				t.Errorf("the directory %q has a location %q; no path names it to a reader that drops the space", target, raw)
+			}
+		}
+	})
+
+	t.Run("oci layout", func(t *testing.T) {
+		dir := t.TempDir()
+		plain := filepath.Join(dir, "lay")
+		digests := map[string]string{} // layout directory -> its image's manifest digest
+		for i, name := range []string{plain, plain + "."} {
+			tmpTar := filepath.Join(t.TempDir(), "image.tar")
+			content := alpine319Files()
+			content["etc/marker"] = fmt.Sprint(i)
+			writeImageTar(t, tmpTar, content)
+			img, err := tarball.ImageFromPath(tmpTar, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src := strings.TrimPrefix(writeLayout(t, []v1.Image{img}, []string{""}), "oci-dir:")
+			err = filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				rel, _ := filepath.Rel(src, p)
+				dst := extended(name)
+				if rel != "." {
+					dst += `\` + rel
+				}
+				if d.IsDir() {
+					return os.MkdirAll(dst, 0o755)
+				}
+				body, err := os.ReadFile(p)
+				if err != nil {
+					return err
+				}
+				return os.WriteFile(dst, body, 0o644)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := img.Digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			digests[name] = d.String()
+		}
+		t.Chdir(dir)
+		db := testDB(t)
+		for _, target := range []string{
+			"oci-dir:" + plain, "oci-dir:lay", "oci-dir:" + plain + ".", "oci-dir:lay.",
+			"oci-dir:" + extended(plain+"."), "oci-dir:" + extended(plain),
+			"oci-dir:" + plain + ".@" + digests[plain], "oci-dir:" + extended(plain+".") + "@" + digests[plain+"."],
+			"oci-dir:lay@" + digests[plain],
+		} {
+			// Which layout the scan reads, from its own report.
+			var out, errOut bytes.Buffer
+			if code := Run(context.Background(), db, target, Options{Output: "json"}, &out, &errOut); code != 0 {
+				t.Fatalf("%q: Run = %d\nstderr: %s", target, code, errOut.String())
+			}
+			var doc struct {
+				Provenance struct {
+					Target struct {
+						Image struct {
+							ManifestDigest string `json:"manifestDigest"`
+						} `json:"image"`
+					} `json:"target"`
+				} `json:"provenance"`
+			}
+			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+				t.Fatal(err)
+			}
+			readDir := ""
+			for name, d := range digests {
+				if d == doc.Provenance.Target.Image.ManifestDigest {
+					readDir = name
+				}
+			}
+			if readDir == "" {
+				t.Fatalf("%q read manifest %s, which is neither layout's", target, doc.Provenance.Target.Image.ManifestDigest)
+			}
+			raw, warned := frozenLocation(t, db, target)
+			check(t, raw, warned, "oci-dir:", dir, readDir)
+			if strings.Contains(target, extended(plain+".")) && !warned {
+				t.Errorf("%q: the layout only the prefix reaches has a location %q", target, raw)
+			}
+		}
+	})
 }

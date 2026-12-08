@@ -10,6 +10,13 @@ import (
 
 const refNameAnnotation = "org.opencontainers.image.ref.name"
 
+// LayoutPath is the directory an oci-dir: target names, with any "@which"
+// selector left out: the part that is a path on this machine.
+func LayoutPath(s string) string {
+	path, _ := layoutSelector(s)
+	return path
+}
+
 // layoutSelector splits "path@which" from an oci-dir: target. which names one
 // entry of the layout's index.json by its ref name or its digest. A path that
 // exists as written is a path, "@" and all.

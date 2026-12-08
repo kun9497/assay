@@ -2310,6 +2310,12 @@ func sarifTargetPath(stderr io.Writer, target string, kind source.TargetKind, pa
 			}
 		}
 		local, isDir = rest, layout
+		if layout {
+			// `path@which` picks one image of the layout; the layout is the
+			// path. Checked whole, the name is no directory and nothing
+			// would be compared.
+			local = source.LayoutPath(rest)
+		}
 	}
 	checked, named := checkedLocalPath(local, isDir)
 	if !named {

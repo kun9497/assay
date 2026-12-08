@@ -74,10 +74,11 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 // `//tmp/qa.json` written bare named the host `tmp` (QA 2026-12-08).
 //
 // A drive-relative Windows path (`C:sbom.json`) has no URI form of its own:
-// what it names depends on that drive's current directory. The caller
-// resolves it before it gets here (scancmd's sarifLocalPath); one that
-// arrives anyway is written as a relative path with the colon encoded, which
-// at least is not read as a scheme.
+// what it names depends on that drive's current directory. On Windows the
+// caller replaces it with the file's final path before it gets here
+// (scancmd's checkedLocalPath); one that arrives anyway is written as a
+// relative path with the colon encoded, which at least is not read as a
+// scheme.
 func fileURI(p string, windows bool) string {
 	if windows {
 		p = windowsPath(p)

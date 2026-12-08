@@ -54,8 +54,18 @@ func checkedLocalPath(local string, isDir bool) (string, bool) {
 // that is not the last, so the directory `proj ` is the one the scan reads
 // where `proj ` alone would open `proj`. The separator makes the stat agree
 // with the scan.
+//
+// A bare drive (`C:`) and an empty path are the current directory, on that
+// drive or this one, and a separator straight after either would make it the
+// root: the dot keeps it the directory the scan walks.
 func scanSpelling(local string, isDir bool) string {
-	if isDir && !strings.HasSuffix(local, `\`) && !strings.HasSuffix(local, "/") {
+	if !isDir {
+		return local
+	}
+	if local == "" || local == filepath.VolumeName(local) && strings.HasSuffix(local, ":") {
+		return local + `.\`
+	}
+	if !strings.HasSuffix(local, `\`) && !strings.HasSuffix(local, "/") {
 		return local + `\`
 	}
 	return local
@@ -85,6 +95,13 @@ func everyReaderOpens(p string, read os.FileInfo) bool {
 	written := `\\?\` + abs
 	if strings.HasPrefix(abs, `\\`) {
 		written = `\\?\UNC\` + abs[2:]
+	}
+	// A colon past the drive's names an alternate data stream. Every stream
+	// of a file is the same file to SameFile, so `s.json:alt` and
+	// `s.json:alt.` would pass as one while holding different content; a
+	// stream is not something this check can tell apart, so it is not named.
+	if strings.Contains(strings.TrimPrefix(abs, filepath.VolumeName(abs)), ":") {
+		return false
 	}
 	for _, spelling := range []string{abs, written} {
 		fi, err := os.Stat(spelling)
