@@ -218,10 +218,15 @@
 
   ```sh
   uri='oci-dir:QA%20images@stable'
-  assay scan "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' "$uri")" --output json
+  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
   ```
 
-  두 보고서의 `provenance.target.image.manifestDigest`가 같으면 같은 이미지입니다. (QA 2026-12-08)
+  sh 줄은 디코딩한 바이트를 그대로 내보내므로, 터미널의 인코딩과 상관없이 ASCII 밖의 이름도 온전히
+  전달됩니다. 두 실행의 매니페스트 다이제스트가 같으면 같은 이미지입니다. JSON 보고서에서는
+  `provenance.target.image.manifestDigest`, 위치가 들어 있던 SARIF 보고서에서는
+  `runs[0].properties.provenance.target.image.manifestDigest`입니다. 이 두 디코더가 되돌리지 못하는
+  이름이 한 가지 있습니다. 유효한 유니코드가 아닌 이름입니다(Windows의 짝 없는 서러게이트. Linux에서
+  UTF-8이 아닌 바이트는 sh 줄은 되돌리고 PowerShell은 되돌리지 못합니다). (QA 2026-12-08)
 - `localhost` 서버의 경로는 읽는 쪽에 따라 두 가지로 씁니다. 파일이나 디렉터리는 authority가 빈 파일
   URI `file:////localhost/share/sbom.json`으로 씁니다. 파일 URI에서 `localhost`는 공유가 아니라 이 기계
   자신의 경로를 뜻하기 때문입니다. Python과 .NET은 이것을 열고 Node는 거부합니다. 이미지는 파일 URI가

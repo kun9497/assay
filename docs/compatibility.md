@@ -242,11 +242,16 @@ here:
 
   ```sh
   uri='oci-dir:QA%20images@stable'
-  assay scan "$(python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]))' "$uri")" --output json
+  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
   ```
 
-  The two runs are the same image when `provenance.target.image.manifestDigest` is the same in
-  both reports. (QA 2026-12-08)
+  The sh line writes the decoded bytes as they are, so a name outside ASCII arrives whole
+  whatever the terminal's encoding is. The two runs are the same image when their manifest
+  digests are equal: `provenance.target.image.manifestDigest` in a JSON report, and
+  `runs[0].properties.provenance.target.image.manifestDigest` in the SARIF report the location
+  came from. One kind of name these two decoders do not restore: a name that is not valid
+  Unicode (a lone surrogate on Windows; on Linux the sh line does restore a byte that is not
+  UTF-8, and PowerShell does not). (QA 2026-12-08)
 - A path on the server `localhost` is written two ways, by what reads it. A file or a directory
   is a file URI with an empty authority, `file:////localhost/share/sbom.json`, because a file
   URI's `localhost` means this machine's own path and not a share; Python and .NET open it and

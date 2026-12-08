@@ -907,6 +907,15 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	saysWhy := func(notes, stderr string) bool {
 		return strings.Contains(stderr, "carry no location") && strings.Contains(notes, "carry no location")
 	}
+	// located holds the other side: a run that wrote a location says in
+	// neither place that it has none. Either one saying so is a false
+	// warning, so this is an OR where saysWhy is an AND.
+	located := func(stage, uri, notes, stderr string) {
+		t.Helper()
+		if strings.Contains(stderr, "carry no location") || strings.Contains(notes, "carry no location") {
+			t.Errorf("%s: the run says its results carry no location, and one is at %q\nstderr: %s\nnotifications: %s", stage, uri, stderr, notes)
+		}
+	}
 
 	// No sibling: nothing collides, so the location is written and selects
 	// the image that was scanned.
@@ -919,8 +928,8 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	} else if got := rescanned(uri); got != wantDotted {
 		t.Errorf("no sibling: %q is image %s, but its location %q scans as %s", dotted, wantDotted, uri, got)
 	}
-	if saysWhy(notes, stderr) {
-		t.Errorf("no sibling: the run says it has no location, and it has one (%q)", uri)
+	if uri != "" {
+		located("no sibling", uri, notes, stderr)
 	}
 
 	// Beside a directory `layout@stable`: the scan itself is unchanged, the
@@ -942,6 +951,7 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	case uri == "" && !saysWhy(notes, stderr):
 		t.Errorf("beside layout@stable: no location, and stderr and the notifications do not both say why\nstderr: %s\nnotifications: %s", stderr, notes)
 	case uri != "":
+		located("beside layout@stable", uri, notes, stderr)
 		if got := rescanned(uri); got != wantDotted {
 			t.Errorf("beside layout@stable: %q is image %s, but its location %q scans as %s", dotted, wantDotted, uri, got)
 		}
@@ -957,10 +967,13 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 		for _, sel := range []string{"@one", "@two"} {
 			target := "oci-dir:" + share + sel
 			want := digestOf(target)
-			uri, _, _ := scopeResult("share", target)
+			uri, notes, stderr := scopeResult("share", target)
 			if uri == "" {
 				t.Errorf("%q: no location for an ordinary share path", target)
-			} else if got := rescanned(uri); got != want {
+				continue
+			}
+			located("share "+sel, uri, notes, stderr)
+			if got := rescanned(uri); got != want {
 				t.Errorf("%q is image %s, but its location %q scans as %s", target, want, uri, got)
 			}
 		}
@@ -980,11 +993,14 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	// With that sibling present, image "two" still scans again as itself:
 	// `layout@two` is no directory, so the selector is still a selector.
 	want := digestOf("oci-dir:" + drive + "layout@two")
-	uri, _, stderr = scopeResult("beside layout@one", "oci-dir:"+drive+"layout@two")
+	uri, notes, stderr = scopeResult("beside layout@one", "oci-dir:"+drive+"layout@two")
 	if uri == "" {
 		t.Errorf("beside layout@one: image two lost its location although nothing collides with it\nstderr: %s", stderr)
-	} else if got := rescanned(uri); got != want {
-		t.Errorf("image two's location %q scans as %s, want %s", uri, got, want)
+	} else {
+		located("beside layout@one", uri, notes, stderr)
+		if got := rescanned(uri); got != want {
+			t.Errorf("image two's location %q scans as %s, want %s", uri, got, want)
+		}
 	}
 	// And the case itself: make `layout@two` a directory too, so the
 	// rewritten path with its selector IS a directory. No location then,
@@ -1008,6 +1024,7 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	case uri == "" && !saysWhy(notes, stderr):
 		t.Errorf("%q: no location, and stderr and the notifications do not both say why\nstderr: %s", target, stderr)
 	case uri != "":
+		located("beside layout@two", uri, notes, stderr)
 		if got := rescanned(uri); got != want {
 			t.Errorf("%q: location %q scans as %s, the sibling directory, want %s", target, uri, got, want)
 		}
