@@ -74,9 +74,11 @@ func isHTTPSURL(s string) bool {
 		}
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Host != u.Hostname() {
+	if err != nil || u.Scheme != "https" {
 		return false
 	}
+	// u.Host, port and all: a port's colon is not a label character, so the
+	// loop below is what refuses one.
 	labels := strings.Split(u.Host, ".")
 	if len(labels) < 2 {
 		return false

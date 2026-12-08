@@ -150,6 +150,16 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 			t.Errorf("%s (%s): err = %v; want refused as not an https URL with a host", name, source, err)
 		}
 	}
+	for _, source := range []string{
+		"https://security-tracker.debian.org/tracker/CVE-2022-1271",
+		"https://access1.redhat.com/security/cve/CVE-2022-1271",
+		"https://Ubuntu.com/security/CVE-2022-1271?x=1#notes",
+	} {
+		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
+		if _, err := loadTargets(write(entry)); err != nil {
+			t.Errorf("source %s is refused: %v", source, err)
+		}
+	}
 	// QA 2026-12-08: a value of spaces is not a value. Each is refused for
 	// that, by name of the cause, so no later check can be what refused it:
 	// the first three pass every one of them.
