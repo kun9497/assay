@@ -199,16 +199,16 @@ func isURLHost(h string, bracketed bool) bool {
 		if canonical != l {
 			return false
 		}
-		// The name a label stands for is held to the same rules as a typed
-		// one. `xn--xn---epa` is the encoding of `xn--é`, a name that itself
-		// looks encoded and is not; `xn--xn---9oa` of `éxn--`, a name that
-		// ends in a hyphen, which the typed label does not show. Both
-		// round-trip in the library, and a browser refuses both.
-		if name := decodedLabels[i]; strings.HasPrefix(name, "xn--") || strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
+		// The name a label stands for is held to the hyphen rule of a typed
+		// one: `xn----9fa` is `é-`, which ends in a hyphen the encoded label
+		// does not show, and the two spellings of one name get one answer.
+		if name := decodedLabels[i]; strings.HasPrefix(name, "-") || strings.HasSuffix(name, "-") {
 			return false
 		}
-		// And an encoding whose own body starts "xn--" (`xn--xn--dma`), which
-		// the browser parser measured against refuses whatever it decodes to.
+		// An encoding whose own body starts "xn--" is refused by the browser
+		// parser measured against, whatever it decodes to: `xn--xn---epa`
+		// (the name `xn--é`, which looks encoded and is not), `xn--xn--dma`.
+		// The library round-trips both.
 		if strings.HasPrefix(asciiLabels[i], "xn--xn--") {
 			return false
 		}
