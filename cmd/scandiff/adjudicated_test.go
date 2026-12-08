@@ -150,11 +150,22 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"bracketed IPv4":      "https://[192.0.2.14]/security",
 		"IPv6 with a zone":    "https://[fe80::1%25eth0]/security",
 		"two root dots":       "https://ubuntu.com../security",
-		"symbol in a label":   "https://ubu" + string(rune(0x2603)) + "ntu.com/security",
-		"empty label":         "https://ubuntu..com/security/CVE-2022-1271",
-		"label ends hyphen":   "https://ubuntu-.com/security/CVE-2022-1271",
-		"label starts hyphen": "https://-ubuntu.com/security/CVE-2022-1271",
-		"underscore":          "https://ubu_ntu.com/security/CVE-2022-1271",
+		// The review of that version: other spellings of a number, the
+		// address that names nothing, a label that is only an accent.
+		"fullwidth number":       "https://" + string([]rune{0xff14, 0xff14, 0xff13}) + "/security",
+		"fullwidth last label":   "https://256.256.256." + string([]rune{0xff12, 0xff15, 0xff16}) + "/security",
+		"arabic-indic digit":     "https://1.2.3." + string(rune(0x664)) + "/security",
+		"hex address":            "https://0x7f000001/security",
+		"hex last label":         "https://256.256.256.0x100/security",
+		"hex prefix alone":       "https://192.0.2.0X/security",
+		"unspecified IPv4":       "https://0.0.0.0/security",
+		"unspecified IPv6":       "https://[::]/security",
+		"a label that is a mark": "https://" + string(rune(0x301)) + ".example/security",
+		"symbol in a label":      "https://ubu" + string(rune(0x2603)) + "ntu.com/security",
+		"empty label":            "https://ubuntu..com/security/CVE-2022-1271",
+		"label ends hyphen":      "https://ubuntu-.com/security/CVE-2022-1271",
+		"label starts hyphen":    "https://-ubuntu.com/security/CVE-2022-1271",
+		"underscore":             "https://ubu_ntu.com/security/CVE-2022-1271",
 	} {
 		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
 		_, err := loadTargets(write(entry))
@@ -177,6 +188,13 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"https://[2001:db8::1]:8443/security",
 		"https://" + string([]rune{0xc548, 0xb155}) + ".example/security",
 		"https://advisories/security",
+		// A mark after a letter is part of the letter; "0x" inside a name
+		// that is not the last label is a name.
+		"https://caf" + string([]rune{'e', 0x301}) + ".example/security",
+		"https://0x10.example/security",
+		"https://files.0xyz/security",
+		"https://x0.example0x/security",
+		"https://[::1]/security",
 		"https://ubuntu.com./security/CVE-2022-0563",
 		"https://xn--9t4b11yi5a.example/security",
 		"https://ubuntu.com/security/a%20b",
