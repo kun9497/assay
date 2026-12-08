@@ -174,17 +174,31 @@ func isURLHost(h string, bracketed bool) bool {
 	if err != nil || strings.ContainsAny(decoded, joiners) || strings.ContainsFunc(decoded, isRightToLeft) {
 		return false
 	}
+	// Label by label: `예시.xn--3e0b707e` is one host written two ways, and
+	// each way is canonical for its own label (QA 2026-12-08: compared whole,
+	// the encoded label made the host differ from its decoding, and a name a
+	// browser reads as `예시.한국` was a configuration error). A label's
+	// boundaries must be the typed ones, so a dot that only normalisation
+	// sees is still refused.
 	typed := lowerASCII(h)
-	if isASCII(typed) {
-		// An xn-- label of plain ASCII comes back as that ASCII and fails
-		// here. It also ends in a hyphen, the delimiter of an encoding with
-		// nothing encoded, so the label rule below refuses the same hosts
-		// today; this is the statement of why they are wrong.
-		if ascii != typed {
+	typedLabels, asciiLabels, decodedLabels := strings.Split(typed, "."), strings.Split(ascii, "."), strings.Split(decoded, ".")
+	if len(asciiLabels) != len(typedLabels) || len(decodedLabels) != len(typedLabels) {
+		return false
+	}
+	for i, l := range typedLabels {
+		// An ASCII label must come back as itself: an xn-- label of plain
+		// ASCII comes back as that ASCII and fails here. (It also ends in a
+		// hyphen, the delimiter of an encoding with nothing encoded, so the
+		// label rule below refuses the same hosts today; this is the
+		// statement of why they are wrong.) A label outside ASCII must be
+		// what its own encoding decodes to.
+		canonical := asciiLabels[i]
+		if !isASCII(l) {
+			canonical = decodedLabels[i]
+		}
+		if canonical != l {
 			return false
 		}
-	} else if decoded != typed {
-		return false
 	}
 	// The address and label rules, on the host as typed: it is the canonical
 	// form by now, and a hyphen at the end of `é-` is in the middle of its

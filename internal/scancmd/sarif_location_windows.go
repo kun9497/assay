@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/kun9497/assay/internal/report"
+	"github.com/kun9497/assay/internal/source"
 )
 
 // checkedLocalPath returns the path to write a SARIF location from, and
@@ -140,4 +141,27 @@ func finalPath(p string) string {
 		}
 		buf = make([]uint16, n+1)
 	}
+}
+
+// selectorSurvives reports whether an oci-dir: location written from dir and
+// selector is read back as that directory and that selector (QA 2026-12-08).
+//
+// The question is asked of the string a reader will have, not of the one
+// the scan had. The first check stat'ed `<dir>@<selector>` as the scan knew
+// it, under the extended-length prefix, where `layout@stable.` is no
+// directory. The location carries no prefix, and without one Windows drops
+// the dot: beside a directory `layout@stable`, the written
+// `oci-dir:C:/.../layout@stable.` was that directory, another layout with
+// another image, and both scans exited 0. So the written path is given to
+// the function a scan splits it with, and must come back as the directory
+// it was written from.
+func selectorSurvives(dir, selector string) bool {
+	written := dir
+	if filepath.VolumeName(dir) != "" || os.IsPathSeparator(dir[0]) {
+		var ok bool
+		if written, ok = report.WindowsURIPath(dir); !ok {
+			return false
+		}
+	}
+	return source.LayoutPath(written+selector) == written
 }

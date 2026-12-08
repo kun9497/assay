@@ -183,6 +183,12 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		// joiner rule.
 		"Adlam":                                 "https://" + string([]rune{0x1e922, 0x1e923}) + ".example/security",
 		"Devanagari joiner in its proper place": "https://" + string([]rune{0x915, 0x94d, 0x200d, 0x937}) + ".example/security",
+		// Mixed spellings do not excuse a label that is wrong in its own.
+		"a folded label beside an encoded one":  "https://" + string([]rune{0xff55, 0xff42}) + ".xn--3e0b707e/advisory",
+		"xn-- of ASCII beside a Korean label":   "https://xn--ubuntu-." + string([]rune{0xd55c, 0xad6d}) + "/advisory",
+		"a bad xn-- label beside a Korean one":  "https://" + string([]rune{0xc608, 0xc2dc}) + ".xn--a/advisory",
+		"a dot only normalisation sees":         "https://" + string([]rune{0xc608, 0xc2dc, 0x3002, 0xd55c, 0xad6d}) + ".xn--3e0b707e/advisory",
+		"Hebrew beside an encoded Korean label": "https://" + string([]rune{0x5d0, 0x5d1}) + ".xn--3e0b707e/advisory",
 		"xn-- of plain ASCII":                   "https://xn--ubuntu-.com/security/CVE-2022-1271",
 		"xn-- of ASCII, upper case":             "https://XN--ubuntu-.example/security",
 		"xn-- that makes an address":            "https://1.2.3.xn--4-/advisory",
@@ -235,6 +241,13 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		// its name, hyphens may run in the middle, and a symbol UTS #46
 		// allows is allowed.
 		"https://xn--caf-dma.example/security",
+		// One host, each label in either spelling (the review of c2e51e2): a
+		// browser reads all four as the same name.
+		"https://" + string([]rune{0xc608, 0xc2dc}) + "." + string([]rune{0xd55c, 0xad6d}) + "/advisory",
+		"https://xn--vv4b11d.xn--3e0b707e/advisory",
+		"https://" + string([]rune{0xc608, 0xc2dc}) + ".xn--3e0b707e/advisory",
+		"https://xn--vv4b11d." + string([]rune{0xd55c, 0xad6d}) + "/advisory",
+		"https://" + string([]rune{0xc608, 0xc2dc}) + ".Example.xn--3e0b707e/advisory",
 		"https://caf" + string(rune(0xe9)) + ".example/security",
 		"https://" + string([]rune{0xc548, 0xb155}) + ".Example/security",
 		"https://r3---sn-abc.example/security",

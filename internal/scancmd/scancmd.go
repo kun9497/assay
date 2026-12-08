@@ -2328,15 +2328,14 @@ func sarifTargetPath(target string, kind source.TargetKind, path string) string 
 	if !named {
 		return report.NoFileLocation
 	}
-	if selector != "" && checked != local {
+	if selector != "" && !selectorSurvives(checked, selector) {
 		// A layout path that exists as written is a path, "@" and all
-		// (source.LayoutPath). So if the rewritten path with the selector on
-		// it happens to be a directory, the location would name that
-		// directory, a different layout, and there is no way to write
-		// "this path, then this selector" that a scan reads otherwise.
-		if _, err := os.Stat(checked + selector); err == nil {
-			return report.NoFileLocation
-		}
+		// (source.LayoutPath). If the path that would be written, with the
+		// selector on it, is read back as a directory of its own, the
+		// location names that directory, a different layout, and there is
+		// no way to write "this path, then this selector" that a scan reads
+		// otherwise.
+		return report.NoFileLocation
 	}
 	if kind == source.TargetImage && checked == local && selector == "" {
 		// Unchanged: the renderer writes the target's own path, as before.

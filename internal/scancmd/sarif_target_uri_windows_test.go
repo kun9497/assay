@@ -857,6 +857,55 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 		t.Errorf("two images of one layout share the location %q", a)
 	}
 
+	// The review of c2e51e2. A ref name may end in a dot, and under the
+	// extended-length prefix `layout@stable.` is the layout and that name.
+	// The location carries no prefix, so its `...\layout@stable.` is read
+	// with the dot dropped: `layout@stable`, which is nothing while no such
+	// directory exists, and another layout once one does.
+	if err := lp.AppendImage(image("stable."), layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": "stable."})); err != nil {
+		t.Fatal(err)
+	}
+	dotted := "oci-dir:" + extended(layoutDir) + "@stable."
+	wantDotted := digestOf(dotted)
+	rescan := func(stage string) {
+		t.Helper()
+		if got := digestOf(dotted); got != wantDotted {
+			t.Fatalf("%s: %q no longer scans as the image it is", stage, dotted)
+		}
+		results, notes, stderr := sarifDocOf(t, db, dotted)
+		for _, r := range results {
+			if r[0] != "assay/inventory-scope" {
+				continue
+			}
+			if r[1] == "" {
+				if !strings.Contains(stderr, "carry no location") || !strings.Contains(strings.Join(notes, "\n"), "carry no location") {
+					t.Errorf("%s: no location and nothing says so\nstderr: %s", stage, stderr)
+				}
+				if stage == "no sibling" {
+					t.Errorf("%s: the location was left out although nothing collides with it", stage)
+				}
+				continue
+			}
+			again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := digestOf("oci-dir:" + again); got != wantDotted {
+				t.Errorf("%s: %q is image %s, but its location %q scans as %s", stage, dotted, wantDotted, r[1], got)
+			}
+		}
+	}
+	rescan("no sibling")
+	stable := filepath.Join(dir, "layout@stable")
+	stp, err := layout.Write(stable, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stp.AppendImage(image("stable sibling")); err != nil {
+		t.Fatal(err)
+	}
+	rescan("beside a directory layout@stable")
+
 	// A sibling directory named `layout@one`: a path that exists as written
 	// is a path, so `...\layout@one` scanned again is that directory, not
 	// image "one" of `layout`. The rewritten location must not name it.
