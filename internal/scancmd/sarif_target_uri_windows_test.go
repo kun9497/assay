@@ -786,7 +786,9 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 		}
 		return img
 	}
-	for _, name := range []string{"one", "two"} {
+	// The third name holds a backslash and a slash: a selector is a name in
+	// the layout, and neither is a path separator there.
+	for _, name := range []string{"one", "two", `a\b/c`} {
 		if err := lp.AppendImage(image(name), layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": name})); err != nil {
 			t.Fatal(err)
 		}
@@ -827,6 +829,7 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	for _, target := range []string{
 		"oci-dir:" + drive + "layout@one", "oci-dir:" + drive + "layout@two", // drive-relative: rewritten
 		"oci-dir:layout@one", "oci-dir:" + layoutDir + "@two", // written as typed
+		"oci-dir:" + drive + `layout@a\b/c`, `oci-dir:layout@a\b/c`, "oci-dir:" + layoutDir + `@a\b/c`,
 		"oci-dir:" + drive + "lay@x", "oci-dir:lay@x",
 	} {
 		want := digestOf(target)

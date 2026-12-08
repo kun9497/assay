@@ -2338,11 +2338,11 @@ func sarifTargetPath(target string, kind source.TargetKind, path string) string 
 			return report.NoFileLocation
 		}
 	}
-	if kind == source.TargetImage && checked == local {
+	if kind == source.TargetImage && checked == local && selector == "" {
 		// Unchanged: the renderer writes the target's own path, as before.
 		return ""
 	}
-	return checked + selector
+	return report.LayoutLocation(checked, selector)
 }
 
 // warnNoTargetLocation says on stderr what the SARIF run says in a

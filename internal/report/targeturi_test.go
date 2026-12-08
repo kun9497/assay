@@ -70,6 +70,14 @@ func TestTargetLocationURI(t *testing.T) {
 		// keeps the prefix.
 		{name: "oci layout, path given by the caller", target: `oci-dir:lay.`, localPath: `\\?\C:\qa\lay`, windows: true,
 			want: "oci-dir:C:/qa/lay", scheme: "oci-dir", opaque: "C:/qa/lay"},
+		// A layout's selector is a name, not a path: its backslash is encoded
+		// as itself and its slash stays a slash.
+		{name: "oci layout, caller's path with a selector", target: `oci-dir:C:layout@a\b/c`, localPath: LayoutLocation(`\\?\C:\qa\layout`, `@a\b/c`), windows: true,
+			want: "oci-dir:C:/qa/layout@a%5Cb/c", scheme: "oci-dir", opaque: "C:/qa/layout@a%5Cb/c"},
+		{name: "oci layout, relative path with a selector", target: `oci-dir:lay\out@a\b`, localPath: LayoutLocation(`lay\out`, `@a\b`), windows: true,
+			want: "oci-dir:lay/out@a%5Cb", scheme: "oci-dir", opaque: "lay/out@a%5Cb"},
+		{name: "oci layout with a selector, off Windows", target: "oci-dir:lay/out@docker.io/library/alpine:3.19", localPath: LayoutLocation("lay/out", "@docker.io/library/alpine:3.19"),
+			want: "oci-dir:lay/out@docker.io/library/alpine:3.19", scheme: "oci-dir", opaque: "lay/out@docker.io/library/alpine:3.19"},
 		{name: "docker archive, path given by the caller", target: `docker-archive:img.tar.`, localPath: `\\?\C:\qa\img #1.tar`, windows: true,
 			want: "docker-archive:C:/qa/img%20%231.tar", scheme: "docker-archive", opaque: "C:/qa/img%20%231.tar"},
 		// On any other host a trailing dot is an ordinary character, and so
