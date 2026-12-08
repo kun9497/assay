@@ -47,7 +47,7 @@ macOS; a non-empty `gofmt -l .` fails it.
 - **Exit codes are a contract** (D11): `0` no `--fail-on*` gate tripped, `1` findings at or
   above the gate, `2` could not run or cannot be trusted, and `2` outranks `1`. Results go
   to stdout, diagnostics to stderr.
-- **No new dependency without a reason.** There are five direct dependencies, each chosen on
+- **No new dependency without a reason.** There are six direct dependencies, each chosen on
   purpose; anything that needs cgo is out, because releases are built with
   `CGO_ENABLED=0`.
 - **Documentation in both languages, in the same commit.** Every user-facing document ships

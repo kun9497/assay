@@ -265,7 +265,7 @@ pnpm의 워크스페이스 멤버처럼 보여 주되 집계하지 않습니다.
 | | 패키지 수 |
 |---|---|
 | 빌드된 바이너리 | **12** — 메인 모듈, 링크된 의존성 10개, `stdlib` |
-| `go.mod` | **11** — 어떤 빌드도 링크하지 않는 `gotest.tools/v3` 포함 |
+| `go.mod` | **14** — 어떤 빌드도 링크하지 않는 `gotest.tools/v3` 포함 |
 | `go list -m all` | **52** — 모듈 그래프 전체 |
 
 이 차이는 스캔이 스스로 출력에 밝힙니다:
@@ -273,7 +273,7 @@ pnpm의 워크스페이스 멤버처럼 보여 주되 집계하지 않습니다.
 ```
 $ assay scan dir:.
 scanned dir:. as a directory
-go.mod names 11 module(s); this is what was requested, not what a build links
+go.mod names 14 module(s); this is what was requested, not what a build links
   - scan the built binary for that
 ```
 

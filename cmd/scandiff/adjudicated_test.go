@@ -161,11 +161,47 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"unspecified IPv4":       "https://0.0.0.0/security",
 		"unspecified IPv6":       "https://[::]/security",
 		"a label that is a mark": "https://" + string(rune(0x301)) + ".example/security",
-		"symbol in a label":      "https://ubu" + string(rune(0x2603)) + "ntu.com/security",
-		"empty label":            "https://ubuntu..com/security/CVE-2022-1271",
-		"label ends hyphen":      "https://ubuntu-.com/security/CVE-2022-1271",
-		"label starts hyphen":    "https://-ubuntu.com/security/CVE-2022-1271",
-		"underscore":             "https://ubu_ntu.com/security/CVE-2022-1271",
+		// The review of 5fbb08c: judged after the host is normalised the way a
+		// browser normalises it, not as typed.
+		"fullwidth x in a number": "https://256.256.256.0" + string(rune(0xff58)) + "10/advisory",
+		"Hebrew and Latin mixed":  "https://" + string(rune(0x5d0)) + "a.example/advisory",
+		// Refused although a browser opens them: each is a name written with
+		// characters a browser folds, and the folded form is how to write it.
+		// The library's folding is not the browser's in every case, so only a
+		// host that needs none is taken.
+		"ideographic full stop":    "https://security" + string(rune(0x3002)) + "ubuntu.com/advisory",
+		"decomposed accent":        "https://caf" + string([]rune{'e', 0x301}) + ".example/security",
+		"fullwidth letters":        "https://" + string([]rune{0xff55, 0xff42, 0xff55, 0xff4e, 0xff54, 0xff55}) + ".com/security",
+		"upper case outside ASCII": "https://CAF" + string(rune(0xc9)) + ".example/security",
+		// The four ways the library alone let through what a browser refuses
+		// (the review of the first IDNA version).
+		"Hebrew":                       "https://" + string([]rune{0x5d0, 0x5d1}) + ".example/security",
+		"Arabic, encoded":              "https://xn--mgbaa.example/security",
+		"a later right-to-left letter": "https://xn--tzbb.example/advisory",
+		// Lower-case Adlam needs no folding, so only the right-to-left rule
+		// refuses it; a joiner in a context Devanagari allows, only the
+		// joiner rule.
+		"Adlam":                                 "https://" + string([]rune{0x1e922, 0x1e923}) + ".example/security",
+		"Devanagari joiner in its proper place": "https://" + string([]rune{0x915, 0x94d, 0x200d, 0x937}) + ".example/security",
+		"xn-- of plain ASCII":                   "https://xn--ubuntu-.com/security/CVE-2022-1271",
+		"xn-- of ASCII, upper case":             "https://XN--ubuntu-.example/security",
+		"xn-- that makes an address":            "https://1.2.3.xn--4-/advisory",
+		"xn-- of nothing":                       "https://a.xn--/advisory",
+		"a byte that is not UTF-8":              "https://ubuntu%80.com/security",
+		"not UTF-8, alone":                      "https://%ff.example/security",
+		"joiner after an Arabic letter":         "https://" + string([]rune{0x628, 0x200c}) + "1.example/advisory",
+		"joiner in its proper place":            "https://" + string([]rune{0x646, 0x627, 0x645, 0x647, 0x200c, 0x627, 0x6cc}) + ".ir/advisory",
+		"Hebrew by way of a symbol":             "https://a" + string(rune(0x2135)) + "b.example/advisory",
+		"hyphen before a letter outside ASCII":  "https://-" + string(rune(0xe9)) + ".example/advisory",
+		"hyphen after one":                      "https://" + string(rune(0xe9)) + "-.example/advisory",
+		"a joiner out of context":               "https://a" + string(rune(0x200d)) + "b.example/security",
+		"not punycode":                          "https://xn--a.example/advisory",
+		"punycode of nothing valid":             "https://xn--abcdef.example/advisory",
+		"fullwidth dot, empty label":            "https://ubuntu" + string(rune(0xff0e)) + string(rune(0xff0e)) + "com/security",
+		"empty label":                           "https://ubuntu..com/security/CVE-2022-1271",
+		"label ends hyphen":                     "https://ubuntu-.com/security/CVE-2022-1271",
+		"label starts hyphen":                   "https://-ubuntu.com/security/CVE-2022-1271",
+		"underscore":                            "https://ubu_ntu.com/security/CVE-2022-1271",
 	} {
 		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
 		_, err := loadTargets(write(entry))
@@ -190,11 +226,20 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		"https://advisories/security",
 		// A mark after a letter is part of the letter; "0x" inside a name
 		// that is not the last label is a name.
-		"https://caf" + string([]rune{'e', 0x301}) + ".example/security",
 		"https://0x10.example/security",
 		"https://files.0xyz/security",
 		"https://x0.example0x/security",
 		"https://[::1]/security",
+		// What a browser folds to an ordinary name is that name: the
+		// ideographic full stop is a dot, an encoded label that decodes is
+		// its name, hyphens may run in the middle, and a symbol UTS #46
+		// allows is allowed.
+		"https://xn--caf-dma.example/security",
+		"https://caf" + string(rune(0xe9)) + ".example/security",
+		"https://" + string([]rune{0xc548, 0xb155}) + ".Example/security",
+		"https://r3---sn-abc.example/security",
+		"https://ubu" + string(rune(0x2603)) + "ntu.com/security",
+		"https://UBUNTU.com/security",
 		"https://ubuntu.com./security/CVE-2022-0563",
 		"https://xn--9t4b11yi5a.example/security",
 		"https://ubuntu.com/security/a%20b",

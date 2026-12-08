@@ -9,6 +9,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
 )
 
 // GrypeOnlyAdjudication is one grype-only application tuple a human has
@@ -77,12 +80,10 @@ func (a GrypeOnlyAdjudication) String() string {
 //     number, so that spelling is a number here too and is refused: an
 //     advisory page is not cited by a hex address.
 //   - Neither kind of address may be the unspecified one (`0.0.0.0`, `::`).
-//   - Any other host is a name: labels of letters, digits and hyphens, none
-//     empty, none starting or ending with a hyphen. One label is a name
-//     (an intranet host); a final dot is the root and is allowed. Letters
-//     outside ASCII are letters, and a combining mark may follow one; digits
-//     are ASCII's, since a browser folds the others to those and a label of
-//     fullwidth digits would be the number this rule refuses.
+//   - Any other host is a name, no label of it empty and none starting or
+//     ending with a hyphen. One label is a name (an intranet host); a final
+//     dot is the root and is allowed. Which names, and how one outside ASCII
+//     is held, is isURLHost's.
 func isHTTPSURL(s string) bool {
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
@@ -104,38 +105,134 @@ func isHTTPSURL(s string) bool {
 	return isURLHost(u.Hostname(), strings.HasPrefix(u.Host, "["))
 }
 
+// hostProfile is how a browser turns a host into the name it looks up: UTS
+// #46 mapping (case, width, the dots that are not "."), the Bidi rule, the
+// joiner rules, punycode both ways. Hyphen positions are left to the label
+// check below, which holds a leading or trailing one for every label; a
+// browser allows hyphens in the middle (`r3---sn-abc`), and so does this.
+// StrictDomainName is the STD3 rule: an ASCII character that is not a
+// letter, a digit or a hyphen (`_`, `*`) is refused, where a browser lets
+// some through; a vendor's advisory host has none.
+var hostProfile = idna.New(idna.MapForLookup(), idna.StrictDomainName(true), idna.BidiRule(), idna.CheckJoiners(true), idna.CheckHyphens(false), idna.Transitional(false))
+
+// joiners are ZERO WIDTH NON-JOINER and ZERO WIDTH JOINER, by code point so
+// that the source shows them.
+var joiners = string([]rune{0x200c, 0x200d})
+
 // isURLHost reports whether h, a URL's host with its port and brackets
 // removed, is an address or a name someone could open.
+//
+// The rule that must hold is one-sided: a host a browser's URL parser
+// refuses is never accepted. The other side is allowed to be strict.
+//
+// The first version judged the host as typed, and `256.256.256.0ｘ10` with a
+// fullwidth x passed as a name where a browser folds the x, reads a number
+// and refuses the address. Normalising first (QA 2026-12-08) fixed that and
+// was not enough: measured against a browser parser, the library's
+// normalisation lets through what the browser refuses in four ways: an
+// `xn--` label that decodes to plain ASCII comes back as that ASCII, a byte
+// that is not UTF-8 is encoded as if it were a character, a joiner's context
+// is half checked, and the Bidi rule is not run on a character that only
+// becomes right-to-left once mapped.
+//
+// So the library is asked a narrower question. A host is accepted only in a
+// form normalisation does not change:
+//
+//   - an ASCII host must come back as itself, lower-cased, so an `xn--`
+//     label is accepted only when it is the encoding of the name it decodes
+//     to;
+//   - a host with letters outside ASCII must be what its own encoding
+//     decodes to, so nothing in it was mapped: no fullwidth form, no
+//     compatibility letter, no other dot;
+//   - a joiner (U+200C, U+200D) is refused wherever it is;
+//   - so is a right-to-left character. The Bidi rule is the part of this
+//     that readers disagree on: measured over 2.3 million hosts, the only
+//     ones left that this accepted and a browser parser refused were labels
+//     pairing a right-to-left letter with one added to Unicode in version
+//     14, which that parser's direction table did not know.
+//
+// An internationalised name written the ordinary way in a left-to-right
+// script passes. One written with characters a browser would fold is
+// refused, and can be written the ordinary way; one in Hebrew or Arabic is
+// refused outright, which no advisory this project cites has needed.
 func isURLHost(h string, bracketed bool) bool {
 	if bracketed {
 		addr, err := netip.ParseAddr(h)
 		return err == nil && addr.Is6() && addr.Zone() == "" && !addr.IsUnspecified()
 	}
-	h = strings.TrimSuffix(h, ".")
-	labels := strings.Split(h, ".")
+	// The library encodes a stray byte as if it were a character. The
+	// round trip below would refuse the result too; said here because it is
+	// the reason, not a consequence.
+	if !utf8.ValidString(h) {
+		return false
+	}
+	ascii, err := hostProfile.ToASCII(h)
+	if err != nil {
+		return false
+	}
+	decoded, err := hostProfile.ToUnicode(ascii)
+	if err != nil || strings.ContainsAny(decoded, joiners) || strings.ContainsFunc(decoded, isRightToLeft) {
+		return false
+	}
+	typed := lowerASCII(h)
+	if isASCII(typed) {
+		// An xn-- label of plain ASCII comes back as that ASCII and fails
+		// here. It also ends in a hyphen, the delimiter of an encoding with
+		// nothing encoded, so the label rule below refuses the same hosts
+		// today; this is the statement of why they are wrong.
+		if ascii != typed {
+			return false
+		}
+	} else if decoded != typed {
+		return false
+	}
+	// The address and label rules, on the host as typed: it is the canonical
+	// form by now, and a hyphen at the end of `é-` is in the middle of its
+	// encoding, where a check of the encoded form would not see it.
+	name := strings.TrimSuffix(typed, ".")
+	labels := strings.Split(name, ".")
 	if isNumberLabel(labels[len(labels)-1]) {
-		addr, err := netip.ParseAddr(h)
+		addr, err := netip.ParseAddr(name)
 		return err == nil && addr.Is4() && !addr.IsUnspecified()
 	}
 	for _, l := range labels {
 		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
 			return false
 		}
-		for i, r := range l {
-			switch {
-			case r == '-':
-			case r < 0x80:
-				if !isAlnum(byte(r)) {
-					return false
-				}
-			case unicode.IsLetter(r):
-			case unicode.IsMark(r) && i > 0:
-			default:
-				return false
-			}
+	}
+	return true
+}
+
+// isRightToLeft reports whether r is in a range Unicode sets aside for
+// right-to-left scripts, assigned or not (UAX #9, the default direction of
+// unassigned code points): Hebrew through Arabic Extended-A, the Hebrew and
+// Arabic presentation forms, and the two supplementary blocks of historic
+// and African right-to-left scripts. A range, not a list of scripts, so a
+// script added later is covered before any table here knows it.
+func isRightToLeft(r rune) bool {
+	return r >= 0x0590 && r <= 0x08FF || r >= 0xFB1D && r <= 0xFDFF || r >= 0xFE70 && r <= 0xFEFF ||
+		r >= 0x10800 && r <= 0x10FFF || r >= 0x1E800 && r <= 0x1EFFF
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
 		}
 	}
 	return true
+}
+
+// lowerASCII lower-cases A to Z and nothing else: a host's ASCII letters
+// are case-insensitive to every reader, and no other folding is granted.
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 // isNumberLabel reports whether a host's last label makes the host a number
@@ -147,10 +244,6 @@ func isNumberLabel(l string) bool {
 		return strings.Trim(rest, "0123456789abcdef") == ""
 	}
 	return strings.Trim(l, "0123456789") == ""
-}
-
-func isAlnum(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
 // blankButSet reports whether any value is non-empty and only whitespace.

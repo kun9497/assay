@@ -566,14 +566,21 @@ true, all of which happened while building D27:
 
 ## Conventions
 
-- **Five direct dependencies, deliberately**: `go.etcd.io/bbolt` (the store, D4),
+- **Six direct dependencies, deliberately**: `go.etcd.io/bbolt` (the store, D4),
   `github.com/google/go-containerregistry` (registry, tarball and OCI-layout image reading),
   `github.com/klauspost/compress` (zstd, for Red Hat's archive — it was already linked
   transitively through go-containerregistry, so promoting it moved one line in `go.mod` and
   added no code), `gopkg.in/yaml.v3` (ignore rules, D102 — the same already-in-the-graph
-  promotion, via docker-cli), and `golang.org/x/sys` (Windows virtual-terminal enablement
-  for D107's colors — the same promotion again). Everything else in `go.mod` is indirect.
-  Adding a sixth is a real decision — prefer the stdlib, and check the cgo constraint above. The pnpm/yarn-berry
+  promotion, via docker-cli), `golang.org/x/sys` (Windows virtual-terminal enablement
+  for D107's colors — the same promotion again; since QA 2026-12-08 also the final path of
+  a scanned file, for SARIF locations on Windows), and `golang.org/x/net` (its `idna`
+  package, for `cmd/scandiff` alone: a source URL's host is normalised as a browser
+  normalises it before it is judged, QA 2026-12-08 — the first of these that was NOT
+  already in the graph; the standard library keeps its copy internal, and an ASCII-only
+  rule was measured against it and refused valid internationalised names. The `assay`
+  binary does not import it; pinned at v0.56.0 because later versions raise `x/sys`).
+  Everything else in `go.mod` is indirect.
+  Adding a seventh is a real decision — prefer the stdlib, and check the cgo constraint above. The pnpm/yarn-berry
   YAML question in `docs/deferred-decisions.md` was exactly such a decision; the yaml.v3
   promotion dissolved its dependency barrier and D103 then read both formats.
 
