@@ -906,6 +906,34 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	}
 	rescan("beside a directory layout@stable")
 
+	// The same layout through this machine's own share: `\\localhost\C$`.
+	// A file URI cannot name localhost as a server, but this location is
+	// read by scanning it again, and it must scan as the image it was.
+	share := `\\localhost\` + strings.TrimSuffix(filepath.VolumeName(layoutDir), ":") + "$" + strings.TrimPrefix(layoutDir, filepath.VolumeName(layoutDir))
+	if _, err := os.Stat(share); err != nil {
+		t.Logf("no administrative share to read %s through: %v", share, err)
+	} else {
+		for _, sel := range []string{"@one", "@two"} {
+			target := "oci-dir:" + share + sel
+			want := digestOf(target)
+			results, _, _ := sarifDocOf(t, db, target)
+			for _, r := range results {
+				if r[0] != "assay/inventory-scope" {
+					continue
+				}
+				again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r[1] == "" {
+					t.Errorf("%q: no location for an ordinary share path", target)
+				} else if got := digestOf("oci-dir:" + again); got != want {
+					t.Errorf("%q is image %s, but its location %q scans as %s", target, want, r[1], got)
+				}
+			}
+		}
+	}
+
 	// A sibling directory named `layout@one`: a path that exists as written
 	// is a path, so `...\layout@one` scanned again is that directory, not
 	// image "one" of `layout`. The rewritten location must not name it.

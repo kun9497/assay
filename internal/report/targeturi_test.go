@@ -78,6 +78,12 @@ func TestTargetLocationURI(t *testing.T) {
 			want: "oci-dir:lay/out@a%5Cb", scheme: "oci-dir", opaque: "lay/out@a%5Cb"},
 		{name: "oci layout with a selector, off Windows", target: "oci-dir:lay/out@docker.io/library/alpine:3.19", localPath: LayoutLocation("lay/out", "@docker.io/library/alpine:3.19"),
 			want: "oci-dir:lay/out@docker.io/library/alpine:3.19", scheme: "oci-dir", opaque: "lay/out@docker.io/library/alpine:3.19"},
+		// Under the image prefixes a UNC server is written as it is: the
+		// location is read by scanning it again.
+		{name: "oci layout on localhost", target: `oci-dir:\\localhost\C$\qa\lay@two`, localPath: LayoutLocation(`\\?\UNC\localhost\C$\qa\lay`, "@two"), windows: true,
+			want: "oci-dir://localhost/C$/qa/lay@two", scheme: "oci-dir", host: "localhost", path: "/C$/qa/lay@two"},
+		{name: "docker archive on localhost, as typed", target: `docker-archive:\\localhost\C$\qa\img.tar`, windows: true,
+			want: "docker-archive://localhost/C$/qa/img.tar", scheme: "docker-archive", host: "localhost", path: "/C$/qa/img.tar"},
 		{name: "docker archive, path given by the caller", target: `docker-archive:img.tar.`, localPath: `\\?\C:\qa\img #1.tar`, windows: true,
 			want: "docker-archive:C:/qa/img%20%231.tar", scheme: "docker-archive", opaque: "C:/qa/img%20%231.tar"},
 		// On any other host a trailing dot is an ordinary character, and so

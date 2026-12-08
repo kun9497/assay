@@ -199,6 +199,13 @@ func isURLHost(h string, bracketed bool) bool {
 		if canonical != l {
 			return false
 		}
+		// A name that itself starts "xn--" (`xn--xn---epa` is the encoding
+		// of `xn--é`) round-trips in the library and is refused by a
+		// browser, which will not have a label that looks encoded and is
+		// not.
+		if strings.HasPrefix(decodedLabels[i], "xn--") {
+			return false
+		}
 	}
 	// The address and label rules, on the host as typed: it is the canonical
 	// form by now, and a hyphen at the end of `é-` is in the middle of its

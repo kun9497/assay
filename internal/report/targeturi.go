@@ -55,6 +55,14 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 			// separators are not turned. A ref name `a\b` written `a/b`
 			// names no image.
 			if strings.HasPrefix(rest, "//") {
+				// A UNC path stays a UNC path here, whatever its server:
+				// this location is read by scanning it again, and the
+				// empty-authority form the file scheme needs for a server
+				// such as `localhost` is four slashes, which Windows does
+				// not open (QA 2026-12-08: such a location exited 2).
+				if windows {
+					return prefix + escapeSegments(rest) + escapeSegments(selector)
+				}
 				return prefix + afterScheme(rest, windows) + escapeSegments(selector)
 			}
 			return prefix + escapeSegments(rest) + escapeSegments(selector)

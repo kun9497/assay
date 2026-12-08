@@ -226,7 +226,7 @@ here:
   path is written, so two images of one layout have two locations and each scans again as
   itself; if the path as written, with its selector, is read back as a directory of its own, the
   location is left out as above, because it would name that directory. That is judged on the
-  written path, with no `\?\` prefix: `layout@stable.` is read there as `layout@stable`. A UNC path on `localhost` is written with an
+  written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. A UNC path on `localhost` is written with an
   empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
   refuses. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
