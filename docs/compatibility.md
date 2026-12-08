@@ -216,9 +216,16 @@ here:
   file's own final path is tried, which is how `bill.cdx.json.` typed with no prefix is located
   by the file that was read (`bill.cdx.json`) and a volume-GUID path under its drive letter. When
   neither passes (a name only the `\\?\` prefix reaches; a volume with no drive letter), the
-  run-level results point at the placeholder used for a target with no name (`sbom`, `image`,
-  `target` or the ecosystem key) and the run says so on stderr. A location is never written
-  that opens a file other than the one scanned. A UNC path on `localhost` is written with an
+  results about the target as a whole carry no `locations` at all: a placeholder such as `target`
+  would be a relative path, and beside a file of that name it opened that file. The statements
+  themselves stay, as results and as notifications; a `warning` notification in the run and a
+  line on stderr say that they point nowhere and why, when the run has such a result. GitHub
+  documents `locations[]` as required, so it may not show these results; that has not been
+  tested by an upload. A location is never written that opens
+  a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
+  path is written, so two images of one layout have two locations and each scans again as
+  itself; if the rewritten path with its selector happens to be a directory of its own, the
+  location is left out as above, because it would name that directory. A UNC path on `localhost` is written with an
   empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
   refuses. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`

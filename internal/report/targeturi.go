@@ -41,18 +41,23 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 	}
 	for _, prefix := range localImagePrefixes {
 		if rest, ok := strings.CutPrefix(target, prefix); ok {
-			// A caller that checked the path (scancmd, on Windows) passes the
-			// one to write; otherwise the path is the target's own.
+			// A caller that knows the path (scancmd) passes the one to write,
+			// with a layout's selector kept apart from it (LayoutLocation);
+			// otherwise the path is the target's own.
+			selector := ""
 			if localPath != "" {
-				rest = localPath
+				rest, selector, _ = strings.Cut(localPath, NoFileLocation)
 			}
 			if windows {
 				rest = windowsPath(rest)
 			}
+			// The selector is a name inside the layout, not a path: its
+			// separators are not turned. A ref name `a\b` written `a/b`
+			// names no image.
 			if strings.HasPrefix(rest, "//") {
-				return prefix + afterScheme(rest, windows)
+				return prefix + afterScheme(rest, windows) + escapeSegments(selector)
 			}
-			return prefix + escapeSegments(rest)
+			return prefix + escapeSegments(rest) + escapeSegments(selector)
 		}
 	}
 	if localPath != "" {
@@ -94,8 +99,7 @@ func fileURI(p string, windows bool) string {
 
 // NoFileLocation is the localPath a caller passes when the scanned target has
 // no file URI that is safe to write (QA 2026-12-08): the run-level results
-// then point at the placeholder each uses for a target with no name. It is a
-// NUL, which no path holds.
+// then carry no location. It is a NUL, which no path holds.
 //
 // Windows is where this happens. Under the extended-length prefix `\\?\`
 // every name is taken as written, so `bill.cdx.json.` is a file of its own
@@ -111,6 +115,16 @@ func fileURI(p string, windows bool) string {
 // from the spelling, here or anywhere: scancmd opens the path a URI would
 // carry both ways and compares the file with the one the scan read.
 var NoFileLocation = string(rune(0))
+
+// LayoutLocation is the localPath for an oci-dir: target: the layout's
+// directory, and the `@which` that picks one of its images, "" when there is
+// none. They travel apart because only the first is a path.
+func LayoutLocation(dir, selector string) string {
+	if selector == "" {
+		return dir
+	}
+	return dir + NoFileLocation + selector
+}
 
 // WindowsURIPath is the absolute Windows path the URI written for p carries,
 // separators turned back, and whether there is one: a drive path or a UNC

@@ -50,8 +50,10 @@ All notable changes to this project are documented here. The format follows
   tried. So `bill.cdx.json.` typed with no `\\?\` prefix is located by the file that was read,
   and a volume-GUID path under its drive letter. A name only the `\\?\` prefix reaches, one
   ending in a dot or a space, has no URI that opens the same file in Python, Node and .NET
-  alike (measured: each form opened `bill.cdx.json` in at least one of them), so its run-level
-  results point at a placeholder and the run warns on stderr.
+  alike (measured: each form opened `bill.cdx.json` in at least one of them), so its results
+  about the target carry no location, and a notification in the run and a line on stderr say so
+  when the run has such a result. An `oci-dir:` target keeps its `@` selector on the path that
+  is written.
 - The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an

@@ -37,6 +37,24 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	sum := Summarize(res, cat, unread, cov)
 	// Where the run-level results point: the target, as a URI (QA 2026-12-08).
 	targetURI := targetLocationURI(target, localPath)
+	// A target the caller found no safe file URI for gets no location at
+	// all. The first version wrote a placeholder (`target`, `sbom`, `image`,
+	// the ecosystem key), which is a relative path like any other: scanned
+	// beside a file of that name, the result's link opened that file. The
+	// statement itself is kept, as a result and as a notification, and one
+	// more notification says why it points nowhere.
+	unlocated := 0
+	targetLocations := func(fallback string) []sarifLocation {
+		if localPath == NoFileLocation {
+			unlocated++
+			return nil
+		}
+		uri := targetURI
+		if uri == "" {
+			uri = fallback
+		}
+		return []sarifLocation{{PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}}}}
+	}
 
 	rules := make([]sarifRule, 0, len(res.Findings)+1)
 	results := make([]sarifResult, 0, len(res.Findings)+len(res.Suppressed)+len(res.Skipped))
@@ -153,18 +171,12 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		if len(res.Skipped) == 0 {
 			rules = append(rules, notEvaluatedRule())
 		}
-		uri := targetURI
-		if uri == "" {
-			uri = "sbom"
-		}
 		for _, k := range skips {
 			results = append(results, sarifResult{
-				RuleID:  notEvaluatedRuleID,
-				Level:   k.level,
-				Message: sarifText{Text: k.text},
-				Locations: []sarifLocation{{
-					PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}},
-				}},
+				RuleID:    notEvaluatedRuleID,
+				Level:     k.level,
+				Message:   sarifText{Text: k.text},
+				Locations: targetLocations("sbom"),
 				// Keyed on the kind alone, not the count: the alert is "this
 				// target has components without a version", and should stay
 				// one alert while the number moves.
@@ -241,17 +253,12 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// D111 emits this result precisely because GitHub shows only
 			// results. The target is the artifact the invocation scanned, which
 			// is what the frozen key is a fact about.
-			uri := targetURI
-			if uri == "" {
-				uri = k.Ecosystem
-			}
+			locations := targetLocations(k.Ecosystem)
 			results = append(results, sarifResult{
-				RuleID:  frozenDataRuleID,
-				Level:   "note",
-				Message: sarifText{Text: msg},
-				Locations: []sarifLocation{{
-					PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}},
-				}},
+				RuleID:    frozenDataRuleID,
+				Level:     "note",
+				Message:   sarifText{Text: msg},
+				Locations: locations,
 				// Keyed on the key alone: the date is fixed once a key freezes
 				// (Provenance.Frozen's own contract), but if a rebuild ever moved
 				// it the alert should stay the same alert.
@@ -273,7 +280,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// only when the scan reports application packages as not read, which is
 	// every image scan today and no other target kind; the rule is declared
 	// in this same branch (D55).
-	if s := cov.InventoryScope; s != nil && s.ApplicationPackages != ScopeRead {
+	if s := cov.InventoryScope; inventoryScopeResult(cov) {
 		rules = append(rules, inventoryScopeRule())
 		msg := "This image scan read OS packages, not the application packages installed in the " +
 			"image (npm, Python, Java, Go binaries); vulnerabilities in those were not checked."
@@ -283,17 +290,12 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			msg = "This image scan read OS packages plus " + read + "; the other application packages -- " +
 				notRead + ", node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked."
 		}
-		uri := targetURI
-		if uri == "" {
-			uri = "image"
-		}
+		locations := targetLocations("image")
 		results = append(results, sarifResult{
-			RuleID:  inventoryScopeRuleID,
-			Level:   "note",
-			Message: sarifText{Text: msg},
-			Locations: []sarifLocation{{
-				PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}},
-			}},
+			RuleID:    inventoryScopeRuleID,
+			Level:     "note",
+			Message:   sarifText{Text: msg},
+			Locations: locations,
 			// Keyed on the rule alone, not the target: CI scans a per-commit
 			// tag or a per-run archive path, and a fingerprint on that string
 			// would close the alert and open a new one on every upload,
@@ -309,20 +311,19 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	for _, s := range cov.AssessmentScope() {
 		rules = append(rules, assessmentScopeRule())
 		msg := assessmentScopeMessage(s)
-		uri := targetURI
-		if uri == "" {
-			uri = "target"
-		}
+		locations := targetLocations("target")
 		results = append(results, sarifResult{
-			RuleID:  assessmentScopeRuleID,
-			Level:   "note",
-			Message: sarifText{Text: msg},
-			Locations: []sarifLocation{{
-				PhysicalLocation: sarifPhysical{ArtifactLocation: sarifArtifact{URI: uri}},
-			}},
+			RuleID:              assessmentScopeRuleID,
+			Level:               "note",
+			Message:             sarifText{Text: msg},
+			Locations:           locations,
 			PartialFingerprints: map[string]string{fingerprintKey: hash(assessmentScopeRuleID)},
 		})
 		notes = append(notes, sarifNotification{Level: "note", Message: sarifText{Text: msg}})
+	}
+
+	if unlocated > 0 {
+		notes = append(notes, sarifNotification{Level: "warning", Message: sarifText{Text: noTargetLocationNote}})
 	}
 
 	separateInstalls(results, instances)
@@ -925,9 +926,12 @@ type sarifResult struct {
 	// none of them, and an empty array is how a result says "not
 	// suppressed" in a run that records suppressions (markUnsuppressed).
 	// Absent on every result of a run with no suppressed finding, as before.
-	Suppressions        *[]sarifSuppression `json:"suppressions,omitempty"`
-	Locations           []sarifLocation     `json:"locations"`
-	PartialFingerprints map[string]string   `json:"partialFingerprints"`
+	Suppressions *[]sarifSuppression `json:"suppressions,omitempty"`
+	// Omitted for a result about a target that has no safe file URI
+	// (NoFileLocation): a location that names nothing is left out, not
+	// written as an empty list.
+	Locations           []sarifLocation   `json:"locations,omitempty"`
+	PartialFingerprints map[string]string `json:"partialFingerprints"`
 }
 
 // sarifSuppression is one entry of a result's suppressions array. Kind
@@ -1064,4 +1068,34 @@ func groupRule(id string, fs []matcher.Finding) sarifRule {
 	help := strings.Join(helps, "\n")
 	r.Help = &sarifHelp{Text: help, Markdown: "```\n" + help + "```\n"}
 	return r
+}
+
+// noTargetLocationNote is the notification a run carries when its results
+// about the whole target have no location (QA 2026-12-08). A reader of the
+// SARIF file alone sees results that point nowhere; this says it is on
+// purpose, and why. scancmd prints the same on stderr.
+//
+// It names no one cause: a name ending in a dot or a space, an alternate data
+// stream and a volume with no drive letter all end here, and the renderer is
+// not told which. It makes no claim about what a consumer does with a result
+// that has no location either. GitHub documents `locations[]` as required and
+// nobody has uploaded such a file to find out.
+const noTargetLocationNote = "The results about the scanned target as a whole carry no location: no file URI for the target " +
+	"opens, in every reader, the file that was scanned, and a location that could open another file is not written. " +
+	"This happens on Windows, for a path that readers resolve differently (a name ending in a dot or a space, " +
+	"an alternate data stream, a volume with no drive letter). " +
+	"A consumer that requires a location may not show these results; the same statements are in this run's notifications."
+
+// SARIFHasTargetResults reports whether a SARIF run for this scan carries a
+// result about the scanned target as a whole: a catalog skip, a frozen key,
+// the inventory scope or the assessment scope. scancmd asks before it warns
+// that such results have no location; a run with none of them has nothing to
+// warn about.
+func SARIFHasTargetResults(cat cyclonedx.Stats, cov Coverage) bool {
+	return len(catalogSkips(cat)) > 0 || len(frozenCoverage(cov)) > 0 || inventoryScopeResult(cov) || len(cov.AssessmentScope()) > 0
+}
+
+// inventoryScopeResult reports whether the run carries the D141 result.
+func inventoryScopeResult(cov Coverage) bool {
+	return cov.InventoryScope != nil && cov.InventoryScope.ApplicationPackages != ScopeRead
 }

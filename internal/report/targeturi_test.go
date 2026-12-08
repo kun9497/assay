@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -69,6 +70,14 @@ func TestTargetLocationURI(t *testing.T) {
 		// keeps the prefix.
 		{name: "oci layout, path given by the caller", target: `oci-dir:lay.`, localPath: `\\?\C:\qa\lay`, windows: true,
 			want: "oci-dir:C:/qa/lay", scheme: "oci-dir", opaque: "C:/qa/lay"},
+		// A layout's selector is a name, not a path: its backslash is encoded
+		// as itself and its slash stays a slash.
+		{name: "oci layout, caller's path with a selector", target: `oci-dir:C:layout@a\b/c`, localPath: LayoutLocation(`\\?\C:\qa\layout`, `@a\b/c`), windows: true,
+			want: "oci-dir:C:/qa/layout@a%5Cb/c", scheme: "oci-dir", opaque: "C:/qa/layout@a%5Cb/c"},
+		{name: "oci layout, relative path with a selector", target: `oci-dir:lay\out@a\b`, localPath: LayoutLocation(`lay\out`, `@a\b`), windows: true,
+			want: "oci-dir:lay/out@a%5Cb", scheme: "oci-dir", opaque: "lay/out@a%5Cb"},
+		{name: "oci layout with a selector, off Windows", target: "oci-dir:lay/out@docker.io/library/alpine:3.19", localPath: LayoutLocation("lay/out", "@docker.io/library/alpine:3.19"),
+			want: "oci-dir:lay/out@docker.io/library/alpine:3.19", scheme: "oci-dir", opaque: "lay/out@docker.io/library/alpine:3.19"},
 		{name: "docker archive, path given by the caller", target: `docker-archive:img.tar.`, localPath: `\\?\C:\qa\img #1.tar`, windows: true,
 			want: "docker-archive:C:/qa/img%20%231.tar", scheme: "docker-archive", opaque: "C:/qa/img%20%231.tar"},
 		// On any other host a trailing dot is an ordinary character, and so
@@ -177,31 +186,117 @@ func TestSARIF_EveryRunLevelResultUsesTheTargetURI(t *testing.T) {
 	}
 }
 
-// A target with no file URI still gets a location on every run-level result:
-// the placeholder each uses for a target with no name, never the raw path.
-func TestSARIF_UnnameableTargetGetsThePlaceholders(t *testing.T) {
+// A target with no safe file URI gets no location on its run-level results
+// (QA 2026-12-08). The first version wrote a placeholder there, `target` or
+// `sbom` or `image` or the ecosystem key, and a placeholder is a relative
+// path: scanned beside a file named `target`, the link opened that file.
+// The statements stay, as results and as notifications, and the run says in
+// a notification of its own why they point nowhere.
+func TestSARIF_UnnameableTargetGetsNoLocation(t *testing.T) {
 	cov := Coverage{
 		Keys:           []CoverageRecord{{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"}},
 		InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead},
 	}
 	cat := cyclonedx.Stats{Components: 2, Cataloged: 1, SkippedNoVersion: 1}
 	path := strings.Join([]string{"", "", "?", "C:", "d", "bill.cdx.json."}, string(rune(92)))
-	var buf bytes.Buffer
-	if _, err := SARIF(&buf, matcher.Result{}, cat, nil, path, NoFileLocation, "v0", EOLStatus{}, cov); err != nil {
-		t.Fatal(err)
+	render := func(localPath string) (sarifDocument, map[string]any) {
+		t.Helper()
+		var buf bytes.Buffer
+		if _, err := SARIF(&buf, matcher.Result{}, cat, nil, path, localPath, "v0", EOLStatus{}, cov); err != nil {
+			t.Fatal(err)
+		}
+		var doc sarifDocument
+		var raw map[string]any
+		if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(buf.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		return doc, raw
 	}
-	var doc sarifDocument
-	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
-		t.Fatal(err)
+	notes := func(doc sarifDocument) []string {
+		var out []string
+		for _, n := range doc.Runs[0].Invocations[0].ToolExecutionNotifications {
+			out = append(out, n.Level+": "+n.Message.Text)
+		}
+		return out
 	}
-	want := map[string]string{notEvaluatedRuleID: "sbom", frozenDataRuleID: "Alpine:v3.19", inventoryScopeRuleID: "image", assessmentScopeRuleID: "target"}
-	for _, r := range doc.Runs[0].Results {
-		if got := r.Locations[0].PhysicalLocation.ArtifactLocation.URI; got != want[r.RuleID] {
-			t.Errorf("%s location = %q, want the placeholder %q", r.RuleID, got, want[r.RuleID])
+
+	located, _ := render(path)
+	doc, raw := render(NoFileLocation)
+	rules := map[string]bool{}
+	for i, r := range doc.Runs[0].Results {
+		rules[r.RuleID] = true
+		if len(r.Locations) != 0 {
+			t.Errorf("%s has the location %+v; want none", r.RuleID, r.Locations)
+		}
+		// Left out, not written as an empty list or null.
+		if _, has := raw["runs"].([]any)[0].(map[string]any)["results"].([]any)[i].(map[string]any)["locations"]; has {
+			t.Errorf("%s carries a locations property", r.RuleID)
+		}
+		// The statement itself is what it was.
+		if r.Message.Text != located.Runs[0].Results[i].Message.Text || r.Level != located.Runs[0].Results[i].Level {
+			t.Errorf("%s: message or level changed with the location", r.RuleID)
 		}
 	}
-	if len(doc.Runs[0].Results) != 4 {
-		t.Errorf("%d results, want the four run-level rules", len(doc.Runs[0].Results))
+	for _, rule := range []string{notEvaluatedRuleID, frozenDataRuleID, inventoryScopeRuleID, assessmentScopeRuleID} {
+		if !rules[rule] {
+			t.Errorf("the %s result is gone", rule)
+		}
+	}
+	// Every notification of the located run is still there, and one more.
+	got, before := notes(doc), notes(located)
+	if len(got) != len(before)+1 || !reflect.DeepEqual(got[:len(before)], before) || got[len(before)] != "warning: "+noTargetLocationNote {
+		t.Errorf("notifications = %q\nwant the located run's %q and the no-location warning", got, before)
+	}
+	for _, n := range before {
+		if strings.Contains(n, "carry no location") {
+			t.Errorf("a located run says its results have no location: %q", n)
+		}
+	}
+}
+
+// scancmd warns on stderr only when the run has a result about the target,
+// so the predicate it asks must agree with what the renderer writes: a
+// result without a location exists exactly when the predicate says so.
+func TestSARIFHasTargetResults_AgreesWithTheRenderer(t *testing.T) {
+	alpine := []CoverageRecord{{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageLive}}
+	for name, tc := range map[string]struct {
+		cat  cyclonedx.Stats
+		cov  Coverage
+		want bool // stated, so the two cannot be wrong together
+	}{
+		"nothing about the target": {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageLive}}}, false},
+		"no version":               {cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}, Coverage{}, true},
+		"no purl":                  {cyclonedx.Stats{Components: 1, SkippedNoPURL: 1}, Coverage{}, true},
+		"frozen key":               {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"}}}, true},
+		"inventory scope":          {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead}}, true},
+		"inventory read":           {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeRead}}, false},
+		"assessment scope":         {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: alpine}, true},
+	} {
+		var buf bytes.Buffer
+		if _, err := SARIF(&buf, matcher.Result{}, tc.cat, nil, "t", NoFileLocation, "v0", EOLStatus{}, tc.cov); err != nil {
+			t.Fatal(err)
+		}
+		var doc sarifDocument
+		if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+			t.Fatal(err)
+		}
+		unlocated, warned := 0, false
+		for _, r := range doc.Runs[0].Results {
+			if len(r.Locations) == 0 {
+				unlocated++
+			}
+		}
+		for _, inv := range doc.Runs[0].Invocations {
+			for _, n := range inv.ToolExecutionNotifications {
+				warned = warned || n.Message.Text == noTargetLocationNote
+			}
+		}
+		if got := SARIFHasTargetResults(tc.cat, tc.cov); got != tc.want || got != (unlocated > 0) || got != warned {
+			t.Errorf("%s: SARIFHasTargetResults = %v, the run has %d unlocated results and warned = %v; want %v for all three", name, got, unlocated, warned, tc.want)
+		}
 	}
 }
 
