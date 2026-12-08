@@ -165,6 +165,7 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		// browser normalises it, not as typed.
 		"fullwidth x in a number":    "https://256.256.256.0" + string(rune(0xff58)) + "10/advisory",
 		"Hebrew and Latin mixed":     "https://" + string(rune(0x5d0)) + "a.example/advisory",
+		"a joiner out of context":    "https://a" + string(rune(0x200d)) + "b.example/security",
 		"not punycode":               "https://xn--a.example/advisory",
 		"punycode of nothing valid":  "https://xn--abcdef.example/advisory",
 		"fullwidth dot, empty label": "https://ubuntu" + string(rune(0xff0e)) + string(rune(0xff0e)) + "com/security",
