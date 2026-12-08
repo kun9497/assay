@@ -867,35 +867,74 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	}
 	dotted := "oci-dir:" + extended(layoutDir) + "@stable."
 	wantDotted := digestOf(dotted)
-	rescan := func(stage string) {
+	// scopeResult scans target as SARIF and returns the location of its
+	// inventory-scope result, "" for none, with the run's notifications and
+	// stderr. There must be exactly one such result: every check below is
+	// about that result's location, and a loop that looked for it and found
+	// none would check nothing and pass (the review of f286c3a: with the
+	// result removed from the document, this test stayed green).
+	scopeResult := func(stage, target string) (uri, notes, stderr string) {
 		t.Helper()
-		if got := digestOf(dotted); got != wantDotted {
-			t.Fatalf("%s: %q no longer scans as the image it is", stage, dotted)
-		}
-		results, notes, stderr := sarifDocOf(t, db, dotted)
+		results, noteList, stderr := sarifDocOf(t, db, target)
+		count := 0
 		for _, r := range results {
-			if r[0] != "assay/inventory-scope" {
-				continue
+			if r[0] == "assay/inventory-scope" {
+				count++
+				uri = r[1]
 			}
-			if r[1] == "" {
-				if !strings.Contains(stderr, "carry no location") || !strings.Contains(strings.Join(notes, "\n"), "carry no location") {
-					t.Errorf("%s: no location and nothing says so\nstderr: %s", stage, stderr)
-				}
-				if stage == "no sibling" {
-					t.Errorf("%s: the location was left out although nothing collides with it", stage)
-				}
-				continue
-			}
-			again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := digestOf("oci-dir:" + again); got != wantDotted {
-				t.Errorf("%s: %q is image %s, but its location %q scans as %s", stage, dotted, wantDotted, r[1], got)
-			}
+		}
+		if count != 1 {
+			t.Fatalf("%s: %q has %d inventory-scope results, want exactly 1; the statement about the target must stay whether or not it has a location\nresults: %v",
+				stage, target, count, results)
+		}
+		return uri, strings.Join(noteList, "\n"), stderr
+	}
+	// rescanned is the image a written location selects when it is decoded
+	// once and scanned again.
+	rescanned := func(uri string) string {
+		t.Helper()
+		rest, ok := strings.CutPrefix(uri, "oci-dir:")
+		if !ok {
+			t.Fatalf("location %q is not an oci-dir: one", uri)
+		}
+		again, err := url.PathUnescape(rest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digestOf("oci-dir:" + again)
+	}
+	// saysWhy reports whether a run with no location said so in both places.
+	saysWhy := func(notes, stderr string) bool {
+		return strings.Contains(stderr, "carry no location") && strings.Contains(notes, "carry no location")
+	}
+	// located holds the other side: a run that wrote a location says in
+	// neither place that it has none. Either one saying so is a false
+	// warning, so this is an OR where saysWhy is an AND.
+	located := func(stage, uri, notes, stderr string) {
+		t.Helper()
+		if strings.Contains(stderr, "carry no location") || strings.Contains(notes, "carry no location") {
+			t.Errorf("%s: the run says its results carry no location, and one is at %q\nstderr: %s\nnotifications: %s", stage, uri, stderr, notes)
 		}
 	}
-	rescan("no sibling")
+
+	// No sibling: nothing collides, so the location is written and selects
+	// the image that was scanned.
+	if got := digestOf(dotted); got != wantDotted {
+		t.Fatalf("%q does not scan as the image it is", dotted)
+	}
+	uri, notes, stderr := scopeResult("no sibling", dotted)
+	if uri == "" {
+		t.Errorf("no sibling: the location was left out although nothing collides with it\nstderr: %s", stderr)
+	} else if got := rescanned(uri); got != wantDotted {
+		t.Errorf("no sibling: %q is image %s, but its location %q scans as %s", dotted, wantDotted, uri, got)
+	}
+	if uri != "" {
+		located("no sibling", uri, notes, stderr)
+	}
+
+	// Beside a directory `layout@stable`: the scan itself is unchanged, the
+	// result stays, and its location either still selects that image or is
+	// left out with the reason on stderr and in a notification.
 	stable := filepath.Join(dir, "layout@stable")
 	stp, err := layout.Write(stable, empty.Index)
 	if err != nil {
@@ -904,7 +943,19 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	if err := stp.AppendImage(image("stable sibling")); err != nil {
 		t.Fatal(err)
 	}
-	rescan("beside a directory layout@stable")
+	if got := digestOf(dotted); got != wantDotted {
+		t.Fatalf("beside layout@stable: %q no longer scans as the image it is (%s, want %s)", dotted, got, wantDotted)
+	}
+	uri, notes, stderr = scopeResult("beside layout@stable", dotted)
+	switch {
+	case uri == "" && !saysWhy(notes, stderr):
+		t.Errorf("beside layout@stable: no location, and stderr and the notifications do not both say why\nstderr: %s\nnotifications: %s", stderr, notes)
+	case uri != "":
+		located("beside layout@stable", uri, notes, stderr)
+		if got := rescanned(uri); got != wantDotted {
+			t.Errorf("beside layout@stable: %q is image %s, but its location %q scans as %s", dotted, wantDotted, uri, got)
+		}
+	}
 
 	// The same layout through this machine's own share: `\\localhost\C$`.
 	// A file URI cannot name localhost as a server, but this location is
@@ -916,20 +967,14 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 		for _, sel := range []string{"@one", "@two"} {
 			target := "oci-dir:" + share + sel
 			want := digestOf(target)
-			results, _, _ := sarifDocOf(t, db, target)
-			for _, r := range results {
-				if r[0] != "assay/inventory-scope" {
-					continue
-				}
-				again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				if r[1] == "" {
-					t.Errorf("%q: no location for an ordinary share path", target)
-				} else if got := digestOf("oci-dir:" + again); got != want {
-					t.Errorf("%q is image %s, but its location %q scans as %s", target, want, r[1], got)
-				}
+			uri, notes, stderr := scopeResult("share", target)
+			if uri == "" {
+				t.Errorf("%q: no location for an ordinary share path", target)
+				continue
+			}
+			located("share "+sel, uri, notes, stderr)
+			if got := rescanned(uri); got != want {
+				t.Errorf("%q is image %s, but its location %q scans as %s", target, want, uri, got)
 			}
 		}
 	}
@@ -948,17 +993,13 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	// With that sibling present, image "two" still scans again as itself:
 	// `layout@two` is no directory, so the selector is still a selector.
 	want := digestOf("oci-dir:" + drive + "layout@two")
-	results, notes, stderr := sarifDocOf(t, db, "oci-dir:"+drive+"layout@two")
-	for _, r := range results {
-		if r[0] != "assay/inventory-scope" || r[1] == "" {
-			continue
-		}
-		again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := digestOf("oci-dir:" + again); got != want {
-			t.Errorf("image two's location %q scans as %s, want %s", r[1], got, want)
+	uri, notes, stderr = scopeResult("beside layout@one", "oci-dir:"+drive+"layout@two")
+	if uri == "" {
+		t.Errorf("beside layout@one: image two lost its location although nothing collides with it\nstderr: %s", stderr)
+	} else {
+		located("beside layout@one", uri, notes, stderr)
+		if got := rescanned(uri); got != want {
+			t.Errorf("image two's location %q scans as %s, want %s", uri, got, want)
 		}
 	}
 	// And the case itself: make `layout@two` a directory too, so the
@@ -978,23 +1019,14 @@ func TestRun_SARIFLayoutLocationKeepsItsSelector(t *testing.T) {
 	if got := digestOf(target); got != want {
 		t.Fatalf("%q is not image two of the layout (%s, want %s)", target, got, want)
 	}
-	results, notes, stderr = sarifDocOf(t, db, target)
-	for _, r := range results {
-		if r[0] != "assay/inventory-scope" {
-			continue
-		}
-		if r[1] != "" {
-			again, err := url.PathUnescape(strings.TrimPrefix(r[1], "oci-dir:"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := digestOf("oci-dir:" + again); got != want {
-				t.Errorf("%q: location %q scans as %s, the sibling directory, want %s", target, r[1], got, want)
-			}
-			continue
-		}
-		if !strings.Contains(stderr, "carry no location") || !strings.Contains(strings.Join(notes, "\n"), "carry no location") {
-			t.Errorf("%q: no location and nothing says so\nstderr: %s", target, stderr)
+	uri, notes, stderr = scopeResult("beside layout@two", target)
+	switch {
+	case uri == "" && !saysWhy(notes, stderr):
+		t.Errorf("%q: no location, and stderr and the notifications do not both say why\nstderr: %s", target, stderr)
+	case uri != "":
+		located("beside layout@two", uri, notes, stderr)
+		if got := rescanned(uri); got != want {
+			t.Errorf("%q: location %q scans as %s, the sibling directory, want %s", target, uri, got, want)
 		}
 	}
 }

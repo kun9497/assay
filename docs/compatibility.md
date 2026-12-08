@@ -226,9 +226,39 @@ here:
   path is written, so two images of one layout have two locations and each scans again as
   itself; if the path as written, with its selector, is read back as a directory of its own, the
   location is left out as above, because it would name that directory. That is judged on the
-  written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. A UNC path on `localhost` is written with an
-  empty authority (`file:////localhost/share/...`), which Python and .NET open and Node
-  refuses. (QA 2026-12-08)
+  written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. (QA 2026-12-08)
+- Scanning an image again from its location. The location is a URI and `assay scan` takes a
+  path, so the location is percent-decoded once and passed as one argument; nothing decodes a
+  target for you, because `%20` can be part of a real name. A layout in a directory `QA images`
+  is located as `oci-dir:QA%20images@stable`. Pasted as it stands, that is the directory
+  `QA%20images`, which may exist and hold another image: measured with both directories present
+  and a `stable` image in each, the pasted location scanned a different image, and both scans
+  exited 0. Decoded once, it is the target that was scanned:
+
+  ```powershell
+  $uri = 'oci-dir:QA%20images@stable'
+  assay scan ([uri]::UnescapeDataString($uri)) --output json
+  ```
+
+  ```sh
+  uri='oci-dir:QA%20images@stable'
+  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
+  ```
+
+  The sh line writes the decoded bytes as they are, so a name outside ASCII arrives whole
+  whatever the terminal's encoding is. The two runs are the same image when their manifest
+  digests are equal: `provenance.target.image.manifestDigest` in a JSON report, and
+  `runs[0].properties.provenance.target.image.manifestDigest` in the SARIF report the location
+  came from. One kind of name these two decoders do not restore: a name that is not valid
+  Unicode (a lone surrogate on Windows; on Linux the sh line does restore a byte that is not
+  UTF-8, and PowerShell does not). (QA 2026-12-08)
+- A path on the server `localhost` is written two ways, by what reads it. A file or a directory
+  is a file URI with an empty authority, `file:////localhost/share/sbom.json`, because a file
+  URI's `localhost` means this machine's own path and not a share; Python and .NET open it and
+  Node refuses it. An image is not a file URI: `oci-dir://localhost/share/layout@stable` and
+  `docker-archive://localhost/share/image.tar` keep the server where a UNC path has it, and
+  decoded once they are the target to scan again (`oci-dir://localhost/share/layout@stable` is
+  the layout `\\localhost\share\layout`). (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
   array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 
