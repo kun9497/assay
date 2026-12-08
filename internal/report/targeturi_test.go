@@ -255,16 +255,17 @@ func TestSARIF_UnnameableTargetGetsNoLocation(t *testing.T) {
 func TestSARIFHasTargetResults_AgreesWithTheRenderer(t *testing.T) {
 	alpine := []CoverageRecord{{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageLive}}
 	for name, tc := range map[string]struct {
-		cat cyclonedx.Stats
-		cov Coverage
+		cat  cyclonedx.Stats
+		cov  Coverage
+		want bool // stated, so the two cannot be wrong together
 	}{
-		"nothing about the target": {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageLive}}}},
-		"no version":               {cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}, Coverage{}},
-		"no purl":                  {cyclonedx.Stats{Components: 1, SkippedNoPURL: 1}, Coverage{}},
-		"frozen key":               {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"}}}},
-		"inventory scope":          {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead}}},
-		"inventory read":           {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeRead}}},
-		"assessment scope":         {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: alpine}},
+		"nothing about the target": {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageLive}}}, false},
+		"no version":               {cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}, Coverage{}, true},
+		"no purl":                  {cyclonedx.Stats{Components: 1, SkippedNoPURL: 1}, Coverage{}, true},
+		"frozen key":               {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: []CoverageRecord{{Ecosystem: "npm", Packages: 1, Evaluated: 1, State: CoverageFrozen, FrozenSince: "2026-08-01"}}}, true},
+		"inventory scope":          {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeNotRead}}, true},
+		"inventory read":           {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{InventoryScope: &InventoryScopeRecord{ApplicationPackages: ScopeRead}}, false},
+		"assessment scope":         {cyclonedx.Stats{Components: 1, Cataloged: 1}, Coverage{Keys: alpine}, true},
 	} {
 		var buf bytes.Buffer
 		if _, err := SARIF(&buf, matcher.Result{}, tc.cat, nil, "t", NoFileLocation, "v0", EOLStatus{}, tc.cov); err != nil {
@@ -285,8 +286,8 @@ func TestSARIFHasTargetResults_AgreesWithTheRenderer(t *testing.T) {
 				warned = warned || n.Message.Text == noTargetLocationNote
 			}
 		}
-		if want := SARIFHasTargetResults(tc.cat, tc.cov); want != (unlocated > 0) || want != warned {
-			t.Errorf("%s: SARIFHasTargetResults = %v, the run has %d unlocated results and warned = %v", name, want, unlocated, warned)
+		if got := SARIFHasTargetResults(tc.cat, tc.cov); got != tc.want || got != (unlocated > 0) || got != warned {
+			t.Errorf("%s: SARIFHasTargetResults = %v, the run has %d unlocated results and warned = %v; want %v for all three", name, got, unlocated, warned, tc.want)
 		}
 	}
 }
