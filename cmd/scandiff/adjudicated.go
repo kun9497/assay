@@ -73,11 +73,16 @@ func (a GrypeOnlyAdjudication) String() string {
 //     host "https" and an empty port).
 //   - A bracketed host is an IPv6 address.
 //   - A host whose last label is a number is an IPv4 address and must be a
-//     valid one, as a browser reads it.
+//     valid dotted-decimal one. A browser also reads a `0x` label as a
+//     number, so that spelling is a number here too and is refused: an
+//     advisory page is not cited by a hex address.
+//   - Neither kind of address may be the unspecified one (`0.0.0.0`, `::`).
 //   - Any other host is a name: labels of letters, digits and hyphens, none
 //     empty, none starting or ending with a hyphen. One label is a name
-//     (an intranet host); a final dot is the root and is allowed; letters
-//     outside ASCII are letters.
+//     (an intranet host); a final dot is the root and is allowed. Letters
+//     outside ASCII are letters, and a combining mark may follow one; digits
+//     are ASCII's, since a browser folds the others to those and a label of
+//     fullwidth digits would be the number this rule refuses.
 func isHTTPSURL(s string) bool {
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
@@ -104,31 +109,45 @@ func isHTTPSURL(s string) bool {
 func isURLHost(h string, bracketed bool) bool {
 	if bracketed {
 		addr, err := netip.ParseAddr(h)
-		return err == nil && addr.Is6() && addr.Zone() == ""
+		return err == nil && addr.Is6() && addr.Zone() == "" && !addr.IsUnspecified()
 	}
 	h = strings.TrimSuffix(h, ".")
 	labels := strings.Split(h, ".")
-	if last := labels[len(labels)-1]; last != "" && strings.Trim(last, "0123456789") == "" {
+	if isNumberLabel(labels[len(labels)-1]) {
 		addr, err := netip.ParseAddr(h)
-		return err == nil && addr.Is4()
+		return err == nil && addr.Is4() && !addr.IsUnspecified()
 	}
 	for _, l := range labels {
 		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
 			return false
 		}
-		for _, r := range l {
+		for i, r := range l {
 			switch {
 			case r == '-':
 			case r < 0x80:
 				if !isAlnum(byte(r)) {
 					return false
 				}
-			case !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r):
+			case unicode.IsLetter(r):
+			case unicode.IsMark(r) && i > 0:
+			default:
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// isNumberLabel reports whether a host's last label makes the host a number
+// to a URL parser: decimal digits, or `0x` and hex digits.
+func isNumberLabel(l string) bool {
+	if l == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(l), "0x"); ok {
+		return strings.Trim(rest, "0123456789abcdef") == ""
+	}
+	return strings.Trim(l, "0123456789") == ""
 }
 
 func isAlnum(c byte) bool {
