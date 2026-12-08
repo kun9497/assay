@@ -192,6 +192,7 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 		// that is not the last label is a name.
 		"https://caf" + string([]rune{'e', 0x301}) + ".example/security",
 		"https://0x10.example/security",
+		"https://files.0xyz/security",
 		"https://x0.example0x/security",
 		"https://[::1]/security",
 		"https://ubuntu.com./security/CVE-2022-0563",
