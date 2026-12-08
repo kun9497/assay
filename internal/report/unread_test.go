@@ -148,7 +148,7 @@ type d109SARIF struct {
 func renderSARIF(t *testing.T, unread []dirscan.Unread) d109SARIF {
 	t.Helper()
 	var buf bytes.Buffer
-	if _, err := SARIF(&buf, matcher.Result{}, cleanCat, unread, "dir:.", "v0", EOLStatus{}, Coverage{}); err != nil {
+	if _, err := SARIF(&buf, matcher.Result{}, cleanCat, unread, "dir:.", "", "v0", EOLStatus{}, Coverage{}); err != nil {
 		t.Fatal(err)
 	}
 	var doc d109SARIF

@@ -45,7 +45,7 @@ func TestSARIF_AssessmentScopeResultHasALocationWithoutATarget(t *testing.T) {
 	cov := Coverage{Keys: []CoverageRecord{{Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: CoverageLive}}}
 	for target, want := range map[string]string{"": "target", "alpine:3.19": "alpine:3.19"} {
 		var buf bytes.Buffer
-		if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{Components: 1, Cataloged: 1}, nil, target, "v0", EOLStatus{}, cov); err != nil {
+		if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{Components: 1, Cataloged: 1}, nil, target, "", "v0", EOLStatus{}, cov); err != nil {
 			t.Fatal(err)
 		}
 		var doc sarifDocument
