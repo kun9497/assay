@@ -223,42 +223,60 @@ here:
   documents `locations[]` as required, so it may not show these results; that has not been
   tested by an upload. A location is never written that opens
   a file other than the one scanned. An `oci-dir:` target keeps its `@` selector on whichever
-  path is written, so two images of one layout have two locations and each scans again as
-  itself; if the path as written, with its selector, is read back as a directory of its own, the
+  path is written, so two images of one layout have two locations; if the path as written, with its selector, is read back as a directory of its own, the
   location is left out as above, because it would name that directory. That is judged on the
   written path, with no `\\?\` prefix: `layout@stable.` is read there as `layout@stable`. (QA 2026-12-08)
-- Scanning an image again from its location. The location is a URI and `assay scan` takes a
-  path, so the location is percent-decoded once and passed as one argument; nothing decodes a
-  target for you, because `%20` can be part of a real name. A layout in a directory `QA images`
-  is located as `oci-dir:QA%20images@stable`. Pasted as it stands, that is the directory
-  `QA%20images`, which may exist and hold another image: measured with both directories present
-  and a `stable` image in each, the pasted location scanned a different image, and both scans
-  exited 0. Decoded once, it is the target that was scanned:
+- Scanning the same image again. A location says which target a result is about; it is not
+  the handle for scanning that target again. It is a URI where `assay scan` takes a path, it is
+  relative to the directory the scan ran in when the target was typed that way, and it carries
+  neither the platform nor the image that was chosen. Measured: the location of a scan made with
+  `--platform linux/arm64` scanned again as `linux/amd64`; a relative location scanned from
+  another directory was another layout of the same name; and `oci-dir:QA%20images@stable` pasted
+  as it stands was the directory `QA%20images`. Each of those scanned another image and exited 0.
 
-  ```powershell
-  $uri = 'oci-dir:QA%20images@stable'
-  assay scan ([uri]::UnescapeDataString($uri)) --output json
+  What identifies the image is in the report, under `provenance.target.image` in a JSON report
+  and `runs[0].properties.provenance.target.image` in a SARIF one: `platform`, `manifestDigest`,
+  and `indexDigest` when the image was read out of a multi-platform entry. To scan an OCI layout
+  again, give three things:
+
+  ```
+  assay scan "oci-dir:/srv/images/app@sha256:1c1c7e4d075a4a3fcd4b54931a38221d007766c708866a3c42f7b599bdf847d1" --platform linux/arm64 --output json
   ```
 
-  ```sh
-  uri='oci-dir:QA%20images@stable'
-  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
-  ```
+  - the layout by its absolute path, wherever it is kept now. The report does not record the
+    directory the scan ran in;
+  - after the `@`, the digest of an entry of the layout's top-level `index.json`: the report's
+    `manifestDigest` when the report has no `indexDigest`, and its `indexDigest` when it has one
+    and that index is itself a top-level entry;
+  - `--platform` with the report's `platform`.
 
-  The sh line writes the decoded bytes as they are, so a name outside ASCII arrives whole
-  whatever the terminal's encoding is. The two runs are the same image when their manifest
-  digests are equal: `provenance.target.image.manifestDigest` in a JSON report, and
-  `runs[0].properties.provenance.target.image.manifestDigest` in the SARIF report the location
-  came from. One kind of name these two decoders do not restore: a name that is not valid
-  Unicode (a lone surrogate on Windows; on Linux the sh line does restore a byte that is not
-  UTF-8, and PowerShell does not). (QA 2026-12-08)
+  The two scans read the same image when a `manifestDigest` was read from both reports, the
+  original one and the new one, and the two values are equal in full. That comparison is the
+  only confirmation. A report that cannot be read, or one with no `manifestDigest`, leaves the
+  question open, and an empty value on both sides is not a match. What the new scan's exit code
+  was, and whether the command ran at all, confirm nothing by themselves.
+
+  The command is not always usable for the image that was scanned. It is refused (exit 2, no
+  report) when the image sits more than one index deep, because the report's `indexDigest` is
+  then an inner index and names no top-level entry, and when the report's `platform` is empty,
+  because the image's config names none. It can also be refused when the layout's `index.json`
+  gives an entry a platform its image's config does not have. In each of these nothing is
+  confirmed. A `docker-archive:` target has no entry to select: scan it again as
+  `docker-archive:` and the file's path, and compare `manifestDigest` in the same way. Assay
+  scans an archive that holds exactly one image and refuses any other. (QA 2026-12-08)
+- Other targets have no image to select, and what a report lets you compare is narrower. A file
+  target (an SBOM, a Go binary, a jar) carries `provenance.target.sha256`, the hash of the file:
+  equal hashes are the same file content. A directory target carries
+  `provenance.target.manifests[]`, one `path` and `sha256` for each manifest the scan read: equal
+  hashes say those manifests are the same, and say nothing of the rest of the directory.
+  (QA 2026-12-08)
 - A path on the server `localhost` is written two ways, by what reads it. A file or a directory
   is a file URI with an empty authority, `file:////localhost/share/sbom.json`, because a file
   URI's `localhost` means this machine's own path and not a share; Python and .NET open it and
   Node refuses it. An image is not a file URI: `oci-dir://localhost/share/layout@stable` and
-  `docker-archive://localhost/share/image.tar` keep the server where a UNC path has it, and
-  decoded once they are the target to scan again (`oci-dir://localhost/share/layout@stable` is
-  the layout `\\localhost\share\layout`). (QA 2026-12-08)
+  `docker-archive://localhost/share/image.tar` keep the server where a UNC path has it
+  (`oci-dir://localhost/share/layout@stable` is about the layout `\\localhost\share\layout`).
+  (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
   array (SARIF 2.1.0 §3.27.23). A run with no suppressed result carries the property on none.
 

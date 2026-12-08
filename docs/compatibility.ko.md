@@ -199,40 +199,58 @@
   그 파일이 열렸습니다. 문장 자체는 결과와 알림으로 그대로 남습니다. 그런 결과가 있는 실행에서는 실행의
   `warning` 알림과 stderr 한 줄이 위치가 없다는 사실과 이유를 밝힙니다. GitHub는 `locations[]`를 필수로
   문서화하므로 이런 결과를 표시하지 않을 수 있습니다. 업로드로 시험해 보지는 않았습니다. 스캔한 파일이 아닌 다른 파일을 여는 위치는 쓰지 않습니다. `oci-dir:` 대상은
-  어떤 경로를 쓰든 `@` 선택자를 유지하므로, 한 레이아웃의 두 이미지는 위치가 서로 다르고 각 위치로 다시
-  스캔하면 같은 이미지가 나옵니다. 쓰는 경로에 선택자를 붙인 이름이 실제 디렉터리로 읽히면, 위치가 그
+  어떤 경로를 쓰든 `@` 선택자를 유지하므로, 한 레이아웃의 두 이미지는 위치가 서로 다릅니다. 쓰는 경로에 선택자를 붙인 이름이 실제 디렉터리로 읽히면, 위치가 그
   디렉터리를 가리키게 되므로 위와 같이 위치를 싣지 않습니다. 이 판단은 `\\?\` 접두사가 없는, 실제로 쓰는
   경로로 합니다. 거기서는 `layout@stable.`이 `layout@stable`로 읽힙니다. (QA 2026-12-08)
-- 위치로 같은 이미지를 다시 스캔하기. 위치는 URI이고 `assay scan`은 경로를 받습니다. 그래서 위치를
-  한 번 퍼센트 디코딩해 인자 하나로 넘겨야 합니다. 대상을 대신 디코딩해 주는 것은 없습니다. `%20`이 실제
-  이름의 일부일 수 있기 때문입니다. `QA images` 디렉터리의 레이아웃은 `oci-dir:QA%20images@stable`로
-  기록됩니다. 이것을 그대로 붙여 넣으면 `QA%20images`라는 디렉터리가 되고, 그런 디렉터리가 실제로 있어 다른
-  이미지를 담고 있을 수 있습니다. 두 디렉터리가 모두 있고 각각 `stable` 이미지를 가진 상태에서 측정하니,
-  그대로 붙여 넣은 위치는 다른 이미지를 스캔했고 두 스캔 모두 종료 0이었습니다. 한 번 디코딩하면 원래
-  스캔한 대상입니다.
+- 같은 이미지를 다시 스캔하기. 위치는 결과가 어떤 대상에 관한 것인지 알려 줄 뿐, 그 대상을 다시
+  스캔하는 손잡이가 아닙니다. 위치는 URI이고 `assay scan`은 경로를 받습니다. 대상을 상대 경로로
+  입력했다면 위치도 스캔을 실행한 디렉터리 기준의 상대 주소입니다. 그리고 위치에는 플랫폼도, 선택된
+  이미지도 들어 있지 않습니다. 측정 결과는 이렇습니다. `--platform linux/arm64`로 스캔한 대상의 위치를
+  다시 스캔하면 `linux/amd64`가 선택됐습니다. 상대 위치를 다른 디렉터리에서 스캔하면 이름만 같은 다른
+  레이아웃이 열렸습니다. `oci-dir:QA%20images@stable`을 그대로 붙여 넣으면 `QA%20images` 디렉터리가
+  열렸습니다. 세 경우 모두 다른 이미지를 스캔했고 종료 코드는 0이었습니다.
 
-  ```powershell
-  $uri = 'oci-dir:QA%20images@stable'
-  assay scan ([uri]::UnescapeDataString($uri)) --output json
+  이미지를 식별하는 값은 보고서에 있습니다. JSON 보고서에서는 `provenance.target.image`, SARIF
+  보고서에서는 `runs[0].properties.provenance.target.image` 아래의 `platform`, `manifestDigest`, 그리고
+  이미지를 멀티플랫폼 항목에서 읽었을 때의 `indexDigest`입니다. OCI 레이아웃을 다시 스캔하려면 세 가지를
+  넘깁니다.
+
+  ```
+  assay scan "oci-dir:/srv/images/app@sha256:1c1c7e4d075a4a3fcd4b54931a38221d007766c708866a3c42f7b599bdf847d1" --platform linux/arm64 --output json
   ```
 
-  ```sh
-  uri='oci-dir:QA%20images@stable'
-  assay scan "$(python3 -c 'import sys, urllib.parse; sys.stdout.buffer.write(urllib.parse.unquote_to_bytes(sys.argv[1]))' "$uri")" --output json
-  ```
+  - 레이아웃은 지금 보관된 곳의 절대 경로로 지정합니다. 보고서는 스캔을 실행한 디렉터리를 기록하지
+    않습니다.
+  - `@` 뒤에는 레이아웃 최상위 `index.json`에 있는 항목의 다이제스트를 씁니다. 보고서에 `indexDigest`가
+    없으면 보고서의 `manifestDigest`이고, `indexDigest`가 있고 그 인덱스가 최상위 항목이면 그
+    `indexDigest`입니다.
+  - `--platform`에는 보고서의 `platform`을 넘깁니다.
 
-  sh 줄은 디코딩한 바이트를 그대로 내보내므로, 터미널의 인코딩과 상관없이 ASCII 밖의 이름도 온전히
-  전달됩니다. 두 실행의 매니페스트 다이제스트가 같으면 같은 이미지입니다. JSON 보고서에서는
-  `provenance.target.image.manifestDigest`, 위치가 들어 있던 SARIF 보고서에서는
-  `runs[0].properties.provenance.target.image.manifestDigest`입니다. 이 두 디코더가 되돌리지 못하는
-  이름이 한 가지 있습니다. 유효한 유니코드가 아닌 이름입니다(Windows의 짝 없는 서러게이트. Linux에서
-  UTF-8이 아닌 바이트는 sh 줄은 되돌리고 PowerShell은 되돌리지 못합니다). (QA 2026-12-08)
+  두 스캔이 같은 이미지를 읽었다고 확인되는 것은, 원래 보고서와 새 보고서 양쪽에서 `manifestDigest`를
+  실제로 읽었고 두 값이 전체가 같을 때뿐입니다. 이 비교만이 확인입니다. 보고서를 읽지 못했거나
+  보고서에 `manifestDigest`가 없으면 답은 아직 모르는 것이고, 양쪽 값이 모두 비어 있는 것은 일치가
+  아닙니다. 새 스캔의 종료 코드가 무엇이었는지, 명령이 실행되기는 했는지는 그것만으로 아무것도 확인해
+  주지 않습니다.
+
+  스캔했던 이미지에 이 명령을 항상 쓸 수 있는 것은 아닙니다. 이미지가 인덱스 두 단계 이상 안에 있으면
+  거부됩니다(종료 2, 보고서 없음). 보고서의 `indexDigest`가 안쪽 인덱스라서 최상위 항목의 이름이 아니기
+  때문입니다. 보고서의 `platform`이 비어 있을 때도 거부됩니다. 이미지 설정에 플랫폼이 없기 때문입니다.
+  레이아웃의 `index.json`이 항목에 준 플랫폼이 그 이미지 설정의 플랫폼과 다를 때도 거부될 수 있습니다.
+  이 경우들에서는 아무것도 확인되지 않습니다. `docker-archive:` 대상에는 고를 항목이 없습니다.
+  `docker-archive:`와 파일 경로로 다시 스캔하고 같은 방식으로 `manifestDigest`를 비교하면 됩니다.
+  Assay는 이미지가 정확히 하나 든 아카이브를 스캔하고 그 밖의 것은 거부합니다. (QA 2026-12-08)
+- 다른 대상에는 선택할 이미지가 없고, 보고서로 비교할 수 있는 범위도 더 좁습니다. 파일 대상(SBOM, Go
+  바이너리, jar)은 파일의 해시인 `provenance.target.sha256`을 담습니다. 해시가 같으면 파일 내용이
+  같습니다. 디렉터리 대상은 스캔이 읽은 매니페스트마다 `path`와 `sha256`을 하나씩 가진
+  `provenance.target.manifests[]`를 담습니다. 해시가 같으면 그 매니페스트들이 같다는 뜻이고, 디렉터리의
+  나머지에 대해서는 아무것도 말해 주지 않습니다. (QA 2026-12-08)
 - `localhost` 서버의 경로는 읽는 쪽에 따라 두 가지로 씁니다. 파일이나 디렉터리는 authority가 빈 파일
   URI `file:////localhost/share/sbom.json`으로 씁니다. 파일 URI에서 `localhost`는 공유가 아니라 이 기계
   자신의 경로를 뜻하기 때문입니다. Python과 .NET은 이것을 열고 Node는 거부합니다. 이미지는 파일 URI가
   아닙니다. `oci-dir://localhost/share/layout@stable`과 `docker-archive://localhost/share/image.tar`는
-  UNC 경로처럼 서버를 제자리에 두며, 한 번 디코딩하면 다시 스캔할 대상입니다
-  (`oci-dir://localhost/share/layout@stable`은 레이아웃 `\\localhost\share\layout`). (QA 2026-12-08)
+  UNC 경로처럼 서버를 제자리에 둡니다
+  (`oci-dir://localhost/share/layout@stable`은 레이아웃 `\\localhost\share\layout`에 관한 위치).
+  (QA 2026-12-08)
 - 한 실행에서 면제된 결과가 하나라도 있으면 다른 모든 결과도 빈 `suppressions` 배열을 담습니다
   (SARIF 2.1.0 §3.27.23). 면제된 결과가 없는 실행에서는 어느 결과에도 이 속성이 없습니다.
 

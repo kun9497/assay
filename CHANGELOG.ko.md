@@ -49,9 +49,9 @@
   여는 URI가 없습니다(측정: 어느 표현이든 적어도 한 곳에서 `bill.cdx.json`을 열었습니다). 그래서 대상에 대한
   결과는 위치를 싣지 않고, 그런 결과가 있는 실행은 알림과 stderr 한 줄로 그 사실을 밝힙니다. `oci-dir:`
   대상은 쓰는 경로에 `@` 선택자를 유지합니다. 다만 그 경로에 선택자를 붙인 이름이 별개의 디렉터리로
-  읽히면(`layout@stable` 디렉터리 옆의 `layout@stable.`) 위치를 싣지 않습니다. 위치는 URI이고
-  `assay scan`은 경로를 받습니다. 같은 이미지를 다시 스캔하려면 위치를 한 번 디코딩해야 하며, 그 방법은
-  `docs/compatibility.ko.md`에 있습니다.
+  읽히면(`layout@stable` 디렉터리 옆의 `layout@stable.`) 위치를 싣지 않습니다. 위치는 결과가
+  어떤 대상에 관한 것인지 알려 줄 뿐 다시 스캔하는 수단이 아닙니다. 보고서에 기록된 다이제스트와
+  플랫폼으로 같은 이미지를 다시 스캔하는 방법은 `docs/compatibility.ko.md`에 있습니다.
 - 주간 스캐너 차등 검사는 `vendorFixed`나 `vendorNotAffected`가 공백뿐인 `grypeOnlyAdjudicated` 항목을
   거부합니다(QA 2026-12-08). `"vendorNotAffected": "   "`를 사유가 있는 것으로 받아 그 튜플을 세지
   않았습니다. 이제 둘 다 없는 항목과 마찬가지로 설정 오류입니다. 다른 필수 필드도 같은 방식으로
