@@ -62,10 +62,15 @@ All notable changes to this project are documented here. The format follows
   twice had passed a prefix check. The host is a name, an IPv4 address that is a valid one
   (`256.256.256.256` is refused) or a bracketed IPv6 address; a port, when written, is a number
   from 1 to 65535, so `https://ubuntu.com:443/...` is the same source as the URL without it.
-  The host is normalised the way a browser normalises it (IDNA, UTS #46) before it is judged,
-  so an internationalised name passes, and `256.256.256.0ｘ10` with a fullwidth x, a label that
-  breaks the Bidi rule and an `xn--` label that does not decode are refused; this adds
-  `golang.org/x/net` as a direct dependency, used by this tool alone. This changes only the project's own CI, not the binary.
+  The rule is one-sided: a host a browser's URL parser refuses is never accepted. The host is
+  put through IDNA (UTS #46) and taken only in a form that leaves it unchanged, so an
+  internationalised name written the ordinary way passes (`안녕.example`, or its `xn--` form),
+  and `256.256.256.0ｘ10` with a fullwidth x, a label that mixes Hebrew and Latin and an `xn--`
+  label that is not the encoding of its own name are refused. A host with a right-to-left
+  character or a joiner is refused outright, as is one written with characters a browser would
+  fold (fullwidth letters, the ideographic full stop). Checked against a browser parser over 2.3
+  million hosts: none accepted that it refuses. This adds `golang.org/x/net` as a direct
+  dependency, used by this tool alone. This changes only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 

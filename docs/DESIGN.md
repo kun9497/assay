@@ -282,7 +282,7 @@ repository:
 | | packages |
 |---|---|
 | the built binary | **12** — main module, 10 linked dependencies, `stdlib` |
-| `go.mod` | **11** — including `gotest.tools/v3`, which no build links |
+| `go.mod` | **14** — including `gotest.tools/v3`, which no build links |
 | `go list -m all` | **52** — the whole module graph |
 
 The difference is named in the scan's own output, and it is why a directory scan says so:
@@ -290,7 +290,7 @@ The difference is named in the scan's own output, and it is why a directory scan
 ```
 $ assay scan dir:.
 scanned dir:. as a directory
-go.mod names 11 module(s); this is what was requested, not what a build links
+go.mod names 14 module(s); this is what was requested, not what a build links
   - scan the built binary for that
 ```
 
