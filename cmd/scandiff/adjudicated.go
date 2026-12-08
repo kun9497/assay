@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -54,19 +56,33 @@ func (a GrypeOnlyAdjudication) String() string {
 	return fmt.Sprintf("%s %s %s %s (owned by %s, %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, verdict, a.Source)
 }
 
-// isHTTPSURL reports whether s parses as an https URL that names a host (QA
+// isHTTPSURL reports whether s is an https URL that names a host (QA
 // 2026-12-08). The check was a prefix test, which `https://` and
 // `https:///ubuntu.com/security/CVE-2022-0563` both passed: a source nobody
 // can open, standing as the evidence for an exception. Nothing is fetched;
 // this run is offline as often as not.
 //
-// net/url takes almost anything for a host, so the host is held here: a
-// dotted name of letters, digits and hyphens, each label starting and ending
-// with a letter or digit, and no port. That refuses a URL pasted twice
-// (`https://https://...`, host "https" with an empty port), a host that is a
-// space or punctuation, and `https://ubuntu.com:/x`. A vendor's advisory page
-// has such a name; an entry that needs a port or an address can widen this
-// when it exists.
+// net/url takes almost anything for a host, so the host and the port are
+// held here, each on its own. The first version of this check read the port
+// as part of the name and refused `https://ubuntu.com:443/...`, the same
+// address as the URL without it; it also took `256.256.256.256` for a name.
+//
+//   - The port, when one is written, is a number from 1 to 65535. A colon
+//     with nothing after it is refused: no one writes that on purpose, and it
+//     is what a URL pasted twice looks like (`https://https://...` has the
+//     host "https" and an empty port).
+//   - A bracketed host is an IPv6 address.
+//   - A host whose last label is a number is an IPv4 address and must be a
+//     valid dotted-decimal one. A browser also reads a `0x` label as a
+//     number, so that spelling is a number here too and is refused: an
+//     advisory page is not cited by a hex address.
+//   - Neither kind of address may be the unspecified one (`0.0.0.0`, `::`).
+//   - Any other host is a name: labels of letters, digits and hyphens, none
+//     empty, none starting or ending with a hyphen. One label is a name
+//     (an intranet host); a final dot is the root and is allowed. Letters
+//     outside ASCII are letters, and a combining mark may follow one; digits
+//     are ASCII's, since a browser folds the others to those and a label of
+//     fullwidth digits would be the number this rule refuses.
 func isHTTPSURL(s string) bool {
 	for _, r := range s {
 		if unicode.IsSpace(r) || unicode.IsControl(r) {
@@ -77,23 +93,60 @@ func isHTTPSURL(s string) bool {
 	if err != nil || u.Scheme != "https" {
 		return false
 	}
-	// u.Host, port and all: a port's colon is not a label character, so the
-	// loop below is what refuses one.
-	labels := strings.Split(u.Host, ".")
-	if len(labels) < 2 {
+	if strings.HasSuffix(u.Host, ":") {
 		return false
 	}
-	for _, l := range labels {
-		if l == "" || !isAlnum(l[0]) || !isAlnum(l[len(l)-1]) {
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
 			return false
 		}
-		for i := 0; i < len(l); i++ {
-			if !isAlnum(l[i]) && l[i] != '-' {
+	}
+	return isURLHost(u.Hostname(), strings.HasPrefix(u.Host, "["))
+}
+
+// isURLHost reports whether h, a URL's host with its port and brackets
+// removed, is an address or a name someone could open.
+func isURLHost(h string, bracketed bool) bool {
+	if bracketed {
+		addr, err := netip.ParseAddr(h)
+		return err == nil && addr.Is6() && addr.Zone() == "" && !addr.IsUnspecified()
+	}
+	h = strings.TrimSuffix(h, ".")
+	labels := strings.Split(h, ".")
+	if isNumberLabel(labels[len(labels)-1]) {
+		addr, err := netip.ParseAddr(h)
+		return err == nil && addr.Is4() && !addr.IsUnspecified()
+	}
+	for _, l := range labels {
+		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
+			return false
+		}
+		for i, r := range l {
+			switch {
+			case r == '-':
+			case r < 0x80:
+				if !isAlnum(byte(r)) {
+					return false
+				}
+			case unicode.IsLetter(r):
+			case unicode.IsMark(r) && i > 0:
+			default:
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// isNumberLabel reports whether a host's last label makes the host a number
+// to a URL parser: decimal digits, or `0x` and hex digits. An empty label
+// counts as one, and then fails as an address, which is the right answer for
+// a host that ends in two dots or is empty.
+func isNumberLabel(l string) bool {
+	if rest, ok := strings.CutPrefix(strings.ToLower(l), "0x"); ok {
+		return strings.Trim(rest, "0123456789abcdef") == ""
+	}
+	return strings.Trim(l, "0123456789") == ""
 }
 
 func isAlnum(c byte) bool {
