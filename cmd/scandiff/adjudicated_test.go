@@ -119,6 +119,22 @@ func TestGrypeOnlyAdjudication_TheLoaderRefusesMissingEvidence(t *testing.T) {
 			t.Errorf("%s: loaded; want refused", name)
 		}
 	}
+	// QA 2026-12-08: a source is a URL someone can open. `https://` and a
+	// URL with three slashes both start "https://" and name no host.
+	for name, source := range map[string]string{
+		"scheme alone":   "https://",
+		"empty host":     "https:///ubuntu.com/security/CVE-2022-1271",
+		"port, no host":  "https://:443/security/CVE-2022-1271",
+		"not a URL":      "https://ubuntu.com/%zz",
+		"scheme-shaped":  "https:ubuntu.com/security/CVE-2022-1271",
+		"http with host": "http://ubuntu.com/security/CVE-2022-1271",
+	} {
+		entry := strings.Replace(ok, `"source":"https://ubuntu.com/security/CVE-2022-1271"`, `"source":"`+source+`"`, 1)
+		_, err := loadTargets(write(entry))
+		if err == nil || !strings.Contains(err.Error(), "is not an https URL with a host") {
+			t.Errorf("%s (%s): err = %v; want refused as not an https URL with a host", name, source, err)
+		}
+	}
 	// QA 2026-12-08: a value of spaces is not a value. Each is refused for
 	// that, by name of the cause, so no later check can be what refused it:
 	// the first three pass every one of them.

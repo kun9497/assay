@@ -11,9 +11,11 @@
 
 - Alpine 패키지가 있는 대상은 그 패키지를 무엇으로 평가하는지 밝힙니다(D179). "Assay's Alpine assessment
   covers the fixes the distribution has published. A CVE with no recorded fix may exist." Assay의
-  데이터베이스에는 Alpine이 게시한 수정이 들어 있습니다. Alpine의 자체 데이터는 패키지가 처음부터 영향이
-  없다고 판단한 CVE도 수정 버전 없이 적어 두지만(busybox `CVE-2021-42373`), 데이터베이스에는 그것도 없습니다.
-  그래서 게시된 수정이 없는 CVE는 데이터베이스에 매칭할 기록이 없습니다. 지원 중인 Alpine 3.25 이미지에서
+  데이터베이스에는 Alpine이 게시한 수정이 들어 있습니다. Alpine의 자체 데이터에는 패키지가 어떤 CVE에
+  처음부터 영향이 없다는 진술도 `secfixes["0"]` 아래에 있는데(busybox `CVE-2021-42373`), 데이터베이스는 그
+  진술을 싣지 않습니다. 같은 패키지와 CVE에 Alpine이 게시한 수정이 있으면 그 수정은 다른 수정과 똑같이
+  실리고 판정에 쓰입니다(Alpine 3.25 zlib `CVE-2026-22184`, `"0"`과 `1.3.2-r0` 양쪽에 있음). 매칭할 기록이
+  없는 것은 게시된 수정이 없는 CVE입니다. 지원 중인 Alpine 3.25 이미지에서
   데이터베이스에 수정이 없는 busybox CVE 두 건을 측정했고, 그때 스캔은 apk finding을 하나도 보고하지 않았습니다.
   이 문장은 표·JSON·SARIF 실행의 stderr `note:`, JSON의 `assessmentScope[]`, SARIF의 note 수준 결과와
   알림 `assay/assessment-scope`, `--explain`에서 Alpine finding 아래의 `scope:` 줄로 나옵니다. 스캔이
@@ -36,11 +38,14 @@
   쓰고, Windows 드라이브 경로와 UNC 경로는 `file` 스킴 아래에 씁니다. 레지스트리 참조는 그대로이고,
   `docker-archive:`와 `oci-dir:` 대상은 접두사를 유지한 채 경로를 인코딩합니다. 인코딩할 문자가 없는
   경로는 전과 같이 쓰되, Windows에서는 달라지고 `sbom:`, `dir:`, `file:`, `jar:` 접두사는 더 이상
-  포함하지 않습니다.
+  포함하지 않습니다. Windows 확장 길이 경로(`\\?\C:\...`)는 그것이 가리키는 드라이브 경로나 UNC 경로로
+  쓰고, 드라이브 상대 경로(`C:sbom.json`)는 먼저 절대 경로로 풀며, 슬래시 두 개로 시작하는 POSIX 경로는
+  호스트가 빈 `file` 스킴으로 씁니다. 세 경우 모두 다른 파일이나 호스트로 해석되지 않습니다.
 - 주간 스캐너 차등 검사는 `vendorFixed`나 `vendorNotAffected`가 공백뿐인 `grypeOnlyAdjudicated` 항목을
   거부합니다(QA 2026-12-08). `"vendorNotAffected": "   "`를 사유가 있는 것으로 받아 그 튜플을 세지
   않았습니다. 이제 둘 다 없는 항목과 마찬가지로 설정 오류입니다. 다른 필수 필드도 같은 방식으로
-  확인합니다. 프로젝트 자체 CI만 바뀌고 바이너리는 그대로입니다.
+  확인하고, `source`는 호스트가 있는 https URL로 파싱되어야 합니다. `https://`와
+  `https:///ubuntu.com/...`가 접두사 검사를 통과하고 있었습니다. 프로젝트 자체 CI만 바뀌고 바이너리는 그대로입니다.
 
 ## [0.20.0] - 2026-12-07
 

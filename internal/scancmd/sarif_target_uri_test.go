@@ -7,15 +7,58 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-// The reviewed input (QA 2026-12-08): an SBOM whose file name holds a space
-// and a "#". Written as typed, its SARIF location parsed as the path
-// "clean Alpine " and the fragment "1.cdx.json". Parsed back, every run-level
-// result's location must be the file that was scanned: the Alpine scope
-// result, and the not-evaluated result of the component with no version.
+// resolveSARIFURI is what a SARIF consumer does with an artifactLocation.uri:
+// parse it, and resolve it against the directory the run was made in. It
+// returns the path on this machine the URI names.
+func resolveSARIFURI(t *testing.T, raw, cwd string) string {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("uri %q does not parse: %v", raw, err)
+	}
+	if u.Fragment != "" || u.RawQuery != "" || u.Opaque != "" {
+		t.Fatalf("uri %q has opaque %q, query %q, fragment %q; want a path alone", raw, u.Opaque, u.RawQuery, u.Fragment)
+	}
+	switch u.Scheme {
+	case "":
+		if u.Host != "" {
+			t.Fatalf("uri %q names the host %q", raw, u.Host)
+		}
+		if strings.HasPrefix(u.Path, "/") {
+			return filepath.FromSlash(u.Path)
+		}
+		return filepath.Join(cwd, filepath.FromSlash(u.Path))
+	case "file":
+		p := u.Path
+		if u.Host != "" {
+			return `\\` + u.Host + filepath.FromSlash(p)
+		}
+		if runtime.GOOS == "windows" {
+			p = strings.TrimPrefix(p, "/") // "/C:/x" is the drive path C:/x
+		}
+		return filepath.FromSlash(p)
+	}
+	t.Fatalf("uri %q has the scheme %q", raw, u.Scheme)
+	return ""
+}
+
+// The reviewed inputs (QA 2026-12-08). An SBOM whose file name holds a space
+// and a "#", named every way a caller can name it. Written as typed, its
+// SARIF location parsed as the path "clean Alpine " and the fragment
+// "1.cdx.json"; the first fix left three spellings pointing elsewhere: a
+// POSIX path with two leading slashes (the host "tmp"), a Windows
+// extended-length path (the host "?", which a parser refuses) and a Windows
+// drive-relative path (a file named "C:clean ...").
+//
+// The assertion is not the URI's spelling. Resolved the way a consumer
+// resolves it, every run-level result's location is the file that was read:
+// the Alpine scope result, and the not-evaluated result of the component
+// with no version.
 func TestRun_SARIFRunLevelLocationsResolveToTheScannedFile(t *testing.T) {
 	const name = "clean Alpine #1.cdx.json"
 	const sbom = `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[` +
@@ -26,22 +69,32 @@ func TestRun_SARIFRunLevelLocationsResolveToTheScannedFile(t *testing.T) {
 	if err := os.WriteFile(abs, []byte(sbom), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// An absolute path decodes to itself with forward slashes; on Windows the
-	// drive sits behind the file scheme's leading slash.
-	absWant := filepath.ToSlash(abs)
-	if !strings.HasPrefix(absWant, "/") {
-		absWant = "/" + absWant
+	scanned, err := os.Stat(abs)
+	if err != nil {
+		t.Fatal(err)
 	}
 	t.Chdir(dir)
 
-	for _, tc := range []struct{ target, wantPath string }{
-		{name, name},
-		{"sbom:" + name, name},
-		{abs, absWant},
-	} {
+	targets := map[string]string{
+		"relative":        name,
+		"dot relative":    "./" + name,
+		"sbom: prefix":    "sbom:" + name,
+		"absolute":        abs,
+		"sbom: absolute":  "sbom:" + abs,
+		"parent relative": filepath.Join("..", filepath.Base(dir), name),
+	}
+	if runtime.GOOS == "windows" {
+		targets["extended-length"] = `\\?\` + abs
+		targets["drive-relative"] = filepath.VolumeName(abs) + name
+		targets["forward slashes"] = filepath.ToSlash(abs)
+	} else {
+		targets["two leading slashes"] = "/" + abs
+	}
+
+	for label, target := range targets {
 		var out, errOut bytes.Buffer
-		if code := Run(context.Background(), d179DB(t), tc.target, Options{Output: "sarif"}, &out, &errOut); code != 0 {
-			t.Fatalf("target %q: Run = %d\nstderr: %s", tc.target, code, errOut.String())
+		if code := Run(context.Background(), d179DB(t), target, Options{Output: "sarif"}, &out, &errOut); code != 0 {
+			t.Fatalf("%s (%q): Run = %d\nstderr: %s", label, target, code, errOut.String())
 		}
 		var doc struct {
 			Runs []struct {
@@ -58,7 +111,7 @@ func TestRun_SARIFRunLevelLocationsResolveToTheScannedFile(t *testing.T) {
 			} `json:"runs"`
 		}
 		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
-			t.Fatalf("target %q: SARIF does not parse: %v", tc.target, err)
+			t.Fatalf("%s (%q): SARIF does not parse: %v", label, target, err)
 		}
 		seen := map[string]bool{}
 		for _, r := range doc.Runs[0].Results {
@@ -67,21 +120,21 @@ func TestRun_SARIFRunLevelLocationsResolveToTheScannedFile(t *testing.T) {
 			}
 			seen[r.RuleID] = true
 			if len(r.Locations) != 1 {
-				t.Fatalf("target %q: %s has %d locations", tc.target, r.RuleID, len(r.Locations))
+				t.Fatalf("%s (%q): %s has %d locations", label, target, r.RuleID, len(r.Locations))
 			}
 			raw := r.Locations[0].PhysicalLocation.ArtifactLocation.URI
-			u, err := url.Parse(raw)
+			resolved := resolveSARIFURI(t, raw, dir)
+			got, err := os.Stat(resolved)
 			if err != nil {
-				t.Errorf("target %q: %s uri %q does not parse: %v", tc.target, r.RuleID, raw, err)
+				t.Errorf("%s (%q): %s uri %q resolves to %q, which is not a file: %v", label, target, r.RuleID, raw, resolved, err)
 				continue
 			}
-			if u.Path != tc.wantPath || u.Fragment != "" || u.RawQuery != "" || u.Opaque != "" {
-				t.Errorf("target %q: %s uri %q parses to path %q, opaque %q, query %q, fragment %q; want the path %q alone",
-					tc.target, r.RuleID, raw, u.Path, u.Opaque, u.RawQuery, u.Fragment, tc.wantPath)
+			if !os.SameFile(got, scanned) {
+				t.Errorf("%s (%q): %s uri %q resolves to %q, not the scanned file", label, target, r.RuleID, raw, resolved)
 			}
 		}
 		if !seen[alpineScopeRule] || !seen["assay/not-evaluated"] {
-			t.Errorf("target %q: run-level results seen = %v, want both", tc.target, seen)
+			t.Errorf("%s (%q): run-level results seen = %v, want both", label, target, seen)
 		}
 	}
 }

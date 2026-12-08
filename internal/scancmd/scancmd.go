@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -2300,6 +2301,16 @@ func nothingRead(kind source.TargetKind, m dirscan.Manifests) bool {
 func sarifLocalPath(kind source.TargetKind, path string) string {
 	if kind == source.TargetImage {
 		return ""
+	}
+	// A Windows drive-relative path (`C:sbom.json`) names a file only
+	// together with that drive's current directory, which no URI can carry
+	// (QA 2026-12-08): written as it stood, it resolved to a file named
+	// "C:sbom.json". Resolved here, where the working directory is the one
+	// the file was read under. No other host has a volume name.
+	if filepath.VolumeName(path) != "" && !filepath.IsAbs(path) {
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
 	}
 	return path
 }

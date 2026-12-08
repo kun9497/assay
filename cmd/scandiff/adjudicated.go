@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -52,6 +53,16 @@ func (a GrypeOnlyAdjudication) String() string {
 	return fmt.Sprintf("%s %s %s %s (owned by %s, %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, verdict, a.Source)
 }
 
+// isHTTPSURL reports whether s parses as an https URL that names a host (QA
+// 2026-12-08). The check was a prefix test, which `https://` and
+// `https:///ubuntu.com/security/CVE-2022-0563` both passed: a source nobody
+// can open, standing as the evidence for an exception. Nothing is fetched;
+// this run is offline as often as not.
+func isHTTPSURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Hostname() != ""
+}
+
 // blankButSet reports whether any value is non-empty and only whitespace.
 func blankButSet(values ...string) bool {
 	for _, v := range values {
@@ -84,8 +95,8 @@ func validateAdjudications(as []GrypeOnlyAdjudication) error {
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] type %q is a type an image scan inventories, which the ceiling never judges", i, a.Type)
 		case !isCVE(a.CVE):
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] cve %q is not a CVE id", i, a.CVE)
-		case !strings.HasPrefix(a.Source, "https://"):
-			return fmt.Errorf("grypeOnlyAdjudicated[%d] source %q is not an https URL", i, a.Source)
+		case !isHTTPSURL(a.Source):
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] source %q is not an https URL with a host", i, a.Source)
 		case seen[a.key()]:
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] repeats %s", i, a)
 		}

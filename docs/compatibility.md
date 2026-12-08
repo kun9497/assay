@@ -134,8 +134,11 @@ it relied on:
   an `Alpine:` key carries one record: `distribution` (`Alpine`), `ecosystems` (those keys,
   sorted), `basis` (`distribution-recorded-fixes`), `supplementary` (`none`) and `statement`, the
   sentence a run prints on stderr. Assay's database holds the fixes Alpine has published. Alpine's
-  own data also lists, with no fixed version, CVEs it judged never affected a package, and the
-  database does not hold those either, so a CVE with no published fix has no record there. The
+  own data also carries, under `secfixes["0"]`, statements that a package was never affected by a
+  CVE; the database does not hold those statements. A fix Alpine has published for the same
+  package and CVE is held and judged like any other: on Alpine 3.25, zlib `CVE-2026-22184` is
+  listed under both `"0"` and `1.3.2-r0`, and zlib 1.3.1-r0 is reported for it. What has no record
+  in the database is a CVE with no published fix. The
   record describes that data, not the scan: it is there for a release the database does not carry
   too. Whether those packages were evaluated is the `evaluated` count of the Alpine key in
   `coverage[]`, with `skipped[]` beside it; `summary.evaluated` counts every ecosystem in the
@@ -200,7 +203,8 @@ here:
   percent-encoded (`services/%23legacy/package-lock.json`), so it resolves to the file. A result
   that names the scanned target does the same when the target is a file or a directory
   (`clean%20Alpine%20%231.cdx.json`; a Windows drive or UNC path under the `file` scheme,
-  `file:///C:/work/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
+  `file:///C:/work/sbom.json`, with an extended-length `\\?\` prefix left out and a drive-relative
+  path resolved; a POSIX path that starts with two slashes as `file:////tmp/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
   registry reference is carried as it was typed, and a `docker-archive:` or `oci-dir:` target
   keeps its prefix with the path behind it encoded. (QA 2026-12-08)
 - In a run where any result is suppressed, every other result carries an empty `suppressions`
