@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T18:21:56.572494469Z",
+  "generatedAt": "2026-12-08T18:11:37.253371953Z",
   "lastRun": {
     "workflow": "db-publish",
     "result": "success",
-    "finishedAt": "2026-12-07T18:21:56.572494469Z",
-    "url": "https://github.com/kun9497/assay/actions/runs/47873143958"
+    "finishedAt": "2026-12-08T18:11:37.253371953Z",
+    "url": "https://github.com/kun9497/assay/actions/runs/48109321940"
   },
   "lastSuccess": {
     "workflow": "db-publish",
     "result": "success",
-    "finishedAt": "2026-12-07T18:21:56.572494469Z",
-    "url": "https://github.com/kun9497/assay/actions/runs/47873143958"
+    "finishedAt": "2026-12-08T18:11:37.253371953Z",
+    "url": "https://github.com/kun9497/assay/actions/runs/48109321940"
   },
   "published": {
     "reference": "ghcr.io/kun9497/assay-db:v9",
-    "digest": "sha256:dc61f2a01b6f884620eb50219984777943353b35e735f6e02fc860806178eb52",
+    "digest": "sha256:f19b70ef1f0a95d3a172ad617ce039d5dc7f2c46f2f32b847f0e65c84d9d21b9",
     "schemaVersion": 9,
-    "builtAt": "2026-12-07T17:02:35Z",
+    "builtAt": "2026-12-08T16:46:18Z",
     "dataAsOf": "2025-03-06T10:10:00Z",
     "dataAsOfSource": "Amazon Linux ALAS",
     "signed": true,
     "signedBy": "9b71ca8e11cf3bcf",
-    "observedAt": "2026-12-07T18:21:56.572494469Z"
+    "observedAt": "2026-12-08T18:11:37.253371953Z"
   }
 }
