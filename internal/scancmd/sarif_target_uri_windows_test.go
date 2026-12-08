@@ -139,6 +139,9 @@ func uriPath(t *testing.T, raw, cwd string) string {
 	if err != nil {
 		t.Fatalf("uri %q does not parse: %v", raw, err)
 	}
+	if u.Scheme == "file" && u.Host == "" && strings.HasPrefix(u.Path, "//") {
+		return filepath.FromSlash(u.Path) // an empty authority in front of a UNC path
+	}
 	if u.Scheme == "" && !strings.HasPrefix(u.Path, "/") {
 		return filepath.Join(cwd, filepath.FromSlash(u.Path)) // a placeholder lands here too
 	}
@@ -263,6 +266,19 @@ func TestRun_SARIFLocationNeverOpensAnotherFile_SBOM(t *testing.T) {
 		if !strings.HasPrefix(uris[0], "file:///"+filepath.VolumeName(plain)) {
 			t.Errorf("a volume path: uri %q, want it under the drive", uris[0])
 		}
+	}
+	// Over SMB, where this machine shares its drive: the localhost server is
+	// written with an empty authority, and a server that can be a URI host
+	// as one. Both must still be the file.
+	share := strings.TrimSuffix(filepath.VolumeName(plain), ":") + "$" + strings.TrimPrefix(plain, filepath.VolumeName(plain))
+	for _, server := range []string{"localhost", "127.0.0.1"} {
+		unc := `\\` + server + `\` + share
+		if _, err := os.Stat(unc); err != nil {
+			t.Logf("no administrative share to read %s through: %v", unc, err)
+			continue
+		}
+		checkTarget(t, unc, dir, files)
+		checkTarget(t, unc+".", dir, files)
 	}
 	// A relative path with nothing odd about it stays relative.
 	if uris, _ := sarifRunLevel(t, "bill.cdx.json"); uris[0] != "bill.cdx.json" {
