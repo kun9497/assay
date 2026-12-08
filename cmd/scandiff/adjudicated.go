@@ -3,8 +3,10 @@ package main
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // GrypeOnlyAdjudication is one grype-only application tuple a human has
@@ -52,6 +54,52 @@ func (a GrypeOnlyAdjudication) String() string {
 	return fmt.Sprintf("%s %s %s %s (owned by %s, %s, %s)", a.Type, a.Name, a.Version, a.CVE, a.OwnedBy, verdict, a.Source)
 }
 
+// isHTTPSURL reports whether s parses as an https URL that names a host (QA
+// 2026-12-08). The check was a prefix test, which `https://` and
+// `https:///ubuntu.com/security/CVE-2022-0563` both passed: a source nobody
+// can open, standing as the evidence for an exception. Nothing is fetched;
+// this run is offline as often as not.
+//
+// net/url takes almost anything for a host, so the host is held here: a
+// dotted name of letters, digits and hyphens, each label starting and ending
+// with a letter or digit, and no port. That refuses a URL pasted twice
+// (`https://https://...`, host "https" with an empty port), a host that is a
+// space or punctuation, and `https://ubuntu.com:/x`. A vendor's advisory page
+// has such a name; an entry that needs a port or an address can widen this
+// when it exists.
+func isHTTPSURL(s string) bool {
+	for _, r := range s {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	// u.Host, port and all: a port's colon is not a label character, so the
+	// loop below is what refuses one.
+	labels := strings.Split(u.Host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" || !isAlnum(l[0]) || !isAlnum(l[len(l)-1]) {
+			return false
+		}
+		for i := 0; i < len(l); i++ {
+			if !isAlnum(l[i]) && l[i] != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
 // blankButSet reports whether any value is non-empty and only whitespace.
 func blankButSet(values ...string) bool {
 	for _, v := range values {
@@ -84,8 +132,8 @@ func validateAdjudications(as []GrypeOnlyAdjudication) error {
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] type %q is a type an image scan inventories, which the ceiling never judges", i, a.Type)
 		case !isCVE(a.CVE):
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] cve %q is not a CVE id", i, a.CVE)
-		case !strings.HasPrefix(a.Source, "https://"):
-			return fmt.Errorf("grypeOnlyAdjudicated[%d] source %q is not an https URL", i, a.Source)
+		case !isHTTPSURL(a.Source):
+			return fmt.Errorf("grypeOnlyAdjudicated[%d] source %q is not an https URL with a host", i, a.Source)
 		case seen[a.key()]:
 			return fmt.Errorf("grypeOnlyAdjudicated[%d] repeats %s", i, a)
 		}

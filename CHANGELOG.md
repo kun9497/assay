@@ -11,10 +11,12 @@ All notable changes to this project are documented here. The format follows
 
 - A target with Alpine packages states what they are assessed against (D179): "Assay's Alpine
   assessment covers the fixes the distribution has published. A CVE with no recorded fix may
-  exist." Assay's database holds the fixes Alpine has published. Alpine's own data also lists,
-  with no fixed version, CVEs it judged never affected a package (busybox `CVE-2021-42373`), and
-  the database does not hold those either, so a CVE with no published fix has no record there to
-  match; on a supported Alpine 3.25 image two busybox CVEs with no fix there were measured while
+  exist." Assay's database holds the fixes Alpine has published. Alpine's own data also carries,
+  under `secfixes["0"]`, statements that a package was never affected by a CVE (busybox
+  `CVE-2021-42373`); the database does not hold those statements. A fix Alpine has published for
+  the same package and CVE is held and judged like any other (Alpine 3.25 zlib `CVE-2026-22184`,
+  listed under both `"0"` and `1.3.2-r0`). What has no record to match is a CVE with no published
+  fix; on a supported Alpine 3.25 image two busybox CVEs with no fix there were measured while
   the scan reported no apk finding. The statement is a `note:` on stderr for table, JSON and
   SARIF runs, `assessmentScope[]` in the JSON, an `assay/assessment-scope` note-level result and
   notification in SARIF, and a `scope:` line under an Alpine finding in `--explain`. It describes
@@ -38,12 +40,17 @@ All notable changes to this project are documented here. The format follows
   drive or UNC path under the `file` scheme; a registry reference is unchanged, and a
   `docker-archive:` or `oci-dir:` target keeps its prefix with the path encoded. A path with
   nothing to encode is written as before, except on Windows and except that a `sbom:`, `dir:`,
-  `file:` or `jar:` prefix is no longer part of it.
+  `file:` or `jar:` prefix is no longer part of it. A Windows extended-length path (`\\?\C:\...`)
+  is written as the drive or UNC path it names, a drive-relative path (`C:sbom.json`) or a rooted
+  one with no drive is resolved first, and a POSIX path that starts with two slashes is written
+  under the `file` scheme with an empty host, as is a UNC path whose server cannot be a URI host
+  (`localhost` among them), so none of these resolves to another file or to a host.
 - The weekly scanner differential refuses a `grypeOnlyAdjudicated` entry whose `vendorFixed` or
   `vendorNotAffected` is only whitespace (QA 2026-12-08). `"vendorNotAffected": "   "` had been
   taken as a stated reason and left the tuple uncounted; it is now a configuration error, as an
-  entry with neither already was. The other required fields are held the same way. This changes
-  only the project's own CI, not the binary.
+  entry with neither already was. The other required fields are held the same way, and `source`
+  must parse as an https URL that names a host, a dotted name with no port: `https://`,
+  `https:///ubuntu.com/...` and a URL pasted twice had passed a prefix check. This changes only the project's own CI, not the binary.
 
 ## [0.20.0] - 2026-12-07
 

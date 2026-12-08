@@ -20,6 +20,9 @@ var localImagePrefixes = []string{"docker-archive:", "oci-dir:"}
 // fragment `1.cdx.json`, and `C:\work\sbom.json` as the scheme `c`. D179 made
 // it matter, because every Alpine SBOM now carries such a result.
 //
+// The test of a URI written here is not its spelling: parsed and resolved, it
+// names the file that was read.
+//
 // localPath is the target as a path, prefix stripped, when the scan read a
 // file or a directory; "" for an image. A registry reference stays as typed:
 // encoding it would turn `alpine:3.19` into another string, and nothing
@@ -39,7 +42,10 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 	for _, prefix := range localImagePrefixes {
 		if rest, ok := strings.CutPrefix(target, prefix); ok {
 			if windows {
-				rest = strings.ReplaceAll(rest, `\`, "/")
+				rest = windowsPath(rest)
+			}
+			if strings.HasPrefix(rest, "//") {
+				return prefix + afterScheme(rest, windows)
 			}
 			return prefix + escapeSegments(rest)
 		}
@@ -47,27 +53,102 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 	return target
 }
 
-// fileURI is a path on this machine as a URI reference whose path component
-// decodes to the same path. A relative path stays relative, and an absolute
-// POSIX path stays an absolute-path reference, so a path with nothing to
-// encode is written exactly as before. A Windows path has its separators
-// turned first, since a backslash is not one in a URI; a drive or UNC path
-// then needs the file scheme, because `C:/x` alone names the scheme `c`. On
-// any other host a backslash is an ordinary file-name character and is
-// encoded as one.
+// fileURI is a path on this machine as a URI reference that resolves to the
+// same path. A relative path stays relative, and an absolute POSIX path stays
+// an absolute-path reference, so a path with nothing to encode is written
+// exactly as before. A Windows path has its separators turned first, since a
+// backslash is not one in a URI; a drive or UNC path then needs the file
+// scheme, because `C:/x` alone names the scheme `c`. On any other host a
+// backslash is an ordinary file-name character and is encoded as one.
+//
+// A path that starts with two slashes needs the scheme on either host: a
+// reference that starts "//" has an authority, so the POSIX path
+// `//tmp/qa.json` written bare named the host `tmp` (QA 2026-12-08).
+//
+// A drive-relative Windows path (`C:sbom.json`) has no URI form of its own:
+// what it names depends on that drive's current directory. The caller
+// resolves it before it gets here (scancmd's sarifLocalPath); one that
+// arrives anyway is written as a relative path with the colon encoded, which
+// at least is not read as a scheme.
 func fileURI(p string, windows bool) string {
-	if !windows {
-		return pathURI(p)
+	if windows {
+		p = windowsPath(p)
+		if isDriveAbsolute(p) {
+			return "file:///" + escapeSegments(p)
+		}
 	}
-	p = strings.ReplaceAll(p, `\`, "/")
-	switch {
-	case strings.HasPrefix(p, "//"):
-		// UNC: the server is the URI's authority.
-		return "file:" + escapeSegments(p)
-	case len(p) >= 3 && isDriveLetter(p[0]) && p[1] == ':' && p[2] == '/':
-		return "file:///" + escapeSegments(p)
+	if strings.HasPrefix(p, "//") {
+		return "file:" + afterScheme(p, windows)
 	}
 	return pathURI(p)
+}
+
+// windowsPath turns a Windows path's separators and drops the extended-length
+// and device prefixes (QA 2026-12-08). `\\?\C:\work\s.json` is the file
+// `C:\work\s.json` and `\\?\UNC\srv\share\s.json` is `\\srv\share\s.json`;
+// read as an ordinary UNC path, the first had "?" for its server and came out
+// as `file://%3F/C:/...`, which a URI parser refuses. A prefix in front of
+// anything else (a volume GUID) stays, and afterScheme keeps it whole.
+func windowsPath(p string) string {
+	p = strings.ReplaceAll(p, `\`, "/")
+	for _, prefix := range []string{"//?/", "//./"} {
+		rest, ok := strings.CutPrefix(p, prefix)
+		if !ok {
+			continue
+		}
+		if len(rest) >= 4 && strings.EqualFold(rest[:4], "UNC/") {
+			return "//" + rest[4:]
+		}
+		if isDriveAbsolute(rest) {
+			return rest
+		}
+	}
+	return p
+}
+
+// afterScheme is what follows a scheme's colon for a path that starts with
+// two slashes. A Windows UNC path's server is the URI's authority when it can
+// be one. Everything else gets an empty authority in front of the whole path,
+// both slashes kept, so no part of the path is taken for a host and the path
+// that comes back is the path that went in: `file:////tmp/qa.json` has the
+// path `//tmp/qa.json`, and `file:////%3F/Volume%7B..%7D/s.json` the path
+// `//?/Volume{..}/s.json`, which is the volume path again once its slashes
+// are turned.
+//
+// One spelling has no faithful form: the device namespace `\\.\pipe\x`. Its
+// "." is a dot segment to any resolver, and percent-encoding a dot changes
+// nothing. A scan target is a file or a directory, never one of these.
+func afterScheme(p string, windows bool) string {
+	if windows {
+		if host, _, _ := strings.Cut(p[2:], "/"); isURIHost(host) {
+			return escapeSegments(p)
+		}
+	}
+	return "//" + escapeSegments(p)
+}
+
+// isURIHost reports whether a UNC server name can stand as a URI's host:
+// letters, digits, "-", "_", "." and bytes outside ASCII, which a host may
+// carry percent-encoded (a server named in Korean stays a server). Not "?" or
+// a space, which no parser accepts there; not "." alone, the device
+// namespace; and not "localhost", which a file URI reads as this machine's
+// own path and not as the share `\\localhost\share`.
+func isURIHost(h string) bool {
+	if h == "" || h == "." || strings.EqualFold(h, "localhost") {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		c := h[i]
+		if c < 0x80 && !isDriveLetter(c) && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	return true
+}
+
+// isDriveAbsolute reports whether a slash-separated path starts `X:/`.
+func isDriveAbsolute(p string) bool {
+	return len(p) >= 3 && isDriveLetter(p[0]) && p[1] == ':' && p[2] == '/'
 }
 
 func isDriveLetter(c byte) bool {

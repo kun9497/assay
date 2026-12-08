@@ -122,8 +122,10 @@
   하나를 싣습니다. `distribution`(`Alpine`), `ecosystems`(그 키들, 정렬됨),
   `basis`(`distribution-recorded-fixes`), `supplementary`(`none`), 그리고 실행이 stderr에 찍는 문장인
   `statement`입니다. Assay의 데이터베이스에는 Alpine이 게시한 수정이 들어 있습니다. Alpine의 자체
-  데이터는 패키지가 처음부터 영향이 없다고 판단한 CVE도 수정 버전 없이 적어 두지만, 데이터베이스에는 그것도
-  없습니다. 그래서 게시된 수정이 없는 CVE는 데이터베이스에 기록이 없습니다. 이 레코드는 스캔이 아니라 그
+  데이터에는 패키지가 어떤 CVE에 처음부터 영향이 없다는 진술도 `secfixes["0"]` 아래에 있는데, 데이터베이스는
+  그 진술을 싣지 않습니다. 같은 패키지와 CVE에 Alpine이 게시한 수정이 있으면 그 수정은 다른 수정과 똑같이
+  실리고 판정에 쓰입니다. Alpine 3.25의 zlib `CVE-2026-22184`는 `"0"`과 `1.3.2-r0` 양쪽에 있고, zlib
+  1.3.1-r0은 이 CVE로 보고됩니다. 데이터베이스에 기록이 없는 것은 게시된 수정이 없는 CVE입니다. 이 레코드는 스캔이 아니라 그
   데이터를 설명하며, 데이터베이스에 없는 릴리스에도 나옵니다. 그 패키지를 평가했는지는 `coverage[]`에서
   Alpine 키의 `evaluated`와 그 옆의 `skipped[]`로 읽으십시오. `summary.evaluated`는 대상의 모든 생태계를
   세므로, Alpine 3.99 패키지 하나와 npm 패키지 하나가 있으면 `Alpine:v3.99`에서는 0이고 summary에서는 1입니다.
@@ -180,7 +182,9 @@
 - 파일 경로를 가리키는 결과의 `artifactLocation.uri`는 경로의 각 요소를 퍼센트 인코딩한 값입니다
   (`services/%23legacy/package-lock.json`). 따라서 원래 파일로 해석됩니다. 스캔 대상을 가리키는
   결과도 대상이 파일이나 디렉터리이면 같은 방식으로 씁니다(`clean%20Alpine%20%231.cdx.json`, Windows
-  드라이브 경로와 UNC 경로는 `file` 스킴 아래에 `file:///C:/work/sbom.json`). `sbom:`, `dir:`, `file:`,
+  드라이브 경로와 UNC 경로는 `file` 스킴 아래에 `file:///C:/work/sbom.json`, 확장 길이 접두사 `\\?\`는
+  빼고 드라이브 상대 경로와 드라이브 없는 루트 경로는 절대 경로로 풀어서 씁니다. 슬래시 두 개로 시작하는 POSIX 경로는
+  `file:////tmp/sbom.json`). `sbom:`, `dir:`, `file:`,
   `jar:` 접두사는 뺍니다. 레지스트리 참조는 입력한 그대로 담고, `docker-archive:`와 `oci-dir:` 대상은
   접두사를 유지한 채 그 뒤의 경로를 인코딩합니다. (QA 2026-12-08)
 - 한 실행에서 면제된 결과가 하나라도 있으면 다른 모든 결과도 빈 `suppressions` 배열을 담습니다
