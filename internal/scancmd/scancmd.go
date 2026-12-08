@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -929,7 +928,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// scanned: a SARIF file is read in a web UI detached from the
 		// command that produced it, where "libc6 is affected" alone does
 		// not say which image.
-		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, sarifLocalPath(kind, path), opts.Version, eolStatus, cov)
+		sum, err = report.SARIF(stdout, res, cat, manifests.Unread, target, sarifTargetPath(stderr, target, kind, path), opts.Version, eolStatus, cov)
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
 			return 2
@@ -2295,25 +2294,38 @@ func nothingRead(kind source.TargetKind, m dirscan.Manifests) bool {
 	return kind == source.TargetDirectory && m.AnyFailed() && len(m.Read) == 0
 }
 
-// sarifLocalPath is the scanned target as a path for SARIF's run-level
-// locations, or "" for an image: a registry reference is a name, and the
-// local image schemes keep their prefix, which the renderer handles.
-func sarifLocalPath(kind source.TargetKind, path string) string {
+// sarifTargetPath is the scanned target as the path SARIF's run-level
+// locations are written from: "" for a registry reference, which is a name;
+// report.NoFileLocation, with a warning, for a target no file URI names
+// safely; otherwise a path. Silent, a placeholder would read as a file named
+// "target".
+func sarifTargetPath(stderr io.Writer, target string, kind source.TargetKind, path string) string {
+	local, isDir := path, kind == source.TargetDirectory
 	if kind == source.TargetImage {
-		return ""
-	}
-	// A Windows drive-relative path (`C:sbom.json`) names a file only
-	// together with that drive's current directory, and a rooted one with no
-	// drive (`\work\sbom.json`) only together with the current drive; no URI
-	// can carry either (QA 2026-12-08). Written as it stood, the first
-	// resolved to a file named "C:sbom.json" and the second to whichever
-	// drive the reader was on. Resolved here, where the working directory is
-	// the one the file was read under. On any other host a path that starts
-	// with a separator is absolute already and nothing has a volume name.
-	if path != "" && !filepath.IsAbs(path) && (filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0])) {
-		if abs, err := filepath.Abs(path); err == nil {
-			return abs
+		rest, layout := strings.CutPrefix(target, "oci-dir:")
+		if !layout {
+			var archive bool
+			if rest, archive = strings.CutPrefix(target, "docker-archive:"); !archive {
+				return ""
+			}
+		}
+		local, isDir = rest, layout
+		if layout {
+			// `path@which` picks one image of the layout; the layout is the
+			// path. Checked whole, the name is no directory and nothing
+			// would be compared.
+			local = source.LayoutPath(rest)
 		}
 	}
-	return path
+	checked, named := checkedLocalPath(local, isDir)
+	if !named {
+		fmt.Fprintf(stderr, "warning: SARIF locations do not name %s: no file URI for it opens, in every reader, the file that was scanned "+
+			"(Windows drops a trailing dot or space from a name unless the path is extended-length), so the run-level results point at a placeholder\n", target)
+		return report.NoFileLocation
+	}
+	if kind == source.TargetImage && checked == local {
+		// Unchanged: the renderer writes the target's own path, as before.
+		return ""
+	}
+	return checked
 }

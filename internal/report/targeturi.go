@@ -36,11 +36,16 @@ func targetLocationURI(target, localPath string) string {
 // targetLocationURIFor takes the host's path convention as an argument so
 // both conventions are testable on either host.
 func targetLocationURIFor(target, localPath string, windows bool) string {
-	if localPath != "" {
-		return fileURI(localPath, windows)
+	if localPath == NoFileLocation {
+		return ""
 	}
 	for _, prefix := range localImagePrefixes {
 		if rest, ok := strings.CutPrefix(target, prefix); ok {
+			// A caller that checked the path (scancmd, on Windows) passes the
+			// one to write; otherwise the path is the target's own.
+			if localPath != "" {
+				rest = localPath
+			}
 			if windows {
 				rest = windowsPath(rest)
 			}
@@ -49,6 +54,9 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 			}
 			return prefix + escapeSegments(rest)
 		}
+	}
+	if localPath != "" {
+		return fileURI(localPath, windows)
 	}
 	return target
 }
@@ -66,10 +74,11 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 // `//tmp/qa.json` written bare named the host `tmp` (QA 2026-12-08).
 //
 // A drive-relative Windows path (`C:sbom.json`) has no URI form of its own:
-// what it names depends on that drive's current directory. The caller
-// resolves it before it gets here (scancmd's sarifLocalPath); one that
-// arrives anyway is written as a relative path with the colon encoded, which
-// at least is not read as a scheme.
+// what it names depends on that drive's current directory. On Windows the
+// caller replaces it with the file's final path before it gets here
+// (scancmd's checkedLocalPath); one that arrives anyway is written as a
+// relative path with the colon encoded, which at least is not read as a
+// scheme.
 func fileURI(p string, windows bool) string {
 	if windows {
 		p = windowsPath(p)
@@ -81,6 +90,41 @@ func fileURI(p string, windows bool) string {
 		return "file:" + afterScheme(p, windows)
 	}
 	return pathURI(p)
+}
+
+// NoFileLocation is the localPath a caller passes when the scanned target has
+// no file URI that is safe to write (QA 2026-12-08): the run-level results
+// then point at the placeholder each uses for a target with no name. It is a
+// NUL, which no path holds.
+//
+// Windows is where this happens. Under the extended-length prefix `\\?\`
+// every name is taken as written, so `bill.cdx.json.` is a file of its own
+// beside `bill.cdx.json`; without the prefix Win32 drops the trailing dot. A
+// file URI carries no prefix, so what a reader opens depends on the reader.
+// Measured for `\\?\C:\d\bill.cdx.json.`:
+//
+//	file:///C:/d/bill.cdx.json.       Node the file; Python and .NET bill.cdx.json
+//	file:////%3F/C:/d/bill.cdx.json.  Node and .NET refuse it; Python bill.cdx.json
+//
+// Each form opens another file somewhere, and a location that opens another
+// file is worse than none. Which targets are in that position is not decided
+// from the spelling, here or anywhere: scancmd opens the path a URI would
+// carry both ways and compares the file with the one the scan read.
+var NoFileLocation = string(rune(0))
+
+// WindowsURIPath is the absolute Windows path the URI written for p carries,
+// separators turned back, and whether there is one: a drive path or a UNC
+// path. It is what a reader of that URI opens, so it is what scancmd checks
+// against the scanned file before the URI is written.
+func WindowsURIPath(p string) (string, bool) {
+	p = windowsPath(p)
+	switch {
+	case isDriveAbsolute(p):
+	case strings.HasPrefix(p, "//") && !strings.HasPrefix(p, "//?/") && !strings.HasPrefix(p, "//./") && len(p) > 2 && p[2] != '/':
+	default:
+		return "", false
+	}
+	return strings.ReplaceAll(p, "/", `\`), true
 }
 
 // windowsPath turns a Windows path's separators and drops the extended-length
