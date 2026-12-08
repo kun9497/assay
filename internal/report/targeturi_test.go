@@ -75,7 +75,10 @@ func TestTargetLocationURI(t *testing.T) {
 			want: "file:///C:/d/console.json", scheme: "file", path: "/C:/d/console.json"},
 		{name: "windows extended-length, COM with no digit", target: `\\?\C:\d\comx`, localPath: `\\?\C:\d\comx`, windows: true,
 			want: "file:///C:/d/comx", scheme: "file", path: "/C:/d/comx"},
-		// On any other host a trailing dot is an ordinary character.
+		// On any other host a trailing dot is an ordinary character, and so
+		// is a backslash: this is one file name, not a prefixed path.
+		{name: "posix name that looks extended-length", target: `\\?\C:\d\bill.`, localPath: `\\?\C:\d\bill.`,
+			want: "%5C%5C%3F%5CC%3A%5Cd%5Cbill.", path: `\\?\C:\d\bill.`},
 		{name: "posix trailing dot", target: "/d/bill.cdx.json.", localPath: "/d/bill.cdx.json.",
 			want: "/d/bill.cdx.json.", path: "/d/bill.cdx.json."},
 		{name: "windows volume GUID has no host", target: `\\?\Volume{ab}\s.json`, localPath: `\\?\Volume{ab}\s.json`, windows: true,

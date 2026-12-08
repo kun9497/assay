@@ -93,8 +93,13 @@ func TestRun_SARIFLocationNeverOpensAnotherFile(t *testing.T) {
 	t.Chdir(dir)
 
 	t.Run("a name only the prefix reaches gets no file location", func(t *testing.T) {
-		for _, name := range []string{plain + ".", plain + " "} {
-			target := `\\?\` + name
+		targets := []string{`\\?\` + plain + ".", `\\?\` + plain + " "}
+		// The same file by its volume: resolving the volume to its drive
+		// would take the prefix off and leave the name to Win32.
+		if vol := volumeNameOf(t, plain); vol != "" {
+			targets = append(targets, vol+strings.TrimPrefix(plain, filepath.VolumeName(plain)+`\`)+".")
+		}
+		for _, target := range targets {
 			scanned, err := os.Stat(target)
 			if err != nil {
 				t.Fatal(err)
@@ -137,16 +142,11 @@ func TestRun_SARIFLocationNeverOpensAnotherFile(t *testing.T) {
 	})
 
 	t.Run("a volume-GUID path is located under its drive", func(t *testing.T) {
-		root := filepath.VolumeName(plain) + `\`
-		rootPtr, err := windows.UTF16PtrFromString(root)
-		if err != nil {
-			t.Fatal(err)
+		vol := volumeNameOf(t, plain)
+		if vol == "" {
+			t.Skip("the drive has no volume name")
 		}
-		buf := make([]uint16, 64)
-		if err := windows.GetVolumeNameForVolumeMountPoint(rootPtr, &buf[0], uint32(len(buf))); err != nil {
-			t.Skipf("no volume name for %s: %v", root, err)
-		}
-		target := windows.UTF16ToString(buf) + strings.TrimPrefix(plain, root)
+		target := vol + strings.TrimPrefix(plain, filepath.VolumeName(plain)+`\`)
 		scanned, err := os.Stat(target)
 		if err != nil {
 			t.Fatalf("the volume path %q does not open: %v", target, err)
@@ -165,4 +165,19 @@ func TestRun_SARIFLocationNeverOpensAnotherFile(t *testing.T) {
 			}
 		}
 	})
+}
+
+// volumeNameOf is the volume-GUID root of the drive a path is on,
+// `\\?\Volume{...}\`, or "" when Windows gives none.
+func volumeNameOf(t *testing.T, path string) string {
+	t.Helper()
+	root, err := windows.UTF16PtrFromString(filepath.VolumeName(path) + `\`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, 64)
+	if err := windows.GetVolumeNameForVolumeMountPoint(root, &buf[0], uint32(len(buf))); err != nil {
+		return ""
+	}
+	return windows.UTF16ToString(buf)
 }
