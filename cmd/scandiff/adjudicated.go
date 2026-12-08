@@ -173,28 +173,28 @@ func isURLHost(h string, bracketed bool) bool {
 	}
 	typed := lowerASCII(h)
 	if isASCII(typed) {
+		// An xn-- label of plain ASCII comes back as that ASCII and fails
+		// here. It also ends in a hyphen, the delimiter of an encoding with
+		// nothing encoded, so the label rule below refuses the same hosts
+		// today; this is the statement of why they are wrong.
 		if ascii != typed {
 			return false
 		}
 	} else if decoded != typed {
 		return false
 	}
-	// The address and label rules, on the typed form and on the encoded one:
-	// a hyphen at the end of `é-` is in the middle of its encoding.
-	for _, name := range []string{typed, ascii} {
-		name = strings.TrimSuffix(name, ".")
-		labels := strings.Split(name, ".")
-		if isNumberLabel(labels[len(labels)-1]) {
-			addr, err := netip.ParseAddr(name)
-			if err != nil || !addr.Is4() || addr.IsUnspecified() {
-				return false
-			}
-			continue
-		}
-		for _, l := range labels {
-			if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
-				return false
-			}
+	// The address and label rules, on the host as typed: it is the canonical
+	// form by now, and a hyphen at the end of `é-` is in the middle of its
+	// encoding, where a check of the encoded form would not see it.
+	name := strings.TrimSuffix(typed, ".")
+	labels := strings.Split(name, ".")
+	if isNumberLabel(labels[len(labels)-1]) {
+		addr, err := netip.ParseAddr(name)
+		return err == nil && addr.Is4() && !addr.IsUnspecified()
+	}
+	for _, l := range labels {
+		if l == "" || strings.HasPrefix(l, "-") || strings.HasSuffix(l, "-") {
+			return false
 		}
 	}
 	return true
