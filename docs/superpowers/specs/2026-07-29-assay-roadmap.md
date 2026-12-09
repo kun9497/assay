@@ -10686,7 +10686,11 @@ revisit trigger was a user reporting application CVEs outside the probes, and th
 
 **How.** The probe pass already reads every layer to the end (D123). It now looks at every
 entry instead of the entries under its roots (`source.FilesProbedAnywhere`), so no pass is
-added on an ordinary image; an image with hardlinked manifests pays one more read for them. The
+added on an ordinary image; an image with hardlinked manifests pays one more pass for all of
+them (`source.HardlinkedFiles`: the target as the link's own layer and the layers beneath it
+left it, so a store pruned in a later layer is still read). Whether a name is deleted or under
+an opaque directory is now asked of every entry, so both are looked up by the name's ancestors
+instead of compared against every marker. The
 layer rules the roots had hold everywhere for the same reason they are needed there: a name an
 upper layer replaced with a file or a link hides what lower layers hold beneath it with no
 whiteout. One consequence reaches the old roots: a bin directory an upper layer replaced with a
@@ -10718,7 +10722,18 @@ and `--fail-on-incomplete` can turn to 2 where an advisory's version list cannot
 (16 such checks on airflow). assay rates a finding at the highest band among its sources (D25),
 so on the tuples all three tools share assay has more at high or critical than the peers do.
 
-**Gives up, each disclosed.** Java archives and Go binaries elsewhere (stage 2). Packages
+**Found by the review of the branch, and fixed in it.** A hardlinked manifest under one of the
+pass's other roots (`usr/lib`, `usr/local/lib`, `usr/libexec`) was read by nobody and reported by
+nobody; hardlinks resolved one by one cost 49 seconds for 5,000 of them in a 100,000-entry layer,
+and 5,000 whiteouts cost 12.9 seconds; an OS-owned manifest without a version was a counted skip
+the strict gate saw; a root linked to an application's directory took the application's own
+manifest with it; an unresolved Python hardlink marked the npm record. One defect older than
+this decision was fixed with it, because the name a read ends at made it exact: two names under
+the npm roots that reach one file by different spellings were two packages, and are one.
+
+**Gives up, each disclosed.** Java archives and Go binaries elsewhere (stage 2). A hardlinked
+manifest whose target is itself a link, or sits behind a symlinked directory, is listed unread.
+A Java archive directly in a bin directory is not counted. Packages
 reached only through a symbolic link outside the npm roots: an npm workspace package
 (`node_modules/<pkg> -> ../packages/<pkg>`). A Yarn Plug'n'Play install. pip's vendored
 libraries. A distribution a third-party OS package ships inside its own virtual environment is
