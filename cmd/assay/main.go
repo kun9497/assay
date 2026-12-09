@@ -73,11 +73,13 @@ Commands:
                   go.mod names what the module requires, not what a build
                   would link (scan the binary for that). An image is
                   checked for its OS packages (and Bitnami markers), plus
-                  the npm packages under the global node_modules roots and
+                  the npm packages under the global node_modules roots,
                   the Go binaries directly in the standard bin directories
-                  (D160); application packages anywhere else - Python,
-                  Java, other node_modules, other Go binaries - are not
-                  read, and the scan's stderr names what was (D70). What a
+                  (D160) and the Python packages in the standard site
+                  directories (D178); application packages anywhere else -
+                  Java, other node_modules, other Go binaries, other
+                  Python packages - are not read, and the scan's stderr
+                  names what was (D70). What a
                   bare path names is decided by its content; prefix it with
                   sbom:, file:, or dir: to say which it is when that would
                   be ambiguous.
@@ -146,7 +148,8 @@ Scan flags (any order, before or after the target):
                         index (linux/arm64, linux/arm/v7), chosen as the
                         container runtime would: an exact match first, then
                         an older variant the platform also runs. Images only.
-                        Default: this host's platform. A single-platform image
+                        Default: linux on this binary's architecture. A
+                        single-platform image
                         that is not the platform asked for is refused (exit 2)
                         with this flag, and scanned with a warning without it.
   --output <format>     table (default), json, or sarif
