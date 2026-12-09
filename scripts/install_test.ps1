@@ -324,6 +324,23 @@ try {
     if (-not $shVersion -or $expectedWindows -cne $psVersion) { Write-Host "FAIL C11: expected Windows $expectedWindows for Unix $shVersion, got $psVersion"; $fail = $true }
     else { Write-Host "ok   C11 (Unix $shVersion, Windows $psVersion)" }
 
+    # C14: a download that fails says where to go next. A connection the
+    # network resets printed the web request's error alone, which reads as a
+    # broken release. Both downloads are held (the archive, then the
+    # checksums file), and a local directory, where nothing is downloaded,
+    # gets no hint.
+    $hint = 'If GitHub downloads time out'
+    Run-Case C14-archive $k1 1 "could not download http://127.0.0.1:1/v9.9.1/assay_9.9.1_windows_$arch.zip" -Env @{ ASSAY_RELEASE_BASE = 'http://127.0.0.1:1' } -Absent 'installed v9.9.1'
+    Run-Case C14-archive-hint $k1 1 $hint -Env @{ ASSAY_RELEASE_BASE = 'http://127.0.0.1:1' } -Absent 'installed v9.9.1'
+    New-Item -ItemType Directory -Path (Join-Path $root 'c14\v9.9.1') | Out-Null
+    Copy-Item (Join-Path $root "v9.9.1\assay_9.9.1_windows_$arch.zip") (Join-Path $root 'c14\v9.9.1')
+    Run-Case C14-checksums $k1 1 "could not download $base/c14/v9.9.1/assay_9.9.1_checksums.txt" -Env @{ ASSAY_RELEASE_BASE = "$base/c14" } -Absent 'installed v9.9.1'
+    Run-Case C14-checksums-hint $k1 1 $hint -Env @{ ASSAY_RELEASE_BASE = "$base/c14" } -Absent 'installed v9.9.1'
+    $empty = Join-Path $tmp 'c14-empty'
+    New-Item -ItemType Directory -Path $empty | Out-Null
+    Run-Case C14-local $k1 1 "assay_9.9.1_windows_$arch.zip" -Env @{ ASSAY_RELEASE_DIR = $empty } -Absent 'could not download'
+    Run-Case C14-local-nohint $k1 1 "assay_9.9.1_windows_$arch.zip" -Env @{ ASSAY_RELEASE_DIR = $empty } -Absent $hint
+
     # C7: the installer contacts nothing but the release base
     if ([IO.File]::ReadAllText($installer).Contains('api.github.com')) { Write-Host 'FAIL C7: install.ps1 calls api.github.com'; $fail = $true }
     else { Write-Host 'ok   C7 (no api.github.com call)' }

@@ -161,9 +161,24 @@ function Install-Assay([string]$BinDir, [string]$Version) {
                 Invoke-WebRequest -UseBasicParsing -Uri "$base/$Name" -OutFile $out
             }
         }
+        # A failed download keeps its own error and adds where to go next:
+        # a connection the network resets otherwise reads as a broken
+        # release. Not for ASSAY_RELEASE_DIR, where nothing is downloaded,
+        # and not for the signature below, whose absence has its own refusal.
+        function Get-ReleaseDownload([string]$Name) {
+            try {
+                Get-ReleaseFile $Name
+            } catch {
+                if (-not $env:ASSAY_RELEASE_DIR) {
+                    Write-AssayNote "could not download $base/$Name"
+                    Write-AssayNote "  if the release exists and the connection failed, see `"If GitHub downloads time out`" in the README: https://github.com/$Repo#install"
+                }
+                throw
+            }
+        }
         Write-AssayNote "installing $archive ($Version)"
-        Get-ReleaseFile $archive
-        Get-ReleaseFile $sums
+        Get-ReleaseDownload $archive
+        Get-ReleaseDownload $sums
         try {
             Get-ReleaseFile "$sums.sig"
         } catch {

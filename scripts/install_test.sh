@@ -266,6 +266,36 @@ chmod +x "$applebin/base64"
 (PATH="$applebin:$PATH" run C8-apple-base64 "$tmp/install-k1.sh" 0 "installed v9.9.1")
 (PATH="$applebin:$PATH" ASSAY_RELEASE_BASE="http://127.0.0.1:$port/c3b" run C8-apple-base64-attacker "$tmp/install-k1.sh" 1 "does not verify against any key embedded")
 
+# C14: a download that fails says where to go next. A connection the network
+# resets printed curl's error alone, which reads as a broken release. Both
+# downloads are held (the archive, then the checksums file), the exit stays
+# non-zero, and a local directory, where nothing is downloaded, gets no hint.
+hint='If GitHub downloads time out'
+c14() {
+	name=$1 want=$2
+	shift 2
+	set +e
+	(env "$@" sh "$tmp/install-k1.sh" -b "$tmp/bin-$name" >"$tmp/$name.out" 2>"$tmp/$name.err")
+	code=$?
+	set -e
+	if [ "$code" = 0 ] || [ -e "$tmp/bin-$name/assay" ]; then
+		echo "FAIL $name: exit=$code, or something was installed"; echo "$name" >>"$fails"; return
+	fi
+	if [ -n "$want" ]; then
+		grep -q -- "could not download $want" "$tmp/$name.err" && grep -q -- "$hint" "$tmp/$name.err" || {
+			echo "FAIL $name: no hint naming $want; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return; }
+	elif grep -q -- "$hint" "$tmp/$name.err" || grep -q -- "could not download" "$tmp/$name.err"; then
+		echo "FAIL $name: a download hint where nothing is downloaded; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return
+	fi
+	echo "ok   $name (exit $code)"
+}
+c14 C14-archive "http://127.0.0.1:1/v9.9.1/assay_9.9.1_.*tar.gz" ASSAY_RELEASE_BASE=http://127.0.0.1:1
+mkdir -p "$root/c14/v9.9.1"
+cp "$root"/v9.9.1/assay_9.9.1_*.tar.gz "$root/c14/v9.9.1/"
+c14 C14-checksums "http://127.0.0.1:$port/c14/v9.9.1/assay_9.9.1_checksums.txt" "ASSAY_RELEASE_BASE=http://127.0.0.1:$port/c14"
+mkdir -p "$tmp/c14-empty"
+c14 C14-local "" "ASSAY_RELEASE_DIR=$tmp/c14-empty"
+
 # C7: no latest lookup -- the script never contacts anything but the release base
 grep -q "api.github.com" "$INSTALL_SH" && { echo "FAIL C7: install.sh still calls api.github.com"; echo C7 >>"$fails"; } || echo "ok   C7 (no api.github.com call)"
 
