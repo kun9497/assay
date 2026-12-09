@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-09
+
 ### Changed
 
 - `install.sh`와 `install.ps1`: 다운로드가 실패하면 실패한 URL을 알리고 README의 "GitHub 다운로드 시간이
@@ -14,7 +16,7 @@
   `curl: (35) ... Connection reset by peer`만 출력돼 릴리스가 잘못된 것처럼 읽혔습니다. 다운로더의
   메시지와 종료 코드는 그대로이고, 재시도는 하지 않으며(`scripts/recover-install.py`가 이미 자산
   호스트의 다른 주소로 재시도합니다), `ASSAY_RELEASE_DIR`로 설치할 때는 안내가 나오지 않습니다.
-  이 안내는 다음 릴리스의 설치 스크립트부터 나옵니다. v0.21.0 설치 스크립트에는 없습니다.
+  이 안내는 v0.21.1 설치 스크립트부터 나옵니다. v0.21.0 설치 스크립트에는 없습니다.
 - README: 빠른 시작을 첫 스캔에 필요한 두 명령, `assay db update`와 `assay scan alpine:3.19`로
   줄였습니다. 여덟 줄짜리 CI 예시는 "CI에서 빌드 게이트로 쓰기" 절로 옮기고 각 줄과 옵션의 용도를
   표로 붙였습니다. 명령과 옵션은 바뀌지 않았습니다.
@@ -1895,7 +1897,8 @@ Windows용 amd64·arm64 바이너리를 다시 배포합니다. Linux와 macOS�
   여덟 개 언어 생태계를 다룹니다. CI에 종료 코드 0, 1, 2를 줍니다. 출력은 표, JSON, SARIF입니다.
   **(보고서 schemaVersion 8; 저장소 스키마 9)** (결정 기록 D1–D101)
 
-[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.0...main
+[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.1...main
+[0.21.1]: https://github.com/kun9497/assay/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/kun9497/assay/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kun9497/assay/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/kun9497/assay/compare/v0.19.1...v0.19.2

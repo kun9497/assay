@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-09
+
 ### Changed
 
 - `install.sh` and `install.ps1`: a download that fails names the URL and points at the README's
@@ -14,8 +16,8 @@ All notable changes to this project are documented here. The format follows
   archive was fetched printed only `curl: (35) ... Connection reset by peer`, which read as a
   broken release. The downloader's own message and exit code are unchanged, nothing is retried
   (`scripts/recover-install.py` already retries at the asset host's other addresses), and an
-  install from `ASSAY_RELEASE_DIR` prints no hint. The hint is in installers from the next
-  release on; the v0.21.0 installer does not print it.
+  install from `ASSAY_RELEASE_DIR` prints no hint. The hint is in the installer from
+  v0.21.1 on; the v0.21.0 installer does not print it.
 - README: Quick start is the two commands a first scan needs, `assay db update` and
   `assay scan alpine:3.19`. The eight-line CI example is its own section, "Gate a build in CI",
   with a table of what each line and option adds. No command or option changed.
@@ -2163,7 +2165,8 @@ The changes below ship in the Linux and macOS binaries for amd64 and arm64. The 
   ecosystems. Gives CI an exit code of 0, 1 or 2. Output as table, JSON or SARIF.
   **(report schemaVersion 8; store schema 9)** (decision log D1–D101)
 
-[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.0...main
+[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.1...main
+[0.21.1]: https://github.com/kun9497/assay/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/kun9497/assay/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kun9497/assay/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/kun9497/assay/compare/v0.19.1...v0.19.2
