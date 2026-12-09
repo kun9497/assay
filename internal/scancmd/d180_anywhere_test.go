@@ -3,9 +3,12 @@ package scancmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/kun9497/assay/internal/severity"
@@ -335,5 +338,144 @@ func TestRun_D180_OSOwnedManifestsOutsideTheRootsAreNotReported(t *testing.T) {
 	want := []string{"app/node_modules/minimatch/package.json", "usr/lib/node_modules/minimatch/package.json"}
 	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("minimatch finding locations = %v, want %v (the apk-owned copy outside the roots left to the OS inventory)", paths, want)
+	}
+}
+
+// Rules 5 and 7, through the scan: what is counted and not read shows in
+// every place a reader looks -- the JSON record, the stderr note and the
+// table on stdout -- and changes no counter and no exit code, under the
+// strict gate too.
+func TestRun_D180_ArchivesAndPlugAndPlayAreNamedNotRead(t *testing.T) {
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath,
+		append(alpineLayer(),
+			probeLayerEntry{name: "app/lib/a.jar", body: []byte("PK")},
+			probeLayerEntry{name: "app/lib/b.WAR", body: []byte("PK")},
+			probeLayerEntry{name: "app/lib/gone.jar", body: []byte("PK")},
+			probeLayerEntry{name: "usr/lib/jvm/x/lib/c.ear", body: []byte("PK")},
+			probeLayerEntry{name: "app/lib/notes.jar.txt", body: []byte("x")},
+			probeLayerEntry{name: "srv/web/.pnp.cjs", body: []byte("x")}),
+		[]probeLayerEntry{{name: "app/lib/.wh.gone.jar"}})
+
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOnIncomplete: true}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d, want 0: an unread archive is a statement of scope, not an incomplete check\nstderr: %s", code, errOut.String())
+	}
+	var doc struct {
+		Summary struct {
+			Components   int `json:"components"`
+			NotEvaluated int `json:"notEvaluated"`
+		} `json:"summary"`
+		InventoryScope struct {
+			ApplicationScope []struct {
+				Ecosystem  string   `json:"ecosystem"`
+				State      string   `json:"state"`
+				Reach      string   `json:"reach"`
+				OSOwned    *int     `json:"osOwned"`
+				Archives   *int     `json:"archives"`
+				Unreadable []string `json:"unreadable"`
+			} `json:"applicationScope"`
+		} `json:"inventoryScope"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Summary.Components != 1 || doc.Summary.NotEvaluated != 0 {
+		t.Errorf("summary = %+v, want the OS package alone and nothing not evaluated", doc.Summary)
+	}
+	seen := map[string]bool{}
+	for _, a := range doc.InventoryScope.ApplicationScope {
+		seen[a.Ecosystem] = true
+		switch a.Ecosystem {
+		case "npm":
+			if a.Reach != "image" || a.OSOwned == nil || *a.OSOwned != 0 || !reflect.DeepEqual(a.Unreadable, []string{"srv/web/.pnp.cjs"}) {
+				t.Errorf("npm record = %+v, want reach image, osOwned 0 present, the loader unreadable", a)
+			}
+		case "PyPI":
+			if a.Reach != "image" || a.OSOwned == nil {
+				t.Errorf("PyPI record = %+v, want reach image and osOwned present", a)
+			}
+		case "Go":
+			if a.Reach != "roots" || a.OSOwned != nil || a.Archives != nil {
+				t.Errorf("Go record = %+v, want reach roots and neither count", a)
+			}
+		case "Maven":
+			// a.jar, b.WAR and c.ear; gone.jar is whited out, notes.jar.txt
+			// is not an archive.
+			if a.State != "not-read" || a.Archives == nil || *a.Archives != 3 {
+				t.Errorf("Maven record = %+v, want not-read with 3 archives", a)
+			}
+		}
+	}
+	for _, eco := range []string{"npm", "PyPI", "Go", "Maven"} {
+		if !seen[eco] {
+			t.Errorf("no %s record", eco)
+		}
+	}
+	for _, want := range []string{
+		"Java packages (3 jar, war or ear file(s) in the image)",
+		"the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)",
+	} {
+		if !strings.Contains(errOut.String(), want) {
+			t.Errorf("stderr note lacks %q:\n%s", want, errOut.String())
+		}
+	}
+
+	// The table: the line is on stdout, where the summary's "0 not
+	// evaluated" is.
+	out.Reset()
+	errOut.Reset()
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{}, &out, &errOut); code != 0 {
+		t.Fatalf("table exit = %d\n%s", code, errOut.String())
+	}
+	const line = "not read: 3 Java archive(s) (jar, war, ear) in the image; scan an SBOM of the image or the archives themselves for those\n"
+	if !strings.Contains(out.String(), line) {
+		t.Errorf("stdout lacks the archive line:\n%s", out.String())
+	}
+
+	// And an image with none prints no such line.
+	plain := filepath.Join(t.TempDir(), "plain.tar")
+	writeLayeredProbeImage(t, plain, alpineLayer())
+	out.Reset()
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+plain, Options{}, &out, io.Discard); code != 0 {
+		t.Fatalf("plain exit = %d", code)
+	}
+	if strings.Contains(out.String(), "Java archive") {
+		t.Errorf("an image without archives printed the archive line:\n%s", out.String())
+	}
+}
+
+// An archive is counted by name and never read: a jar far over the scan's
+// budget costs nothing.
+func TestRun_D180_ArchivesAreNotReadOrCharged(t *testing.T) {
+	lowerLimit(t, &source.MaxScanBytes, 64<<10)
+	lowerLimit(t, &source.MaxFileBytes, 16<<10)
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, append(alpineLayer(),
+		probeLayerEntry{name: "app/big.jar", body: bytes.Repeat([]byte{'x'}, 256<<10)}))
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d, want 0: the archive is not read\nstderr: %s", code, errOut.String())
+	}
+}
+
+// The application's own findings reach the report and the gate: the
+// customer's case, an image whose only vulnerable package is in the
+// application's tree, exited 0 under the documented gate.
+func TestRun_D180_ApplicationFindingsReachTheGate(t *testing.T) {
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, append(alpineLayer(),
+		probeLayerEntry{name: "app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")}))
+	high := severity.High
+	var out, errOut bytes.Buffer
+	code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOn: &high, FailOnIncomplete: true}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1\nstderr: %s", code, errOut.String())
+	}
+	doc := decodeProbe(t, out.String())
+	if len(doc.Findings) != 1 || doc.Findings[0].Package.Name != "minimatch" ||
+		len(doc.Findings[0].Package.Locations) != 1 || doc.Findings[0].Package.Locations[0].Path != "app/node_modules/minimatch/package.json" ||
+		doc.Findings[0].Package.Locations[0].LayerDigest == "" {
+		t.Errorf("findings = %+v, want minimatch at the application's path with its layer", doc.Findings)
 	}
 }
