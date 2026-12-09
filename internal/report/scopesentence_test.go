@@ -22,6 +22,25 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 		{"one not-read", []ApplicationScopeRecord{{Ecosystem: "PyPI", State: ScopeNotRead}}, "", "Python packages"},
 		{"two not-read", []ApplicationScopeRecord{{Ecosystem: "PyPI", State: ScopeNotRead}, {Ecosystem: "Maven", State: ScopeNotRead}}, "", "Python packages and Java packages"},
 		{"unknown ecosystem keeps its key", []ApplicationScopeRecord{{Ecosystem: "RubyGems", State: ScopeNotRead}}, "", "RubyGems packages"},
+		// D180: reach, and the three counts the record carries.
+		{"npm reaching the image", []ApplicationScopeRecord{{Ecosystem: "npm", State: ScopeRead, Reach: ReachImage, Roots: []string{"a", "b"}}},
+			"npm packages anywhere in the image (symbolic links followed only under a and b)", ""},
+		{"PyPI reaching the image", []ApplicationScopeRecord{{Ecosystem: "PyPI", State: ScopeNone, Reach: ReachImage}},
+			"Python packages in any python3 site-packages or dist-packages directory", ""},
+		{"a probe of fixed roots leaves the rest", []ApplicationScopeRecord{{Ecosystem: "Go", State: ScopeRead, Reach: ReachRoots, Roots: []string{"usr/bin"}}},
+			"Go binaries directly in usr/bin", "Go binaries elsewhere"},
+		{"OS-owned manifests are named when there are some", []ApplicationScopeRecord{
+			{Ecosystem: "PyPI", State: ScopeRead, Reach: ReachImage, OSOwned: intp(3)},
+			{Ecosystem: "npm", State: ScopeRead, Reach: ReachImage, OSOwned: intp(0)}},
+			"Python packages in any python3 site-packages or dist-packages directory (3 installed by OS packages are left to the OS inventory) and npm packages anywhere in the image", ""},
+		{"Java archives are counted when there are some", []ApplicationScopeRecord{
+			{Ecosystem: "Maven", State: ScopeNotRead, Archives: intp(12)}}, "", "Java packages (12 jar, war or ear file(s) in the image)"},
+		{"no Java archive, no count", []ApplicationScopeRecord{{Ecosystem: "Maven", State: ScopeNotRead, Archives: intp(0)}}, "", "Java packages"},
+		{"a Plug'n'Play install is not read", []ApplicationScopeRecord{
+			{Ecosystem: "npm", State: ScopeNone, Reach: ReachImage, Unreadable: []string{"app/.pnp.cjs"}}},
+			"npm packages anywhere in the image", "the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)"},
+		{"partial keeps its clause after the roots", []ApplicationScopeRecord{{Ecosystem: "npm", State: ScopePartial, Reach: ReachImage, Roots: []string{"a"}}},
+			"npm packages anywhere in the image (symbolic links followed only under a) (some behind links that did not resolve, listed unread)", ""},
 	} {
 		r, n := ApplicationScopeSentence(&InventoryScopeRecord{ApplicationScope: tc.scope})
 		if r != tc.read || n != tc.notRd {
@@ -29,3 +48,5 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 		}
 	}
 }
+
+func intp(n int) *int { return &n }

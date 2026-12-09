@@ -114,7 +114,12 @@ pass; `inventoryScope.applicationPackages` is `partial`, schema 18; `npm` and `g
 inventoried types in the differential; since D162 each probed location names the OS package
 whose file list owns it, `locations[].ownedBy`, schema 19 — rpm header tags, apk `F:`/`R:`,
 dpkg `info/*.list`, pacman `files`; since D178 Python distributions in the standard site
-directories are read too, less the ones an OS package owns), and Java and anything elsewhere stay unread. Findings
+directories are read too, less the ones an OS package owns; since D180 the image scan reads npm
+packages under any `node_modules`, a `package.json` outside `node_modules` that names a name and
+a version, and Python metadata in or beneath any `python3*/site-packages`, wherever they are --
+one probe pass over the whole image (`source.FilesProbedAnywhere`), hardlinked manifests read,
+symlinks followed only under the three npm roots, OS-owned manifests outside the roots left to the
+OS inventory, schema 29), and Java archives (counted, not read) and Go binaries elsewhere are D180's stage 2. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

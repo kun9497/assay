@@ -271,10 +271,12 @@ type grypeArtifact struct {
 // the image probes read. Every other type is an application type for D117,
 // by exclusion rather than by a list of application types: grype adding a
 // type nobody listed must land on the side that is judged (a ceiling of
-// zero), not on the side that is ignored. python and java-archive stay on
-// the judged side: the probes do not read them, and the day their ceiling
-// trips is the day the next probe is decided.
-var inventoriedTypes = map[string]bool{"apk": true, "deb": true, "rpm": true, "alpm": true, "bitnami": true, "npm": true, "go-module": true}
+// zero), not on the side that is ignored. Since D180 python is inventoried
+// too: an image scan reads Python distributions anywhere in the image, as
+// it reads npm packages. java-archive stays on the judged side: nothing
+// reads a jar inside an image, and the day its ceiling trips is the day
+// stage 2 is due.
+var inventoriedTypes = map[string]bool{"apk": true, "deb": true, "rpm": true, "alpm": true, "bitnami": true, "npm": true, "go-module": true, "python": true}
 
 func isInventoriedType(typ string) bool { return inventoriedTypes[typ] }
 

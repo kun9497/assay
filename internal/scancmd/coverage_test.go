@@ -215,8 +215,8 @@ func TestRun_D111_FrozenKeyWithNoFindingIsDisclosedEverywhere(t *testing.T) {
 			t.Fatalf("Run = %d, want 0 (D111 discloses, it does not gate)\nstderr: %s", code, errOut)
 		}
 		doc, _ := decodeD111(t, out)
-		if doc.SchemaVersion != 28 {
-			t.Errorf("schemaVersion = %d, want 28", doc.SchemaVersion)
+		if doc.SchemaVersion != 29 {
+			t.Errorf("schemaVersion = %d, want 29", doc.SchemaVersion)
 		}
 		want := []d111Coverage{{
 			Ecosystem: "Alpine:v3.19", Packages: 1, Evaluated: 1, State: "frozen",

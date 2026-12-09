@@ -9,6 +9,41 @@
 
 ### Changed
 
+- **이미지 스캔이 이미지 어디에 있든 npm과 Python 패키지를 읽습니다(D180). 플래그를 바꾸지 않아도
+  finding, 심각도 게이트, 불완전 검사 수가 달라질 수 있습니다.** 지금까지 이미지 경로는 정해진
+  위치에서만 애플리케이션 패키지를 읽었습니다. 전역 `node_modules` 루트 세 곳과 표준 Python site
+  디렉터리입니다. `ghost:5`에서는 이것이 도구만 읽고 애플리케이션은 전혀 읽지 못했습니다(Trivy
+  0.74.0과 Grype 0.116.1이 둘 다 527건을 보고하는데 npm finding 행은 118건). `apache/airflow:3.4.0`에서는
+  가상 환경에 있는 의존성 444개를 포함해 Python 패키지를 하나도 읽지 못했습니다. 이제 둘 다
+  맞습니다. ghost는 527행, airflow는 PyPI 53행으로 Grype의 52행, Trivy의 60행과 비슷합니다. 읽는
+  대상은 다음과 같습니다.
+  - npm: 어떤 `node_modules` 아래든 깊이와 관계없이 모든 패키지 루트, 그리고 모든 `node_modules`
+    밖에 있으면서 이름과 버전을 모두 가진 `package.json`(애플리케이션 자체이며, ghost에서는 이
+    파일이 CVE 28건을 가졌고 그중 2건이 critical이었습니다). 패키지 루트가 아닌 곳의 패키지 안에
+    있는 `package.json`은 읽지 않습니다.
+  - Python: 어떤 `python3*/site-packages`나 `dist-packages` 안이나 그 아래에 있는
+    `*.dist-info/METADATA`, `*.egg-info/PKG-INFO`, 단일 파일 `*.egg-info`. 가상 환경과 패키지가
+    번들로 담은 사본도 포함합니다. Python 2는 여전히 읽지 않습니다.
+  - 매니페스트 자신의 이름이 tar 하드링크인 경우(pnpm의 store, uv의 cache)도 읽습니다. 심볼릭
+    링크는 이전과 같이 전역 `node_modules` 루트 세 곳 아래에서만 따라갑니다.
+  - 그 루트 밖에서 OS 패키지가 설치한 매니페스트는 OS 인벤토리에 맡기고 개수를 셉니다. 루트
+    아래에서는 npm 사본을 여전히 소유자와 함께 보고합니다(D162).
+
+  읽지 않는 것은 다음과 같고, 모든 스캔이 그렇게 밝힙니다. Java 아카이브, 표준 bin 디렉터리 밖의 Go
+  바이너리, 심볼릭 링크로만 닿는 패키지, Yarn Plug'n'Play 설치입니다. 표는 이미지가 가진 Java
+  아카이브 수를 출력합니다(`not read: N Java archive(s) ...`). 이 수를 읽는 카운터나 종료 코드는
+  없습니다. 스캔 시간은 두 이미지 모두 1초 안에서 그대로입니다. 로컬 레이아웃에서 `ghost:5`는
+  16초, `apache/airflow:3.4.0`은 46초(이전 45초)입니다.
+- JSON 보고서 `schemaVersion` 29(추가이며, 한 레코드에서 필드 하나가 빠집니다):
+  `inventoryScope.applicationScope[]` 레코드에 `reach`(`image` 또는 `roots`), `osOwned`(npm,
+  PyPI), `archives`(Maven), `unreadable`(npm, Yarn Plug'n'Play 로더)가 생겼습니다. npm 레코드의
+  `roots`는 이제 패키지를 읽는 곳이 아니라 심볼릭 링크를 따라가는 곳을 뜻하고, PyPI 레코드에는
+  `roots`가 더 이상 없습니다. `docs/compatibility.md`를 보십시오.
+- stderr의 범위 안내와 SARIF의 `assay/inventory-scope` 메시지를 새 범위에 맞게 고쳤고,
+  `assay --help`도 함께 고쳤습니다.
+- `cmd/scandiff`가 grype의 `python` 타입을 인벤토리 대상으로 세고, `minApplicationPackages`에서
+  `PyPI` 하한을 받습니다.
+
 - 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
   됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴
   별칭 목록이 정합니다. 별칭이 많은 finding 하나가 모든 행의 수정 버전을 오른쪽 멀리 밀어내,

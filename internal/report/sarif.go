@@ -287,8 +287,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		if read, notRead := ApplicationScopeSentence(s); read != "" {
 			// D160: the probes' half, in the record's own words, so the
 			// security tab says what WAS read and what still was not.
-			msg = "This image scan read OS packages plus " + read + "; the other application packages -- " +
-				notRead + ", node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked."
+			msg = "This image scan read OS packages and these application packages: " + read + "; " + notRead + " were not checked."
 		}
 		locations := targetLocations("image")
 		results = append(results, sarifResult{
@@ -498,11 +497,12 @@ func inventoryScopeRule() sarifRule {
 		Name:             "InventoryScope",
 		ShortDescription: sarifText{Text: "Application packages inside the image were not, or only partly, checked"},
 		FullDescription: sarifText{Text: "An image scan inventories the operating system's packages " +
-			"(apk, dpkg, rpm, pacman), Bitnami's component markers, and three fixed locations for " +
-			"application packages: npm packages under the global node_modules roots, Go binaries in " +
-			"the standard bin directories (D160) and Python packages in the standard site directories " +
-			"(D178). Jars, and node_modules, Python packages or Go binaries anywhere else, are not " +
-			"read, so an empty result says nothing about them (D70)."},
+			"(apk, dpkg, rpm, pacman), Bitnami's component markers, and application packages: npm " +
+			"packages and Python distributions anywhere in the image (D180), and Go binaries in the " +
+			"standard bin directories (D160). Java archives, Go binaries anywhere else, npm packages " +
+			"reached only through a symbolic link outside the global node_modules roots and the " +
+			"packages of a Yarn Plug'n'Play install are not read, so an empty result says nothing " +
+			"about them (D70)."},
 		Help: &sarifHelp{
 			Text: "Scan the application's own lockfile or source directory (`assay scan dir:.`), its " +
 				"built binary or jar, or an SBOM of the image, to cover those packages.",

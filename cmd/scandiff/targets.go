@@ -227,7 +227,7 @@ func isPlainFileName(name string) bool {
 // (D160). A minApplicationPackages key outside them names a count no image
 // scan reports -- a typo ("go") would hold a floor no capture can meet, or,
 // at 0, one that is never a guard -- so it is refused at load.
-var probedEcosystems = map[string]bool{"npm": true, "Go": true}
+var probedEcosystems = map[string]bool{"npm": true, "Go": true, "PyPI": true}
 
 // validateApplicationPackages refuses a minApplicationPackages map the judge
 // could not honour as written (D167): a key that is not a probed ecosystem,
@@ -242,7 +242,7 @@ func validateApplicationPackages(m map[string]int) error {
 	for _, k := range keys {
 		switch {
 		case !probedEcosystems[k]:
-			return fmt.Errorf("minApplicationPackages key %q is not an ecosystem an image scan probes (npm, Go)", k)
+			return fmt.Errorf("minApplicationPackages key %q is not an ecosystem an image scan probes (npm, PyPI, Go)", k)
 		case m[k] <= 0:
 			return fmt.Errorf("minApplicationPackages.%s must be at least 1 (got %d); omit the key for no floor", k, m[k])
 		}

@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 28 |
+| `report` | `assay scan --output json` | `schemaVersion` | 29 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -131,6 +131,17 @@
   세므로, Alpine 3.99 패키지 하나와 npm 패키지 하나가 있으면 `Alpine:v3.99`에서는 0이고 summary에서는 1입니다.
   카운터와 종료 코드를 바꾸지 않고, Alpine 릴리스의 키가 없으면 생략됩니다. `supplementary`는 둘째 데이터
   출처가 생기기 전까지 `none`이며, 다른 값은 "basis 외의 것도 참조했다"로 다루십시오.
+- 스키마 29 (추가, 한 레코드에서 필드 하나 제거): 이미지 스캔이 npm과 Python 패키지를 이미지 어디서든
+  읽고(D180), `inventoryScope.applicationScope[]`가 그것을 말합니다. 각 레코드에 `reach`가 생깁니다.
+  `image`(npm, PyPI: 경로의 모양으로 찾으며 위치를 가리지 않음) 또는 `roots`(Go: 나열된 디렉터리만)입니다.
+  npm과 PyPI 레코드에는 `osOwned`가 생깁니다. OS 패키지가 설치한 것이라 OS 인벤토리에 맡긴 매니페스트의
+  수이며, 0이어도 나옵니다. Maven 레코드에는 `archives`가 생깁니다. 이미지 안의 jar, war, ear 파일 수이고,
+  이름으로만 세며 읽지 않습니다. npm 레코드에는 패키지를 읽을 수 없는 Yarn Plug'n'Play 로더(`.pnp.cjs`)가
+  있을 때 `unreadable`이 생깁니다. npm 레코드의 `roots`는 더 이상 패키지를 읽는 위치가 아니라 심볼릭
+  링크를 따라가는 위치입니다. PyPI 레코드에는 `roots`가 없습니다. `roots`를 스캔 범위의 한계로 읽던
+  소비자는 `reach`를 먼저 읽어야 합니다. 범위가 바뀌면서 탐지 결과도 바뀝니다. 애플리케이션 패키지가
+  예전 고정 위치 밖에 있던 이미지는 이제 그것들을 보고하므로, 플래그를 바꾸지 않아도 건수와 심각도
+  게이트, 완료하지 못한 검사 수가 달라질 수 있습니다.
 
 ## provenance sidecar, status.json, `db status`
 

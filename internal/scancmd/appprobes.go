@@ -39,7 +39,8 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 
 // applicationEcosystemsNotRead are the application ecosystems the image path
 // knows exist inside images and does not read, named so the disclosure can
-// list them rather than say "others". 0 grype-only java tuples were
+// list them rather than say "others". Since D180 the Maven record carries
+// how many archives the image holds; reading them is stage 2. 0 grype-only java tuples were
 // measured; it is the next probe the day its D117 ceiling trips. Python left
 // this list in D178 (QA 2026-12-07): a requests wheel in an image's
 // site-packages was 4 CVEs Grype and Trivy reported and the image scan did
@@ -93,9 +94,32 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// roots themselves: a root that is a symlink holds every package behind
 	// it, and the pass sees nothing under its name (PR #271 review).
 	exact := append(append(append([]string{}, mergedUsrDirs...), npminstalled.Roots...), rootAncestors...)
-	files, links, err := img.FilesProbedLinks(ctx, roots, exact, probeCandidate, probeSniff)
+	// D180: the same pass looks at the rest of the image too. What it
+	// returns for the roots and the exact names is what the rooted pass
+	// returned; wideCandidate adds the manifests outside them.
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, countedUnread)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
+	}
+	// The link rules below were written for the three npm roots and stay
+	// theirs (D180 rule 3): they are handed exactly the links the rooted
+	// pass recorded. A link the wide match accepted -- a hardlinked
+	// manifest outside the roots -- is kept apart.
+	//
+	// The test is the three npm roots, not every root of the pass: usr/lib
+	// and usr/local/lib are roots too (Python's prefixes), and a hardlinked
+	// manifest beneath them is not the npm rules' -- left with them it was
+	// read by nobody and reported by nobody (D180 review).
+	wideLinks := map[string]source.Link{}
+	exactNames := map[string]bool{}
+	for _, e := range exact {
+		exactNames[e] = true
+	}
+	for name, l := range links {
+		if !exactNames[name] && !underAny(name, npminstalled.Roots) {
+			wideLinks[name] = l
+			delete(links, name)
+		}
 	}
 	// A root that lives elsewhere -- its own entry a link, or an ancestor's
 	// (`/usr/local/lib -> /opt/new-global`, the release check of 2026-11-11:
@@ -127,19 +151,142 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		file source.FileFromLayer
 	}
 	var bins []goBin
+	// wideNpm is every package.json the pass read outside the three roots
+	// and outside a moved root's physical directory (which the root rules
+	// read and re-home under the root's name).
+	wideNpm := map[string][]byte{}
+	// widePy is every distribution's metadata outside the standard site
+	// directories, or beneath one rather than directly in it.
+	widePy := map[string][]byte{}
+	// A manifest directly in the physical directory is not under it in the
+	// sense that matters: re-homed it would be <root>/package.json, which is
+	// no install, and where it stands it is the application's own manifest
+	// (a root linked to /app, with /app/package.json beside /app's tree).
+	underMovedRoot := func(p string) bool {
+		for d := range extra {
+			if strings.HasPrefix(p, d+"/") && p != d+"/package.json" {
+				return true
+			}
+		}
+		return false
+	}
+	// What is counted and not read (D180 rules 5 and 7): Java archives, and
+	// the loader a Yarn Plug'n'Play install leaves instead of node_modules.
+	javaArchives := 0
+	var plugAndPlay []string
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
 		switch {
+		case countedUnread(p):
+			if path.Base(p) == pnpLoader {
+				plugAndPlay = append(plugAndPlay, p)
+			} else {
+				javaArchives++
+			}
 		case isOwnershipList(p):
 			owned.addList(p, f, osPkgs)
 		case pythoninstalled.IsMetadata(p):
 			pyFiles[p] = f.Data
 			layerOf[p] = f.DiffID
 		case path.Base(p) == "package.json":
-			npmFiles[p] = f.Data
+			if underAny(p, npminstalled.Roots) || underMovedRoot(p) {
+				npmFiles[p] = f.Data
+			} else {
+				wideNpm[p] = f.Data
+			}
+			layerOf[p] = f.DiffID
+		case pythoninstalled.IsMetadataAnywhere(p):
+			widePy[p] = f.Data
 			layerOf[p] = f.DiffID
 		default:
 			bins = append(bins, goBin{p, f})
+		}
+	}
+	// D180 rule 3: a manifest whose own name is a hardlink entry is read at
+	// that name: the file its target was in the layer that made the link
+	// (source.HardlinkedFiles). One more pass for all of them, and only when
+	// there is one: an image without such a link pays nothing.
+	unresolvedWideNpm, unresolvedWidePy := 0, 0
+	want := map[string]source.Link{}
+	for name, l := range wideLinks {
+		switch {
+		case !l.Hard:
+		case presenceOnly(name):
+			// A hardlinked archive or loader is counted like any other.
+			if path.Base(name) == pnpLoader {
+				plugAndPlay = append(plugAndPlay, name)
+			} else {
+				javaArchives++
+			}
+		case underMovedRoot(name):
+			// A moved root's physical directory is the root's: the root
+			// rules read a link there and report it at the root's name.
+			// (Reading it here as well changes no result -- the root's
+			// read ends at this same name and claims it below -- so a
+			// mutation dropping this case survives; it saves the read.)
+		default:
+			want[name] = l
+		}
+	}
+	sort.Strings(plugAndPlay)
+	if len(want) > 0 {
+		// Python metadata over the per-file limit is declined, as the pass
+		// declines it as a regular file; a package.json over it fails the
+		// scan, as it does everywhere.
+		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string) bool { return path.Base(name) != "package.json" })
+		if err != nil {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
+		}
+		names := make([]string, 0, len(want))
+		for name := range want {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			isNpm := path.Base(name) == "package.json"
+			f, ok := got[name]
+			if !ok {
+				if declined[name] {
+					continue
+				}
+				if isNpm {
+					unresolvedWideNpm++
+				} else {
+					unresolvedWidePy++
+				}
+				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target))
+				continue
+			}
+			// A hardlinked METADATA directly in a standard site directory
+			// (uv pip install --system) goes with the others: the anywhere
+			// rule admits every name the standard rule does, and catalogs
+			// and subtracts it the same way.
+			if isNpm {
+				wideNpm[name] = f.Data
+			} else {
+				widePy[name] = f.Data
+			}
+			// The link's own layer: that is when the image got a manifest
+			// at this name.
+			layerOf[name] = f.DiffID
+		}
+	}
+	// Rule 2, before anything is cataloged: outside the roots a manifest an
+	// OS package installed is left to the OS inventory whether or not it
+	// would have made a package. Cataloged first, one without a version was
+	// a counted skip the strict gate saw, for a file that is the OS
+	// package's to answer for (D180 review).
+	npmOSOwned, widePyOSOwned := 0, 0
+	for p := range wideNpm {
+		if _, ok := owned.lookup(p, layerOf[p]); ok {
+			delete(wideNpm, p)
+			npmOSOwned++
+		}
+	}
+	for p := range widePy {
+		if _, ok := owned.lookup(p, layerOf[p]); ok {
+			delete(widePy, p)
+			widePyOSOwned++
 		}
 	}
 
@@ -153,9 +300,16 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// fixed root, not a new root). One that does not resolve is unread with
 	// its reason, so the strict gate sees it, and the npm scope is partial
 	// rather than none.
-	unresolvedNpm, aliases, err := resolveNpmLinks(ctx, img, links, npmFiles, layerOf, owned.layerOf, extra)
+	claimed := map[string]bool{}
+	unresolvedNpm, aliases, err := resolveNpmLinks(ctx, img, links, npmFiles, layerOf, owned.layerOf, extra, claimed)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, err
+	}
+	// One install, one package (D180): a manifest a root's link led to is
+	// the package at the root's name. The same file, read by the wide match
+	// at the name it physically has, is not a second one.
+	for p := range claimed {
+		delete(wideNpm, p)
 	}
 	unresolvedNpm += unreadRoots
 	npmPkgs, npmStats := npminstalled.Catalog(npmFiles)
@@ -173,12 +327,35 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	}
 	pkgs = append(pkgs, npmPkgs...)
 	addStats(&stats, npmStats)
-	npmState := scopeState(npmStats.Components > 0)
+	// D180: the installs outside the roots, and the manifests outside every
+	// node_modules. Each is located at its own path; nothing is followed.
+	widePkgs, wideStats := npminstalled.Catalog(wideNpm)
+	widePkgs = append(widePkgs, npminstalled.CatalogStandalone(wideNpm)...)
+	wideStats.Components += len(widePkgs) - wideStats.Cataloged
+	wideStats.Cataloged = len(widePkgs)
+	for i := range widePkgs {
+		for j := range widePkgs[i].Locations {
+			widePkgs[i].Locations[j].LayerDigest = layerOf[widePkgs[i].Locations[j].Path]
+		}
+	}
+	// (Rule 2's manifests were taken out above: the distro judges a file of
+	// its own on its own revisions -- Debian's node-ip 2.0.0+~1.1.0-1ubuntu1
+	// carries the fix its package.json's "2.0.0" does not show -- and the OS
+	// finding already covers it. Under the roots D162 keeps both and names
+	// the owner; that is unchanged.)
+	npmFound := npmStats.Components > 0 || wideStats.Components > 0 || npmOSOwned > 0
+	pkgs = append(pkgs, widePkgs...)
+	addStats(&stats, wideStats)
+	npmState := scopeState(npmFound)
+	if unresolvedWideNpm > 0 {
+		npmState = report.ScopePartial
+	}
 	if unresolvedNpm > 0 {
 		npmState = report.ScopePartial
 	}
 	scope = append(scope, report.ApplicationScopeRecord{
-		Ecosystem: "npm", State: npmState, Roots: npminstalled.Roots,
+		Ecosystem: "npm", State: npmState, Reach: report.ReachImage, Roots: npminstalled.Roots,
+		OSOwned: &npmOSOwned, Unreadable: plugAndPlay,
 	})
 
 	// D178: the Python distributions in the site directories, less the ones
@@ -197,17 +374,39 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	owned.stamp(pyPkgs)
 	pyFound := pyStats.Components > 0
 	kept := pyPkgs[:0]
+	// pyOSOwned and npmOSOwned count what rule 2 leaves to the OS
+	// inventory, for the scope record.
+	pyOSOwned := 0
 	for _, p := range pyPkgs {
 		if osOwned(p) {
 			pyStats.Components--
 			pyStats.Cataloged--
+			pyOSOwned++
 			continue
 		}
 		kept = append(kept, p)
 	}
 	pkgs = append(pkgs, kept...)
 	addStats(&stats, pyStats)
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: scopeState(pyFound), Roots: pythoninstalled.Roots})
+	// D180: the distributions everywhere else. An OS package's own files are
+	// left to the OS inventory here too (rule 2), for the reason above.
+	widePyPkgs, widePyStats := pythoninstalled.CatalogAnywhere(widePy)
+	for i := range widePyPkgs {
+		for j := range widePyPkgs[i].Locations {
+			widePyPkgs[i].Locations[j].LayerDigest = layerOf[widePyPkgs[i].Locations[j].Path]
+		}
+	}
+	if widePyStats.Components > 0 || widePyOSOwned > 0 {
+		pyFound = true
+	}
+	pyOSOwned += widePyOSOwned
+	pkgs = append(pkgs, widePyPkgs...)
+	addStats(&stats, widePyStats)
+	pyState := scopeState(pyFound)
+	if unresolvedWidePy > 0 {
+		pyState = report.ScopePartial
+	}
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: pyState, Reach: report.ReachImage, OSOwned: &pyOSOwned})
 
 	// Sorted, so two scans of one image list the binaries' packages in one
 	// order (design goal #3 reaches the inventory too).
@@ -231,10 +430,14 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, t.Packages...)
 		addStats(&stats, s)
 	}
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: scopeState(goFound), Roots: goBinDirs})
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: scopeState(goFound), Reach: report.ReachRoots, Roots: goBinDirs})
 
 	for _, eco := range applicationEcosystemsNotRead {
-		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead})
+		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
+		if eco == "Maven" {
+			rec.Archives = &javaArchives
+		}
+		scope = append(scope, rec)
 	}
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
@@ -312,10 +515,95 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 	return false
 }
 
+// wideCandidate is the pass's match outside the roots (D180): a regular
+// package.json that is an installed package's (node_modules/<pkg>/, any
+// depth) or lies outside every node_modules. A package.json elsewhere
+// inside node_modules -- a subdirectory's {"type":"module"}, a test
+// fixture -- is declined at the header and never read. A symlink is not a
+// candidate: nothing is followed outside the roots.
+//
+// And a Python distribution's metadata in or beneath a site directory
+// anywhere (pythoninstalled.IsMetadataAnywhere), up to the per-file limit,
+// as probeCandidate takes it in the standard directories.
+//
+// A HARDLINK entry at either kind of name is taken too, and recorded as a
+// link: pnpm links every package file into node_modules from its store, uv
+// from its cache, and when the store sorts first in the layer the manifest's
+// own name is the hardlink entry and its bytes sit at a content-addressed
+// name no rule here matches. catalogApplicationProbes reads those at their
+// own names afterwards.
+func wideCandidate(name string, h *tar.Header) bool {
+	if countedUnread(name) {
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont, tar.TypeLink:
+			return true
+		}
+		return false
+	}
+	manifest := wideManifestName(name)
+	if !manifest {
+		return false
+	}
+	switch h.Typeflag {
+	case tar.TypeLink:
+		return true
+	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+		if path.Base(name) != "package.json" {
+			return h.Size <= source.MaxFileBytes
+		}
+		return true
+	}
+	return false
+}
+
+// pnpLoader is the file a Yarn Plug'n'Play install has where others have
+// node_modules: its packages are zip files in .yarn/cache, and nothing
+// here reads them.
+const pnpLoader = ".pnp.cjs"
+
+// countedUnread is presenceOnly for the pass's name-only rule, less the
+// direct children of the bin directories: there a name ending .jar may be
+// an executable the Go probe is owed a look at (it is sniffed and read as
+// before), so an archive directly in a bin directory is not counted.
+func countedUnread(name string) bool {
+	if !presenceOnly(name) {
+		return false
+	}
+	d := path.Dir(name)
+	for _, dir := range goBinDirs {
+		if d == dir {
+			return false
+		}
+	}
+	return true
+}
+
+// presenceOnly names what the pass reports for being there and never reads
+// (D180): a Java archive by its suffix, and a Plug'n'Play loader.
+func presenceOnly(name string) bool {
+	base := path.Base(name)
+	if base == pnpLoader {
+		return true
+	}
+	switch strings.ToLower(path.Ext(base)) {
+	case ".jar", ".war", ".ear":
+		return true
+	}
+	return false
+}
+
+// wideManifestName is wideCandidate's name half.
+func wideManifestName(name string) bool {
+	if path.Base(name) == "package.json" {
+		return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
+	}
+	return pythoninstalled.IsMetadataAnywhere(name)
+}
+
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
-	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadata(name) {
+	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) {
 		return true
 	}
 	return isELF(head)
@@ -369,7 +657,11 @@ func isScopeDir(name string) bool {
 // An error reading the image (the scan's budget, its deadline, a layer) is
 // returned, as the probe pass returns it: D112's "an error, never a shorter
 // result".
-func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]source.Link, files map[string][]byte, layerOf map[string]string, layerIndex func(string) int, extra map[string]bool) (unresolved int, aliases map[string][]string, err error) {
+//
+// claimed, when given, receives the name each candidate's manifest
+// physically has in the image (source.FileFromLayer.EntryPath): the file
+// that name holds is the install at the candidate's logical path.
+func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]source.Link, files map[string][]byte, layerOf map[string]string, layerIndex func(string) int, extra map[string]bool, claimed map[string]bool) (unresolved int, aliases map[string][]string, err error) {
 	aliases = map[string][]string{}
 	// readRoot is aliasOfReadRoot plus the physical directories the second
 	// pass read (readPhysicalRoots).
@@ -680,6 +972,13 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 	if err != nil {
 		return 0, nil, fmt.Errorf("read the npm packages behind links: %w", err)
 	}
+	// endsAt is, per file a read ended at, the logical name that holds it:
+	// seeded with what a re-homed root already placed (homes), then filled
+	// by the candidates in order.
+	endsAt := map[string]string{}
+	for physical, logical := range homes {
+		endsAt[physical] = logical
+	}
 	for _, c := range cands {
 		f, ok := got[c.read]
 		if !ok {
@@ -693,7 +992,28 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			}
 			continue
 		}
+		// Two names whose reads end at one file are one install (D180
+		// review). The grouping above goes by the target as the recorded
+		// links spell it; a second spelling -- through a link the pass did
+		// not record, or into the physical directory of a root that was
+		// re-homed -- ends at the same file and was a second package. The
+		// first name to reach a file holds it; the rest are its aliases. A
+		// hardlink's read ends at the hardlink's own name, so it is never
+		// merged with its target's: two names, two packages, as before.
+		if owner, ok := endsAt[f.EntryPath]; ok && f.EntryPath != "" {
+			for _, name := range append([]alias{{logical: c.logical, changed: c.changed}}, c.aliases...) {
+				aliases[owner] = append(aliases[owner], name.logical)
+				layerOf[name.logical] = newestLayer(append(name.changed, f.DiffID, f.ViaDiffID), layerIndex)
+			}
+			continue
+		}
+		if f.EntryPath != "" {
+			endsAt[f.EntryPath] = c.logical
+		}
 		files[c.logical] = f.Data
+		if claimed != nil && f.EntryPath != "" {
+			claimed[f.EntryPath] = true
+		}
 		for _, a := range c.aliases {
 			aliases[c.logical] = append(aliases[c.logical], a.logical)
 			layerOf[a.logical] = newestLayer(append(a.changed, f.DiffID, f.ViaDiffID), layerIndex)
@@ -1172,9 +1492,8 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 		fmt.Fprintln(w, "note: an image scan reads OS packages (and Bitnami markers), not application "+
 			"packages installed in the image -- npm, Python, Java and Go binaries were not checked")
 	default:
-		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; the other application "+
-			"packages -- %s, node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked\n", read, notRead)
+		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; %s were not checked\n", read, notRead)
 	}
 	fmt.Fprintln(w, "  scan the application's lockfile, directory or binary, or an SBOM of the image, "+
-		"for those (D70, D160)")
+		"for those (D70, D180)")
 }

@@ -5,10 +5,11 @@
 // interpreter prefix. Only the core-metadata Name and Version headers are
 // read; nothing is imported or executed.
 //
-// The roots are fixed, like npminstalled.Roots (D160): where an interpreter
-// installs into by default on the distros and the official python images.
-// A virtual environment elsewhere (/opt/venv, /app/.venv) is not read, and
-// the scope record says so.
+// Since D180 the image scan reads the same metadata in or beneath a site
+// directory anywhere in the image (IsMetadataAnywhere, CatalogAnywhere): a
+// virtual environment, a user site, a copy a package carries inside itself.
+// The fixed prefixes below remain as the directories the pass has always
+// read, and IsMetadata as the stricter rule D178 wrote for them.
 package pythoninstalled
 
 import (
@@ -43,6 +44,40 @@ var Roots = []string{
 // distributions predate the metadata this reads, and no OSV PyPI range
 // distinguishes the two.
 var siteDir = regexp.MustCompile(`^usr/(local/)?lib(64)?/python3(\.[0-9]+)?/(site|dist)-packages$`)
+
+// anySite matches a path that lies in or beneath a site directory anywhere
+// in the image (D180): some python3 or python3.N directory's site-packages
+// or dist-packages, then anything. The interpreter directory is still
+// required, so Python 2 stays out as it does in siteDir, and a directory
+// merely named site-packages is not one.
+var anySite = regexp.MustCompile(`(^|/)python3(\.[0-9]+)?/(site|dist)-packages(/|$)`)
+
+// IsMetadataAnywhere is IsMetadata without the fixed prefixes and without
+// "directly": a distribution's core-metadata file in or beneath a site
+// directory anywhere -- a virtual environment (/opt/venv, /app/.venv, a
+// user site under /home), and a copy a package carries inside itself
+// (ray's thirdparty_files, setuptools/_vendor). It is true of every name
+// IsMetadata is true of.
+func IsMetadataAnywhere(name string) bool {
+	return anySite.MatchString(containerOf(name))
+}
+
+// containerOf is the directory a metadata file's distribution is installed
+// in -- the directory holding the .dist-info or .egg-info -- or "" when
+// name is not a metadata file by its shape.
+func containerOf(name string) string {
+	dir, base := path.Split(name)
+	dir = strings.TrimSuffix(dir, "/")
+	switch {
+	case base == "METADATA" && strings.HasSuffix(dir, ".dist-info"):
+		return path.Dir(dir)
+	case base == "PKG-INFO" && strings.HasSuffix(dir, ".egg-info"):
+		return path.Dir(dir)
+	case strings.HasSuffix(base, ".egg-info") && dir != "":
+		return dir
+	}
+	return ""
+}
 
 // IsMetadata reports whether name is a distribution's core-metadata file
 // directly in a site directory: <site>/<x>.dist-info/METADATA,
@@ -101,9 +136,22 @@ func headers(b []byte) (name, version string) {
 // metadata files for one name and version in one site directory (a
 // dist-info beside a stale egg-info) are one package with both locations.
 func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
+	return catalog(files, IsMetadata)
+}
+
+// CatalogAnywhere is Catalog for the files IsMetadataAnywhere admits. Two
+// metadata files for one name and version are one package only when they
+// sit in the same directory; the same distribution in two environments, or
+// at the top of a site directory and again inside a package that carries
+// its own copy, is two packages, each at its own path (D180 rule 1).
+func CatalogAnywhere(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
+	return catalog(files, IsMetadataAnywhere)
+}
+
+func catalog(files map[string][]byte, admit func(string) bool) ([]pkgmeta.Package, cyclonedx.Stats) {
 	paths := make([]string, 0, len(files))
 	for p := range files {
-		if IsMetadata(p) {
+		if admit(p) {
 			paths = append(paths, p)
 		}
 	}
@@ -121,7 +169,7 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 			stats.SkippedNoVersion++
 			continue
 		}
-		site := siteOf(p)
+		site := containerOf(p)
 		key := site + "\x00" + pkgmeta.NormalizeName("PyPI", name) + "\x00" + version
 		if i, ok := seen[key]; ok {
 			stats.Components--
@@ -140,13 +188,4 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 		})
 	}
 	return pkgs, stats
-}
-
-// siteOf is the site directory a metadata path IsMetadata admitted sits in.
-func siteOf(p string) string {
-	d := path.Dir(p)
-	if siteDir.MatchString(d) {
-		return d // the single-file egg-info
-	}
-	return path.Dir(d)
 }

@@ -1086,6 +1086,14 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       `assessmentScope[]`(스키마 28), SARIF `assay/assessment-scope`, `--explain`의 `scope:` 줄;
       카운터와 종료 코드는 바뀌지 않음
 - [ ] Alpine 트래커 후보 (D179, 2단계) — 재배포 가능한 데이터를 기다리며 기본으로 게이트를 걸지 않음
+- [x] 이미지 스캔이 npm과 Python 패키지를 어디에 있든 읽음 (D180, 1단계) — 모든
+      `node_modules/<pkg>/package.json`, 이름과 버전을 가진 `node_modules` 밖의 `package.json`,
+      모든 `python3*/site-packages` 안이나 그 아래의 메타데이터; 하드링크된 매니페스트도 읽고,
+      심볼릭 링크는 npm 루트 세 곳 아래에서만 따라가며, OS 소유 매니페스트는 OS 인벤토리에 맡김;
+      JSON 스키마 29(`reach`, `osOwned`, `archives`, `unreadable`); `ghost:5` npm 행 118 → 527,
+      `apache/airflow:3.4.0` PyPI 행 0 → 53
+- [ ] 이미지 안 다른 위치의 Java 아카이브와 Go 바이너리 (D180, 2단계) — 먼저 함께 측정;
+      그때까지 아카이브는 세어 읽지 않았다고 밝힘
 - [x] 이미지 범위 VEX 문장은 지목한 이미지에만 적용됨 (D121, QA 2026-12-02/03) — 이미지
       제품의 `arch`/`os`/`platform` 한정자를 스캔이 선택한 플랫폼과 대조하므로 인덱스
       다이제스트가 목록의 모든 플랫폼을 면제하지 않음; `@id`와 `identifiers.purl` 중 어느

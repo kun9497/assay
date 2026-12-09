@@ -216,13 +216,14 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   (BerkeleyDB, SQLite, ndb).
 - **8 language ecosystems** — Go, npm, PyPI, crates.io, Maven, RubyGems, NuGet, Packagist,
   from binaries, directories, and thirteen lockfile formats — pnpm and yarn berry included.
-  Inside a container image, three fixed locations (D160, D178): npm packages installed under the
-  global `node_modules` roots, Go binaries in the standard bin directories, and Python
-  distributions in the interpreter's standard site directories (`usr/lib`, `usr/lib64`,
-  `usr/local/lib`, `usr/local/lib64`), less those an OS package installed. Java, a virtual environment and anything
-  elsewhere in the image are not read (D70, [deferred](docs/deferred-decisions.md)),
-  and every image scan says exactly what it read and did not on stderr, in SARIF and in the
-  JSON's `inventoryScope` (D141).
+  Inside a container image (D180): npm packages under any `node_modules` and the application's
+  own `package.json`, Python distributions in any `python3*/site-packages` or `dist-packages`
+  (a virtual environment included), and Go binaries in the standard bin directories (D160). A
+  manifest an OS package installed is left to the OS inventory. Java archives, Go binaries
+  anywhere else, and packages reached only through a symbolic link are not read
+  (D70, [deferred](docs/deferred-decisions.md)); the scan counts the Java archives it saw, and
+  every image scan says exactly what it read and did not on stderr, in SARIF and in the JSON's
+  `inventoryScope` (D141).
 - **Releases the upstream stopped publishing stay, marked** — a key the upstream no longer
   serves is frozen (D110): its last advisories are kept, every finding on it carries
   `frozenSince`, and fixes published upstream since may be missing — the table, SARIF and

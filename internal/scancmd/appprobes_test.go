@@ -201,8 +201,10 @@ func (d probeDoc) scopeOf(eco string) (state string, roots []string, ok bool) {
 }
 
 // The npm probe: a global tree with a nested dependency. The nested copy is
-// the package the advisory names; a package.json inside a package (esm/) and
-// a tree outside the roots (app/node_modules) are not packages.
+// the package the advisory names; a package.json inside a package (esm/)
+// is not a package. A tree outside the roots (app/node_modules) is, since
+// D180 rule 8, read as well: each installed package under any node_modules is a
+// package at its own path.
 func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	tarPath := filepath.Join(t.TempDir(), "image.tar")
 	writeProbeImage(t, tarPath, append(alpineEntries(),
@@ -217,19 +219,36 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 		t.Fatalf("Run = %d, want 0 (no gate)\nstderr: %s", code, errOut.String())
 	}
 	doc := decodeProbe(t, out.String())
-	// The apk package plus two npm packages; esm/ and app/ contribute nothing.
-	if doc.Summary.Components != 3 || doc.Summary.Evaluated != 3 {
-		t.Errorf("summary = %+v, want 3 components, 3 evaluated (busybox, npm, minimatch)", doc.Summary)
+	// The apk package, npm, the nested minimatch under the root and the app/
+	// copy (D180 rule 8); esm/ contributes nothing.
+	if doc.Summary.Components != 4 || doc.Summary.Evaluated != 4 {
+		t.Errorf("summary = %+v, want 4 components, 4 evaluated (busybox, npm, minimatch under the root, minimatch under app/)", doc.Summary)
 	}
-	if len(doc.Findings) != 1 {
-		t.Fatalf("findings = %d, want 1 (minimatch 3.0.4 < 3.0.5)\n%s", len(doc.Findings), out.String())
+	if len(doc.Findings) != 2 {
+		t.Fatalf("findings = %d, want 2 (minimatch 3.0.4 < 3.0.5, at the root copy and the app copy)\n%s", len(doc.Findings), out.String())
 	}
-	f := doc.Findings[0]
-	if f.Package.Name != "minimatch" || f.Package.Ecosystem != "npm" || f.Package.PURL != "pkg:npm/minimatch@3.0.4" {
-		t.Errorf("finding package = %+v, want npm minimatch 3.0.4 with its purl", f.Package)
+	wantPaths := map[string]bool{
+		"usr/lib/node_modules/npm/node_modules/minimatch/package.json": false,
+		"app/node_modules/minimatch/package.json":                      false,
 	}
-	if len(f.Package.Locations) != 1 || f.Package.Locations[0].Path != "usr/lib/node_modules/npm/node_modules/minimatch/package.json" || f.Package.Locations[0].LayerDigest == "" {
-		t.Errorf("finding locations = %+v, want the nested path with its layer", f.Package.Locations)
+	for _, f := range doc.Findings {
+		if f.Package.Name != "minimatch" || f.Package.Ecosystem != "npm" || f.Package.PURL != "pkg:npm/minimatch@3.0.4" {
+			t.Errorf("finding package = %+v, want npm minimatch 3.0.4 with its purl", f.Package)
+		}
+		if len(f.Package.Locations) != 1 || f.Package.Locations[0].LayerDigest == "" {
+			t.Errorf("finding locations = %+v, want one path with its layer", f.Package.Locations)
+			continue
+		}
+		p := f.Package.Locations[0].Path
+		if seen, ok := wantPaths[p]; !ok || seen {
+			t.Errorf("finding location %q is unexpected or repeated, want each of %v once", p, wantPaths)
+		}
+		wantPaths[p] = true
+	}
+	for p, seen := range wantPaths {
+		if !seen {
+			t.Errorf("no finding at %s", p)
+		}
 	}
 	if s := doc.InventoryScope; s == nil || s.ApplicationPackages != "partial" {
 		t.Fatalf("inventoryScope = %+v, want applicationPackages partial", s)
@@ -240,15 +259,16 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, roots, ok := doc.scopeOf("Go"); !ok || state != "none" || len(roots) != 7 {
 		t.Errorf("applicationScope Go = %q %v (present %v), want none with the seven bin directories", state, roots, ok)
 	}
-	// D178: the Python probe ran over its site directories and found none.
-	if state, roots, ok := doc.scopeOf("PyPI"); !ok || state != "none" || len(roots) != 6 {
-		t.Errorf("applicationScope PyPI = %q %v (present %v), want none with the six site directories", state, roots, ok)
+	// D180: the Python probe looked in every site directory of the image
+	// and found none; a record that reaches the whole image names no roots.
+	if state, roots, ok := doc.scopeOf("PyPI"); !ok || state != "none" || len(roots) != 0 {
+		t.Errorf("applicationScope PyPI = %q %v (present %v), want none and no roots", state, roots, ok)
 	}
 	if state, _, ok := doc.scopeOf("Maven"); !ok || state != "not-read" {
 		t.Errorf("applicationScope Maven = %q (present %v), want not-read", state, ok)
 	}
-	if doc.SchemaVersion != 28 {
-		t.Errorf("schemaVersion = %d, want 28", doc.SchemaVersion)
+	if doc.SchemaVersion != 29 {
+		t.Errorf("schemaVersion = %d, want 29", doc.SchemaVersion)
 	}
 }
 
@@ -337,10 +357,8 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 		t.Fatalf("Run = %d\nstderr: %s", code, errOut.String())
 	}
 	for _, want := range []string{
-		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules, Python packages in usr/lib/python3*/site-packages, ",
-		"and Go binaries directly in usr/bin",
-		"-- Java packages, node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked",
-		"(D70, D160)",
+		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory and Go binaries directly in usr/bin, usr/local/bin, bin, sbin, usr/sbin, usr/libexec and usr/local/sbin; Go binaries elsewhere and Java packages were not checked\n",
+		"(D70, D180)",
 	} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut.String())
@@ -350,7 +368,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "sarif"}, &sarif, io.Discard); code != 0 {
 		t.Fatalf("Run(sarif) = %d", code)
 	}
-	if s := sarif.String(); !strings.Contains(s, "plus npm packages under usr/lib/node_modules") || !strings.Contains(s, "the other application packages -- Java packages, node_modules elsewhere, Python packages elsewhere") {
+	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "; Go binaries elsewhere and Java packages were not checked.") {
 		t.Errorf("SARIF inventory-scope result does not carry the probed scope:\n%s", s)
 	}
 }

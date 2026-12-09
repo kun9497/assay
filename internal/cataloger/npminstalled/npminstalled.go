@@ -59,6 +59,60 @@ func IsInstalledPackageJSON(p string) bool {
 	return strings.HasPrefix(path.Base(parent), "@") && path.Base(path.Dir(parent)) == "node_modules"
 }
 
+// OutsideNodeModules reports whether p (an image path) is a package.json
+// with no node_modules directory anywhere above it: the manifest of an
+// application or of a standalone tool, not of something installed into a
+// tree (D180). /var/lib/ghost/versions/5.130.6/package.json is Ghost itself,
+// and its own advisories are the ones a reader of that image most needs.
+func OutsideNodeModules(p string) bool {
+	if path.Base(p) != "package.json" {
+		return false
+	}
+	for d := path.Dir(p); d != "." && d != "/" && d != ""; d = path.Dir(d) {
+		if path.Base(d) == "node_modules" {
+			return false
+		}
+	}
+	return true
+}
+
+// CatalogStandalone turns the package.json files outside every node_modules
+// (OutsideNodeModules) into packages, in path order. Such a file is a
+// package only when it names both a name and a version. One that does not
+// is no component and no skip: a package.json is also how a directory says
+// {"type":"module"} or {"private":true}, and an application that never set
+// a version has none to judge. Inside node_modules a manifest without a
+// version is a counted skip (Catalog), because there a package directory is
+// known to be an install.
+func CatalogStandalone(files map[string][]byte) []pkgmeta.Package {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		if OutsideNodeModules(p) {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
+	var pkgs []pkgmeta.Package
+	for _, p := range paths {
+		var pj struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(npmlock.StripBOM(files[p]), &pj); err != nil || pj.Name == "" || pj.Version == "" {
+			continue
+		}
+		pkgs = append(pkgs, pkgmeta.Package{
+			Name:      pj.Name,
+			Version:   pj.Version,
+			Type:      "npm",
+			Ecosystem: "npm",
+			PURL:      "pkg:npm/" + pj.Name + "@" + pj.Version,
+			Locations: []pkgmeta.Location{{Path: p}},
+		})
+	}
+	return pkgs
+}
+
 // Catalog turns the installed package.json files in files (path -> bytes, as
 // the image probe collected them) into packages, in path order so two runs
 // over one image are byte-identical. A path that is not an installed

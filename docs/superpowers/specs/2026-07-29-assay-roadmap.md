@@ -10626,6 +10626,122 @@ the snapshot's coverage checked, and some will end `unavailable`. See
 
 ---
 
+### D180 — an image scan reads npm and Python packages wherever they are
+
+**Decision.** `assay scan <image>` finds npm packages and Python distributions anywhere in the
+image, not only at the fixed roots of D160 and D178. Stage 1 of two: Java archives and Go
+binaries outside the standard bin directories are stage 2, measured together first, because
+both need whole files held against the scan's budget. This revises D70, D160 and D178, which
+kept the image path to named roots.
+
+**Why now.** A customer expects one CI command to check what is deployed. On 2026-12-09 the same
+three scanners were run on two images a team would ship. `ghost:5`: assay read 884 npm packages,
+the tools under `usr/local/lib/node_modules`, and none of the 1,556 that are Ghost itself; it
+reported 112 of the 470 (package, version, CVE) tuples Trivy 0.74.0 and Grype 0.116.1 both
+reported. `apache/airflow:3.4.0`: assay read no Python package at all, with the PyPI scope
+`read`, because the three distributions in the standard directory are Debian's and the 444 the
+application runs on sit in a virtual environment under `/home/airflow/.local`. Both scans exited
+0 under `--fail-on-incomplete`. The scope note said so on stderr; nothing a gate reads did. D70's
+revisit trigger was a user reporting application CVEs outside the probes, and this is that.
+
+**The rules.**
+
+1. One package per manifest path, as before and as both peers do. The same name and version at
+   two paths is two packages, each located at its own.
+2. npm: inside a `node_modules` directory at any depth, a package root is a package
+   (`node_modules/<pkg>/package.json`, `node_modules/@scope/<pkg>/package.json`); a
+   `package.json` elsewhere inside it (a module-type marker, a test fixture, build output) is
+   not read. Outside every `node_modules`, a `package.json` with both a name and a version is a
+   package: the application itself, or a standalone tool. On `ghost:5` that one file,
+   `ghost@5.130.6`, carried 28 of the 470 tuples, two of them critical. A `package.json` outside
+   `node_modules` without a name or a version is neither a package nor a counted skip; inside,
+   a package root without a version is a counted skip, as under the roots (D36).
+3. Python: a distribution's metadata (`*.dist-info/METADATA`, `*.egg-info/PKG-INFO`, a
+   single-file `*.egg-info`) in or beneath any `python3` or `python3.N` directory's
+   `site-packages` or `dist-packages`. "Beneath" is deliberate: on airflow, ray carries
+   `aiohttp 3.14.3` in its own `thirdparty_files`, with 17 tuples, 11 of them high, while the
+   top-level `aiohttp` is 3.14.5. Python 2 stays out, as in D178.
+4. Symbolic links are followed only under the three npm roots, by the rules those roots already
+   had; everywhere else a manifest is read as a file at its own path and nothing is followed. A
+   tree with a second name (`/var/lib/ghost/current -> versions/5.130.6`, a virtual
+   environment's `lib64 -> lib`, Debian's `usr/share/node_modules -> nodejs`) is read once. A
+   tar HARDLINK entry at a manifest's name is read: pnpm links package files from its store and
+   uv from its cache, and when the store sorts first in the layer every manifest name is the
+   link entry. Measured, the same pnpm tree read as 73 packages with the application under
+   `/app` and 0 under `/usr/src/app`.
+5. A manifest an OS package installed is left to the OS inventory in the newly read locations,
+   for npm as for Python, and counted (`osOwned`). The distribution fixes in a revision its
+   `package.json` does not show: Ubuntu's `node-ip 2.0.0+~1.1.0-1ubuntu1` carries the fix for
+   CVE-2023-42282 and still says `2.0.0`. Under the three npm roots D162 is unchanged: both are
+   reported and the owner is named.
+6. One install is one package. A tree a root reaches through a link is the package at the
+   root's name and is not read again at the name its files physically have, although that name
+   is now inside what the pass reads.
+7. What is not read is counted where it can be: the Java archives in the image by name
+   (`archives`, a line in the table, the note), and a Yarn Plug'n'Play loader (`.pnp.cjs`) as
+   packages that cannot be read (`unreadable`). Neither changes a counter or an exit code.
+8. Bitnami images: the files are read like any other image's and the Bitnami component markers
+   stay. One piece of software can then appear under two names (Bitnami `airflow` and PyPI
+   `apache-airflow`); that is disclosed here and not reconciled.
+
+**How.** The probe pass already reads every layer to the end (D123). It now looks at every
+entry instead of the entries under its roots (`source.FilesProbedAnywhere`), so no pass is
+added on an ordinary image; an image with hardlinked manifests pays one more pass for all of
+them (`source.HardlinkedFiles`: the target as the link's own layer and the layers beneath it
+left it, so a store pruned in a later layer is still read). Whether a name is deleted or under
+an opaque directory is now asked of every entry, so both are looked up by the name's ancestors
+instead of compared against every marker. The
+layer rules the roots had hold everywhere for the same reason they are needed there: a name an
+upper layer replaced with a file or a link hides what lower layers hold beneath it with no
+whiteout. One consequence reaches the old roots: a bin directory an upper layer replaced with a
+link no longer keeps the lower layer's binaries. The link rules of the three npm roots were not
+touched; they are handed exactly the files and links they were handed before.
+
+**Measured after building it (2026-12-09, database of 2026-12-06).**
+
+| Image | Before | After | Trivy 0.74.0 | Grype 0.116.1 |
+|---|---|---|---|---|
+| QA fixture (`image-app-scope-20261209`): components / findings | 16 / 11 | 18 / 19 | — | — |
+| `ghost:5`: npm packages | 884 | 2,444 | 2,468 | 2,468 |
+| `ghost:5`: npm finding rows | 118 | 527 | 527 | 527 |
+| `apache/airflow:3.4.0`: Python packages | 0 | 467 | 485 | 482 |
+| `apache/airflow:3.4.0`: PyPI finding rows | 0 | 53 | 60 | 52 |
+| `ghost:5` scan time, local layout | 16 s | 16 s | 7 s | 25 s |
+| `apache/airflow:3.4.0` scan time, local layout | 45 s | 46 s | 9 s | 50 s |
+
+The 24 packages the peers read on ghost and assay does not are `package.json` files inside
+installed packages that are not package roots; none carries a finding. The 8 rows Trivy alone
+reports on airflow are pip's vendored libraries, which have no metadata file and which Trivy
+knows from the SBOM pip ships. The one row assay alone reports is a PyPA record that names a
+different package for the CVE than GitHub's does. Nothing here says which database is more
+accurate.
+
+**What changes for a user, with no flag changed.** An image whose application packages sat
+outside the old roots reports them. Its finding count rises, `--fail-on` can turn from 0 to 1,
+and `--fail-on-incomplete` can turn to 2 where an advisory's version list cannot be compared
+(16 such checks on airflow). assay rates a finding at the highest band among its sources (D25),
+so on the tuples all three tools share assay has more at high or critical than the peers do.
+
+**Found by the review of the branch, and fixed in it.** A hardlinked manifest under one of the
+pass's other roots (`usr/lib`, `usr/local/lib`, `usr/libexec`) was read by nobody and reported by
+nobody; hardlinks resolved one by one cost 49 seconds for 5,000 of them in a 100,000-entry layer,
+and 5,000 whiteouts cost 12.9 seconds; an OS-owned manifest without a version was a counted skip
+the strict gate saw; a root linked to an application's directory took the application's own
+manifest with it; an unresolved Python hardlink marked the npm record. One defect older than
+this decision was fixed with it, because the name a read ends at made it exact: two names under
+the npm roots that reach one file by different spellings were two packages, and are one.
+
+**Gives up, each disclosed.** Java archives and Go binaries elsewhere (stage 2). A hardlinked
+manifest whose target is itself a link, or sits behind a symlinked directory, is listed unread.
+A Java archive directly in a bin directory is not counted. Packages
+reached only through a symbolic link outside the npm roots: an npm workspace package
+(`node_modules/<pkg> -> ../packages/<pkg>`). A Yarn Plug'n'Play install. pip's vendored
+libraries. A distribution a third-party OS package ships inside its own virtual environment is
+left to the OS inventory by rule 5, although no distribution advisory covers it. A
+`package.json` over the per-file limit still fails the scan, as it did under the roots.
+
+---
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

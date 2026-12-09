@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/source"
 )
 
@@ -33,11 +34,20 @@ type ownedDoc struct {
 			} `json:"locations"`
 		} `json:"package"`
 	} `json:"findings"`
+	Coverage []report.CoverageRecord `json:"coverage"`
 }
 
 // ownersInJSON runs the image and returns, per finding path, the owner the
 // JSON names ("" for none).
 func ownersInJSON(t *testing.T, tarPath string) map[string]string {
+	t.Helper()
+	got, _ := ownersAndNpmPackagesInJSON(t, tarPath)
+	return got
+}
+
+// ownersAndNpmPackagesInJSON is ownersInJSON with the number of npm packages
+// the same scan inventoried (npmPackagesIn).
+func ownersAndNpmPackagesInJSON(t *testing.T, tarPath string) (map[string]string, int) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 0 {
@@ -47,8 +57,8 @@ func ownersInJSON(t *testing.T, tarPath string) map[string]string {
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 		t.Fatalf("JSON: %v\n%s", err, out.String())
 	}
-	if doc.SchemaVersion != 28 {
-		t.Errorf("schemaVersion = %d, want 28 (ownedBy is a schema change)", doc.SchemaVersion)
+	if doc.SchemaVersion != 29 {
+		t.Errorf("schemaVersion = %d, want 29 (ownedBy is a schema change)", doc.SchemaVersion)
 	}
 	got := map[string]string{}
 	for _, f := range doc.Findings {
@@ -60,7 +70,7 @@ func ownersInJSON(t *testing.T, tarPath string) map[string]string {
 			}
 		}
 	}
-	return got
+	return got, npmPackagesIn(doc.Coverage)
 }
 
 const osReleaseDebianForOwners = "ID=debian\nVERSION_ID=\"12\"\nPRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\n"
