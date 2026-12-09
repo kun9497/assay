@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 테이블 출력: finding이 하나라도 있는 스캔은 요약 줄 아래에 심각도별 개수를 출력합니다.
+  `by severity: 1 critical, 2 high, 0 medium, 4 low, 0 unknown`. 다섯 밴드는 항상 나오고
+  `none`은 그 밴드의 finding이 있을 때만 붙으므로, 이 줄의 합은 finding 개수와 같습니다.
+  파이프나 파일로 내보낼 때도 출력되므로 finding이 있는 스캔의 테이블 출력은 한 줄 길어집니다.
+  요약 줄 자체와 종료 코드, JSON 보고서는 바뀌지 않았습니다. (D107 개정)
+- 테이블 색상: low finding은 청록색입니다. low와 unknown이 둘 다 흐린 색이어서 평가되지 않은
+  finding이 low처럼 보였습니다. 색상은 지금처럼 `NO_COLOR`가 없는 터미널에서만 나옵니다.
+
 ## [0.21.1] - 2026-12-09
 
 ### Changed
