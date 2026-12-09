@@ -7,6 +7,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
+  됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴
+  별칭 목록이 정합니다. 별칭이 많은 finding 하나가 모든 행의 수정 버전을 오른쪽 멀리 밀어내,
+  그 값이 답하는 설치 버전에서 떨어져 보였습니다. 이제 `ALIASES`가 마지막이라 그 너비가 다른
+  열을 밀지 않습니다. 표를 열 위치로 읽는 스크립트는 맞춰 바꿔야 하고, JSON·SARIF 보고서는
+  바뀌지 않았습니다. README 데모도 새 순서로 다시 생성했으며, v0.21.2는 이 순서로 출력하지
+  않습니다.
+
 ## [0.21.2] - 2026-12-09
 
 ### Changed
