@@ -4683,8 +4683,11 @@ five bands always, zero included, and `none` only when a finding carries it, so 
 up to the finding count above it. On a terminal a non-zero count takes its band's color. The
 line is the same text in a pipe, and it is new there too: table output of a scan with findings
 is one line longer than before. Nothing on the summary line moved, no exit code reads the new
-line, and the JSON report is unchanged (count `findings[].severity`). The demo SVG takes the
-new low color and does not show the new line.
+line, and the JSON report is unchanged (count `findings[].severity`). The demo SVG was
+regenerated the same day from a captured run (`scripts/make-demo-svg.py`): stderr and stdout as a
+terminal shows them, nothing added or left out, so it shows this line, the `ALIASES` column and
+the EOL and coverage lines the 2026-08-27 capture predated. The `db status` half was dropped
+rather than abridged.
 
 ---
 

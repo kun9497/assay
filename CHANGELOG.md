@@ -28,6 +28,14 @@ All notable changes to this project are documented here. The format follows
 - README: the Python site directories an image scan reads include `usr/local/lib64`, and the
   install paragraph states the installer's real order (download the asset, verify the signature
   and the checksum, then install).
+- README: the demo image is regenerated from a captured run of `assay scan alpine:3.19`
+  (`scripts/make-demo-svg.py`). The 2026-08-27 image had six columns where the table has seven
+  (`ALIASES`), none of the stderr lines a terminal shows, no EOL or coverage line, an
+  "...and 4 more" line the binary never prints, and an abridged `db status` whose shape the
+  command no longer has. The new image shows the run as it is, wrapped at the terminal's width,
+  and places each column by position so a renderer that collapses repeated spaces keeps the
+  table aligned. It was captured from main, so it shows the `by severity` line above, which
+  v0.21.1 does not print.
 
 ## [0.21.1] - 2026-12-09
 
