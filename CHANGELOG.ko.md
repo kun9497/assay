@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-09
+
 ### Changed
 
 - 테이블 출력: finding이 하나라도 있는 스캔은 요약 줄 아래에 심각도별 개수를 출력합니다.
@@ -31,8 +33,8 @@
   터미널에 보이는 stderr 줄과 EOL·coverage 줄이 없었으며, 바이너리가 출력하지 않는
   "...and 4 more" 줄과 지금 명령의 모양과 다른 요약된 `db status`가 있었습니다. 새 이미지는
   실행 결과를 터미널 너비에서 줄바꿈한 그대로 보여 주고, 각 열을 위치로 배치해 반복 공백을
-  합치는 렌더러에서도 표가 어긋나지 않습니다. main에서 캡처했으므로 위의 `by severity` 줄이
-  나오며, v0.21.1은 이 줄을 출력하지 않습니다.
+  합치는 렌더러에서도 표가 어긋나지 않습니다. 위의 `by severity` 줄이 나오며, v0.21.1은 이 줄을
+  출력하지 않습니다.
 
 ## [0.21.1] - 2026-12-09
 
@@ -1924,7 +1926,8 @@ Windows용 amd64·arm64 바이너리를 다시 배포합니다. Linux와 macOS�
   여덟 개 언어 생태계를 다룹니다. CI에 종료 코드 0, 1, 2를 줍니다. 출력은 표, JSON, SARIF입니다.
   **(보고서 schemaVersion 8; 저장소 스키마 9)** (결정 기록 D1–D101)
 
-[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.1...main
+[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.2...main
+[0.21.2]: https://github.com/kun9497/assay/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/kun9497/assay/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/kun9497/assay/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kun9497/assay/compare/v0.19.2...v0.20.0
