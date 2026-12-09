@@ -39,7 +39,8 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 
 // applicationEcosystemsNotRead are the application ecosystems the image path
 // knows exist inside images and does not read, named so the disclosure can
-// list them rather than say "others". 0 grype-only java tuples were
+// list them rather than say "others". Since D180 the Maven record carries
+// how many archives the image holds; reading them is stage 2. 0 grype-only java tuples were
 // measured; it is the next probe the day its D117 ceiling trips. Python left
 // this list in D178 (QA 2026-12-07): a requests wheel in an image's
 // site-packages was 4 CVEs Grype and Trivy reported and the image scan did

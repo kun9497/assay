@@ -1873,11 +1873,12 @@ func TestRun_GrypeOnlyApp_RegressionsOnlyPrintsInfo(t *testing.T) {
 }
 
 // A type the map does not name has a ceiling of zero: this target carries an
-// gem allowance, and one python tuple must still trip rather than borrow
-// gem's headroom.
+// gem allowance, and one java-archive tuple must still trip rather than
+// borrow gem's headroom. (python was the example until D180 made it an
+// inventoried type.)
 func TestRun_GrypeOnlyApp_UnnamedTypeHasCeilingZero(t *testing.T) {
 	targetsPath, dir := appFixture(t, "app-unnamed", map[string]int{"gem": 5}, nil, []grypeMatch{
-		{Artifact: grypeArtifact{Name: "pyyaml", Type: "python"}, Vulnerability: grypeVuln{ID: "CVE-2026-74001"}},
+		{Artifact: grypeArtifact{Name: "commons-text", Type: "java-archive"}, Vulnerability: grypeVuln{ID: "CVE-2026-74001"}},
 	})
 
 	var stdout, stderr bytes.Buffer
@@ -1886,7 +1887,7 @@ func TestRun_GrypeOnlyApp_UnnamedTypeHasCeilingZero(t *testing.T) {
 	if got != exitFindings {
 		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitFindings, stderr.String())
 	}
-	want := "breach: target=app-unnamed floor=maxGrypeOnlyApp.python want=<=0 got=1"
+	want := "breach: target=app-unnamed floor=maxGrypeOnlyApp.java-archive want=<=0 got=1"
 	if !slices.Contains(stderrLines(stderr.String()), want) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}

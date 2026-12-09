@@ -129,7 +129,7 @@ func TestLoadTargets_ApplicationPackagesValidated(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"npm":118,"Go":1}`, ""},
 		{`{"go":1}`, `minApplicationPackages key "go" is not an ecosystem an image scan probes`},
-		{`{"PyPI":3}`, `key "PyPI" is not an ecosystem`},
+		{`{"Maven":3}`, `key "Maven" is not an ecosystem`},
 		{`{"npm":0}`, "minApplicationPackages.npm must be at least 1 (got 0)"},
 		{`{"Go":-1}`, "minApplicationPackages.Go must be at least 1 (got -1)"},
 	} {

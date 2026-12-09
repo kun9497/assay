@@ -5,10 +5,11 @@
 // interpreter prefix. Only the core-metadata Name and Version headers are
 // read; nothing is imported or executed.
 //
-// The roots are fixed, like npminstalled.Roots (D160): where an interpreter
-// installs into by default on the distros and the official python images.
-// A virtual environment elsewhere (/opt/venv, /app/.venv) is not read, and
-// the scope record says so.
+// Since D180 the image scan reads the same metadata in or beneath a site
+// directory anywhere in the image (IsMetadataAnywhere, CatalogAnywhere): a
+// virtual environment, a user site, a copy a package carries inside itself.
+// The fixed prefixes below remain as the directories the pass has always
+// read, and IsMetadata as the stricter rule D178 wrote for them.
 package pythoninstalled
 
 import (
