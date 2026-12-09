@@ -2127,8 +2127,8 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	// reaches this line — the len(pkgs) == 0 refusal above (D43) returns an
 	// error, Run exits 2 before any renderer runs, and so "none" is a value
 	// this build's image path cannot produce for it. ApplicationPackages is
-	// partial always (D160): the npm and Go probes ran, over their fixed
-	// locations only, and Python and Java were not read -- neither "read" nor
+	// partial always (D160, D178): the npm, Go and Python probes ran, over
+	// their fixed locations only, and Java was not read -- neither "read" nor
 	// "not-read" would be true of the half, and ApplicationScope says which
 	// ecosystem is which.
 	scope := report.InventoryScopeRecord{
