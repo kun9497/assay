@@ -16,6 +16,12 @@ All notable changes to this project are documented here. The format follows
   reads the table by column position has to follow; the JSON and SARIF reports are unchanged.
   The README demo is regenerated with the new order, which v0.21.2 does not print.
 
+### Fixed
+
+- The SARIF `assay/inventory-scope` rule description and the gate paragraph of
+  `docs/integrations.md` still said an image scan does not read Python packages. Since D178 it
+  reads the standard site directories, as the scan's own note says. Wording only.
+
 ## [0.21.2] - 2026-12-09
 
 ### Changed
