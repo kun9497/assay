@@ -170,7 +170,14 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		// cannot move where any column starts.
 		var tbl bytes.Buffer
 		tw := tabwriter.NewWriter(&tbl, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "PACKAGE\tVERSION\tECOSYSTEM\tADVISORY\tSEVERITY\tALIASES\tFIXED IN")
+		// FIXED IN sits beside VERSION: the two are read as a pair, what is
+		// installed and what to move to. It was the last column until
+		// 2026-12-09, after ALIASES, whose width is the longest alias list
+		// in the scan: one finding with many aliases pushed every fix off
+		// the right edge of the terminal, away from the version it answers.
+		// ALIASES is last for the same reason, so the one column with no
+		// bound on its width has nothing to its right to push.
+		fmt.Fprintln(tw, "PACKAGE\tVERSION\tFIXED IN\tECOSYSTEM\tADVISORY\tSEVERITY\tALIASES")
 		// bands is one entry per row, in the same order res.Findings is
 		// ranged over below, so colorizeSeverityColumn can pair line i+1
 		// (line 0 is the header) with bands[i] without re-parsing the
@@ -268,8 +275,8 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				}
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				name, f.Package.Version, ecosystemCell(f),
-				advisoryID, sev, aliases, fixed)
+				name, f.Package.Version, fixed, ecosystemCell(f),
+				advisoryID, sev, aliases)
 			bands = append(bands, f.Severity)
 		}
 		if err := tw.Flush(); err != nil {
