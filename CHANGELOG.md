@@ -7,6 +7,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
+  ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
+  list in the scan; one finding with many aliases pushed every row's fix far to the right, away
+  from the version it answers. `ALIASES` is now last, so its width moves nothing. A script that
+  reads the table by column position has to follow; the JSON and SARIF reports are unchanged.
+  The README demo is regenerated with the new order, which v0.21.2 does not print.
+
 ## [0.21.2] - 2026-12-09
 
 ### Changed
