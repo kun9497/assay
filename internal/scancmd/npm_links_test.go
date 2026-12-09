@@ -67,6 +67,12 @@ func TestRun_QA1110_LinkedScopedNpmPackage(t *testing.T) {
 func TestRun_QA1110_LinkedNpmPackages(t *testing.T) {
 	pkg := []byte(`{"name":"minimatch","version":"3.0.4"}`)
 	const at = "usr/lib/node_modules/minimatch/package.json"
+	// peers: the extra minimatch locations a row's unlinked manifest adds (D180
+	// rule 8), by row name.
+	peers := map[string][]string{
+		"package.json hardlink": {"opt/mm/package.json"},
+		"a package.json link in a bin directory is not an npm candidate": {"opt/mm/package.json"},
+	}
 	for _, tc := range []struct {
 		name     string
 		entries  []probeLayerEntry
@@ -80,13 +86,13 @@ func TestRun_QA1110_LinkedNpmPackages(t *testing.T) {
 	}{
 		{"regular file", []probeLayerEntry{{name: at, body: pkg}}, true, report.ScopeRead, false, 1, 1},
 		{"package.json symlink", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: at, link: "../../../../opt/mm/package.json"}}, true, report.ScopeRead, false, 1, 1},                                                     // D180: A (opt/mm)
-		{"package.json hardlink", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: at, link: "opt/mm/package.json", hard: true}}, true, report.ScopeRead, false, 1, 1},                                                    // D180: B (opt/mm, hardlink peer)
+		{"package.json hardlink", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: at, link: "opt/mm/package.json", hard: true}}, true, report.ScopeRead, false, 1, 2},                                                    // D180: B (opt/mm, hardlink peer; since D180 rule 8 it is a package at its own path too, so 2 packages and a second location, see peers)
 		{"package directory symlink", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: "usr/lib/node_modules/minimatch", link: "/opt/mm"}}, true, report.ScopeRead, false, 1, 1},                                          // D180: A (opt/mm)
 		{"relative package directory symlink", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: "usr/lib/node_modules/minimatch", link: "../../../opt/mm"}}, true, report.ScopeRead, false, 1, 1},                         // D180: A (opt/mm)
-		{"a package.json link in a bin directory is not an npm candidate", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: "usr/bin/package.json", link: "/opt/mm/package.json"}}, false, report.ScopeNone, false, 0, 0}, // D180: B (opt/mm and usr/bin: no root leads to either)
+		{"a package.json link in a bin directory is not an npm candidate", []probeLayerEntry{{name: "opt/mm/package.json", body: pkg}, {name: "usr/bin/package.json", link: "/opt/mm/package.json"}}, false, report.ScopeRead, false, 1, 1}, // D180: B (opt/mm and usr/bin: no root leads to either; since D180 rule 8 opt/mm/package.json is a package at its own path, so scope read, 1 package, exit 1; the usr/bin link is still no candidate: the root path has no package, see peers)
 		{"broken package.json symlink", []probeLayerEntry{{name: at, link: "/nowhere/package.json"}}, false, report.ScopePartial, true, 2, 0},
 		{"broken directory symlink", []probeLayerEntry{{name: "usr/lib/node_modules/minimatch", link: "/opt/gone"}}, false, report.ScopePartial, true, 2, 0},
-		{"a linked scope directory is unread, not walked", []probeLayerEntry{{name: "opt/scope/mm/package.json", body: []byte(`{"name":"@s/mm","version":"1.0.0"}`)}, {name: "usr/lib/node_modules/@s", link: "/opt/scope"}}, false, report.ScopePartial, true, 2, 0}, // D180: B (opt/scope: a linked scope directory is not walked)
+		{"a linked scope directory is unread, not walked", []probeLayerEntry{{name: "opt/scope/mm/package.json", body: []byte(`{"name":"@s/mm","version":"1.0.0"}`)}, {name: "usr/lib/node_modules/@s", link: "/opt/scope"}}, false, report.ScopePartial, true, 2, 1}, // D180: B (opt/scope: a linked scope directory is not walked; since D180 rule 8 opt/scope/mm/package.json is a package at its own path (1 package, not vulnerable), while the scope link itself stays unread)
 		{"no npm package at all", nil, false, report.ScopeNone, false, 0, 0},
 		{"a link in a bin directory is not an npm candidate", []probeLayerEntry{{name: "usr/bin/tool", link: "/nowhere/tool"}}, false, report.ScopeNone, false, 0, 0},
 	} {
@@ -108,8 +114,19 @@ func TestRun_QA1110_LinkedNpmPackages(t *testing.T) {
 					}
 				}
 			}
-			if tc.found != (len(paths) > 0) || (tc.found && paths[0] != at) {
-				t.Errorf("minimatch locations = %v, want found=%v at %s", paths, tc.found, at)
+			// peers: since D180 rule 8 a manifest nothing links to is a package at
+			// its own path. The row still shows the link was not followed to
+			// it: the root's path is found (or not) exactly as tc.found says.
+			wantPaths := []string{}
+			if tc.found {
+				wantPaths = append(wantPaths, at)
+			}
+			wantPaths = append(wantPaths, peers[tc.name]...)
+			sort.Strings(wantPaths)
+			gotPaths := append([]string{}, paths...)
+			sort.Strings(gotPaths)
+			if strings.Join(gotPaths, ",") != strings.Join(wantPaths, ",") {
+				t.Errorf("minimatch locations = %v, want %v (found=%v at %s)", gotPaths, wantPaths, tc.found, at)
 			}
 			state := ""
 			if s := doc.InventoryScope; s != nil {
@@ -193,7 +210,10 @@ func TestRun_QA1110_LinkedNpmPackagesCountedOnceAndResolvedThroughLinks(t *testi
 			{name: "opt/store/minimatch/package.json", body: pkg}, // D180: B (hardlink peer)
 			{name: pnpm + "/package.json", link: "opt/store/minimatch/package.json", hard: true},
 			{name: "opt/app-root/src/node_modules/minimatch", link: ".pnpm/minimatch@3.0.4/node_modules/minimatch"},
-		}, []string{pnpm + "/package.json"}, 1},
+			// Since D180 rule 8 the hardlink peer opt/store/... is a package at
+			// its own path too (2 packages, 2 locations); the pnpm link still
+			// resolves to one install at its own path.
+		}, []string{pnpm + "/package.json", "opt/store/minimatch/package.json"}, 2},
 		{"through the top-level lib link", []probeLayerEntry{
 			{name: "lib", link: "usr/lib"},
 			{name: "usr/lib/mm/package.json", body: pkg}, // D180: A
@@ -252,8 +272,12 @@ func TestRun_QA1110_LinkedNpmReadErrorFailsTheScan(t *testing.T) {
 	big := []byte(`{"name":"minimatch","version":"3.0.4","description":"` + strings.Repeat("x", 8192) + `"}`)
 	tarPath := filepath.Join(t.TempDir(), "image.tar")
 	writeLayeredProbeImage(t, tarPath, append(alpineLayer(),
-		probeLayerEntry{name: "opt/mm/package.json", body: big}, // D180: A (the read of it fails the scan)
-		probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/mm"}))
+		// The oversized body is not itself a manifest name: since D180 rule 8 a
+		// package.json at opt/mm would be read by the whole-image pass and fail
+		// there with a different message. The root's own manifest is a link
+		// to it, so only the read through the root link can hit the limit.
+		probeLayerEntry{name: "opt/mm/meta.json", body: big},
+		probeLayerEntry{name: "usr/lib/node_modules/minimatch/package.json", link: "/opt/mm/meta.json"}))
 	var out, errOut bytes.Buffer
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 2 {
 		t.Errorf("exit = %d, want 2\nstderr: %s", code, errOut.String())
@@ -293,13 +317,13 @@ func TestRun_PR271_ReviewLayouts(t *testing.T) {
 			{name: "usr/qa-pkg/package.json", body: vuln}, // D180: A
 			{name: "qa-pkg/package.json", body: fixed},    // D180: B
 			{name: "usr/lib/node_modules/minimatch", link: "/lib64/../qa-pkg"},
-		}, "3.0.4", at, report.ScopeRead, "", 1, 1},
+		}, "3.0.4", at, report.ScopeRead, "", 1, 2}, // npmPackages 2: since D180 rule 8 qa-pkg (9.9.9, B) is a package at its own path; the root still has 3.0.4, so the link was not followed to it
 		{"'..' control: the direct path", []probeLayerEntry{
 			{name: "lib64", link: "usr/lib"},
 			{name: "usr/qa-pkg/package.json", body: vuln}, // D180: A
 			{name: "qa-pkg/package.json", body: fixed},    // D180: B
 			{name: "usr/lib/node_modules/minimatch", link: "/usr/qa-pkg"},
-		}, "3.0.4", at, report.ScopeRead, "", 1, 1},
+		}, "3.0.4", at, report.ScopeRead, "", 1, 2}, // npmPackages 2: since D180 rule 8 qa-pkg (9.9.9, B) is a package at its own path; the root still has 3.0.4
 		{"a dangling examples/package.json is not a candidate", []probeLayerEntry{
 			{name: at, body: vuln},
 			{name: "usr/lib/node_modules/minimatch/examples/package.json", link: "/missing/example"},
@@ -394,11 +418,13 @@ func TestRun_PR271_LinkedManifestOwner(t *testing.T) {
 		name   string
 		layers [][]probeLayerEntry
 		owner  string
-		// npmPackages: the manifest at opt/src is the link's target or its
-		// hardlink peer, never a package of its own.
+		// npmPackages: the manifest at opt/src is the link's target (one
+		// install, counted once) in the two symlink rows. In the rows where
+		// nothing links to it (a regular file, a copy, a hardlink peer) it is,
+		// since D180 rule 8, a package at its own path as well: 2.
 		npmPackages int
 	}{
-		{"owned regular file", [][]probeLayerEntry{append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, body: pkg})}, "qa-owner 1.0-r0", 1},
+		{"owned regular file", [][]probeLayerEntry{append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, body: pkg})}, "qa-owner 1.0-r0", 2},
 		{"replaced by a link in a later layer", [][]probeLayerEntry{
 			append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, body: pkg}),
 			{{name: "usr/lib/node_modules/minimatch/.wh.package.json"}, {name: at, link: "/opt/src/package.json"}},
@@ -406,9 +432,9 @@ func TestRun_PR271_LinkedManifestOwner(t *testing.T) {
 		{"replaced by a copy in a later layer (control)", [][]probeLayerEntry{
 			append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, body: pkg}),
 			{{name: at, body: pkg}},
-		}, "", 1},
+		}, "", 2},
 		{"a link in the record's own layer", [][]probeLayerEntry{append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, link: "/opt/src/package.json"})}, "qa-owner 1.0-r0", 1},
-		{"a hardlink in the record's own layer", [][]probeLayerEntry{append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, link: "opt/src/package.json", hard: true})}, "qa-owner 1.0-r0", 1},
+		{"a hardlink in the record's own layer", [][]probeLayerEntry{append(append([]probeLayerEntry{}, base...), probeLayerEntry{name: at, link: "opt/src/package.json", hard: true})}, "qa-owner 1.0-r0", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tarPath := filepath.Join(t.TempDir(), "image.tar")

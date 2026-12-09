@@ -70,7 +70,10 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 		{"root linked to the final directory directly (control)", [][]probeLayerEntry{base(probeLayerEntry{name: "opt/release/minimatch/package.json", body: v4}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/release"})}, // D180: A (opt/release)
 			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1, 1}, false},
 		{"target replaced by a regular file above (nothing read, the root unread)", [][]probeLayerEntry{stale, {{name: "opt/current", body: []byte("not a directory")}}},
-			want{nil, nil, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2, 0, 0}, false},
+			// Since D180 rule 8 opt/release/minimatch/package.json (3.0.4) is a package at its own path
+			// here, nothing links to it (B): one finding and one package. The root stays unread and
+			// the hidden stale copy (3.0.3) is not a package, so nothing was read through the root.
+			want{[]string{"3.0.4"}, []string{"opt/release/minimatch/package.json"}, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2, 1, 1}, false},
 		{"the stale copy vulnerable and the link's target fixed (no false finding)", [][]probeLayerEntry{
 			base(probeLayerEntry{name: "opt/current/minimatch/package.json", body: v4}, probeLayerEntry{name: "opt/release/minimatch/package.json", body: []byte(`{"name":"minimatch","version":"9.9.9"}`)}, // D180: C (opt/current replaced above), A (opt/release)
 				probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/current"}),

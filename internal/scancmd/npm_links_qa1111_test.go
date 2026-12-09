@@ -102,7 +102,7 @@ func TestRun_QA1111_NpmLinksAndOwners(t *testing.T) {
 			probeLayerEntry{name: "opt/mm/package.json", body: v4}, // D180: B (hardlink peer)
 			probeLayerEntry{name: "usr/lib/node_modules/vendor/assets/minimatch/package.json", link: "opt/mm/package.json", hard: true},
 			probeLayerEntry{name: "usr/local/lib/node_modules", link: "/usr/lib/node_modules/vendor/assets"},
-		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}},
+		)}, want{[]string{"3.0.4"}, []string{"opt/mm/package.json", local}, "", report.ScopeRead, nil, 1, 2}}, // since D180 rule 8 the hardlink peer opt/mm/package.json is a package at its own path too (2 packages, 2 locations); the root alias still reads its own copy at local
 		// PR #275 review: one link crossed twice is not a cycle.
 		{"manifest link crossing lib64 twice", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "lib64", link: "usr/lib"},
@@ -115,7 +115,7 @@ func TestRun_QA1111_NpmLinksAndOwners(t *testing.T) {
 			probeLayerEntry{name: "usr/qa-pkg/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "qa-pkg/package.json", body: v3},     // D180: B
 			probeLayerEntry{name: lib, link: "/lib64/../qa-pkg/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}},
+		)}, want{[]string{"3.0.3", "3.0.4"}, []string{"qa-pkg/package.json", lib}, "", report.ScopeRead, nil, 1, 2}}, // since D180 rule 8 qa-pkg/package.json (3.0.3, B) is a package at its own path, with its own finding; the root's path still holds 3.0.4, so the '..' link was not resolved onto qa-pkg
 		{"manifest link through lib64, no '..'", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "lib64", link: "usr/lib"},
 			probeLayerEntry{name: "usr/lib/qa-package/package.json", body: v4}, // D180: A

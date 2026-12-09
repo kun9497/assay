@@ -201,8 +201,10 @@ func (d probeDoc) scopeOf(eco string) (state string, roots []string, ok bool) {
 }
 
 // The npm probe: a global tree with a nested dependency. The nested copy is
-// the package the advisory names; a package.json inside a package (esm/) and
-// a tree outside the roots (app/node_modules) are not packages.
+// the package the advisory names; a package.json inside a package (esm/)
+// is not a package. A tree outside the roots (app/node_modules) is, since
+// D180 rule 8, read as well: each installed package under any node_modules is a
+// package at its own path.
 func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	tarPath := filepath.Join(t.TempDir(), "image.tar")
 	writeProbeImage(t, tarPath, append(alpineEntries(),
@@ -217,19 +219,36 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 		t.Fatalf("Run = %d, want 0 (no gate)\nstderr: %s", code, errOut.String())
 	}
 	doc := decodeProbe(t, out.String())
-	// The apk package plus two npm packages; esm/ and app/ contribute nothing.
-	if doc.Summary.Components != 3 || doc.Summary.Evaluated != 3 {
-		t.Errorf("summary = %+v, want 3 components, 3 evaluated (busybox, npm, minimatch)", doc.Summary)
+	// The apk package, npm, the nested minimatch under the root and the app/
+	// copy (D180 rule 8); esm/ contributes nothing.
+	if doc.Summary.Components != 4 || doc.Summary.Evaluated != 4 {
+		t.Errorf("summary = %+v, want 4 components, 4 evaluated (busybox, npm, minimatch under the root, minimatch under app/)", doc.Summary)
 	}
-	if len(doc.Findings) != 1 {
-		t.Fatalf("findings = %d, want 1 (minimatch 3.0.4 < 3.0.5)\n%s", len(doc.Findings), out.String())
+	if len(doc.Findings) != 2 {
+		t.Fatalf("findings = %d, want 2 (minimatch 3.0.4 < 3.0.5, at the root copy and the app copy)\n%s", len(doc.Findings), out.String())
 	}
-	f := doc.Findings[0]
-	if f.Package.Name != "minimatch" || f.Package.Ecosystem != "npm" || f.Package.PURL != "pkg:npm/minimatch@3.0.4" {
-		t.Errorf("finding package = %+v, want npm minimatch 3.0.4 with its purl", f.Package)
+	wantPaths := map[string]bool{
+		"usr/lib/node_modules/npm/node_modules/minimatch/package.json": false,
+		"app/node_modules/minimatch/package.json":                      false,
 	}
-	if len(f.Package.Locations) != 1 || f.Package.Locations[0].Path != "usr/lib/node_modules/npm/node_modules/minimatch/package.json" || f.Package.Locations[0].LayerDigest == "" {
-		t.Errorf("finding locations = %+v, want the nested path with its layer", f.Package.Locations)
+	for _, f := range doc.Findings {
+		if f.Package.Name != "minimatch" || f.Package.Ecosystem != "npm" || f.Package.PURL != "pkg:npm/minimatch@3.0.4" {
+			t.Errorf("finding package = %+v, want npm minimatch 3.0.4 with its purl", f.Package)
+		}
+		if len(f.Package.Locations) != 1 || f.Package.Locations[0].LayerDigest == "" {
+			t.Errorf("finding locations = %+v, want one path with its layer", f.Package.Locations)
+			continue
+		}
+		p := f.Package.Locations[0].Path
+		if seen, ok := wantPaths[p]; !ok || seen {
+			t.Errorf("finding location %q is unexpected or repeated, want each of %v once", p, wantPaths)
+		}
+		wantPaths[p] = true
+	}
+	for p, seen := range wantPaths {
+		if !seen {
+			t.Errorf("no finding at %s", p)
+		}
 	}
 	if s := doc.InventoryScope; s == nil || s.ApplicationPackages != "partial" {
 		t.Fatalf("inventoryScope = %+v, want applicationPackages partial", s)

@@ -57,11 +57,11 @@ func TestRun_RC2_LayersAndRoots(t *testing.T) {
 		{"npm ghost: the link's target became a directory with no manifest", [][]probeLayerEntry{
 			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: B (opt/base-package: no link leads to it any more)
 			{dir("opt/current"), probeLayerEntry{name: "opt/current/README", body: []byte("x")}},
-		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2, 0}, false},
+		}, want{[]string{"3.0.4"}, []string{"opt/base-package/package.json"}, "", report.ScopePartial, []string{lib}, 2, 1}, false}, // since D180 rule 8 opt/base-package/package.json (B) is a package at its own path; the root's path is still unread, so the ghost link was not followed to it
 		{"npm ghost: whiteout control", [][]probeLayerEntry{
 			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: B (opt/base-package: no link leads to it any more)
 			{probeLayerEntry{name: "opt/.wh.current"}, dir("opt/current"), probeLayerEntry{name: "opt/current/README", body: []byte("x")}},
-		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2, 0}, false},
+		}, want{[]string{"3.0.4"}, []string{"opt/base-package/package.json"}, "", report.ScopePartial, []string{lib}, 2, 1}, false}, // since D180 rule 8 opt/base-package/package.json (B) is a package at its own path; the root's path is still unread, so the ghost link was not followed to it
 		{"npm: the link's target still a link (control)", [][]probeLayerEntry{
 			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: A (opt/base-package)
 		}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
@@ -72,14 +72,14 @@ func TestRun_RC2_LayersAndRoots(t *testing.T) {
 			probeLayerEntry{name: "qa-pkg/package.json", body: v3},     // D180: B
 			probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/redirected"},
 			probeLayerEntry{name: "opt/redirected/package.json", link: "/lib64/../qa-pkg/package.json"}, // D180: A (the linked directory's manifest, itself a link)
-		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
+		)}, want{[]string{"3.0.3", "3.0.4"}, []string{"qa-pkg/package.json", lib}, "", report.ScopeRead, nil, 1, 2}, false}, // since D180 rule 8 qa-pkg/package.json (3.0.3, B) is a package at its own path, with its own finding; the root's path still holds 3.0.4, so the '..' link was not resolved onto qa-pkg
 		{"manifest link through an unrecorded link and ..", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "opt/route", link: "/srv/nested/deep"},
 			dir("srv/nested/deep"),
 			probeLayerEntry{name: "srv/nested/qa-package/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "opt/qa-package/package.json", body: v3},        // D180: B
 			probeLayerEntry{name: lib, link: "/opt/route/../qa-package/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
+		)}, want{[]string{"3.0.3", "3.0.4"}, []string{"opt/qa-package/package.json", lib}, "", report.ScopeRead, nil, 1, 2}, false}, // since D180 rule 8 opt/qa-package/package.json (3.0.3, B) is a package at its own path, with its own finding; the root's path still holds 3.0.4, so the '..' link was not resolved onto it
 		{"apk db link through an unrecorded link and ..", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "opt/route", link: "/srv/nested/deep"}, dir("srv/nested/deep"), probeLayerEntry{name: "srv/nested/qa-db", body: apkVuln}, probeLayerEntry{name: "opt/qa-db", body: apkClean}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/route/../qa-db"}},
 		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 0}, true},

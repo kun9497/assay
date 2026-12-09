@@ -55,14 +55,14 @@ func TestRun_RC1111_NpmLinksAndOwners(t *testing.T) {
 			probeLayerEntry{name: "qa-pkg/package.json", body: v3},     // D180: B
 			probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/usr/local/lib/node_modules/vendor/resources/elsewhere"},
 			probeLayerEntry{name: "usr/local/lib/node_modules/vendor/resources/elsewhere/package.json", link: "/lib64/../qa-pkg/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, []string{""}, report.ScopeRead, nil, 1, 1}},
+		)}, want{[]string{"3.0.3", "3.0.4"}, []string{"qa-pkg/package.json", lib}, []string{"", ""}, report.ScopeRead, nil, 1, 2}}, // since D180 rule 8 qa-pkg/package.json (3.0.3, B) is a package at its own path, with its own finding; the root's path still holds 3.0.4, so the '..' link was not resolved onto qa-pkg
 		{"directory link, then a manifest link to the physical path (control)", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "lib64", link: "usr/lib"},
 			probeLayerEntry{name: "usr/qa-pkg/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "qa-pkg/package.json", body: v3},     // D180: B
 			probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/usr/local/lib/node_modules/vendor/resources/elsewhere"},
 			probeLayerEntry{name: "usr/local/lib/node_modules/vendor/resources/elsewhere/package.json", link: "/usr/qa-pkg/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, []string{""}, report.ScopeRead, nil, 1, 1}},
+		)}, want{[]string{"3.0.3", "3.0.4"}, []string{"qa-pkg/package.json", lib}, []string{"", ""}, report.ScopeRead, nil, 1, 2}}, // since D180 rule 8 qa-pkg/package.json (3.0.3, B) is a package at its own path, with its own finding; the root's path still holds 3.0.4, so the link was not followed to qa-pkg
 		{"directory link whose target's manifest link is a cycle", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/usr/local/lib/node_modules/vendor/elsewhere"},
 			probeLayerEntry{name: "usr/local/lib/node_modules/vendor/elsewhere/package.json", link: "/usr/local/lib/node_modules/vendor/elsewhere/package.json"},
