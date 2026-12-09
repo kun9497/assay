@@ -17,6 +17,16 @@
 - 테이블 색상: low finding은 청록색입니다. low와 unknown이 둘 다 흐린 색이어서 평가되지 않은
   finding이 low처럼 보였습니다. 색상은 지금처럼 `NO_COLOR`가 없거나 비어 있는 터미널에서만 나옵니다.
 
+### Fixed
+
+- `assay --help`와 `assay scan --help`가 이미지 스캔이 읽지 않는 애플리케이션 패키지에 Python을
+  넣어 두고 있었습니다. D178 이후 표준 site 디렉터리의 Python 패키지는 읽으며, 스캔의 stderr
+  안내문도 그렇게 말합니다. 도움말은 또 `--platform`의 기본값을 "this host's platform"이라고
+  했습니다. 실제 기본값은 README대로 바이너리 아키텍처의 linux입니다. 도움말 문구만 바뀌었고
+  동작은 바뀌지 않았습니다.
+- README: 이미지 스캔이 읽는 Python site 디렉터리에 `usr/local/lib64`를 더했고, 설치 문단은
+  설치 스크립트의 실제 순서(에셋을 받고, 서명과 체크섬을 검증한 뒤 설치)를 적습니다.
+
 ## [0.21.1] - 2026-12-09
 
 ### Changed

@@ -18,6 +18,17 @@ All notable changes to this project are documented here. The format follows
 - Table colors: a low finding is cyan. Low and unknown were both dim, so an unrated finding
   looked like a low one. Colors still appear only on a terminal with `NO_COLOR` unset or empty.
 
+### Fixed
+
+- `assay --help` and `assay scan --help` listed Python among the application packages an image
+  scan does not read; since D178 the Python packages in the standard site directories are read,
+  as the scan's own stderr note says. The help also gave `--platform`'s default as "this host's
+  platform"; it is linux on the binary's architecture, as the README says. Help text only: no
+  behaviour changed.
+- README: the Python site directories an image scan reads include `usr/local/lib64`, and the
+  install paragraph states the installer's real order (download the asset, verify the signature
+  and the checksum, then install).
+
 ## [0.21.1] - 2026-12-09
 
 ### Changed

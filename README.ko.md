@@ -26,8 +26,8 @@
 sh -c 't=$(mktemp) && (curl -sSfL --connect-timeout 5 --proto-redir =https -o "$t" https://raw.githubusercontent.com/kun9497/assay/60dca848c44583169c1d39432bf90b2e9b22ac02/install.sh || curl -sSfL --connect-timeout 5 --proto-redir =https -H "Accept:application/vnd.github.raw+json" -o "$t" "https://api.github.com/repos/kun9497/assay/contents/install.sh?ref=60dca848c44583169c1d39432bf90b2e9b22ac02") && sudo sh "$t" -b /usr/local/bin; s=$?; rm -f "$t"; exit $s'
 ```
 
-스크립트는 프로젝트 서명 키를 내장하고 릴리스 체크섬 파일의 서명을 `openssl`(또는 `cosign`)로
-먼저 검증한 뒤 체크섬을 확인하고 OS/arch에 맞는 에셋을 고릅니다. URL에는 설치 스크립트의 Git 커밋을 고정합니다. raw 호스트에 연결하지 못하면 같은 커밋의 같은 파일을 GitHub contents API에서 받습니다.
+스크립트는 프로젝트 서명 키를 내장합니다. OS/arch에 맞는 에셋을 받은 뒤, 릴리스 체크섬 파일의 서명을
+`openssl`(또는 `cosign`)로 검증하고 에셋의 체크섬을 확인한 다음에만 설치합니다. URL에는 설치 스크립트의 Git 커밋을 고정합니다. raw 호스트에 연결하지 못하면 같은 커밋의 같은 파일을 GitHub contents API에서 받습니다.
 스크립트는 임시 파일(`mktemp`)로 받아 다운로드가 성공했을 때만 실행하고, 설치가 성공하든 실패하든 그 파일을 지우며(중단된 실행은 `$TMPDIR`에 본인만 읽을 수 있는 파일을 남길 수 있습니다),
 줄의 종료 상태는 설치의 것입니다(`curl`을 `sh`로 파이프하면 다운로드가 실패해도 0을 반환했고, 작업 디렉터리의 고정
 파일명은 같은 이름의 파일을 덮어썼습니다). 현재 디렉터리의 파일은 건드리지 않습니다. `-b` 없이 실행하면 `./bin`에
@@ -36,7 +36,7 @@ sh -c 't=$(mktemp) && (curl -sSfL --connect-timeout 5 --proto-redir =https -o "$
 거부합니다: v0.10.0 이 첫 서명 릴리스이므로 그보다 오래된 것은 `go install` 이나 릴리스 페이지로
 설치하세요.
 
-v0.18.3 이전 설치 스크립트를 root로 실행했다면 실행 파일의 소유자를 확인하고, root가 아니면
+v0.18.3보다 오래된 설치 스크립트를 root로 실행했다면 실행 파일의 소유자를 확인하고, root가 아니면
 위 명령을 다시 실행하세요. 이전 설치기는 아카이브의 빌드 러너 UID를 복원할 수 있었으며,
 v0.18.0 릴리스 자산에서 이를 확인했습니다. 현재 설치기는 실행 파일을 설치 사용자 소유로 만듭니다.
 
@@ -65,7 +65,7 @@ git clone --no-checkout https://github.com/kun9497/assay.git assay-install
 git -C assay-install checkout --detach 60dca848c44583169c1d39432bf90b2e9b22ac02
 ```
 
-Linux·macOS에서는 `python3 assay-install/scripts/recover-install.py -b "$HOME/.local/bin"`, Windows에서는 `py -3 assay-install/scripts/recover-install.py`를 실행합니다(Python 3 명령이 `python`이면 그 이름을 사용하세요). Windows 복구는 현재 PowerShell 실행 정책에 따라 체크아웃한 스크립트를 실행합니다. 연결 실패 시 도구가 DNS에서 받은 다른 주소로 공식 HTTPS 자산 호스트에 재시도합니다. 설치 스크립트가 서명과 체크섬을 확인한 뒤 바이너리를 교체합니다. 프록시가 GitHub의 모든 자산 주소를 차단하면 해당 주소에 대한 접근이 필요합니다. 비인증 GitHub contents API에는 [IP별 호출 제한](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)이 있습니다.
+Linux·macOS에서는 `python3 assay-install/scripts/recover-install.py -b "$HOME/.local/bin"`, Windows에서는 `py -3 assay-install/scripts/recover-install.py`를 실행합니다(Python 3 명령이 `python`이면 그 이름을 사용하세요). Windows 복구는 현재 PowerShell 실행 정책에 따라 체크아웃한 스크립트를 실행합니다. 연결 실패 시 도구가 DNS에서 받은 다른 주소로 공식 HTTPS 자산 호스트에 재시도합니다. 설치 스크립트가 서명과 체크섬을 확인한 뒤 바이너리를 교체합니다. 프록시가 GitHub의 모든 자산 주소를 차단한다면 이 방법으로도 받을 수 없으며, 릴리스 자산에 접근할 수 있어야 합니다. 비인증 GitHub contents API에는 [IP별 호출 제한](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)이 있습니다.
 
 <details>
 <summary>다른 설치 방법</summary>
@@ -207,7 +207,7 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
 - **8개 언어 생태계** — Go, npm, PyPI, crates.io, Maven, RubyGems, NuGet, Packagist —
   바이너리·디렉터리·열세 가지 lockfile 형식에서. pnpm과 yarn berry도 포함됩니다. 컨테이너
   이미지 안에서는 세 고정 위치(D160, D178): 전역 `node_modules` 루트 아래에 설치된 npm 패키지, 표준 bin
-  디렉터리의 Go 바이너리, 인터프리터의 표준 site 디렉터리(`usr/lib`, `usr/lib64`, `usr/local/lib`)에
+  디렉터리의 Go 바이너리, 인터프리터의 표준 site 디렉터리(`usr/lib`, `usr/lib64`, `usr/local/lib`, `usr/local/lib64`)에
   설치된 Python 배포본(OS 패키지가 설치한 것은 제외). Java, 가상 환경, 그리고 이미지의 다른 어디에
   있든 나머지는 읽지 않습니다(D70, [미룸](docs/deferred-decisions.md)). 모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를
   stderr, SARIF, JSON 의 `inventoryScope` 에 정확히 밝힙니다(D141).

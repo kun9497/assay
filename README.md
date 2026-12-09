@@ -26,9 +26,9 @@ advisory data is the reason it exists rather than reusing grype.
 sh -c 't=$(mktemp) && (curl -sSfL --connect-timeout 5 --proto-redir =https -o "$t" https://raw.githubusercontent.com/kun9497/assay/60dca848c44583169c1d39432bf90b2e9b22ac02/install.sh || curl -sSfL --connect-timeout 5 --proto-redir =https -H "Accept:application/vnd.github.raw+json" -o "$t" "https://api.github.com/repos/kun9497/assay/contents/install.sh?ref=60dca848c44583169c1d39432bf90b2e9b22ac02") && sudo sh "$t" -b /usr/local/bin; s=$?; rm -f "$t"; exit $s'
 ```
 
-The script embeds the project's signing key and verifies the release's checksums
-signature with `openssl` (or `cosign`) before the checksum, then picks the right asset for
-your OS/arch. The URL pins the installer to a Git commit. If the raw host is unavailable, the command retrieves the same file and commit through GitHub’s contents API. The script is downloaded to a
+The script embeds the project's signing key. It downloads the asset for your OS/arch, then
+verifies the release's checksums signature with `openssl` (or `cosign`) and the asset's checksum
+before it installs anything. The URL pins the installer to a Git commit. If the raw host is unavailable, the command retrieves the same file and commit through GitHub’s contents API. The script is downloaded to a
 temporary file (`mktemp`) and run only if the download succeeded; the file is removed afterwards
 whether the install succeeded or failed (an interrupted run can leave it in `$TMPDIR`, readable
 only by you), and the line's exit status is the install's (piping `curl`
@@ -219,7 +219,7 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   Inside a container image, three fixed locations (D160, D178): npm packages installed under the
   global `node_modules` roots, Go binaries in the standard bin directories, and Python
   distributions in the interpreter's standard site directories (`usr/lib`, `usr/lib64`,
-  `usr/local/lib`), less those an OS package installed. Java, a virtual environment and anything
+  `usr/local/lib`, `usr/local/lib64`), less those an OS package installed. Java, a virtual environment and anything
   elsewhere in the image are not read (D70, [deferred](docs/deferred-decisions.md)),
   and every image scan says exactly what it read and did not on stderr, in SARIF and in the
   JSON's `inventoryScope` (D141).

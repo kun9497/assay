@@ -1021,13 +1021,20 @@ func TestUsage_NamesWhatAScanReads(t *testing.T) {
 	for _, want := range []string{"CycloneDX", "SPDX 2.2/2.3", "docker-archive:", "oci-dir:",
 		"Go binary", "jar", "pnpm", "requirements.txt", "Cargo.lock", "application packages", "(D70)",
 		"npm packages under the global node_modules roots", "Go binaries directly in the standard bin directories", "(D160)",
-		"other Go binaries - are not read, and the scan's stderr names what was (D70)"} {
+		"Python packages in the standard site directories (D178)",
+		"other Go binaries, other Python packages - are not read, and the scan's stderr names what was (D70)",
+		"Default: linux on this binary's architecture."} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("usage does not say %q", want)
 		}
 	}
 	for _, stale := range []string{"go.mod alone", "(Go, npm, PyPI, Alpine)", "SBOM-driven",
-		"application packages inside it are not read"} {
+		"application packages inside it are not read",
+		// v0.21.1 still listed Python among what an image scan does not
+		// read, three weeks after D178 read it, and gave --platform's
+		// default as the host's platform, which on Windows or macOS it is
+		// not (README check, 2026-12-09).
+		"anywhere else - Python", "this host's platform"} {
 		if strings.Contains(flat, stale) {
 			t.Errorf("usage still says %q", stale)
 		}
