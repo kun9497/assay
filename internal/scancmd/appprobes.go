@@ -207,6 +207,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		for name, l := range wideLinks {
 			// A moved root's physical directory is the root's: the root
 			// rules read a link there and report it at the root's name.
+			// (Reading it here as well changes no result -- the root's
+			// read ends at this same name and claims it below -- so a
+			// mutation dropping this test survives; it saves the read.)
 			if l.Hard && !underMovedRoot(name) {
 				names = append(names, name)
 			}
