@@ -479,3 +479,34 @@ func TestRun_D180_ApplicationFindingsReachTheGate(t *testing.T) {
 		t.Errorf("findings = %+v, want minimatch at the application's path with its layer", doc.Findings)
 	}
 }
+
+// A moved root's physical tree stays the root's when a manifest in it is a
+// hardlink: one package, at the root's name.
+func TestProbes_D180_AHardlinkedManifestUnderAMovedRootIsOnePackage(t *testing.T) {
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "opt/content/mm.json", body: pj("minimatch", "3.0.4")},
+		{name: "opt/new-global/node_modules/minimatch/package.json", link: "opt/content/mm.json", hard: true},
+		{name: "usr/local/lib", link: "/opt/new-global"},
+	})
+	wantInventory(t, got, "npm minimatch@3.0.4 @ usr/local/lib/node_modules/minimatch/package.json")
+}
+
+// What is not an install is not read at all, not read and then set aside:
+// a package's own nested package.json files cost nothing against the scan's
+// budget. ghost:5 holds 1,567 of them.
+func TestRun_D180_NonInstallManifestsAreNotReadOrCharged(t *testing.T) {
+	lowerLimit(t, &source.MaxScanBytes, 16<<10)
+	entries := append(alpineLayer(), probeLayerEntry{name: "app/node_modules/x/package.json", body: pj("x", "1.0.0")})
+	filler := bytes.Repeat([]byte{' '}, 1024)
+	for i := 0; i < 64; i++ {
+		entries = append(entries, probeLayerEntry{
+			name: "app/node_modules/x/lib/m" + string(rune('a'+i%26)) + string(rune('a'+i/26)) + "/package.json",
+			body: append([]byte(`{"type":"module"}`), filler...)})
+	}
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, entries)
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d, want 0: 64 KiB of nested package.json files were read against a 16 KiB budget\nstderr: %s", code, errOut.String())
+	}
+}

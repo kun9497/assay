@@ -104,6 +104,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// theirs (D180 rule 3): they are handed exactly the links the rooted
 	// pass recorded. A link the wide match accepted -- a hardlinked
 	// manifest outside the roots -- is kept apart.
+	//
+	// (Leaving them in would change nothing today: those rules take their
+	// candidates from names under a root or under a moved root's physical
+	// directory, and the second kind is filtered where wideLinks is read.
+	// The split keeps the next change to them from having to know that.)
 	wideLinks := map[string]source.Link{}
 	exactNames := map[string]bool{}
 	for _, e := range exact {
@@ -200,7 +205,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	if len(wideLinks) > 0 {
 		names := make([]string, 0, len(wideLinks))
 		for name, l := range wideLinks {
-			if l.Hard {
+			// A moved root's physical directory is the root's: the root
+			// rules read a link there and report it at the root's name.
+			if l.Hard && !underMovedRoot(name) {
 				names = append(names, name)
 			}
 		}
