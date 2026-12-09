@@ -93,12 +93,30 @@ The [release page](https://github.com/kun9497/assay/releases) lists the prebuilt
 
 ## Quick start
 
-Install Assay on your CI runner using the instructions above. Run this as one shell step.
-It downloads the signed DB from GHCR and scans a public Alpine image without a Docker daemon or login.
+```sh
+assay db update
+assay scan alpine:3.19
+```
+
+`db update` downloads the signed vulnerability database and verifies its signature before
+installing it. Run it once, and again when you want newer data: a scan never downloads
+vulnerability data itself. `scan` prints a table of findings; with no gate option it exits `0`
+when the scan ran, whatever it found. Everything else is an option.
+
 Allow disk space for the local DB. The November 2026 Windows measurement was a **6 GiB logical
 file size**; see the [measurement and memory model](docs/operating-envelope.md#3-memory-model).
 Size varies by artifact and platform. Updating an existing DB temporarily needs room for the
 old and new copies together.
+
+Other targets take the same command: `assay scan sbom.cdx.json` for a CycloneDX or SPDX SBOM,
+`assay scan ./my-service` for a Go binary or a directory with lockfiles, and
+`assay scan docker-archive:image.tar` for a local Docker build saved with
+`docker save -o image.tar my-app:ci`. `assay scan --help` lists every option.
+
+## Gate a build in CI
+
+Install Assay on your CI runner using the instructions above. Run this as one shell step.
+It downloads the signed DB from GHCR and scans a public Alpine image without a Docker daemon or login.
 For your build, replace `IMAGE` with the digest your build pushed and set `--platform` to its deployment platform.
 
 ```sh
@@ -111,6 +129,19 @@ IMAGE='mirror.gcr.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913
 assay scan "$IMAGE" --platform linux/amd64 --config none \
   --fail-on high --fail-on-incomplete --output json > assay-report.json
 ```
+
+What this adds to the two commands above, each of it optional:
+
+| Line or option | What it is for |
+|---|---|
+| `set -e`, `assay version` | Stop the step at the first failure; record which build ran. |
+| `assay db status --output json` | Keep a record of the DB the scan used. |
+| An image named by digest | The scan reads the image your build pushed, not whatever a tag points at later. |
+| `--platform linux/amd64` | Scan the platform you deploy, not the runner's. |
+| `--config none` | Ignore a checkout's `.assay.yaml`, so it cannot waive findings. |
+| `--fail-on high` | Exit `1` on a High or Critical finding. |
+| `--fail-on-incomplete` | Exit `2` when something could not be evaluated. |
+| `--output json > assay-report.json` | Keep the report as a file. |
 
 `db update` verifies the signature before installing the DB. In `assay-db.json`,
 `artifact.signature` should be `verified`. `artifact.digest` and `artifact.signedBy` identify
@@ -155,8 +186,7 @@ On GitLab, add the [GitLab CI job](docs/ci/gitlab-ci.yml) to your `.gitlab-ci.ym
 reports as job artifacts. Both examples include installation.
 To gate a local Docker build before pushing, save it with
 `docker save -o image.tar my-app:ci` and use `docker-archive:image.tar` as the scan target above.
-Use `assay scan sbom.cdx.json` for a CycloneDX/SPDX SBOM or `assay scan ./my-service`
-for a Go binary or directory with lockfiles. `--output sarif` writes a code-scanning report
+`--output sarif` writes a code-scanning report
 and `--explain` shows the evidence for a finding.
 
 **Private registries.** Scanning a registry image tries, in order:

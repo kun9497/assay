@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `install.sh` and `install.ps1`: a download that fails names the URL and points at the README's
+  "If GitHub downloads time out" section. A connection the network reset while the release
+  archive was fetched printed only `curl: (35) ... Connection reset by peer`, which read as a
+  broken release. The downloader's own message and exit code are unchanged, nothing is retried
+  (`scripts/recover-install.py` already retries at the asset host's other addresses), and an
+  install from `ASSAY_RELEASE_DIR` prints no hint. The hint is in installers from the next
+  release on; the v0.21.0 installer does not print it.
+- README: Quick start is the two commands a first scan needs, `assay db update` and
+  `assay scan alpine:3.19`. The eight-line CI example is its own section, "Gate a build in CI",
+  with a table of what each line and option adds. No command or option changed.
+
 ## [0.21.0] - 2026-12-09
 
 ### Changed

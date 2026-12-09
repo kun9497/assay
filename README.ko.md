@@ -88,12 +88,29 @@ git clone https://github.com/kun9497/assay.git && cd assay && make build   # -> 
 
 ## 빠른 시작
 
-위 설치 명령을 CI 러너에서 실행한 뒤, 아래 블록을 셸 스텝 하나로 실행하세요.
-GHCR에서 서명된 DB를 받고 공개 Alpine 이미지를 스캔합니다. Docker 데몬이나 로그인은 필요 없습니다.
-러너에는 로컬 DB를 저장할 공간이 필요합니다. 2026년 11월 Windows에서 측정한 **논리 파일 길이는
+```sh
+assay db update
+assay scan alpine:3.19
+```
+
+`db update`는 서명된 취약점 DB를 받아 서명을 검증한 뒤 설치합니다. 처음 한 번 실행하고, 더 새로운
+데이터가 필요할 때 다시 실행하세요. 스캔은 취약점 데이터를 스스로 받지 않습니다. `scan`은 탐지 결과를
+표로 출력하고, 게이트 옵션이 없으면 스캔이 실행된 한 결과와 무관하게 `0`으로 끝납니다. 그 밖의 것은 모두 옵션입니다.
+
+로컬 DB를 저장할 공간이 필요합니다. 2026년 11월 Windows에서 측정한 **논리 파일 길이는
 6 GiB**였습니다. [측정 방법과 메모리 모델](docs/operating-envelope.ko.md#3-메모리-모델)을 참고하세요.
 크기는 아티팩트와 플랫폼에 따라 달라집니다. 기존 DB를 갱신하는 동안에는 이전 DB와 새 DB를
 함께 보관할 여유 공간을 확보하세요.
+
+다른 대상도 같은 명령으로 스캔합니다. CycloneDX·SPDX SBOM은 `assay scan sbom.cdx.json`,
+Go 바이너리나 lockfile이 있는 디렉터리는 `assay scan ./my-service`,
+`docker save -o image.tar my-app:ci`로 저장한 로컬 Docker 빌드는
+`assay scan docker-archive:image.tar`입니다. 모든 옵션은 `assay scan --help`에 있습니다.
+
+## CI에서 빌드 게이트로 쓰기
+
+위 설치 명령을 CI 러너에서 실행한 뒤, 아래 블록을 셸 스텝 하나로 실행하세요.
+GHCR에서 서명된 DB를 받고 공개 Alpine 이미지를 스캔합니다. Docker 데몬이나 로그인은 필요 없습니다.
 실제 빌드에서는 `IMAGE`를 방금 레지스트리에 푸시한 이미지의 다이제스트 참조로, `--platform`을 배포할 플랫폼으로 바꾸세요.
 
 ```sh
@@ -106,6 +123,19 @@ IMAGE='mirror.gcr.io/library/alpine@sha256:6baf43584bcb78f2e5847d1de515f23499913
 assay scan "$IMAGE" --platform linux/amd64 --config none \
   --fail-on high --fail-on-incomplete --output json > assay-report.json
 ```
+
+위 두 명령에 더해진 것은 다음과 같고, 각각 선택 사항입니다.
+
+| 줄 또는 옵션 | 용도 |
+|---|---|
+| `set -e`, `assay version` | 첫 실패에서 스텝을 멈추고, 어떤 빌드로 실행했는지 남깁니다. |
+| `assay db status --output json` | 스캔에 쓴 DB의 기록을 남깁니다. |
+| 다이제스트로 지정한 이미지 | 태그가 나중에 가리키게 될 이미지가 아니라 빌드가 푸시한 이미지를 읽습니다. |
+| `--platform linux/amd64` | 러너의 플랫폼이 아니라 배포할 플랫폼을 스캔합니다. |
+| `--config none` | 체크아웃의 `.assay.yaml`을 무시해 탐지 결과를 면제하지 못하게 합니다. |
+| `--fail-on high` | High·Critical 탐지가 있으면 `1`로 끝납니다. |
+| `--fail-on-incomplete` | 평가하지 못한 것이 있으면 `2`로 끝납니다. |
+| `--output json > assay-report.json` | 보고서를 파일로 남깁니다. |
 
 `db update`는 DB를 설치하기 전에 서명을 검증합니다. `assay-db.json`의 `artifact.signature` 값은
 `verified`여야 합니다. `artifact.digest`와 `artifact.signedBy`에서 DB와 서명 키를 확인할 수 있습니다.
@@ -147,8 +177,7 @@ GitHub.com 공개 저장소에서 이 기능을 사용할 수 있습니다. 조�
 
 GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 추가하면 보고서를 잡 아티팩트로 보관합니다. 두 예제 모두 설치 단계가 포함돼 있습니다.
 푸시 전에 로컬 Docker 빌드를 검사하려면 `docker save -o image.tar my-app:ci`로 저장하고
-위 스캔의 입력을 `docker-archive:image.tar`로 바꾸세요. CycloneDX·SPDX SBOM은 `assay scan sbom.cdx.json`,
-Go 바이너리나 lockfile이 있는 디렉터리는 `assay scan ./my-service`로 스캔할 수 있습니다.
+위 스캔의 입력을 `docker-archive:image.tar`로 바꾸세요.
 `--output sarif`는 코드 스캔용 보고서를 쓰고, `--explain`은 개별 탐지의 근거를 보여줍니다.
 
 **프라이빗 레지스트리.** 레지스트리 이미지를 스캔할 때 자격증명은 다음 순서로 시도합니다.
