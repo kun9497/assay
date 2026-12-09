@@ -32,8 +32,8 @@
   읽지 않는 것은 다음과 같고, 모든 스캔이 그렇게 밝힙니다. Java 아카이브, 표준 bin 디렉터리 밖의 Go
   바이너리, 심볼릭 링크로만 닿는 패키지, Yarn Plug'n'Play 설치입니다. 표는 이미지가 가진 Java
   아카이브 수를 출력합니다(`not read: N Java archive(s) ...`). 이 수를 읽는 카운터나 종료 코드는
-  없습니다. 로컬 레이아웃에서 `ghost:5` 스캔은 16초에서 19초로, `apache/airflow:3.4.0`은 45초에서
-  55초로 늘었습니다.
+  없습니다. 스캔 시간은 두 이미지 모두 1초 안에서 그대로입니다. 로컬 레이아웃에서 `ghost:5`는
+  16초, `apache/airflow:3.4.0`은 46초(이전 45초)입니다.
 - JSON 보고서 `schemaVersion` 29(추가이며, 한 레코드에서 필드 하나가 빠집니다):
   `inventoryScope.applicationScope[]` 레코드에 `reach`(`image` 또는 `roots`), `osOwned`(npm,
   PyPI), `archives`(Maven), `unreadable`(npm, Yarn Plug'n'Play 로더)가 생겼습니다. npm 레코드의

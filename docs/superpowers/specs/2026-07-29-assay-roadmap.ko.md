@@ -9902,8 +9902,8 @@ stderr에 그렇게 말했지만 게이트가 읽는 값 중에는 그것을 알
 | `ghost:5`: npm finding 행 | 118 | 527 | 527 | 527 |
 | `apache/airflow:3.4.0`: Python 패키지 | 0 | 467 | 485 | 482 |
 | `apache/airflow:3.4.0`: PyPI finding 행 | 0 | 53 | 60 | 52 |
-| `ghost:5` 스캔 시간, 로컬 레이아웃 | 16초 | 19초 | 7초 | 25초 |
-| `apache/airflow:3.4.0` 스캔 시간, 로컬 레이아웃 | 45초 | 55초 | 9초 | 50초 |
+| `ghost:5` 스캔 시간, 로컬 레이아웃 | 16초 | 16초 | 7초 | 25초 |
+| `apache/airflow:3.4.0` 스캔 시간, 로컬 레이아웃 | 45초 | 46초 | 9초 | 50초 |
 
 ghost에서 경쟁 도구는 읽고 assay는 읽지 않는 패키지 24개는 설치된 패키지 안에 있는, 패키지 루트가 아닌
 `package.json` 파일이며, 어느 것도 finding을 갖지 않습니다. airflow에서 Trivy만 보고하는 8행은 pip가

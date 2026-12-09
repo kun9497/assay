@@ -31,8 +31,8 @@ All notable changes to this project are documented here. The format follows
   Not read, and said so by every scan: Java archives, Go binaries outside the standard bin
   directories, packages reached only through a symbolic link, a Yarn Plug'n'Play install. The
   table prints the number of Java archives an image holds (`not read: N Java archive(s) ...`);
-  no counter and no exit code reads it. A scan of `ghost:5` from a local layout took 19 s where
-  it took 16 s, and of `apache/airflow:3.4.0` 55 s where it took 45 s.
+  no counter and no exit code reads it. Scan time is unchanged within
+  a second on both: `ghost:5` from a local layout 16 s, `apache/airflow:3.4.0` 46 s (45 s before).
 - JSON report `schemaVersion` 29 (additive, with one field removed from one record):
   `inventoryScope.applicationScope[]` records gain `reach` (`image` or `roots`), `osOwned` (npm,
   PyPI), `archives` (Maven) and `unreadable` (npm, Yarn Plug'n'Play loaders). On the npm record

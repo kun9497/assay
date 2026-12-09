@@ -10706,8 +10706,8 @@ touched; they are handed exactly the files and links they were handed before.
 | `ghost:5`: npm finding rows | 118 | 527 | 527 | 527 |
 | `apache/airflow:3.4.0`: Python packages | 0 | 467 | 485 | 482 |
 | `apache/airflow:3.4.0`: PyPI finding rows | 0 | 53 | 60 | 52 |
-| `ghost:5` scan time, local layout | 16 s | 19 s | 7 s | 25 s |
-| `apache/airflow:3.4.0` scan time, local layout | 45 s | 55 s | 9 s | 50 s |
+| `ghost:5` scan time, local layout | 16 s | 16 s | 7 s | 25 s |
+| `apache/airflow:3.4.0` scan time, local layout | 45 s | 46 s | 9 s | 50 s |
 
 The 24 packages the peers read on ghost and assay does not are `package.json` files inside
 installed packages that are not package roots; none carries a finding. The 8 rows Trivy alone
