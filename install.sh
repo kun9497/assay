@@ -118,9 +118,26 @@ tmp=$(mktemp -d)
 staged=""
 trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -f "$staged"' EXIT
 
+# A failed download keeps the downloader's own message and exit code, and
+# adds where to go next: a connection the network resets (curl 35, seen on
+# release-assets.githubusercontent.com) otherwise reads as a broken release.
+# Not for ASSAY_RELEASE_DIR, where nothing is downloaded, and not for the
+# signature below, whose absence has its own refusal.
+download() {
+	fetch "$1" "$2" && return 0
+	code=$?
+	if [ -z "${ASSAY_RELEASE_DIR:-}" ]; then
+		# printf, not echo: the URL is the caller's text, and dash's echo
+		# reads a backslash in it as an escape.
+		printf 'assay: could not download %s\n' "$1" >&2
+		echo "assay:   if the release exists and the connection failed, see \"If GitHub downloads time out\" in the README: https://github.com/${REPO}#install" >&2
+	fi
+	exit "$code"
+}
+
 echo "assay: installing ${archive} (${VERSION})" >&2
-fetch "${base}/${archive}" "${tmp}/${archive}"
-fetch "${base}/${sums}" "${tmp}/${sums}"
+download "${base}/${archive}" "${tmp}/${archive}"
+download "${base}/${sums}" "${tmp}/${sums}"
 if ! fetch "${base}/${sums}.sig" "${tmp}/${sums}.sig" 2>/dev/null; then
 	# Refused, never warned about: every release from the first signed one
 	# onward attaches the signature, so a missing one is a stripped one.
