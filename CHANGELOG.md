@@ -7,6 +7,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Table output: under the summary line, a scan with at least one finding prints the count per
+  severity, `by severity: 1 critical, 2 high, 0 medium, 4 low, 0 unknown`. The five bands are
+  always printed and `none` is added only when a finding carries it, so the line adds up to the
+  finding count. The line is printed in a pipe or a file too, so table output of a scan with
+  findings is one line longer; the summary line itself, the exit codes and the JSON report are
+  unchanged. (D107 revised)
+- Table colors: a low finding is cyan. Low and unknown were both dim, so an unrated finding
+  looked like a low one. Colors still appear only on a terminal with `NO_COLOR` unset or empty.
+
 ## [0.21.1] - 2026-12-09
 
 ### Changed

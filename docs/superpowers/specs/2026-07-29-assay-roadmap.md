@@ -4652,7 +4652,7 @@ defaulted off).
 ### D107 — severity colors: the demo's look becomes the product's truth
 
 **Decision.** The table renderer colors severity by band (critical bold red, high red,
-medium yellow, low/unknown dim), bolds a non-zero finding count, and dims the
+medium yellow, low/unknown dim; low is cyan since the 2026-12-09 revision below), bolds a non-zero finding count, and dims the
 suppressed/not-evaluated headers — prompted by a user running the real binary next to
 the README demo and seeing an all-white table. Colors are strictly gated at the CLI
 layer, which owns the real stdout: on only when stdout is a character device AND
@@ -4673,6 +4673,18 @@ mutations red — the third first appeared to survive twice, once as a compile e
 counted as zero failures and once behind Go's test cache, both re-run properly
 (CLAUDE.md's check-your-mutation-mutates trap, again), landing at 9 red tests including
 the caller-level scancmd anchor.
+
+**Revised 2026-12-09 — low takes cyan, and the summary gains a line by band.** A user reading
+a real scan asked for the count of each severity and for a color per severity. Low and unknown
+had shared dim, so a finding nobody could rate looked like a low one: D17's coercion, done in
+color. Low is now cyan and unknown stays dim. Under the summary line the table prints
+`by severity: 1 critical, 2 high, 0 medium, 4 low, 0 unknown` whenever there is a finding: the
+five bands always, zero included, and `none` only when a finding carries it, so the line adds
+up to the finding count above it. On a terminal a non-zero count takes its band's color. The
+line is the same text in a pipe, and it is new there too: table output of a scan with findings
+is one line longer than before. Nothing on the summary line moved, no exit code reads the new
+line, and the JSON report is unchanged (count `findings[].severity`). The demo SVG takes the
+new low color and does not show the new line.
 
 ---
 

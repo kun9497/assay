@@ -28,7 +28,7 @@ func TestTable_ColorizesSeverityByBand(t *testing.T) {
 		{"critical", severity.Critical, 9.8, ansiBoldRed},
 		{"high", severity.High, 7.5, ansiRed},
 		{"medium", severity.Medium, 5.0, ansiYellow},
-		{"low", severity.Low, 2.0, ansiDim},
+		{"low", severity.Low, 2.0, ansiCyan},
 		{"unknown", severity.Unknown, 0, ansiDim},
 		{"none", severity.None, 0, ansiDim},
 	} {

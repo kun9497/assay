@@ -1,8 +1,10 @@
 package report
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/kun9497/assay/internal/matcher"
 	"github.com/kun9497/assay/internal/severity"
 )
 
@@ -13,7 +15,9 @@ import (
 // in transit through a shell.
 //
 // The palette matches docs/assets/demo.svg loosely, per D107: critical bold
-// red, high red, medium yellow, low/unknown dim. This package never decides
+// red, high red, medium yellow, low cyan, unknown dim. Low and unknown were
+// both dim until 2026-12-09; a finding nobody could rate then read as a low
+// one, which is the coercion D17 forbids, done in color. This package never decides
 // WHETHER these are allowed to reach a real terminal — that policy (a TTY,
 // and NO_COLOR unset) lives in cmd/assay, the layer that owns the real
 // stdout; this package only ever asks "should this text be colored, given
@@ -23,7 +27,8 @@ const (
 	ansiBoldRed = "\x1b[1;31m" // critical
 	ansiRed     = "\x1b[31m"   // high
 	ansiYellow  = "\x1b[33m"   // medium
-	ansiDim     = "\x1b[2m"    // low, unknown, none, and informational lines
+	ansiCyan    = "\x1b[36m"   // low
+	ansiDim     = "\x1b[2m"    // unknown, none, and informational lines
 	ansiBold    = "\x1b[1m"    // the summary's own finding count
 )
 
@@ -46,11 +51,9 @@ func wrapSGR(code, s string, colorize bool) string {
 
 // severityColor maps a band to the SGR code the table colors it with.
 //
-// None falls into the same default as Low and Unknown rather than getting
-// its own case: a finding actually reaching this renderer with band None is
-// already the least severe point on the ordering (severity.Band's own doc
-// comment), the same place Low and Unknown sit for coloring purposes, and
-// None is not one of the four bands D107's brief named explicitly.
+// None falls into the same default as Unknown rather than getting its own
+// case: it is not one of the bands D107's brief named, and a finding rated
+// none is as unremarkable as a line gets.
 func severityColor(b severity.Band) string {
 	switch b {
 	case severity.Critical:
@@ -59,9 +62,45 @@ func severityColor(b severity.Band) string {
 		return ansiRed
 	case severity.Medium:
 		return ansiYellow
-	default: // severity.Low, severity.Unknown, severity.None
+	case severity.Low:
+		return ansiCyan
+	default: // severity.Unknown, severity.None
 		return ansiDim
 	}
+}
+
+// severityBreakdown splits the summary's finding count by band: "by
+// severity: 1 critical, 2 high, 0 medium, 4 low, 0 unknown". Empty when
+// there is no finding to split.
+//
+// The five bands are printed whether or not they are zero, so the line has
+// one shape and a missing band never has to be read as a zero. None is the
+// exception, added only when a finding carries it: it is rare, and without
+// it the line would not add up to the count above it.
+//
+// A non-zero count takes its band's color; a zero stays plain, for the
+// reason the summary's own "0 finding(s)" is not bold.
+func severityBreakdown(findings []matcher.Finding, colorize bool) string {
+	if len(findings) == 0 {
+		return ""
+	}
+	counts := map[severity.Band]int{}
+	for _, f := range findings {
+		counts[f.Severity]++
+	}
+	bands := []severity.Band{severity.Critical, severity.High, severity.Medium, severity.Low, severity.Unknown}
+	if counts[severity.None] > 0 {
+		bands = append(bands, severity.None)
+	}
+	parts := make([]string, 0, len(bands))
+	for _, b := range bands {
+		part := fmt.Sprintf("%d %s", counts[b], b)
+		if counts[b] > 0 {
+			part = wrapSGR(severityColor(b), part, colorize)
+		}
+		parts = append(parts, part)
+	}
+	return "by severity: " + strings.Join(parts, ", ")
 }
 
 // colorizeSeverityColumn takes tbl — the tabwriter-rendered findings table,
