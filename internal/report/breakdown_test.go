@@ -117,6 +117,19 @@ func TestTable_SeverityBreakdownIsColoredByBand(t *testing.T) {
 	if got := lineAfterSummary(t, buf.String()); got != want {
 		t.Errorf("colored breakdown = %q, want %q", got, want)
 	}
+
+	// The two parts the scan above leaves at zero or out.
+	res = breakdownFindings(severity.Medium, severity.None)
+	buf.Reset()
+	if _, err := Table(&buf, res, cyclonedx.Stats{Components: 2, Cataloged: 2}, nil, EOLStatus{}, Coverage{}, true); err != nil {
+		t.Fatal(err)
+	}
+	want = "by severity: 0 critical, 0 high, " +
+		ansiYellow + "1 medium" + ansiReset + ", 0 low, 0 unknown, " +
+		ansiDim + "1 none" + ansiReset
+	if got := lineAfterSummary(t, buf.String()); got != want {
+		t.Errorf("colored breakdown = %q, want %q", got, want)
+	}
 }
 
 // The five bands a finding can be shown in must not share a color: low and

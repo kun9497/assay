@@ -4458,7 +4458,7 @@ provider가 기본으로 꺼짐).
 ### D107 — 심각도 색상: 데모의 모습이 제품의 진실이 되다
 
 **결정.** 테이블 렌더러가 밴드별로 심각도를 색칠합니다(critical은 굵은 빨강, high는
-빨강, medium은 노랑, low/unknown은 흐리게), 0이 아닌 finding 개수를 굵게 표시하고,
+빨강, medium은 노랑, low/unknown은 흐리게. 아래 2026-12-09 개정 이후 low는 청록색), 0이 아닌 finding 개수를 굵게 표시하고,
 suppressed/not-evaluated 헤더를 흐리게 표시합니다 — 실제 바이너리를 README 데모
 옆에서 돌려 본 사용자가 온통 흰색인 테이블을 본 것이 계기였습니다. 색상은 실제
 stdout을 소유하는 CLI 레이어에서 엄격하게 게이팅됩니다: stdout이 character device이고

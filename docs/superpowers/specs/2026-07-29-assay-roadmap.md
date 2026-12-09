@@ -4652,7 +4652,7 @@ defaulted off).
 ### D107 — severity colors: the demo's look becomes the product's truth
 
 **Decision.** The table renderer colors severity by band (critical bold red, high red,
-medium yellow, low/unknown dim), bolds a non-zero finding count, and dims the
+medium yellow, low/unknown dim; low is cyan since the 2026-12-09 revision below), bolds a non-zero finding count, and dims the
 suppressed/not-evaluated headers — prompted by a user running the real binary next to
 the README demo and seeing an all-white table. Colors are strictly gated at the CLI
 layer, which owns the real stdout: on only when stdout is a character device AND

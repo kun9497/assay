@@ -16,7 +16,7 @@ All notable changes to this project are documented here. The format follows
   findings is one line longer; the summary line itself, the exit codes and the JSON report are
   unchanged. (D107 revised)
 - Table colors: a low finding is cyan. Low and unknown were both dim, so an unrated finding
-  looked like a low one. Colors still appear only on a terminal with `NO_COLOR` unset.
+  looked like a low one. Colors still appear only on a terminal with `NO_COLOR` unset or empty.
 
 ## [0.21.1] - 2026-12-09
 
