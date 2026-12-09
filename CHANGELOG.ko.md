@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-09
+
 ### Changed
 
 - Alpine 패키지가 있는 대상은 그 패키지를 무엇으로 평가하는지 밝힙니다(D179). "Assay's Alpine assessment
@@ -1881,7 +1883,8 @@ Windows용 amd64·arm64 바이너리를 다시 배포합니다. Linux와 macOS�
   여덟 개 언어 생태계를 다룹니다. CI에 종료 코드 0, 1, 2를 줍니다. 출력은 표, JSON, SARIF입니다.
   **(보고서 schemaVersion 8; 저장소 스키마 9)** (결정 기록 D1–D101)
 
-[Unreleased]: https://github.com/kun9497/assay/compare/v0.20.0...main
+[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.0...main
+[0.21.0]: https://github.com/kun9497/assay/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kun9497/assay/compare/v0.19.2...v0.20.0
 [0.19.2]: https://github.com/kun9497/assay/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/kun9497/assay/compare/v0.19.0...v0.19.1
