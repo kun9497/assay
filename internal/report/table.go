@@ -452,6 +452,12 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		"%d unknown severity, %d with no fix available (%s)%s%s\n",
 		cat.Components, evaluated, findingsText, notEvaluated, unknownSeverity,
 		sum.Unfixable, noFixParen, suppressedParen, unreadParen)
+	// The finding count just printed, split by band. Its own line, because
+	// the summary line is already long and every count on it gates an exit
+	// code, which these do not.
+	if line := severityBreakdown(res.Findings, colorize); line != "" {
+		fmt.Fprintln(w, line)
+	}
 	// D111, directly under the counts it qualifies. Never colored: the
 	// lines are the same bytes on a terminal and in a pipe, so a CI log and a
 	// grep agree on them.
