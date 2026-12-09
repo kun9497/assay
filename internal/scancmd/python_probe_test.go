@@ -128,19 +128,20 @@ func TestRun_D178_SitePackagesDistributionIsJudged(t *testing.T) {
 			t.Errorf("requests package = %+v; want its purl and layer", f.Package)
 		}
 	}
-	if state, roots, ok := r.doc.scopeOf("PyPI"); !ok || state != "read" || len(roots) != 6 {
-		t.Errorf("applicationScope PyPI = %q %v (present %v); want read with the six site directories", state, roots, ok)
+	if state, roots, ok := r.doc.scopeOf("PyPI"); !ok || state != "read" || len(roots) != 0 {
+		t.Errorf("applicationScope PyPI = %q %v (present %v); want read and no roots (D180: the record reaches the whole image)", state, roots, ok)
 	}
-	if !strings.Contains(r.stderr, "Python packages in usr/lib/python3*/site-packages") {
+	if !strings.Contains(r.stderr, "Python packages in any python3 site-packages or dist-packages directory") {
 		t.Errorf("stderr does not say the site directories were read:\n%s", r.stderr)
 	}
 }
 
 // The other spellings of an installed distribution and of a site directory:
 // an egg-info directory's PKG-INFO, a single-file egg-info, Debian's
-// dist-packages and python3 without a minor, /usr/local; and what is not a
-// distribution in a site directory: a nested METADATA, a vendored copy, a
-// venv outside the roots, Python 2.
+// dist-packages and python3 without a minor, /usr/local; and, since D180, a
+// copy a package carries beneath a site directory and a virtual environment
+// outside the standard prefixes. Python 2 is still not a distribution this
+// reads.
 func TestRun_D178_SiteDirectorySpellings(t *testing.T) {
 	meta := func(n, v string) string { return "Metadata-Version: 1.1\nName: " + n + "\nVersion: " + v + "\n\n" }
 	img := pyLayeredImage(t, append(pyAlpine(),
@@ -156,6 +157,8 @@ func TestRun_D178_SiteDirectorySpellings(t *testing.T) {
 		"requests@2.21.0": "usr/lib/python3/dist-packages/requests-2.21.0.egg-info/PKG-INFO",
 		"requests@2.22.0": "usr/local/lib/python3.12/site-packages/requests-2.22.0.egg-info",
 		"Requests@2.23.0": "usr/lib64/python3.9/site-packages/requests-2.23.0.dist-info/METADATA",
+		"requests@2.24.0": pySite + "/pip/_vendor/requests-2.24.0.dist-info/METADATA",
+		"requests@2.25.0": "opt/venv/lib/python3.11/site-packages/requests-2.25.0.dist-info/METADATA",
 	}
 	if len(r.pypi) != len(want) {
 		t.Fatalf("pypi findings = %v; want exactly %v", r.pypi, want)

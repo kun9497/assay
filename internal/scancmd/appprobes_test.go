@@ -259,15 +259,16 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, roots, ok := doc.scopeOf("Go"); !ok || state != "none" || len(roots) != 7 {
 		t.Errorf("applicationScope Go = %q %v (present %v), want none with the seven bin directories", state, roots, ok)
 	}
-	// D178: the Python probe ran over its site directories and found none.
-	if state, roots, ok := doc.scopeOf("PyPI"); !ok || state != "none" || len(roots) != 6 {
-		t.Errorf("applicationScope PyPI = %q %v (present %v), want none with the six site directories", state, roots, ok)
+	// D180: the Python probe looked in every site directory of the image
+	// and found none; a record that reaches the whole image names no roots.
+	if state, roots, ok := doc.scopeOf("PyPI"); !ok || state != "none" || len(roots) != 0 {
+		t.Errorf("applicationScope PyPI = %q %v (present %v), want none and no roots", state, roots, ok)
 	}
 	if state, _, ok := doc.scopeOf("Maven"); !ok || state != "not-read" {
 		t.Errorf("applicationScope Maven = %q (present %v), want not-read", state, ok)
 	}
-	if doc.SchemaVersion != 28 {
-		t.Errorf("schemaVersion = %d, want 28", doc.SchemaVersion)
+	if doc.SchemaVersion != 29 {
+		t.Errorf("schemaVersion = %d, want 29", doc.SchemaVersion)
 	}
 }
 
@@ -356,10 +357,8 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 		t.Fatalf("Run = %d\nstderr: %s", code, errOut.String())
 	}
 	for _, want := range []string{
-		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules, Python packages in usr/lib/python3*/site-packages, ",
-		"and Go binaries directly in usr/bin",
-		"-- Java packages, node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked",
-		"(D70, D160)",
+		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory and Go binaries directly in usr/bin, usr/local/bin, bin, sbin, usr/sbin, usr/libexec and usr/local/sbin; Go binaries elsewhere and Java packages were not checked\n",
+		"(D70, D180)",
 	} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut.String())
@@ -369,7 +368,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "sarif"}, &sarif, io.Discard); code != 0 {
 		t.Fatalf("Run(sarif) = %d", code)
 	}
-	if s := sarif.String(); !strings.Contains(s, "plus npm packages under usr/lib/node_modules") || !strings.Contains(s, "the other application packages -- Java packages, node_modules elsewhere, Python packages elsewhere") {
+	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "; Go binaries elsewhere and Java packages were not checked.") {
 		t.Errorf("SARIF inventory-scope result does not carry the probed scope:\n%s", s)
 	}
 }

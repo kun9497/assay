@@ -96,7 +96,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D180: the same pass looks at the rest of the image too. What it
 	// returns for the roots and the exact names is what the rooted pass
 	// returned; wideCandidate adds the manifests outside them.
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate)
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, presenceOnly)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -160,9 +160,19 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		}
 		return false
 	}
+	// What is counted and not read (D180 rules 5 and 7): Java archives, and
+	// the loader a Yarn Plug'n'Play install leaves instead of node_modules.
+	javaArchives := 0
+	var plugAndPlay []string
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
 		switch {
+		case presenceOnly(p):
+			if path.Base(p) == pnpLoader {
+				plugAndPlay = append(plugAndPlay, p)
+			} else {
+				javaArchives++
+			}
 		case isOwnershipList(p):
 			owned.addList(p, f, osPkgs)
 		case pythoninstalled.IsMetadata(p):
@@ -291,7 +301,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		npmState = report.ScopePartial
 	}
 	scope = append(scope, report.ApplicationScopeRecord{
-		Ecosystem: "npm", State: npmState, Roots: npminstalled.Roots,
+		Ecosystem: "npm", State: npmState, Reach: report.ReachImage, Roots: npminstalled.Roots,
+		OSOwned: &npmOSOwned, Unreadable: plugAndPlay,
 	})
 
 	// D178: the Python distributions in the site directories, less the ones
@@ -346,7 +357,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, p)
 	}
 	addStats(&stats, widePyStats)
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: scopeState(pyFound), Roots: pythoninstalled.Roots})
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: scopeState(pyFound), Reach: report.ReachImage, OSOwned: &pyOSOwned})
 
 	// Sorted, so two scans of one image list the binaries' packages in one
 	// order (design goal #3 reaches the inventory too).
@@ -370,10 +381,14 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, t.Packages...)
 		addStats(&stats, s)
 	}
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: scopeState(goFound), Roots: goBinDirs})
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: scopeState(goFound), Reach: report.ReachRoots, Roots: goBinDirs})
 
 	for _, eco := range applicationEcosystemsNotRead {
-		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead})
+		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
+		if eco == "Maven" {
+			rec.Archives = &javaArchives
+		}
+		scope = append(scope, rec)
 	}
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
@@ -469,6 +484,13 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // name no rule here matches. catalogApplicationProbes reads those at their
 // own names afterwards.
 func wideCandidate(name string, h *tar.Header) bool {
+	if presenceOnly(name) {
+		switch h.Typeflag {
+		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+			return true
+		}
+		return false
+	}
 	manifest := wideManifestName(name)
 	if !manifest {
 		return false
@@ -480,6 +502,25 @@ func wideCandidate(name string, h *tar.Header) bool {
 		if path.Base(name) != "package.json" {
 			return h.Size <= source.MaxFileBytes
 		}
+		return true
+	}
+	return false
+}
+
+// pnpLoader is the file a Yarn Plug'n'Play install has where others have
+// node_modules: its packages are zip files in .yarn/cache, and nothing
+// here reads them.
+const pnpLoader = ".pnp.cjs"
+
+// presenceOnly names what the pass reports for being there and never reads
+// (D180): a Java archive by its suffix, and a Plug'n'Play loader.
+func presenceOnly(name string) bool {
+	base := path.Base(name)
+	if base == pnpLoader {
+		return true
+	}
+	switch strings.ToLower(path.Ext(base)) {
+	case ".jar", ".war", ".ear":
 		return true
 	}
 	return false
@@ -1360,9 +1401,8 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 		fmt.Fprintln(w, "note: an image scan reads OS packages (and Bitnami markers), not application "+
 			"packages installed in the image -- npm, Python, Java and Go binaries were not checked")
 	default:
-		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; the other application "+
-			"packages -- %s, node_modules elsewhere, Python packages elsewhere and Go binaries elsewhere -- were not checked\n", read, notRead)
+		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; %s were not checked\n", read, notRead)
 	}
 	fmt.Fprintln(w, "  scan the application's lockfile, directory or binary, or an SBOM of the image, "+
-		"for those (D70, D160)")
+		"for those (D70, D180)")
 }

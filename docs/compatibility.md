@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 28 |
+| `report` | `assay scan --output json` | `schemaVersion` | 29 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -146,6 +146,19 @@ it relied on:
   the summary. It changes no counter and no exit code, and
   is omitted when no key is an Alpine release's. `supplementary` is `none` until a second data
   source exists; treat any other value as "more than the basis was consulted".
+- Schema 29 (additive, with one field removed from one record): the image scan reads npm and
+  Python packages anywhere in the image (D180), and `inventoryScope.applicationScope[]` says so.
+  Each record gains `reach`: `image` (npm, PyPI: found by the shape of a path, wherever it is) or
+  `roots` (Go: the listed directories and nothing else). The npm and PyPI records gain `osOwned`,
+  the number of manifests left to the OS inventory because an OS package installed them, present
+  when zero. The Maven record gains `archives`, the number of jar, war and ear files in the image;
+  they are counted by name and not read. The npm record gains `unreadable`, the Yarn Plug'n'Play
+  loaders (`.pnp.cjs`) whose packages are not read, when there is one. On the npm record `roots`
+  no longer means where packages are read: it is where symbolic links are followed. The PyPI
+  record no longer carries `roots`. A consumer that read `roots` as the limit of what was scanned
+  must read `reach` first. Findings change with the scope: an image whose application packages
+  sit outside the old fixed locations reports them now, so its counts, its severity gate and its
+  incomplete-check count can all move with no flag changed.
 
 ## The provenance sidecar, status.json and `db status`
 

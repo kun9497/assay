@@ -121,11 +121,36 @@ type InventoryScopeRecord struct {
 // inside an image),
 // and Roots names the fixed locations a probe reads, so "read" is never
 // mistaken for "the whole image".
+//
+// D180 (schema 29). Reach says how far the probe looks: ReachImage is the
+// whole image, by the shape of a path (npm, PyPI); ReachRoots is the listed
+// Roots and nothing else (Go). On an npm record of reach image, Roots are
+// no longer where packages are read but where symbolic links are followed:
+// everywhere else a manifest is read only as a file at its own path. A PyPI
+// record of reach image has no Roots.
+//
+// OSOwned is how many manifests the probe found and left to the OS
+// inventory because an OS package installed them; present, zero included,
+// on every record whose probe applies that rule. Archives is how many Java
+// archives (jar, war, ear) the image holds, on the Maven record: they are
+// counted by name and not read. Unreadable lists the Yarn Plug'n'Play
+// loaders (.pnp.cjs) in the image, on the npm record: the packages such an
+// install holds sit in zip files under no node_modules, and are not read.
 type ApplicationScopeRecord struct {
-	Ecosystem string   `json:"ecosystem"`
-	State     string   `json:"state"`
-	Roots     []string `json:"roots,omitempty"`
+	Ecosystem  string   `json:"ecosystem"`
+	State      string   `json:"state"`
+	Reach      string   `json:"reach,omitempty"`
+	Roots      []string `json:"roots,omitempty"`
+	OSOwned    *int     `json:"osOwned,omitempty"`
+	Archives   *int     `json:"archives,omitempty"`
+	Unreadable []string `json:"unreadable,omitempty"`
 }
+
+// The values of ApplicationScopeRecord.Reach.
+const (
+	ReachImage = "image"
+	ReachRoots = "roots"
+)
 
 // ApplicationScopeSentence is the one wording the stderr note (D141) and the
 // SARIF inventory-scope result share for what the image probes read and did
@@ -142,7 +167,18 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 		switch a.State {
 		case ScopeRead, ScopeNone, ScopePartial:
 			what := scopeProse(a.Ecosystem)
-			if len(a.Roots) > 0 {
+			switch {
+			case a.Reach == ReachImage && a.Ecosystem == "npm":
+				// D180: every installed package.json, and every
+				// package.json outside node_modules; a link is followed
+				// only under the roots.
+				what += " anywhere in the image"
+				if len(a.Roots) > 0 {
+					what += " (symbolic links followed only under " + joinAnd(a.Roots) + ")"
+				}
+			case a.Reach == ReachImage && a.Ecosystem == "PyPI":
+				what += " in any python3 site-packages or dist-packages directory"
+			case len(a.Roots) > 0:
 				// npm trees are read at any depth under their roots; Go
 				// binaries only as direct children of their directories.
 				prep := " under "
@@ -156,6 +192,17 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				}
 				what += prep + joinAnd(a.Roots)
 			}
+			if a.OSOwned != nil && *a.OSOwned > 0 {
+				what += fmt.Sprintf(" (%d installed by OS packages are left to the OS inventory)", *a.OSOwned)
+			}
+			// What a probe of fixed roots leaves, and what an npm probe
+			// cannot read at all, belong on the other side.
+			if a.Reach == ReachRoots {
+				misses = append(misses, scopeProse(a.Ecosystem)+" elsewhere")
+			}
+			if n := len(a.Unreadable); n > 0 {
+				misses = append(misses, fmt.Sprintf("the npm packages of %d Yarn Plug'n'Play install(s) (.pnp.cjs)", n))
+			}
 			if a.State == ScopePartial {
 				// QA 2026-11-10: a candidate there was a link that did not
 				// resolve; it is listed unread, and the half must not read
@@ -164,10 +211,29 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 			}
 			reads = append(reads, what)
 		case ScopeNotRead:
-			misses = append(misses, scopeProse(a.Ecosystem))
+			what := scopeProse(a.Ecosystem)
+			if a.Archives != nil && *a.Archives > 0 {
+				what += fmt.Sprintf(" (%d jar, war or ear file(s) in the image)", *a.Archives)
+			}
+			misses = append(misses, what)
 		}
 	}
 	return joinAnd(reads), joinAnd(misses)
+}
+
+// unreadArchivesLine is the table's line for the Java archives an image
+// holds and the scan did not read, "" when the record counts none.
+func unreadArchivesLine(s *InventoryScopeRecord) string {
+	if s == nil {
+		return ""
+	}
+	for _, a := range s.ApplicationScope {
+		if a.Archives != nil && *a.Archives > 0 {
+			return fmt.Sprintf("not read: %d Java archive(s) (jar, war, ear) in the image; "+
+				"scan an SBOM of the image or the archives themselves for those", *a.Archives)
+		}
+	}
+	return ""
 }
 
 // scopeProse is how the sentence names an ecosystem: the record keeps the OSV

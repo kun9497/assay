@@ -169,7 +169,9 @@ func TestRun_QA1110_UnresolvedNpmLinkInEveryRenderer(t *testing.T) {
 		var out, errOut bytes.Buffer
 		Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: output}, &out, &errOut)
 		all := out.String() + errOut.String()
-		if !strings.Contains(all, "usr/lib/node_modules"+" "+partial) && !strings.Contains(all, "opt/app-root/src/node_modules "+partial) {
+		// D180: the npm half now ends with the roots where links are
+		// followed, in parentheses; the partial clause follows it.
+		if !strings.Contains(all, "opt/app-root/src/node_modules) "+partial) {
 			t.Errorf("%s: no partial npm wording %q:\n%s", output, partial, all)
 		}
 		if !strings.Contains(all, cand) {

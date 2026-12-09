@@ -470,6 +470,15 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	for _, line := range coverageLines(cov.Keys) {
 		fmt.Fprintln(w, line)
 	}
+	// D180 rule 5. The summary above ends "0 not evaluated" on an image
+	// whose application is a set of jars, because nothing reads a jar and
+	// so nothing was there to fail to evaluate. The scope note says so on
+	// stderr; a log that keeps only stdout had no line for it. Printed when
+	// the image holds one, never colored, and no counter or exit code
+	// reads it.
+	if line := unreadArchivesLine(cov.InventoryScope); line != "" {
+		fmt.Fprintln(w, line)
+	}
 
 	// Suppressed findings are shown, never dropped (matcher.Result.Suppressed's
 	// own reasoning): a distinct block naming each waived finding and the

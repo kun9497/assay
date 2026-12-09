@@ -97,7 +97,7 @@ type Link struct {
 // layer's own entries as they are (OCI image spec) -- and only then is it merged into what the upper layers already decided.
 // Across layers the newest still wins, through found.
 func (img *Image) collect(ctx context.Context, root string, match func(name string) bool) (map[string]FileFromLayer, int, error) {
-	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false, nil)
+	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false, nil, nil)
 	return out, len(links), err
 }
 
@@ -151,7 +151,13 @@ const sniffBytes = 4
 // names of a probe pass are declined: a layout link recorded there (`lib`,
 // an npm root) is what the image has at that name, and an upper layer
 // writing beneath the name writes through the link, not over it.
-func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool, shadowAll func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
+//
+// nameOnly, when given, names the matched regular files that are wanted for
+// their presence alone: returned with their layer and no Data, never read
+// and so never charged to the scan's budget. A jar is counted this way
+// (D180): that it is in the image is a fact worth stating, and reading it
+// is a different decision.
+func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool, shadowAll func(name string) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
 	out := map[string]FileFromLayer{}
 	found := map[string]bool{}
 	deleted := map[string]bool{}
@@ -242,6 +248,10 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 				// version the image does not ship.
 				last[name] = underHit{kind: hitLink, linkname: h.Linkname, hard: h.Typeflag == tar.TypeLink}
 			case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+				if nameOnly != nil && nameOnly(name) {
+					last[name] = underHit{kind: hitFile}
+					return nil
+				}
 				rd := r
 				if sniff != nil {
 					head := make([]byte, sniffBytes)
@@ -459,7 +469,7 @@ func (img *Image) FilesProbed(ctx context.Context, roots []string, match func(na
 // (D162) -- at no extra pass. An exact name is never handed to match and
 // never read: only a symlink there is recorded.
 func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool) (map[string]FileFromLayer, map[string]Link, error) {
-	return img.filesProbed(ctx, roots, exact, match, sniff, nil)
+	return img.filesProbed(ctx, roots, exact, match, sniff, nil, nil)
 }
 
 // FilesProbedAnywhere is FilesProbedLinks whose pass also looks outside the
@@ -483,14 +493,17 @@ func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, m
 //
 // It costs no extra pass. It holds a map entry per non-directory name in
 // the image instead of per name under the roots.
-func (img *Image) FilesProbedAnywhere(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool) (map[string]FileFromLayer, map[string]Link, error) {
+//
+// nameOnly (optional) names the accepted regular files that are returned
+// for their presence alone, with no Data: they are not read and not charged.
+func (img *Image) FilesProbedAnywhere(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
 	if wide == nil {
 		return nil, nil, fmt.Errorf("source: a whole-image probe pass needs a wide match")
 	}
-	return img.filesProbed(ctx, roots, exact, match, sniff, wide)
+	return img.filesProbed(ctx, roots, exact, match, sniff, wide, nameOnly)
 }
 
-func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool) (map[string]FileFromLayer, map[string]Link, error) {
+func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
 	if len(roots) == 0 {
 		return nil, nil, fmt.Errorf("source: a probe pass needs at least one root")
 	}
@@ -526,7 +539,7 @@ func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match 
 				return h.Typeflag == tar.TypeSymlink
 			}
 			return inScope(name) && match(name, h)
-		}, sniff, inScope, true, nil)
+		}, sniff, inScope, true, nil, nil)
 	}
 	return img.collectWith(ctx, norm, func(name string, h *tar.Header) bool {
 		if exactSet[name] {
@@ -539,5 +552,5 @@ func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match 
 			return true
 		}
 		return wide(name, h)
-	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] })
+	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] }, nameOnly)
 }
