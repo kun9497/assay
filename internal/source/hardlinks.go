@@ -80,6 +80,11 @@ func (img *Image) HardlinkedFiles(ctx context.Context, links map[string]Link, de
 	if len(byTarget) == 0 {
 		return out, declined, nil
 	}
+	// wantedIn keeps a layer above a link from being read for it. It changes
+	// no result -- settling below asks for the ceiling again, and the walk
+	// starts at the highest ceiling -- so a mutation dropping either survives
+	// alone; together they are what keeps the reads, and the budget charged
+	// for them, to the layers a link can see.
 	wantedIn := func(target string, i int) bool {
 		for _, r := range byTarget[target] {
 			if !r.settled && r.ceiling >= i {
