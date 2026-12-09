@@ -206,11 +206,13 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
   백엔드(BerkeleyDB, SQLite, ndb)에 걸쳐.
 - **8개 언어 생태계** — Go, npm, PyPI, crates.io, Maven, RubyGems, NuGet, Packagist —
   바이너리·디렉터리·열세 가지 lockfile 형식에서. pnpm과 yarn berry도 포함됩니다. 컨테이너
-  이미지 안에서는 세 고정 위치(D160, D178): 전역 `node_modules` 루트 아래에 설치된 npm 패키지, 표준 bin
-  디렉터리의 Go 바이너리, 인터프리터의 표준 site 디렉터리(`usr/lib`, `usr/lib64`, `usr/local/lib`, `usr/local/lib64`)에
-  설치된 Python 배포본(OS 패키지가 설치한 것은 제외). Java, 가상 환경, 그리고 이미지의 다른 어디에
-  있든 나머지는 읽지 않습니다(D70, [미룸](docs/deferred-decisions.md)). 모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를
-  stderr, SARIF, JSON 의 `inventoryScope` 에 정확히 밝힙니다(D141).
+  이미지 안에서는(D180) 어떤 `node_modules` 아래의 npm 패키지와 애플리케이션 자신의
+  `package.json`, 어떤 `python3*/site-packages`나 `dist-packages`의 Python 배포본(가상 환경 포함),
+  그리고 표준 bin 디렉터리의 Go 바이너리(D160)를 읽습니다. OS 패키지가 설치한 매니페스트는 OS
+  인벤토리에 맡깁니다. Java 아카이브, 그 밖의 위치에 있는 Go 바이너리, 심볼릭 링크로만 닿는
+  패키지는 읽지 않습니다(D70, [미룸](docs/deferred-decisions.md)). 스캔은 본 Java 아카이브의
+  수를 세어 알려 주고, 모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를 stderr, SARIF, JSON 의
+  `inventoryScope` 에 정확히 밝힙니다(D141).
 - **업스트림이 게시를 멈춘 릴리스는 표시된 채 남습니다** — 업스트림이 더 이상 서비스하지 않는 키는
   동결됩니다(D110): 마지막 권고가 유지되고, 그 키의 모든 finding에 `frozenSince`가 붙으며, 그 뒤
   업스트림이 낸 수정은 빠져 있을 수 있습니다 — 표, SARIF, `--explain`이 날짜 옆에 그렇게 말하고
