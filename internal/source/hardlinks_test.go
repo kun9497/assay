@@ -137,6 +137,15 @@ func TestHardlinkedFiles_Bounds(t *testing.T) {
 		t.Error("an over-limit target one of its links does not decline was not an error")
 	}
 
+	// What a layer above the link did to the target's name is not read at
+	// all: it cannot be the link's file, and reading it would be charged.
+	above := imageOf(
+		layerOfOrdered(t, "sha256:l0", entry{name: "store/ok", body: "ok"}, hard("b/METADATA", "store/ok")),
+		layerOfOrdered(t, "sha256:l1", entry{name: "store/ok", body: big}))
+	if got, _ := hardlinked(t, above, map[string]Link{"b/METADATA": {Target: "store/ok", Hard: true, DiffID: "sha256:l0"}}, nil); !reflect.DeepEqual(got, map[string]string{"b/METADATA": "ok"}) {
+		t.Errorf("files = %v, want the link's layer's copy", got)
+	}
+
 	oldScan := MaxScanBytes
 	MaxScanBytes = 3
 	defer func() { MaxScanBytes = oldScan }()

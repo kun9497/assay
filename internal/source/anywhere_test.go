@@ -84,6 +84,7 @@ func TestFilesProbedAnywhere_LayerRulesHoldOutsideTheRoots(t *testing.T) {
 		{"an ancestor replaced by a regular file", []entry{{name: "app/pkg", body: "a file now"}}, map[string]string{}},
 		{"a plain whiteout of an ancestor", []entry{{name: "app/.wh.pkg"}}, map[string]string{}},
 		{"an opaque marker on an ancestor", []entry{{name: "app/.wh..wh..opq"}}, map[string]string{}},
+		{"an opaque marker on the image root", []entry{{name: ".wh..wh..opq"}}, map[string]string{}},
 		{"the manifest's name made a directory by an entry beneath it",
 			[]entry{{name: "app/pkg/manifest.json/inner", body: "x"}}, map[string]string{}},
 		{"a symlink at the manifest's own name", []entry{sym("app/pkg/manifest.json", "/etc/hostname")}, map[string]string{}},
