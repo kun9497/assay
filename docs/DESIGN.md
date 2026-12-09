@@ -1153,6 +1153,14 @@ exited 0 while 24 findings went unmentioned.
       in `--explain`; no counter and no exit code changes
 - [ ] Alpine tracker candidates (D179, step 2) — wait for redistributable data and never gate by
       default
+- [x] An image scan reads npm and Python packages wherever they are (D180, stage 1) — any
+      `node_modules/<pkg>/package.json`, a `package.json` outside `node_modules` with a name and a
+      version, and metadata in or beneath any `python3*/site-packages`; hardlinked manifests read,
+      symlinks followed only under the three npm roots, OS-owned manifests left to the OS
+      inventory; JSON schema 29 (`reach`, `osOwned`, `archives`, `unreadable`); `ghost:5` npm rows
+      118 → 527, `apache/airflow:3.4.0` PyPI rows 0 → 53
+- [ ] Java archives and Go binaries elsewhere inside an image (D180, stage 2) — measure together
+      first; archives are counted and named not read until then
 - [x] An image-scoped VEX statement names exactly the image it names (D121, QA 2026-12-02/03) —
       an image product's `arch`/`os`/`platform` qualifiers are held to the platform the scan
       selected, so an index digest no longer waives every platform it lists; a digest in either

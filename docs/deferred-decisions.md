@@ -1799,6 +1799,18 @@ skip it, and reject a repeat rather than take the last.
 
 ### Application packages inside container images
 
+**Partly resolved by D180 (2026-12-09).** An image scan now reads npm packages and Python
+distributions anywhere in the image, and the application's own `package.json`. The revisit
+trigger fired as written: application CVEs outside the probes, measured on `ghost:5` (112 of the
+470 npm tuples Trivy and Grype reported) and `apache/airflow:3.4.0` (no Python package read).
+Still deferred, as stage 2 of D180: Java archives and Go binaries outside the standard bin
+directories. Both need whole files held against the scan's budget (D112), and a jar without
+`pom.properties` has no identity this project will guess (44 of 109 jars in `apache/kafka`, 64
+of 145 in `openzipkin/zipkin`, measured 2026-12-09); they are to be measured together before a
+design. Also not read, and disclosed by every scan: packages reached only through a symbolic
+link outside the three npm roots, a Yarn Plug'n'Play install, and pip's vendored libraries. The
+text below is the record as it stood before D180.
+
 An image scan inventories the operating system, not what was installed on top of it.
 `catalogFromImage` (`internal/scancmd/scancmd.go:980`) reads `etc/os-release`; the apk database
 under `lib/`, `usr/lib/` (D88) or `var/lib/` (D95), probed for CleanStart's marker package when

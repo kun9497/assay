@@ -9,6 +9,40 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **An image scan reads npm and Python packages anywhere in the image (D180). Findings, the
+  severity gate and the incomplete-check count can change with no flag changed.** Until now the
+  image path read application packages only at fixed locations: three global `node_modules`
+  roots and the standard Python site directories. On `ghost:5` that was the tools and none of the
+  application (118 npm finding rows where Trivy 0.74.0 and Grype 0.116.1 both report 527); on
+  `apache/airflow:3.4.0` no Python package at all, with its 444 dependencies in a virtual
+  environment. Both now match: 527 rows on ghost, and 53 PyPI rows on airflow against Grype's 52
+  and Trivy's 60. What is read:
+  - npm: every package root under any `node_modules`, at any depth, and a `package.json` outside
+    every `node_modules` that names both a name and a version (the application itself: on ghost
+    that file carried 28 CVEs, two critical). A `package.json` inside a package that is not a
+    package root is not read.
+  - Python: `*.dist-info/METADATA`, `*.egg-info/PKG-INFO` and single-file `*.egg-info` in or
+    beneath any `python3*/site-packages` or `dist-packages`, a virtual environment and a copy a
+    package bundles included. Python 2 is still not read.
+  - A manifest whose own name is a tar hardlink (pnpm's store, uv's cache) is read. Symbolic
+    links are followed only under the three global `node_modules` roots, as before.
+  - Outside those roots a manifest an OS package installed is left to the OS inventory and
+    counted; under them the npm copy is still reported with its owner (D162).
+  Not read, and said so by every scan: Java archives, Go binaries outside the standard bin
+  directories, packages reached only through a symbolic link, a Yarn Plug'n'Play install. The
+  table prints the number of Java archives an image holds (`not read: N Java archive(s) ...`);
+  no counter and no exit code reads it. A scan of `ghost:5` from a local layout took 19 s where
+  it took 16 s, and of `apache/airflow:3.4.0` 55 s where it took 45 s.
+- JSON report `schemaVersion` 29 (additive, with one field removed from one record):
+  `inventoryScope.applicationScope[]` records gain `reach` (`image` or `roots`), `osOwned` (npm,
+  PyPI), `archives` (Maven) and `unreadable` (npm, Yarn Plug'n'Play loaders). On the npm record
+  `roots` now means where symbolic links are followed, not where packages are read; the PyPI
+  record no longer carries `roots`. See `docs/compatibility.md`.
+- The stderr scope note and the SARIF `assay/inventory-scope` message are reworded for the new
+  scope, and `assay --help` with them.
+- `cmd/scandiff` counts grype's `python` type as inventoried and accepts a `PyPI` floor in
+  `minApplicationPackages`.
+
 - Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
   ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
   list in the scan; one finding with many aliases pushed every row's fix far to the right, away
