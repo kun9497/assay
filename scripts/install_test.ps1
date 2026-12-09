@@ -360,3 +360,6 @@ try {
 }
 if ($fail) { Write-Host 'install.ps1 harness: FAILURES'; exit 1 }
 Write-Host 'install.ps1 harness: all cases passed'
+# Said outright: the cases run installers that are meant to fail, and a CI
+# step ends with the last native exit code, whatever this script printed.
+exit 0
