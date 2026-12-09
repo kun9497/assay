@@ -281,6 +281,11 @@ c14() {
 	if [ "$code" = 0 ] || [ -e "$tmp/bin-$name/assay" ]; then
 		echo "FAIL $name: exit=$code, or something was installed"; echo "$name" >>"$fails"; return
 	fi
+	# The run stops at the download that failed: going on would end in the
+	# missing-signature refusal, a second and wrong diagnosis.
+	if grep -q -- "refusing to install" "$tmp/$name.err"; then
+		echo "FAIL $name: went on past the failed download; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return
+	fi
 	if [ -n "$want" ]; then
 		grep -q -- "could not download $want" "$tmp/$name.err" && grep -q -- "$hint" "$tmp/$name.err" || {
 			echo "FAIL $name: no hint naming $want; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return; }
