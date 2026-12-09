@@ -149,6 +149,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// and outside a moved root's physical directory (which the root rules
 	// read and re-home under the root's name).
 	wideNpm := map[string][]byte{}
+	// widePy is every distribution's metadata outside the standard site
+	// directories, or beneath one rather than directly in it.
+	widePy := map[string][]byte{}
 	underMovedRoot := func(p string) bool {
 		for d := range extra {
 			if strings.HasPrefix(p, d+"/") {
@@ -172,8 +175,45 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				wideNpm[p] = f.Data
 			}
 			layerOf[p] = f.DiffID
+		case pythoninstalled.IsMetadataAnywhere(p):
+			widePy[p] = f.Data
+			layerOf[p] = f.DiffID
 		default:
 			bins = append(bins, goBin{p, f})
+		}
+	}
+	// D180 rule 3: a manifest whose own name is a hardlink entry is read at
+	// that name, through the image's resolver (the layer that made the link
+	// and the entries before it, D130). One read for all of them, and only
+	// when there is one: an image without such a link pays nothing.
+	unresolvedWide := 0
+	if len(wideLinks) > 0 {
+		names := make([]string, 0, len(wideLinks))
+		for name, l := range wideLinks {
+			if l.Hard {
+				names = append(names, name)
+			}
+		}
+		sort.Strings(names)
+		got, err := img.Files(ctx, names)
+		if err != nil {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
+		}
+		for _, name := range names {
+			f, ok := got[name]
+			if !ok {
+				unresolvedWide++
+				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", wideLinks[name].Target))
+				continue
+			}
+			if path.Base(name) == "package.json" {
+				wideNpm[name] = f.Data
+			} else {
+				widePy[name] = f.Data
+			}
+			// The link's own layer: that is when the image got a manifest
+			// at this name.
+			layerOf[name] = wideLinks[name].DiffID
 		}
 	}
 
@@ -225,10 +265,28 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			widePkgs[i].Locations[j].LayerDigest = layerOf[widePkgs[i].Locations[j].Path]
 		}
 	}
-	pkgs = append(pkgs, widePkgs...)
+	// Rule 2: outside the roots, a manifest an OS package installed is that
+	// package's file. The distro judges it on its own revisions (Debian's
+	// node-ip 2.0.0+~1.1.0-1ubuntu1 carries the fix its package.json's
+	// "2.0.0" does not show), and the OS finding already covers it. Under
+	// the roots D162 keeps both and names the owner; that is unchanged.
+	owned.stamp(widePkgs)
+	npmFound := npmStats.Components > 0 || wideStats.Components > 0
+	npmOSOwned := 0
+	for _, p := range widePkgs {
+		if osOwned(p) {
+			wideStats.Components--
+			wideStats.Cataloged--
+			npmOSOwned++
+			continue
+		}
+		pkgs = append(pkgs, p)
+	}
 	addStats(&stats, wideStats)
-	npmStats.Components += wideStats.Components
-	npmState := scopeState(npmStats.Components > 0)
+	npmState := scopeState(npmFound)
+	if unresolvedWide > 0 {
+		npmState = report.ScopePartial
+	}
 	if unresolvedNpm > 0 {
 		npmState = report.ScopePartial
 	}
@@ -252,16 +310,42 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	owned.stamp(pyPkgs)
 	pyFound := pyStats.Components > 0
 	kept := pyPkgs[:0]
+	// pyOSOwned and npmOSOwned count what rule 2 leaves to the OS
+	// inventory, for the scope record.
+	pyOSOwned := 0
 	for _, p := range pyPkgs {
 		if osOwned(p) {
 			pyStats.Components--
 			pyStats.Cataloged--
+			pyOSOwned++
 			continue
 		}
 		kept = append(kept, p)
 	}
 	pkgs = append(pkgs, kept...)
 	addStats(&stats, pyStats)
+	// D180: the distributions everywhere else. An OS package's own files are
+	// left to the OS inventory here too (rule 2), for the reason above.
+	widePyPkgs, widePyStats := pythoninstalled.CatalogAnywhere(widePy)
+	for i := range widePyPkgs {
+		for j := range widePyPkgs[i].Locations {
+			widePyPkgs[i].Locations[j].LayerDigest = layerOf[widePyPkgs[i].Locations[j].Path]
+		}
+	}
+	owned.stamp(widePyPkgs)
+	if widePyStats.Components > 0 {
+		pyFound = true
+	}
+	for _, p := range widePyPkgs {
+		if osOwned(p) {
+			widePyStats.Components--
+			widePyStats.Cataloged--
+			pyOSOwned++
+			continue
+		}
+		pkgs = append(pkgs, p)
+	}
+	addStats(&stats, widePyStats)
 	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "PyPI", State: scopeState(pyFound), Roots: pythoninstalled.Roots})
 
 	// Sorted, so two scans of one image list the binaries' packages in one
@@ -373,22 +457,46 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // inside node_modules -- a subdirectory's {"type":"module"}, a test
 // fixture -- is declined at the header and never read. A symlink is not a
 // candidate: nothing is followed outside the roots.
+//
+// And a Python distribution's metadata in or beneath a site directory
+// anywhere (pythoninstalled.IsMetadataAnywhere), up to the per-file limit,
+// as probeCandidate takes it in the standard directories.
+//
+// A HARDLINK entry at either kind of name is taken too, and recorded as a
+// link: pnpm links every package file into node_modules from its store, uv
+// from its cache, and when the store sorts first in the layer the manifest's
+// own name is the hardlink entry and its bytes sit at a content-addressed
+// name no rule here matches. catalogApplicationProbes reads those at their
+// own names afterwards.
 func wideCandidate(name string, h *tar.Header) bool {
-	if path.Base(name) != "package.json" {
+	manifest := wideManifestName(name)
+	if !manifest {
 		return false
 	}
 	switch h.Typeflag {
+	case tar.TypeLink:
+		return true
 	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
-	default:
-		return false
+		if path.Base(name) != "package.json" {
+			return h.Size <= source.MaxFileBytes
+		}
+		return true
 	}
-	return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
+	return false
+}
+
+// wideManifestName is wideCandidate's name half.
+func wideManifestName(name string) bool {
+	if path.Base(name) == "package.json" {
+		return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
+	}
+	return pythoninstalled.IsMetadataAnywhere(name)
 }
 
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
-	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadata(name) {
+	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) {
 		return true
 	}
 	return isELF(head)

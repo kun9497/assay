@@ -532,8 +532,11 @@ func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match 
 		if exactSet[name] {
 			return h.Typeflag == tar.TypeSymlink
 		}
-		if inScope(name) {
-			return match(name, h)
+		// A root is a prefix, and what match declines beneath it may still
+		// be wide's: usr/lib is a Python prefix, and an application tree
+		// under usr/lib/<app>/node_modules is not the rooted match's.
+		if inScope(name) && match(name, h) {
+			return true
 		}
 		return wide(name, h)
 	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] })

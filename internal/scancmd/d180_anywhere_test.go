@@ -1,0 +1,339 @@
+package scancmd
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"testing"
+
+	"github.com/kun9497/assay/internal/severity"
+	"github.com/kun9497/assay/internal/source"
+)
+
+// d180Inventory runs the application probes over layers (lowest first) and
+// returns every npm and PyPI package as "ecosystem name@version @ path",
+// one line per location, sorted, with the number of counted skips.
+func d180Inventory(t *testing.T, layers ...[]probeLayerEntry) ([]string, int) {
+	t.Helper()
+	img := &source.Image{}
+	for i, es := range layers {
+		img.Layers = append(img.Layers, layerWithModes(t, "sha256:layer"+string(rune('a'+i)), es))
+	}
+	pkgs, stats, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, p := range pkgs {
+		if p.Ecosystem != "npm" && p.Ecosystem != "PyPI" {
+			continue
+		}
+		for _, l := range p.Locations {
+			out = append(out, p.Ecosystem+" "+p.Name+"@"+p.Version+" @ "+l.Path)
+		}
+	}
+	sort.Strings(out)
+	return out, stats.SkippedNoVersion
+}
+
+func pj(name, version string) []byte {
+	return []byte(`{"name":"` + name + `","version":"` + version + `"}`)
+}
+
+func pyMeta(name, version string) []byte {
+	return []byte("Metadata-Version: 2.1\nName: " + name + "\nVersion: " + version + "\n\nbody\n")
+}
+
+func wantInventory(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	sort.Strings(want)
+	if len(got) == 0 && len(want) == 0 {
+		return
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("inventory =\n  %v\nwant\n  %v", got, want)
+	}
+}
+
+// D180 rule 8 on the shape of a real Node application image (ghost:5): the
+// application's tree is read wherever it is, the application's own manifest
+// is a package, and what is not an install is not read as one.
+func TestProbes_D180_NpmAnywhere(t *testing.T) {
+	const app = "var/lib/ghost/versions/5.1.0"
+	got, skipped := d180Inventory(t, []probeLayerEntry{
+		{name: "usr/local/lib/node_modules/npm/package.json", body: pj("npm", "10.0.0")},
+		// The application itself, outside every node_modules.
+		{name: app + "/package.json", body: pj("ghost", "5.1.0")},
+		// Its dependencies: top level, nested, scoped.
+		{name: app + "/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: app + "/node_modules/minimatch/node_modules/ms/package.json", body: pj("ms", "2.0.0")},
+		{name: app + "/node_modules/@s/pkg/package.json", body: pj("@s/pkg", "1.2.3")},
+		// Not installs: a module-type marker and a test fixture inside a
+		// package. The fixture names a real package and version, so reading
+		// it would show.
+		{name: app + "/node_modules/minimatch/dist/cjs/package.json", body: []byte(`{"type":"commonjs"}`)},
+		{name: app + "/node_modules/minimatch/test/fixtures/package.json", body: pj("lodash", "0.0.1")},
+		{name: app + "/node_modules/.pnpm-ish/package.json", body: pj("dotdir", "1.0.0")},
+		// Outside node_modules without a version: a directory's marker, no
+		// package and no skip.
+		{name: app + "/content/package.json", body: []byte(`{"private":true}`)},
+		// An install without a version: a counted skip, as under the roots.
+		{name: app + "/node_modules/broken/package.json", body: []byte(`{"name":"broken"}`)},
+		// Symlinks are not followed: the application's second name, and
+		// Debian's usr/share/node_modules -> nodejs.
+		{name: "var/lib/ghost/current", link: "versions/5.1.0"},
+		{name: "usr/share/nodejs/x/package.json", body: pj("x", "1.0.0")},
+		{name: "usr/share/node_modules", link: "nodejs"},
+		// A manifest that is itself a symlink is not a candidate.
+		{name: "srv/node_modules/linked/package.json", link: "../../real.json"},
+		// An application tree under a Python prefix is still the wide
+		// match's: usr/lib is a root of the pass, and its match declines it.
+		{name: "usr/lib/tool/node_modules/dep/package.json", body: pj("dep", "4.5.6")},
+		// A standalone tool with no node_modules beside it.
+		{name: "opt/yarn-v1.22.22/package.json", body: pj("yarn", "1.22.22")},
+	})
+	wantInventory(t, got,
+		"npm npm@10.0.0 @ usr/local/lib/node_modules/npm/package.json",
+		"npm ghost@5.1.0 @ "+app+"/package.json",
+		"npm minimatch@3.0.4 @ "+app+"/node_modules/minimatch/package.json",
+		"npm ms@2.0.0 @ "+app+"/node_modules/minimatch/node_modules/ms/package.json",
+		"npm @s/pkg@1.2.3 @ "+app+"/node_modules/@s/pkg/package.json",
+		"npm x@1.0.0 @ usr/share/nodejs/x/package.json",
+		"npm dep@4.5.6 @ usr/lib/tool/node_modules/dep/package.json",
+		"npm yarn@1.22.22 @ opt/yarn-v1.22.22/package.json",
+	)
+	if skipped != 1 {
+		t.Errorf("counted skips = %d, want 1 (the install without a version, and nothing else)", skipped)
+	}
+}
+
+// The same name and version at two paths is two packages, each at its own
+// path (rule 1): a reader has to see which copy a finding is about.
+func TestProbes_D180_TwoCopiesAreTwoPackages(t *testing.T) {
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "srv/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "opt/a/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA", body: pyMeta("requests", "2.20.0")},
+		{name: "opt/b/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA", body: pyMeta("requests", "2.20.0")},
+	})
+	wantInventory(t, got,
+		"npm minimatch@3.0.4 @ app/node_modules/minimatch/package.json",
+		"npm minimatch@3.0.4 @ srv/node_modules/minimatch/package.json",
+		"PyPI requests@2.20.0 @ opt/a/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA",
+		"PyPI requests@2.20.0 @ opt/b/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA",
+	)
+}
+
+// An application tree a later layer took away is not installed, whichever
+// way the layer says so. Each row's lower layer holds a vulnerable copy.
+func TestProbes_D180_LayersDecideOutsideTheRoots(t *testing.T) {
+	lower := []probeLayerEntry{
+		{name: "app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA", body: pyMeta("requests", "2.20.0")},
+	}
+	const npmAt = "npm minimatch@3.0.4 @ app/node_modules/minimatch/package.json"
+	const pyAt = "PyPI requests@2.20.0 @ opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA"
+	for _, tc := range []struct {
+		name  string
+		upper []probeLayerEntry
+		want  []string
+	}{
+		{"an unrelated layer (control)", []probeLayerEntry{{name: "etc/hostname", body: []byte("h")}}, []string{npmAt, pyAt}},
+		{"whiteout of the trees", []probeLayerEntry{{name: "app/.wh.node_modules"}, {name: "opt/.wh.venv"}}, nil},
+		{"opaque directories", []probeLayerEntry{{name: "app/.wh..wh..opq"}, {name: "opt/venv/.wh..wh..opq"}}, nil},
+		{"ancestors replaced by symlinks, no whiteout",
+			[]probeLayerEntry{{name: "app", link: "/srv/app"}, {name: "opt/venv", link: "/srv/venv"}}, nil},
+		{"a regular file put at node_modules and at the dist-info",
+			[]probeLayerEntry{{name: "app/node_modules", body: []byte("x")},
+				{name: "opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info", body: []byte("x")}}, nil},
+		{"upgraded in place",
+			[]probeLayerEntry{{name: "app/node_modules/minimatch/package.json", body: pj("minimatch", "9.9.9")},
+				{name: "opt/venv/lib/python3.12/site-packages/.wh.requests-2.20.0.dist-info"},
+				{name: "opt/venv/lib/python3.12/site-packages/requests-2.31.0.dist-info/METADATA", body: pyMeta("requests", "2.31.0")}},
+			[]string{"npm minimatch@9.9.9 @ app/node_modules/minimatch/package.json",
+				"PyPI requests@2.31.0 @ opt/venv/lib/python3.12/site-packages/requests-2.31.0.dist-info/METADATA"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := d180Inventory(t, lower, tc.upper)
+			wantInventory(t, got, tc.want...)
+		})
+	}
+}
+
+// One install, one package: a tree a fixed root reaches through a link is
+// the package at the root's name, and is not read again at the name the
+// files physically have, although that name is now inside what the pass
+// reads.
+func TestProbes_D180_ARootsInstallIsNotCountedTwice(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		entries []probeLayerEntry
+		want    []string
+	}{
+		{"the root's parent is a link to a tree shaped like node_modules",
+			[]probeLayerEntry{
+				{name: "opt/new-global/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "usr/local/lib", link: "/opt/new-global"}},
+			[]string{"npm minimatch@3.0.4 @ usr/local/lib/node_modules/minimatch/package.json"}},
+		{"a package directory under the root is a link to a manifest outside node_modules",
+			[]probeLayerEntry{
+				{name: "opt/mm/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "usr/lib/node_modules/minimatch", link: "/opt/mm"}},
+			[]string{"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json"}},
+		{"the same, the target behind a link the pass did not record",
+			[]probeLayerEntry{
+				{name: "opt/release/mm/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "opt/current", link: "release"},
+				{name: "usr/lib/node_modules/minimatch", link: "/opt/current/mm"}},
+			[]string{"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json"}},
+		{"a package directory under the root is a link to an install elsewhere",
+			[]probeLayerEntry{
+				{name: "srv/app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "usr/lib/node_modules/minimatch", link: "/srv/app/node_modules/minimatch"}},
+			[]string{"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json"}},
+		{"a hardlink under the root to a manifest elsewhere is two names, two packages",
+			[]probeLayerEntry{
+				{name: "opt/mm/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "usr/lib/node_modules/minimatch/package.json", link: "opt/mm/package.json", hard: true}},
+			[]string{"npm minimatch@3.0.4 @ opt/mm/package.json",
+				"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := d180Inventory(t, tc.entries)
+			wantInventory(t, got, tc.want...)
+		})
+	}
+}
+
+// Rule 4: a distribution's metadata in or beneath a python3 site directory
+// anywhere. Python 2, and a directory merely called site-packages, stay out.
+func TestProbes_D180_PythonAnywhere(t *testing.T) {
+	const venv = "opt/venv/lib/python3.12/site-packages"
+	const user = "home/airflow/.local/lib/python3.13/site-packages"
+	got, skipped := d180Inventory(t, []probeLayerEntry{
+		{name: "usr/lib/python3/dist-packages/pip-24.0.dist-info/METADATA", body: pyMeta("pip", "24.0")},
+		{name: venv + "/requests-2.20.0.dist-info/METADATA", body: pyMeta("requests", "2.20.0")},
+		{name: venv + "/old-1.0.egg-info/PKG-INFO", body: pyMeta("old", "1.0")},
+		{name: venv + "/single-2.0.egg-info", body: pyMeta("single", "2.0")},
+		// A dist-info and a stale egg-info of one distribution in one
+		// directory are one package with both locations.
+		{name: user + "/twice-3.0.dist-info/METADATA", body: pyMeta("twice", "3.0")},
+		{name: user + "/twice-3.0.egg-info/PKG-INFO", body: pyMeta("twice", "3.0")},
+		// A copy a package carries inside itself, at any depth.
+		{name: user + "/ray/_private/thirdparty_files/aiohttp-3.14.3.dist-info/METADATA", body: pyMeta("aiohttp", "3.14.3")},
+		{name: "usr/lib/python3/dist-packages/setuptools/_vendor/zipp-3.19.dist-info/METADATA", body: pyMeta("zipp", "3.19")},
+		// The lib64 twin of a venv is a symlink, not a second tree.
+		{name: "opt/venv/lib64", link: "lib"},
+		// Not read: Python 2, no interpreter directory, other files.
+		{name: "opt/py2/lib/python2.7/site-packages/legacy-1.0.dist-info/METADATA", body: pyMeta("legacy", "1.0")},
+		{name: "srv/site-packages/loose-1.0.dist-info/METADATA", body: pyMeta("loose", "1.0")},
+		{name: venv + "/requests-2.20.0.dist-info/RECORD", body: []byte("x")},
+		// No version: a counted skip.
+		{name: venv + "/noversion-0.dist-info/METADATA", body: []byte("Name: noversion\n\n")},
+	})
+	wantInventory(t, got,
+		"PyPI pip@24.0 @ usr/lib/python3/dist-packages/pip-24.0.dist-info/METADATA",
+		"PyPI requests@2.20.0 @ "+venv+"/requests-2.20.0.dist-info/METADATA",
+		"PyPI old@1.0 @ "+venv+"/old-1.0.egg-info/PKG-INFO",
+		"PyPI single@2.0 @ "+venv+"/single-2.0.egg-info",
+		"PyPI twice@3.0 @ "+user+"/twice-3.0.dist-info/METADATA",
+		"PyPI twice@3.0 @ "+user+"/twice-3.0.egg-info/PKG-INFO",
+		"PyPI aiohttp@3.14.3 @ "+user+"/ray/_private/thirdparty_files/aiohttp-3.14.3.dist-info/METADATA",
+		"PyPI zipp@3.19 @ usr/lib/python3/dist-packages/setuptools/_vendor/zipp-3.19.dist-info/METADATA",
+	)
+	if skipped != 1 {
+		t.Errorf("counted skips = %d, want 1 (the metadata without a version)", skipped)
+	}
+}
+
+// Rule 3: a manifest whose own name is a hardlink entry is read. pnpm links
+// package files from its store and uv from its cache; when the store sorts
+// first in the layer, every manifest name is the link and the bytes sit at a
+// name no rule matches. The same tree read as 0 of its packages.
+func TestProbes_D180_HardlinkedManifestsAreRead(t *testing.T) {
+	const npmName = "usr/src/app/node_modules/.pnpm/minimatch@3.0.4/node_modules/minimatch/package.json"
+	const pyName = "srv/app/.venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA"
+	store := []probeLayerEntry{
+		{name: "root/.cache/uv/archive-v0/abc/requests-2.20.0.dist-info/METADATA", body: pyMeta("requests", "2.20.0")},
+		{name: "root/.local/share/pnpm/store/v3/files/9e/16c5", body: pj("minimatch", "3.0.4")},
+	}
+	links := []probeLayerEntry{
+		{name: pyName, link: "root/.cache/uv/archive-v0/abc/requests-2.20.0.dist-info/METADATA", hard: true},
+		{name: npmName, link: "root/.local/share/pnpm/store/v3/files/9e/16c5", hard: true},
+		// pnpm's top-level name is a symlink to the install: not followed,
+		// so the package is not counted a second time.
+		{name: "usr/src/app/node_modules/minimatch", link: ".pnpm/minimatch@3.0.4/node_modules/minimatch"},
+	}
+	both := []string{"npm minimatch@3.0.4 @ " + npmName, "PyPI requests@2.20.0 @ " + pyName}
+
+	t.Run("store and links in one layer", func(t *testing.T) {
+		got, _ := d180Inventory(t, append(append([]probeLayerEntry{}, store...), links...))
+		wantInventory(t, got, both...)
+	})
+	t.Run("store in a lower layer", func(t *testing.T) {
+		got, _ := d180Inventory(t, store, links)
+		wantInventory(t, got, both...)
+	})
+	t.Run("the linked names whited out above", func(t *testing.T) {
+		got, _ := d180Inventory(t, append(append([]probeLayerEntry{}, store...), links...),
+			[]probeLayerEntry{{name: "usr/src/.wh.app"}, {name: "srv/.wh.app"}})
+		wantInventory(t, got)
+	})
+	t.Run("a link whose target is not in the image is unread, not silent", func(t *testing.T) {
+		img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
+			{name: npmName, link: "root/store/gone", hard: true}})}}
+		pkgs, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pkgs) != 0 {
+			t.Errorf("packages = %v, want none", pkgs)
+		}
+		if un := img.Unresolved(); len(un) != 1 || un[0].Path != npmName {
+			t.Errorf("unread = %+v, want the hardlink's own name", un)
+		}
+		for _, s := range scope {
+			if s.Ecosystem == "npm" && s.State != "partial" {
+				t.Errorf("npm scope = %q, want partial", s.State)
+			}
+		}
+	})
+}
+
+// Rule 2, through the scan: outside the roots a manifest an OS package
+// installed is left to the OS inventory; under a root D162's rule stands
+// and the copy is reported with its owner.
+func TestRun_D180_OSOwnedManifestsOutsideTheRootsAreNotReported(t *testing.T) {
+	const apkDB = "P:busybox-binsh\nV:1.36.1-r15\nA:x86_64\no:busybox\n\n" +
+		"P:nodejs-minimatch\nV:3.0.4-r0\nA:noarch\no:nodejs-minimatch\n" +
+		"F:usr/share/webapp/node_modules/minimatch\nR:package.json\n" +
+		"F:usr/lib/node_modules/minimatch\nR:package.json\n\n"
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseAlpine319)},
+		{name: apkDBPath, body: []byte(apkDB)},
+		{name: "usr/share/webapp/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "usr/lib/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+	})
+	var out, errOut bytes.Buffer
+	high := severity.High
+	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOn: &high}, &out, &errOut); code != 1 {
+		t.Fatalf("exit = %d, want 1 (the application's own copy is a critical finding)\nstderr: %s", code, errOut.String())
+	}
+	var paths []string
+	for _, f := range decodeProbe(t, out.String()).Findings {
+		if f.Package.Name == "minimatch" {
+			for _, l := range f.Package.Locations {
+				paths = append(paths, l.Path)
+			}
+		}
+	}
+	sort.Strings(paths)
+	want := []string{"app/node_modules/minimatch/package.json", "usr/lib/node_modules/minimatch/package.json"}
+	if !reflect.DeepEqual(paths, want) {
+		t.Errorf("minimatch finding locations = %v, want %v (the apk-owned copy outside the roots left to the OS inventory)", paths, want)
+	}
+}
