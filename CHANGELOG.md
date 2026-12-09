@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-09
+
 ### Changed
 
 - Table output: under the summary line, a scan with at least one finding prints the count per
@@ -34,8 +36,7 @@ All notable changes to this project are documented here. The format follows
   "...and 4 more" line the binary never prints, and an abridged `db status` whose shape the
   command no longer has. The new image shows the run as it is, wrapped at the terminal's width,
   and places each column by position so a renderer that collapses repeated spaces keeps the
-  table aligned. It was captured from main, so it shows the `by severity` line above, which
-  v0.21.1 does not print.
+  table aligned. It shows the `by severity` line above, which v0.21.1 does not print.
 
 ## [0.21.1] - 2026-12-09
 
@@ -2195,7 +2196,8 @@ The changes below ship in the Linux and macOS binaries for amd64 and arm64. The 
   ecosystems. Gives CI an exit code of 0, 1 or 2. Output as table, JSON or SARIF.
   **(report schemaVersion 8; store schema 9)** (decision log D1–D101)
 
-[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.1...main
+[Unreleased]: https://github.com/kun9497/assay/compare/v0.21.2...main
+[0.21.2]: https://github.com/kun9497/assay/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/kun9497/assay/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/kun9497/assay/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/kun9497/assay/compare/v0.19.2...v0.20.0

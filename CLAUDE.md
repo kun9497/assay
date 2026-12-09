@@ -166,7 +166,7 @@ provider keeps a support channel's second fix of a mainline minor; since D176 a 
 stated without an epoch is read at the installed build's; since D177 the weekly differential prints
 `maxFindings` and `trivy.maxFindings` as information and judges only the disagreement ceilings; since D179 a target with
 Alpine packages states that its assessment is the fixes Alpine has published (`assessmentScope[]`, schema 28, a stderr note,
-SARIF `assay/assessment-scope`), which changes no counter and no exit code, and tracker candidates are deferred. v0.21.1 is the latest release
+SARIF `assay/assessment-scope`), which changes no counter and no exit code, and tracker candidates are deferred. v0.21.2 is the latest release
 (2026-12-09). Not built: pep440 leniency (see
 `docs/DESIGN.md` and `docs/deferred-decisions.md`).
 
