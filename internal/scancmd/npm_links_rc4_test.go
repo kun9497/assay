@@ -26,7 +26,7 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 	base := func(entries ...probeLayerEntry) []probeLayerEntry { return append(alpineLayer(), entries...) }
 	// The root -> /opt/current, with /opt/current a lower directory holding
 	// a stale copy, and an upper layer putting something else at the name.
-	stale := base(probeLayerEntry{name: "opt/current/minimatch/package.json", body: v3}, probeLayerEntry{name: "opt/release/minimatch/package.json", body: v4},
+	stale := base(probeLayerEntry{name: "opt/current/minimatch/package.json", body: v3}, probeLayerEntry{name: "opt/release/minimatch/package.json", body: v4}, // D180: C (opt/current, replaced above in every row); opt/release is A, but B in the regular-file row
 		probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/current"})
 	// The apk database behind marker/../route/../packages. Exactly one of
 	// the three databases holds the vulnerable record, so which one was read
@@ -52,6 +52,9 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 		unread   []string
 		code     int
 		findings int
+		// npmPackages is the inventory, not the findings: one install is one
+		// package however many names lead to it (npmPackagesIn).
+		npmPackages int
 	}
 	for _, tc := range []struct {
 		name   string
@@ -61,27 +64,27 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 	}{
 		// --- the target itself replaced above
 		{"target re-pointed by a link above (stale copy hidden)", [][]probeLayerEntry{stale, {{name: "opt/current", link: "/opt/release"}}},
-			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
+			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1, 1}, false},
 		{"the same with a whiteout (control)", [][]probeLayerEntry{stale, {{name: "opt/.wh.current"}, {name: "opt/current", link: "/opt/release"}}},
-			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
-		{"root linked to the final directory directly (control)", [][]probeLayerEntry{base(probeLayerEntry{name: "opt/release/minimatch/package.json", body: v4}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/release"})},
-			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
+			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1, 1}, false},
+		{"root linked to the final directory directly (control)", [][]probeLayerEntry{base(probeLayerEntry{name: "opt/release/minimatch/package.json", body: v4}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/release"})}, // D180: A (opt/release)
+			want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1, 1}, false},
 		{"target replaced by a regular file above (nothing read, the root unread)", [][]probeLayerEntry{stale, {{name: "opt/current", body: []byte("not a directory")}}},
-			want{nil, nil, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2, 0}, false},
+			want{nil, nil, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2, 0, 0}, false},
 		{"the stale copy vulnerable and the link's target fixed (no false finding)", [][]probeLayerEntry{
-			base(probeLayerEntry{name: "opt/current/minimatch/package.json", body: v4}, probeLayerEntry{name: "opt/release/minimatch/package.json", body: []byte(`{"name":"minimatch","version":"9.9.9"}`)},
+			base(probeLayerEntry{name: "opt/current/minimatch/package.json", body: v4}, probeLayerEntry{name: "opt/release/minimatch/package.json", body: []byte(`{"name":"minimatch","version":"9.9.9"}`)}, // D180: C (opt/current replaced above), A (opt/release)
 				probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/current"}),
 			{{name: "opt/current", link: "/opt/release"}}},
-			want{nil, nil, "", report.ScopeRead, nil, 0, 0}, false},
+			want{nil, nil, "", report.ScopeRead, nil, 0, 0, 1}, false},
 		// --- the apk database behind marker/../route/../packages
 		{"apk: route a symlink (the preferred database read, BusyBox)", apk("preferred", probeLayerEntry{name: "data/route", link: "/srv/active/deep"}),
-			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1}, true},
+			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: route a real directory deleted above (fallback database read, BusyBox)", append(apk("fallback", dir("data/route")), []probeLayerEntry{{name: "data/.wh.route"}}),
-			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1}, true},
+			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: route a real directory, a file above (fallback database read, BusyBox)", append(apk("fallback", dir("data/route")), []probeLayerEntry{{name: "data/route", body: []byte("ordinary file")}}),
-			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1}, true},
+			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: route a real directory (both fold: data/packages read)", apk("folded", dir("data/route")),
-			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1}, true},
+			want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tarPath := filepath.Join(t.TempDir(), "image.tar")
@@ -120,7 +123,10 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 			for _, u := range doc.Unread {
 				unread = append(unread, u.Path)
 			}
-			got := want{uniqSorted(versions), uniqSorted(paths), busybox, state, uniqSorted(unread), code, len(doc.Findings)}
+			got := want{uniqSorted(versions), uniqSorted(paths), busybox, state, uniqSorted(unread), code, len(doc.Findings), npmPackagesIn(doc.Coverage)}
+			if n := got.npmPackages; n != tc.want.npmPackages {
+				t.Fatalf("npm packages inventoried = %d, want %d", n, tc.want.npmPackages)
+			}
 			if strings.Join(got.versions, ",") != strings.Join(tc.want.versions, ",") || strings.Join(got.paths, ",") != strings.Join(tc.want.paths, ",") ||
 				got.busybox != tc.want.busybox || got.npm != tc.want.npm || strings.Join(got.unread, ",") != strings.Join(tc.want.unread, ",") || got.code != tc.want.code || got.findings != tc.want.findings {
 				t.Fatalf("got  %+v\nwant %+v\nstderr: %s", got, tc.want, errOut.String())
@@ -145,22 +151,24 @@ func TestRun_RC4_EveryAliasOfAnInstallIsLocatedInALayer(t *testing.T) {
 		lower []probeLayerEntry
 		upper []probeLayerEntry
 		alias string
+		// npmPackages: two names, one install, one package.
+		npmPackages int
 	}{
 		// Lower: an external store one root links to, and a copy at the
 		// other root's own name; upper: the other root re-pointed at the
 		// store too, so the two names are one install, the second given in
 		// the upper layer.
-		{"two roots to one external store", append(alpineLayer(), probeLayerEntry{name: "opt/store/minimatch/package.json", body: v4}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}, probeLayerEntry{name: lib, body: v4}),
-			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib},
-		{"one physical manifest symlink", append(alpineLayer(), probeLayerEntry{name: "opt/content", body: v4}, probeLayerEntry{name: "opt/store/minimatch/package.json", link: "/opt/content"}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}),
-			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib},
-		{"one physical manifest hardlink", append(alpineLayer(), probeLayerEntry{name: "opt/content", body: v4}, probeLayerEntry{name: "opt/store/minimatch/package.json", link: "opt/content", hard: true}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}),
-			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib},
+		{"two roots to one external store", append(alpineLayer(), probeLayerEntry{name: "opt/store/minimatch/package.json", body: v4}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}, probeLayerEntry{name: lib, body: v4}), // D180: A (opt/store)
+			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib, 1},
+		{"one physical manifest symlink", append(alpineLayer(), probeLayerEntry{name: "opt/content", body: v4}, probeLayerEntry{name: "opt/store/minimatch/package.json", link: "/opt/content"}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}), // D180: A (opt/store, the manifest itself a link)
+			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib, 1},
+		{"one physical manifest hardlink", append(alpineLayer(), probeLayerEntry{name: "opt/content", body: v4}, probeLayerEntry{name: "opt/store/minimatch/package.json", link: "opt/content", hard: true}, probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/store"}), // D180: A (opt/store; a hardlink of opt/content)
+			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/opt/store"}}, lib, 1},
 		// Lower: an install under one root; upper: the other root
 		// re-pointed at a directory holding that root, so the install's
 		// own name is the package and the second name its alias.
 		{"a root re-pointed at a directory holding another root's install", append(alpineLayer(), probeLayerEntry{name: local, body: v4}),
-			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/usr/local/lib"}}, "usr/lib/node_modules/node_modules/minimatch/package.json"},
+			[]probeLayerEntry{{name: "usr/lib/node_modules", link: "/usr/local/lib"}}, "usr/lib/node_modules/node_modules/minimatch/package.json", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tarPath := filepath.Join(t.TempDir(), "image.tar")
@@ -173,6 +181,9 @@ func TestRun_RC4_EveryAliasOfAnInstallIsLocatedInALayer(t *testing.T) {
 			}
 			if code != 1 || len(doc.Findings) != 1 || len(doc.Unread) != 0 {
 				t.Fatalf("exit=%d findings=%d unread=%v; want one readable install at both names\n%s", code, len(doc.Findings), doc.Unread, errOut.String())
+			}
+			if n := npmPackagesIn(doc.Coverage); n != tc.npmPackages {
+				t.Errorf("npm packages inventoried = %d, want %d", n, tc.npmPackages)
 			}
 			layers := map[string]string{}
 			for _, l := range doc.Findings[0].Package.Locations {

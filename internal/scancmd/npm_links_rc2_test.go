@@ -35,6 +35,9 @@ func TestRun_RC2_LayersAndRoots(t *testing.T) {
 		npm      string
 		unread   []string
 		code     int
+		// npmPackages is the inventory, not the findings: one install is one
+		// package however many names lead to it (npmPackagesIn).
+		npmPackages int
 	}
 	for _, tc := range []struct {
 		name   string
@@ -46,63 +49,63 @@ func TestRun_RC2_LayersAndRoots(t *testing.T) {
 		{"apk db: directory over the old link reads the current database", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "lib/apk/db", link: "/opt/old-apk"}, probeLayerEntry{name: "opt/old-apk/installed", body: apkClean}, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkVuln}},
 			{dir("lib/apk/db"), probeLayerEntry{name: "lib/apk/db/README", body: []byte("moved")}},
-		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1}, true},
+		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 0}, true},
 		{"apk db: whiteout and directory over the old link (control)", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "lib/apk/db", link: "/opt/old-apk"}, probeLayerEntry{name: "opt/old-apk/installed", body: apkClean}, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkVuln}},
 			{probeLayerEntry{name: "lib/apk/.wh.db"}, dir("lib/apk/db"), probeLayerEntry{name: "lib/apk/db/README", body: []byte("moved")}},
-		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1}, true},
+		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 0}, true},
 		{"npm ghost: the link's target became a directory with no manifest", [][]probeLayerEntry{
-			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}),
+			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: B (opt/base-package: no link leads to it any more)
 			{dir("opt/current"), probeLayerEntry{name: "opt/current/README", body: []byte("x")}},
-		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2}, false},
+		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2, 0}, false},
 		{"npm ghost: whiteout control", [][]probeLayerEntry{
-			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}),
+			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: B (opt/base-package: no link leads to it any more)
 			{probeLayerEntry{name: "opt/.wh.current"}, dir("opt/current"), probeLayerEntry{name: "opt/current/README", body: []byte("x")}},
-		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2}, false},
+		}, want{nil, nil, "", report.ScopePartial, []string{lib}, 2, 0}, false},
 		{"npm: the link's target still a link (control)", [][]probeLayerEntry{
-			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}),
-		}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1}, false},
+			base(probeLayerEntry{name: "opt/current", link: "/opt/base-package"}, probeLayerEntry{name: "opt/base-package/package.json", body: v4}, probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/current"}), // D180: A (opt/base-package)
+		}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
 		// --- 2. ".." after an unrecorded link
 		{"directory link, then a manifest link through lib64 and .. (relayout)", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "lib64", link: "usr/lib"},
-			probeLayerEntry{name: "usr/qa-pkg/package.json", body: v4},
-			probeLayerEntry{name: "qa-pkg/package.json", body: v3},
+			probeLayerEntry{name: "usr/qa-pkg/package.json", body: v4}, // D180: A
+			probeLayerEntry{name: "qa-pkg/package.json", body: v3},     // D180: B
 			probeLayerEntry{name: "usr/lib/node_modules/minimatch", link: "/opt/redirected"},
-			probeLayerEntry{name: "opt/redirected/package.json", link: "/lib64/../qa-pkg/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1}, false},
+			probeLayerEntry{name: "opt/redirected/package.json", link: "/lib64/../qa-pkg/package.json"}, // D180: A (the linked directory's manifest, itself a link)
+		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
 		{"manifest link through an unrecorded link and ..", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "opt/route", link: "/srv/nested/deep"},
 			dir("srv/nested/deep"),
-			probeLayerEntry{name: "srv/nested/qa-package/package.json", body: v4},
-			probeLayerEntry{name: "opt/qa-package/package.json", body: v3},
+			probeLayerEntry{name: "srv/nested/qa-package/package.json", body: v4}, // D180: A
+			probeLayerEntry{name: "opt/qa-package/package.json", body: v3},        // D180: B
 			probeLayerEntry{name: lib, link: "/opt/route/../qa-package/package.json"},
-		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1}, false},
+		)}, want{[]string{"3.0.4"}, []string{lib}, "", report.ScopeRead, nil, 1, 1}, false},
 		{"apk db link through an unrecorded link and ..", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "opt/route", link: "/srv/nested/deep"}, dir("srv/nested/deep"), probeLayerEntry{name: "srv/nested/qa-db", body: apkVuln}, probeLayerEntry{name: "opt/qa-db", body: apkClean}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/route/../qa-db"}},
-		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1}, true},
+		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 0}, true},
 		// --- 3. a root reached through a linked ancestor, or a link of its own
 		{"root's parent is a link to another directory", [][]probeLayerEntry{base(
-			probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4},
+			probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "usr/local/lib", link: "/opt/new-global"},
-		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1}, false},
+		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
 		{"root's parent is a link; a package-directory link under the physical tree", [][]probeLayerEntry{base(
-			probeLayerEntry{name: "opt/store/package.json", body: v4},
+			probeLayerEntry{name: "opt/store/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "opt/new-global/node_modules/minimatch", link: "/opt/store"},
 			probeLayerEntry{name: "usr/local/lib", link: "/opt/new-global"},
-		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1}, false},
+		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
 		{"root itself is a link outside every root", [][]probeLayerEntry{base(
-			probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4},
+			probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4}, // D180: A
 			probeLayerEntry{name: "usr/local/lib/node_modules", link: "/opt/new-global/node_modules"},
-		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1}, false},
+		)}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
 		{"root's parent re-pointed in an upper layer hides the old tree", [][]probeLayerEntry{
-			base(probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4}, probeLayerEntry{name: local, body: v3}),
+			base(probeLayerEntry{name: "opt/new-global/node_modules/minimatch/package.json", body: v4}, probeLayerEntry{name: local, body: v3}), // D180: A (opt/new-global)
 			{{name: "usr/local/lib", link: "/opt/new-global"}},
-		}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1}, false},
+		}, want{[]string{"3.0.4"}, []string{local}, "", report.ScopeRead, nil, 1, 1}, false},
 		// Nothing readable behind the fixed path: disclosed, so the strict
 		// gate sees it.
 		{"root's parent is a link to a missing directory", [][]probeLayerEntry{base(
 			probeLayerEntry{name: "usr/local/lib", link: "/opt/nowhere"},
-		)}, want{nil, nil, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2}, false},
+		)}, want{nil, nil, "", report.ScopePartial, []string{"usr/local/lib/node_modules"}, 2, 0}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tarPath := filepath.Join(t.TempDir(), "image.tar")
@@ -141,7 +144,10 @@ func TestRun_RC2_LayersAndRoots(t *testing.T) {
 			for _, u := range doc.Unread {
 				unread = append(unread, u.Path)
 			}
-			got := want{uniqSorted(versions), uniqSorted(paths), busybox, state, uniqSorted(unread), code}
+			got := want{uniqSorted(versions), uniqSorted(paths), busybox, state, uniqSorted(unread), code, npmPackagesIn(doc.Coverage)}
+			if n := got.npmPackages; n != tc.want.npmPackages {
+				t.Errorf("npm packages inventoried = %d, want %d", n, tc.want.npmPackages)
+			}
 			if strings.Join(got.versions, ",") != strings.Join(tc.want.versions, ",") || strings.Join(got.paths, ",") != strings.Join(tc.want.paths, ",") ||
 				got.busybox != tc.want.busybox || got.npm != tc.want.npm || strings.Join(got.unread, ",") != strings.Join(tc.want.unread, ",") || got.code != tc.want.code {
 				t.Errorf("got  %+v\nwant %+v\nstderr: %s", got, tc.want, errOut.String())

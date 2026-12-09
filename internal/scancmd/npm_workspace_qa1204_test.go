@@ -3,12 +3,14 @@ package scancmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/severity"
 	"github.com/kun9497/assay/internal/store"
 )
@@ -88,6 +90,23 @@ func qa1204Run(t *testing.T, dir string) (int, string) {
 	return code, errOut.String() + out.String()
 }
 
+// qa1204NpmPackages is how many npm packages the same scan inventoried, read
+// from the JSON report's coverage (npmPackagesIn): a workspace member's own
+// package.json is project code and a link is not an install, so only what the
+// lockfile pins from a registry is a package.
+func qa1204NpmPackages(t *testing.T, dir string) int {
+	t.Helper()
+	high := severity.High
+	var out, errOut bytes.Buffer
+	Run(context.Background(), qa1204DB(t), "dir:"+dir,
+		Options{Output: "json", FailOn: &high, FailOnIncomplete: true, FailOnIncompleteTarget: true}, &out, &errOut)
+	var doc report.Document
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("decode: %v\nstdout: %s\nstderr: %s", err, out.String(), errOut.String())
+	}
+	return npmPackagesIn(doc.Coverage)
+}
+
 func TestRun_QA1204_NPMWorkspaceOnlyLockfilePassesStrictGates(t *testing.T) {
 	dir := t.TempDir()
 	qa1204Write(t, dir, map[string]string{
@@ -107,6 +126,9 @@ func TestRun_QA1204_NPMWorkspaceOnlyLockfilePassesStrictGates(t *testing.T) {
 	}
 	// The member directory is the link's own target: it is the line above,
 	// not a second "pin this" request.
+	if n := qa1204NpmPackages(t, dir); n != 0 {
+		t.Errorf("npm packages inventoried = %d, want %d", n, 0)
+	}
 	if strings.Contains(text, "not pinned: package-lock.json: widget") {
 		t.Errorf("a confirmed workspace was still listed as something to pin:\n%s", text)
 	}
@@ -128,6 +150,9 @@ func TestRun_QA1204_NPMWorkspacePublicDependencyIsStillEvaluated(t *testing.T) {
 			if code != 1 {
 				t.Fatalf("Run = %d, want 1 (the public dependency's critical finding):\n%s", code, text)
 			}
+			if n := qa1204NpmPackages(t, dir); n != 1 {
+				t.Errorf("npm packages inventoried = %d, want %d", n, 1)
+			}
 			if !strings.Contains(text, "GHSA-crit") {
 				t.Errorf("the public dependency was not reported:\n%s", text)
 			}
@@ -145,18 +170,21 @@ func TestRun_QA1204_NPMUnconfirmedLinkKeepsIncompletePolicy(t *testing.T) {
 		entries string
 		files   map[string]string
 		reason  string
+		// npmPackages: an unconfirmed link is a component nobody can evaluate,
+		// not a package; the last row's target is a real install entry.
+		npmPackages int
 	}{
-		{"target directory missing", qa1204Link + "," + qa1204Member, nil, "not found"},
+		{"target directory missing", qa1204Link + "," + qa1204Member, nil, "not found", 0},
 		{"target directory has no package.json", qa1204Link + "," + qa1204Member,
-			map[string]string{"packages/widget/index.js": "x"}, "not found"},
-		{"no lockfile entry for the target", qa1204Link, memberPJ, "not found"},
-		{"no recorded target", `"node_modules/widget":{"link":true}`, memberPJ, "cannot be confirmed"},
+			map[string]string{"packages/widget/index.js": "x"}, "not found", 0},
+		{"no lockfile entry for the target", qa1204Link, memberPJ, "not found", 0},
+		{"no recorded target", `"node_modules/widget":{"link":true}`, memberPJ, "cannot be confirmed", 0},
 		{"target outside the project", `"node_modules/widget":{"resolved":"../outside","link":true},"../outside":{"name":"widget","version":"1.0.0"}`,
-			memberPJ, "cannot be confirmed"},
+			memberPJ, "cannot be confirmed", 0},
 		{"absolute target", `"node_modules/widget":{"resolved":"/abs/widget","link":true},"/abs/widget":{"name":"widget","version":"1.0.0"}`,
-			memberPJ, "cannot be confirmed"},
+			memberPJ, "cannot be confirmed", 0},
 		{"target is an install path", `"node_modules/widget":{"resolved":"node_modules/real","link":true},"node_modules/real":{"version":"1.0.0"}`,
-			memberPJ, "cannot be confirmed"},
+			memberPJ, "cannot be confirmed", 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -174,6 +202,9 @@ func TestRun_QA1204_NPMUnconfirmedLinkKeepsIncompletePolicy(t *testing.T) {
 			}
 			if !strings.Contains(text, "not pinned: package-lock.json: widget (") {
 				t.Errorf("the unconfirmed link was not named:\n%s", text)
+			}
+			if n := qa1204NpmPackages(t, dir); n != tt.npmPackages {
+				t.Errorf("npm packages inventoried = %d, want %d", n, tt.npmPackages)
 			}
 			if !strings.Contains(text, tt.reason) {
 				t.Errorf("the disclosure does not say why (%q):\n%s", tt.reason, text)
@@ -193,6 +224,9 @@ func TestRun_QA1204_NPMGarbledLockfileStaysUnread(t *testing.T) {
 	code, text := qa1204Run(t, dir)
 	if code != 2 {
 		t.Fatalf("Run = %d, want 2 for a lockfile that does not parse:\n%s", code, text)
+	}
+	if n := qa1204NpmPackages(t, dir); n != 0 {
+		t.Errorf("npm packages inventoried = %d, want %d", n, 0)
 	}
 	if !strings.Contains(text, "not read: package-lock.json (") || strings.Contains(text, qa1204ZeroMsg) {
 		t.Errorf("a garbled lockfile was not reported unread:\n%s", text)
