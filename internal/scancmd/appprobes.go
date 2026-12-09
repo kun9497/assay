@@ -257,14 +257,13 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target))
 				continue
 			}
-			switch {
-			case isNpm:
+			// A hardlinked METADATA directly in a standard site directory
+			// (uv pip install --system) goes with the others: the anywhere
+			// rule admits every name the standard rule does, and catalogs
+			// and subtracts it the same way.
+			if isNpm {
 				wideNpm[name] = f.Data
-			case pythoninstalled.IsMetadata(name):
-				// uv pip install --system: a hardlinked METADATA directly
-				// in a standard site directory.
-				pyFiles[name] = f.Data
-			default:
+			} else {
 				widePy[name] = f.Data
 			}
 			// The link's own layer: that is when the image got a manifest
@@ -973,6 +972,13 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 	if err != nil {
 		return 0, nil, fmt.Errorf("read the npm packages behind links: %w", err)
 	}
+	// endsAt is, per file a read ended at, the logical name that holds it:
+	// seeded with what a re-homed root already placed (homes), then filled
+	// by the candidates in order.
+	endsAt := map[string]string{}
+	for physical, logical := range homes {
+		endsAt[physical] = logical
+	}
 	for _, c := range cands {
 		f, ok := got[c.read]
 		if !ok {
@@ -985,6 +991,24 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 				img.NoteUnresolved(a.logical, fmt.Sprintf("npm package link to %q does not resolve to a package.json the probe can read (missing, or behind a link outside the npm roots and the top-level layout links)", a.link))
 			}
 			continue
+		}
+		// Two names whose reads end at one file are one install (D180
+		// review). The grouping above goes by the target as the recorded
+		// links spell it; a second spelling -- through a link the pass did
+		// not record, or into the physical directory of a root that was
+		// re-homed -- ends at the same file and was a second package. The
+		// first name to reach a file holds it; the rest are its aliases. A
+		// hardlink's read ends at the hardlink's own name, so it is never
+		// merged with its target's: two names, two packages, as before.
+		if owner, ok := endsAt[f.EntryPath]; ok && f.EntryPath != "" {
+			for _, name := range append([]alias{{logical: c.logical, changed: c.changed}}, c.aliases...) {
+				aliases[owner] = append(aliases[owner], name.logical)
+				layerOf[name.logical] = newestLayer(append(name.changed, f.DiffID, f.ViaDiffID), layerIndex)
+			}
+			continue
+		}
+		if f.EntryPath != "" {
+			endsAt[f.EntryPath] = c.logical
 		}
 		files[c.logical] = f.Data
 		if claimed != nil && f.EntryPath != "" {

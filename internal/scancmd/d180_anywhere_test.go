@@ -613,13 +613,30 @@ func TestProbes_D180_OversizePythonMetadataIsDeclinedOutsideTheRoots(t *testing.
 	lowerLimit(t, &source.MaxFileBytes, 256)
 	big := append(pyMeta("big", "1.0"), bytes.Repeat([]byte{'x'}, 1024)...)
 	const site = "opt/venv/lib/python3.12/site-packages"
-	got, _ := d180Inventory(t, []probeLayerEntry{
+	entries := []probeLayerEntry{
 		{name: "root/cache/big", body: big},
 		{name: site + "/big-1.0.dist-info/METADATA", body: big},
 		{name: site + "/linkedbig-1.0.dist-info/METADATA", link: "root/cache/big", hard: true},
 		{name: site + "/ok-1.0.dist-info/METADATA", body: pyMeta("ok", "1.0")},
-	})
+	}
+	got, _ := d180Inventory(t, entries)
 	wantInventory(t, got, "PyPI ok@1.0 @ "+site+"/ok-1.0.dist-info/METADATA")
+
+	// Declined is not unread: nothing is listed and the record stays read,
+	// as for the oversize regular file beside it.
+	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", entries)}}
+	_, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if un := img.Unresolved(); len(un) != 0 {
+		t.Errorf("unread = %+v, want none: a declined file is not a failed read", un)
+	}
+	for _, s := range scope {
+		if s.Ecosystem == "PyPI" && s.State != "read" {
+			t.Errorf("PyPI state = %q, want read", s.State)
+		}
+	}
 }
 
 // A hardlinked archive is counted like a regular one, and an executable in
@@ -720,4 +737,87 @@ func TestRun_D180_AVirtualEnvironmentAloneIsRead(t *testing.T) {
 	if got := r.pypi["requests@2.20.0"]; got != "opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA" {
 		t.Errorf("requests finding at %q, want the virtual environment's METADATA", got)
 	}
+}
+
+// Two names under the npm roots whose reads end at one file are one
+// install with both names, however each name spells its way there (the
+// b732cac rule: two roots leading to one physical install are one package).
+// The link rules grouped by the target as the recorded links spell it, so a
+// second spelling -- through a link the pass did not record, through a
+// re-homed root, through a manifest link beside a directory link -- was a
+// second package and a second finding. The name a read ends at
+// (source.FileFromLayer.EntryPath) is the same for both.
+func TestProbes_D180_TwoRootNamesForOneFileAreOnePackage(t *testing.T) {
+	const a = "usr/lib/node_modules/minimatch/package.json"
+	const b = "usr/local/lib/node_modules/minimatch/package.json"
+	for _, tc := range []struct {
+		name    string
+		entries []probeLayerEntry
+		want    []string
+	}{
+		{"one spelling goes through a link the pass did not record",
+			[]probeLayerEntry{
+				{name: "opt/release/mm/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "opt/current", link: "release"},
+				{name: "usr/lib/node_modules/minimatch", link: "/opt/current/mm"},
+				{name: "usr/local/lib/node_modules/minimatch", link: "/opt/release/mm"}},
+			[]string{"npm minimatch@3.0.4 @ " + a, "npm minimatch@3.0.4 @ " + b}},
+		{"a re-homed root, and a package link into its physical directory",
+			[]probeLayerEntry{
+				{name: "opt/nm/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+				{name: "usr/lib/node_modules", link: "/opt/nm"},
+				{name: "usr/local/lib/node_modules/minimatch", link: "/opt/nm/minimatch"}},
+			[]string{"npm minimatch@3.0.4 @ " + a, "npm minimatch@3.0.4 @ " + b}},
+		{"a manifest link and a directory link to one install",
+			[]probeLayerEntry{
+				{name: "srv/app/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+				{name: a, link: "/srv/app/node_modules/minimatch/package.json"},
+				{name: "usr/local/lib/node_modules/minimatch", link: "/srv/app/node_modules/minimatch"}},
+			[]string{"npm minimatch@3.0.4 @ " + a, "npm minimatch@3.0.4 @ " + b}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", tc.entries)}}
+			pkgs, stats, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lines []string
+			n := 0
+			for _, p := range pkgs {
+				if p.Ecosystem != "npm" {
+					continue
+				}
+				n++
+				for _, l := range p.Locations {
+					lines = append(lines, "npm "+p.Name+"@"+p.Version+" @ "+l.Path)
+				}
+			}
+			sort.Strings(lines)
+			if n != 1 || stats.Components != 1 || stats.Cataloged != 1 {
+				t.Errorf("packages = %d, components = %d, cataloged = %d; want one install", n, stats.Components, stats.Cataloged)
+			}
+			wantInventory(t, lines, tc.want...)
+		})
+	}
+}
+
+// Two DIFFERENT files are two installs even when the two names look alike,
+// and a hardlink is a name of its own: the merge is on the file the read
+// ended at, nothing looser.
+func TestProbes_D180_TwoRootNamesForTwoFilesStayTwoPackages(t *testing.T) {
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "opt/one/mm/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "opt/two/mm/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "usr/lib/node_modules/minimatch", link: "/opt/one/mm"},
+		{name: "usr/local/lib/node_modules/minimatch", link: "/opt/two/mm"},
+		{name: "opt/app-root/src/node_modules/minimatch/package.json", link: "opt/one/mm/package.json", hard: true},
+	})
+	wantInventory(t, got,
+		"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json",
+		"npm minimatch@3.0.4 @ usr/local/lib/node_modules/minimatch/package.json",
+		// The hardlink is a third name with a file of its own. Its target,
+		// opt/one/mm/package.json, is the file the first root's link reads,
+		// and is that install, not a fourth package.
+		"npm minimatch@3.0.4 @ opt/app-root/src/node_modules/minimatch/package.json",
+	)
 }
