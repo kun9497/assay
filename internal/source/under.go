@@ -101,6 +101,23 @@ func (img *Image) collect(ctx context.Context, root string, match func(name stri
 	return out, len(links), err
 }
 
+// underOpaque is underAnyOpaque over a set: whether a directory in dirs is
+// a strict ancestor of name, "." being every name's.
+func underOpaque(name string, dirs map[string]bool) bool {
+	if len(dirs) == 0 {
+		return false
+	}
+	if dirs["."] {
+		return true
+	}
+	for p := path.Dir(name); p != "." && p != "/" && p != ""; p = path.Dir(p) {
+		if dirs[p] {
+			return true
+		}
+	}
+	return false
+}
+
 // underReplaced reports whether a strict ancestor of name is one an upper
 // layer put a file or a link at (collectWith's replaced set).
 func underReplaced(name string, replaced map[string]bool) bool {
@@ -161,7 +178,8 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 	out := map[string]FileFromLayer{}
 	found := map[string]bool{}
 	deleted := map[string]bool{}
-	var opaque []string
+	// opaque is a set, looked up by ancestor, for isDeleted's reason.
+	opaque := map[string]bool{}
 	links := map[string]Link{}
 	// replaced is every name an upper layer ended with a file or a link at:
 	// the OCI changeset rules keep an existing path only when both it and
@@ -217,7 +235,7 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 			}
 			// Checked BEFORE found[name], so a whiteout in a newer layer still
 			// hides an older layer's copy of a file this pass has not seen.
-			if isDeleted(name, deleted) || underAnyOpaque(name, opaque) {
+			if isDeleted(name, deleted) || underOpaque(name, opaque) {
 				return nil
 			}
 			// Whether or not the match wants it: a declined in-scope entry
@@ -312,7 +330,9 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 		for k := range layerDeleted {
 			deleted[k] = true
 		}
-		opaque = append(opaque, layerOpaque...)
+		for _, d := range layerOpaque {
+			opaque[d] = true
+		}
 	}
 	return out, links, nil
 }

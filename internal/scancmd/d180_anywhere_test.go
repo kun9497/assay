@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -508,5 +509,215 @@ func TestRun_D180_NonInstallManifestsAreNotReadOrCharged(t *testing.T) {
 	var out, errOut bytes.Buffer
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit = %d, want 0: 64 KiB of nested package.json files were read against a 16 KiB budget\nstderr: %s", code, errOut.String())
+	}
+}
+
+// D180 review: a hardlinked manifest beneath one of the pass's other roots
+// (usr/lib and usr/local/lib are Python's prefixes, usr/libexec a bin
+// directory) was recorded as a link, handed to the npm root rules, which do
+// nothing with it, and so read by nobody and reported by nobody.
+func TestProbes_D180_HardlinkedManifestsUnderThePassesOtherRoots(t *testing.T) {
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "root/.cache/uv/a/req-2.0.dist-info/METADATA", body: pyMeta("req", "2.0")},
+		{name: "root/store/9e", body: pj("mm", "1.0.0")},
+		// uv pip install --system: directly in a standard site directory.
+		{name: "usr/local/lib/python3.12/site-packages/req-2.0.dist-info/METADATA", link: "root/.cache/uv/a/req-2.0.dist-info/METADATA", hard: true},
+		// Beneath a standard site directory.
+		{name: "usr/lib/python3/dist-packages/x/_vendor/req-2.0.dist-info/METADATA", link: "root/.cache/uv/a/req-2.0.dist-info/METADATA", hard: true},
+		// Application trees under usr/lib, usr/local/lib and usr/libexec.
+		{name: "usr/lib/app/node_modules/mm/package.json", link: "root/store/9e", hard: true},
+		{name: "usr/local/lib/app/node_modules/.pnpm/mm@1.0.0/node_modules/mm/package.json", link: "root/store/9e", hard: true},
+		{name: "usr/libexec/app/node_modules/mm/package.json", link: "root/store/9e", hard: true},
+	})
+	wantInventory(t, got,
+		"PyPI req@2.0 @ usr/local/lib/python3.12/site-packages/req-2.0.dist-info/METADATA",
+		"PyPI req@2.0 @ usr/lib/python3/dist-packages/x/_vendor/req-2.0.dist-info/METADATA",
+		"npm mm@1.0.0 @ usr/lib/app/node_modules/mm/package.json",
+		"npm mm@1.0.0 @ usr/local/lib/app/node_modules/.pnpm/mm@1.0.0/node_modules/mm/package.json",
+		"npm mm@1.0.0 @ usr/libexec/app/node_modules/mm/package.json",
+	)
+}
+
+// D180 review: a root linked to an application's directory took the
+// application's own manifest with it. Re-homed it is <root>/package.json,
+// which is no install, so it vanished; where it stands it is a manifest
+// outside every node_modules.
+func TestProbes_D180_AMovedRootKeepsTheApplicationsOwnManifest(t *testing.T) {
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "app/package.json", body: pj("myapp", "1.0.0")},
+		{name: "app/minimatch/package.json", body: pj("minimatch", "3.0.4")},
+		{name: "usr/lib/node_modules", link: "/app"},
+	})
+	wantInventory(t, got,
+		"npm myapp@1.0.0 @ app/package.json",
+		"npm minimatch@3.0.4 @ usr/lib/node_modules/minimatch/package.json",
+	)
+}
+
+// The layer a package is located in, outside the roots: the layer that
+// holds its manifest, and for a hardlinked one the layer that made the link.
+func TestProbes_D180_PackagesOutsideTheRootsCarryTheirLayer(t *testing.T) {
+	img := &source.Image{Layers: []source.Layer{
+		layerWithModes(t, "sha256:base", []probeLayerEntry{
+			{name: "root/store/9e", body: pj("linked", "1.0.0")},
+			{name: "root/cache/m", body: pyMeta("pylinked", "1.0")}}),
+		layerWithModes(t, "sha256:app", []probeLayerEntry{
+			{name: "app/node_modules/plain/package.json", body: pj("plain", "1.0.0")},
+			{name: "app/package.json", body: pj("theapp", "1.0.0")},
+			{name: "opt/venv/lib/python3.12/site-packages/pyplain-1.0.dist-info/METADATA", body: pyMeta("pyplain", "1.0")},
+			{name: "app/node_modules/linked/package.json", link: "root/store/9e", hard: true},
+			{name: "opt/venv/lib/python3.12/site-packages/pylinked-1.0.dist-info/METADATA", link: "root/cache/m", hard: true}}),
+	}}
+	pkgs, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, p := range pkgs {
+		for _, l := range p.Locations {
+			seen[p.Name] = l.LayerDigest
+		}
+	}
+	want := map[string]string{"plain": "sha256:app", "theapp": "sha256:app", "pyplain": "sha256:app", "linked": "sha256:app", "pylinked": "sha256:app"}
+	if !reflect.DeepEqual(seen, want) {
+		t.Errorf("layers = %v, want %v", seen, want)
+	}
+}
+
+// Each ecosystem's record answers for its own unread manifests: a Python
+// hardlink that does not resolve makes PyPI partial and leaves npm alone.
+func TestProbes_D180_AnUnresolvedHardlinkMarksItsOwnEcosystem(t *testing.T) {
+	const py = "opt/venv/lib/python3.12/site-packages/gone-1.0.dist-info/METADATA"
+	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
+		{name: py, link: "root/cache/gone", hard: true}})}}
+	_, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, s := range scope {
+		states[s.Ecosystem] = s.State
+	}
+	if states["PyPI"] != "partial" || states["npm"] != "none" {
+		t.Errorf("states = %v, want PyPI partial and npm none", states)
+	}
+	if un := img.Unresolved(); len(un) != 1 || un[0].Path != py {
+		t.Errorf("unread = %+v, want the Python hardlink's own name", un)
+	}
+}
+
+// Python metadata over the per-file limit outside the standard directories
+// is declined, as a regular file and behind a hardlink, and the scan goes
+// on; a readable neighbour is still a package.
+func TestProbes_D180_OversizePythonMetadataIsDeclinedOutsideTheRoots(t *testing.T) {
+	lowerLimit(t, &source.MaxFileBytes, 256)
+	big := append(pyMeta("big", "1.0"), bytes.Repeat([]byte{'x'}, 1024)...)
+	const site = "opt/venv/lib/python3.12/site-packages"
+	got, _ := d180Inventory(t, []probeLayerEntry{
+		{name: "root/cache/big", body: big},
+		{name: site + "/big-1.0.dist-info/METADATA", body: big},
+		{name: site + "/linkedbig-1.0.dist-info/METADATA", link: "root/cache/big", hard: true},
+		{name: site + "/ok-1.0.dist-info/METADATA", body: pyMeta("ok", "1.0")},
+	})
+	wantInventory(t, got, "PyPI ok@1.0 @ "+site+"/ok-1.0.dist-info/METADATA")
+}
+
+// A hardlinked archive is counted like a regular one, and an executable in
+// a bin directory whose name ends .jar is still the Go probe's to read.
+func TestProbes_D180_ArchivesByHardlinkAndInBinDirectories(t *testing.T) {
+	bin, err := os.ReadFile(buildLinuxBBoltBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
+		{name: "root/m2/a.jar", body: []byte("PK")},
+		{name: "app/lib/a.jar", link: "root/m2/a.jar", hard: true},
+		{name: "usr/bin/tool.jar", body: bin, mode: 0o755},
+	})}}
+	pkgs, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goFound := false
+	for _, p := range pkgs {
+		if p.Name == "go.etcd.io/bbolt" {
+			goFound = true
+		}
+	}
+	if !goFound {
+		t.Error("the Go binary named tool.jar in usr/bin was not read")
+	}
+	for _, s := range scope {
+		if s.Ecosystem == "Maven" && (s.Archives == nil || *s.Archives != 2) {
+			t.Errorf("archives = %v, want 2 (the regular one and its hardlink; not the executable)", s.Archives)
+		}
+	}
+}
+
+// Rule 2 through the scan, for both ecosystems and for a manifest that
+// would not have made a package: outside the roots an OS package's own
+// files are left to the OS inventory, counted on the record, and are no
+// counted skip -- the strict gate has nothing to say about them.
+func TestRun_D180_OSOwnedManifestsAreCountedNotSkipped(t *testing.T) {
+	const venv = "opt/tool/lib/python3.12/site-packages"
+	const apkDB = "P:busybox-binsh\nV:1.36.1-r15\nA:x86_64\no:busybox\n\n" +
+		"P:webapp\nV:1.0-r0\nA:noarch\no:webapp\n" +
+		"F:usr/share/webapp/node_modules/broken\nR:package.json\n" +
+		"F:usr/share/webapp/node_modules/minimatch\nR:package.json\n" +
+		"F:" + venv + "/x-1.dist-info\nR:METADATA\n" +
+		"F:" + venv + "/requests-2.20.0.dist-info\nR:METADATA\n\n"
+	img := pyLayeredImage(t, []p4Entry{
+		{name: osReleasePath, body: osReleaseAlpine319},
+		{name: apkDBPath, body: apkDB},
+		{name: "usr/share/webapp/node_modules/broken/package.json", body: `{"name":"broken"}`},
+		{name: "usr/share/webapp/node_modules/minimatch/package.json", body: `{"name":"minimatch","version":"3.0.4"}`},
+		{name: venv + "/x-1.dist-info/METADATA", body: "Name: x\n\n"},
+		{name: venv + "/requests-2.20.0.dist-info/METADATA", body: pyRequestsMeta},
+	})
+	r := pyRun(t, img, Options{FailOnIncomplete: true})
+	if r.code != 0 {
+		t.Fatalf("exit = %d, want 0: the OS package's own files are not incomplete checks\n%s", r.code, r.stderr)
+	}
+	if r.doc.Summary.Components != 2 || r.doc.Summary.NotEvaluated != 0 || len(r.pypi) != 0 {
+		t.Errorf("summary = %+v, pypi findings = %v; want the two OS packages alone", r.doc.Summary, r.pypi)
+	}
+	var doc struct {
+		InventoryScope struct {
+			ApplicationScope []struct {
+				Ecosystem string `json:"ecosystem"`
+				State     string `json:"state"`
+				OSOwned   *int   `json:"osOwned"`
+			} `json:"applicationScope"`
+		} `json:"inventoryScope"`
+	}
+	var out, errOut bytes.Buffer
+	Run(context.Background(), pyProbeDB(t), img, Options{Output: "json"}, &out, &errOut)
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range doc.InventoryScope.ApplicationScope {
+		if a.Ecosystem == "npm" || a.Ecosystem == "PyPI" {
+			// "read": the probe found content there, and left it to the OS.
+			if a.OSOwned == nil || *a.OSOwned != 2 || a.State != "read" {
+				t.Errorf("%s record = %+v (osOwned %v), want read with osOwned 2", a.Ecosystem, a, a.OSOwned)
+			}
+		}
+	}
+	if !strings.Contains(errOut.String(), "(2 installed by OS packages are left to the OS inventory)") {
+		t.Errorf("the note does not say what was left to the OS inventory:\n%s", errOut.String())
+	}
+}
+
+// An image whose only Python is a virtual environment: PyPI is read, and
+// the finding reaches the gate.
+func TestRun_D180_AVirtualEnvironmentAloneIsRead(t *testing.T) {
+	img := pyLayeredImage(t, append(pyAlpine(),
+		p4Entry{name: "opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA", body: pyRequestsMeta}))
+	r := pyRun(t, img, Options{})
+	if state, _, ok := r.doc.scopeOf("PyPI"); !ok || state != "read" {
+		t.Errorf("PyPI scope = %q (present %v), want read", state, ok)
+	}
+	if got := r.pypi["requests@2.20.0"]; got != "opt/venv/lib/python3.12/site-packages/requests-2.20.0.dist-info/METADATA" {
+		t.Errorf("requests finding at %q, want the virtual environment's METADATA", got)
 	}
 }
