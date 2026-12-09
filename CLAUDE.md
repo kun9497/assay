@@ -583,7 +583,7 @@ true, all of which happened while building D27:
   normalises it before it is judged, QA 2026-12-08 — the first of these that was NOT
   already in the graph; the standard library keeps its copy internal, and an ASCII-only
   rule was measured against it and refused valid internationalised names. The `assay`
-  binary does not import it; pinned at v0.56.0 because later versions raise `x/sys`).
+  binary does not import it; at v0.57.0 since 2026-12-09 for GO-2026-5026, which raised `x/sys` to v0.47.0 and `x/text` to v0.40.0 with it -- it had been pinned at v0.56.0 to keep `x/sys` where it was).
   Everything else in `go.mod` is indirect.
   Adding a seventh is a real decision — prefer the stdlib, and check the cgo constraint above. The pnpm/yarn-berry
   YAML question in `docs/deferred-decisions.md` was exactly such a decision; the yaml.v3

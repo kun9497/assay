@@ -56,6 +56,14 @@ All notable changes to this project are documented here. The format follows
   `docs/integrations.md` still said an image scan does not read Python packages. Since D178 it
   reads the standard site directories, as the scan's own note says. Wording only.
 
+### Security
+
+- `golang.org/x/net` 0.56.0 → 0.57.0 and `golang.org/x/text` 0.38.0 → 0.40.0, for GO-2026-5026
+  (`x/net/idna` accepted ASCII-only Punycode labels it should reject) and an infinite loop on
+  invalid input in `x/text`. Both were reachable only from `cmd/scandiff`, which normalises a
+  source URL's host; the `assay` binary does not import them. The bump raises `golang.org/x/sys`
+  0.46.0 → 0.47.0, which the `assay` binary does link (Windows terminal colors and final paths).
+
 ## [0.21.2] - 2026-12-09
 
 ### Changed
