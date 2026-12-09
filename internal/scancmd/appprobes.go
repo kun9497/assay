@@ -93,9 +93,27 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// roots themselves: a root that is a symlink holds every package behind
 	// it, and the pass sees nothing under its name (PR #271 review).
 	exact := append(append(append([]string{}, mergedUsrDirs...), npminstalled.Roots...), rootAncestors...)
-	files, links, err := img.FilesProbedLinks(ctx, roots, exact, probeCandidate, probeSniff)
+	// D180: the same pass looks at the rest of the image too. What it
+	// returns for the roots and the exact names is what the rooted pass
+	// returned; wideCandidate adds the manifests outside them.
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
+	}
+	// The link rules below were written for the three npm roots and stay
+	// theirs (D180 rule 3): they are handed exactly the links the rooted
+	// pass recorded. A link the wide match accepted -- a hardlinked
+	// manifest outside the roots -- is kept apart.
+	wideLinks := map[string]source.Link{}
+	exactNames := map[string]bool{}
+	for _, e := range exact {
+		exactNames[e] = true
+	}
+	for name, l := range links {
+		if !exactNames[name] && !underAny(name, roots) {
+			wideLinks[name] = l
+			delete(links, name)
+		}
 	}
 	// A root that lives elsewhere -- its own entry a link, or an ancestor's
 	// (`/usr/local/lib -> /opt/new-global`, the release check of 2026-11-11:
@@ -127,6 +145,18 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		file source.FileFromLayer
 	}
 	var bins []goBin
+	// wideNpm is every package.json the pass read outside the three roots
+	// and outside a moved root's physical directory (which the root rules
+	// read and re-home under the root's name).
+	wideNpm := map[string][]byte{}
+	underMovedRoot := func(p string) bool {
+		for d := range extra {
+			if strings.HasPrefix(p, d+"/") {
+				return true
+			}
+		}
+		return false
+	}
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
 		switch {
@@ -136,7 +166,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			pyFiles[p] = f.Data
 			layerOf[p] = f.DiffID
 		case path.Base(p) == "package.json":
-			npmFiles[p] = f.Data
+			if underAny(p, npminstalled.Roots) || underMovedRoot(p) {
+				npmFiles[p] = f.Data
+			} else {
+				wideNpm[p] = f.Data
+			}
 			layerOf[p] = f.DiffID
 		default:
 			bins = append(bins, goBin{p, f})
@@ -153,9 +187,16 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// fixed root, not a new root). One that does not resolve is unread with
 	// its reason, so the strict gate sees it, and the npm scope is partial
 	// rather than none.
-	unresolvedNpm, aliases, err := resolveNpmLinks(ctx, img, links, npmFiles, layerOf, owned.layerOf, extra)
+	claimed := map[string]bool{}
+	unresolvedNpm, aliases, err := resolveNpmLinks(ctx, img, links, npmFiles, layerOf, owned.layerOf, extra, claimed)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, err
+	}
+	// One install, one package (D180): a manifest a root's link led to is
+	// the package at the root's name. The same file, read by the wide match
+	// at the name it physically has, is not a second one.
+	for p := range claimed {
+		delete(wideNpm, p)
 	}
 	unresolvedNpm += unreadRoots
 	npmPkgs, npmStats := npminstalled.Catalog(npmFiles)
@@ -173,6 +214,20 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	}
 	pkgs = append(pkgs, npmPkgs...)
 	addStats(&stats, npmStats)
+	// D180: the installs outside the roots, and the manifests outside every
+	// node_modules. Each is located at its own path; nothing is followed.
+	widePkgs, wideStats := npminstalled.Catalog(wideNpm)
+	widePkgs = append(widePkgs, npminstalled.CatalogStandalone(wideNpm)...)
+	wideStats.Components += len(widePkgs) - wideStats.Cataloged
+	wideStats.Cataloged = len(widePkgs)
+	for i := range widePkgs {
+		for j := range widePkgs[i].Locations {
+			widePkgs[i].Locations[j].LayerDigest = layerOf[widePkgs[i].Locations[j].Path]
+		}
+	}
+	pkgs = append(pkgs, widePkgs...)
+	addStats(&stats, wideStats)
+	npmStats.Components += wideStats.Components
 	npmState := scopeState(npmStats.Components > 0)
 	if unresolvedNpm > 0 {
 		npmState = report.ScopePartial
@@ -312,6 +367,24 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 	return false
 }
 
+// wideCandidate is the pass's match outside the roots (D180): a regular
+// package.json that is an installed package's (node_modules/<pkg>/, any
+// depth) or lies outside every node_modules. A package.json elsewhere
+// inside node_modules -- a subdirectory's {"type":"module"}, a test
+// fixture -- is declined at the header and never read. A symlink is not a
+// candidate: nothing is followed outside the roots.
+func wideCandidate(name string, h *tar.Header) bool {
+	if path.Base(name) != "package.json" {
+		return false
+	}
+	switch h.Typeflag {
+	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+	default:
+		return false
+	}
+	return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
+}
+
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
@@ -369,7 +442,11 @@ func isScopeDir(name string) bool {
 // An error reading the image (the scan's budget, its deadline, a layer) is
 // returned, as the probe pass returns it: D112's "an error, never a shorter
 // result".
-func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]source.Link, files map[string][]byte, layerOf map[string]string, layerIndex func(string) int, extra map[string]bool) (unresolved int, aliases map[string][]string, err error) {
+//
+// claimed, when given, receives the name each candidate's manifest
+// physically has in the image (source.FileFromLayer.EntryPath): the file
+// that name holds is the install at the candidate's logical path.
+func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]source.Link, files map[string][]byte, layerOf map[string]string, layerIndex func(string) int, extra map[string]bool, claimed map[string]bool) (unresolved int, aliases map[string][]string, err error) {
 	aliases = map[string][]string{}
 	// readRoot is aliasOfReadRoot plus the physical directories the second
 	// pass read (readPhysicalRoots).
@@ -694,6 +771,9 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			continue
 		}
 		files[c.logical] = f.Data
+		if claimed != nil && f.EntryPath != "" {
+			claimed[f.EntryPath] = true
+		}
 		for _, a := range c.aliases {
 			aliases[c.logical] = append(aliases[c.logical], a.logical)
 			layerOf[a.logical] = newestLayer(append(a.changed, f.DiffID, f.ViaDiffID), layerIndex)
