@@ -332,6 +332,8 @@ try {
     $hint = 'If GitHub downloads time out'
     Run-Case C14-archive $k1 1 "could not download http://127.0.0.1:1/v9.9.1/assay_9.9.1_windows_$arch.zip" -Env @{ ASSAY_RELEASE_BASE = 'http://127.0.0.1:1' } -Absent 'installed v9.9.1'
     Run-Case C14-archive-hint $k1 1 $hint -Env @{ ASSAY_RELEASE_BASE = 'http://127.0.0.1:1' } -Absent 'installed v9.9.1'
+    # The web request's own error is rethrown, not replaced by ours.
+    Run-Case C14-archive-original $k1 1 'Invoke-WebRequest' -Env @{ ASSAY_RELEASE_BASE = 'http://127.0.0.1:1' } -Absent 'installed v9.9.1'
     New-Item -ItemType Directory -Path (Join-Path $root 'c14\v9.9.1') | Out-Null
     Copy-Item (Join-Path $root "v9.9.1\assay_9.9.1_windows_$arch.zip") (Join-Path $root 'c14\v9.9.1')
     Run-Case C14-checksums $k1 1 "could not download $base/c14/v9.9.1/assay_9.9.1_checksums.txt" -Env @{ ASSAY_RELEASE_BASE = "$base/c14" } -Absent 'installed v9.9.1'

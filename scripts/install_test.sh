@@ -272,8 +272,8 @@ chmod +x "$applebin/base64"
 # non-zero, and a local directory, where nothing is downloaded, gets no hint.
 hint='If GitHub downloads time out'
 c14() {
-	name=$1 want=$2
-	shift 2
+	name=$1 want=$2 wantcode=$3
+	shift 3
 	set +e
 	(env "$@" sh "$tmp/install-k1.sh" -b "$tmp/bin-$name" >"$tmp/$name.out" 2>"$tmp/$name.err")
 	code=$?
@@ -286,6 +286,10 @@ c14() {
 	if grep -q -- "refusing to install" "$tmp/$name.err"; then
 		echo "FAIL $name: went on past the failed download; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return
 	fi
+	# The downloader's own exit code and message are kept, not replaced.
+	if [ -n "$wantcode" ] && { [ "$code" != "$wantcode" ] || ! grep -q -- "curl: ($wantcode)" "$tmp/$name.err"; }; then
+		echo "FAIL $name: exit=$code want=$wantcode with curl's own message; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return
+	fi
 	if [ -n "$want" ]; then
 		grep -q -- "could not download $want" "$tmp/$name.err" && grep -q -- "$hint" "$tmp/$name.err" || {
 			echo "FAIL $name: no hint naming $want; stderr:"; sed 's/^/    /' "$tmp/$name.err"; echo "$name" >>"$fails"; return; }
@@ -294,12 +298,16 @@ c14() {
 	fi
 	echo "ok   $name (exit $code)"
 }
-c14 C14-archive "http://127.0.0.1:1/v9.9.1/assay_9.9.1_.*tar.gz" ASSAY_RELEASE_BASE=http://127.0.0.1:1
+c14 C14-archive "http://127.0.0.1:1/v9.9.1/assay_9.9.1_.*tar.gz" 7 ASSAY_RELEASE_BASE=http://127.0.0.1:1
 mkdir -p "$root/c14/v9.9.1"
 cp "$root"/v9.9.1/assay_9.9.1_*.tar.gz "$root/c14/v9.9.1/"
-c14 C14-checksums "http://127.0.0.1:$port/c14/v9.9.1/assay_9.9.1_checksums.txt" "ASSAY_RELEASE_BASE=http://127.0.0.1:$port/c14"
+c14 C14-checksums "http://127.0.0.1:$port/c14/v9.9.1/assay_9.9.1_checksums.txt" 22 "ASSAY_RELEASE_BASE=http://127.0.0.1:$port/c14"
+# A backslash in the base is printed as it is, on a shell whose echo would
+# read it as an escape (dash cut the line at the c that follows one).
+c14 C14-backslash 'http://127.0.0.1:1/mirror.cache/v9.9.1/assay_9.9.1_.*tar.gz' "" 'ASSAY_RELEASE_BASE=http://127.0.0.1:1/mirror\cache'
+grep -q -- 'mirror\\cache/v9.9.1' "$tmp/C14-backslash.err" || { echo "FAIL C14-backslash: the URL was not printed as given"; echo C14-backslash >>"$fails"; }
 mkdir -p "$tmp/c14-empty"
-c14 C14-local "" "ASSAY_RELEASE_DIR=$tmp/c14-empty"
+c14 C14-local "" "" "ASSAY_RELEASE_DIR=$tmp/c14-empty"
 
 # C7: no latest lookup -- the script never contacts anything but the release base
 grep -q "api.github.com" "$INSTALL_SH" && { echo "FAIL C7: install.sh still calls api.github.com"; echo C7 >>"$fails"; } || echo "ok   C7 (no api.github.com call)"

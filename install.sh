@@ -127,7 +127,9 @@ download() {
 	fetch "$1" "$2" && return 0
 	code=$?
 	if [ -z "${ASSAY_RELEASE_DIR:-}" ]; then
-		echo "assay: could not download $1" >&2
+		# printf, not echo: the URL is the caller's text, and dash's echo
+		# reads a backslash in it as an escape.
+		printf 'assay: could not download %s\n' "$1" >&2
 		echo "assay:   if the release exists and the connection failed, see \"If GitHub downloads time out\" in the README: https://github.com/${REPO}#install" >&2
 	fi
 	exit "$code"

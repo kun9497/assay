@@ -100,8 +100,9 @@ assay scan alpine:3.19
 
 `db update` downloads the signed vulnerability database and verifies its signature before
 installing it. Run it once, and again when you want newer data: a scan never downloads
-vulnerability data itself. `scan` prints a table of findings; with no gate option it exits `0`
-when the scan ran, whatever it found. Everything else is an option.
+vulnerability data itself. `scan` prints a table of findings. With no gate option the findings
+do not change the exit code: it is `0`, or `2` when the scan could not run or nothing could be
+evaluated. Everything else is an option.
 
 Allow disk space for the local DB. The November 2026 Windows measurement was a **6 GiB logical
 file size**; see the [measurement and memory model](docs/operating-envelope.md#3-memory-model).
