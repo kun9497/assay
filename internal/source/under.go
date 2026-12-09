@@ -97,7 +97,7 @@ type Link struct {
 // layer's own entries as they are (OCI image spec) -- and only then is it merged into what the upper layers already decided.
 // Across layers the newest still wins, through found.
 func (img *Image) collect(ctx context.Context, root string, match func(name string) bool) (map[string]FileFromLayer, int, error) {
-	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false)
+	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false, nil)
 	return out, len(links), err
 }
 
@@ -144,7 +144,14 @@ const sniffBytes = 4
 // keepTargets records each link's target and layer; the count-only callers
 // (FilesUnder, FilesNamed, FilesMatching) pass false and the map holds empty
 // Links, so they pay for a name per link and no more.
-func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool) (map[string]FileFromLayer, map[string]Link, error) {
+//
+// shadowAll, when given, widens the implied-directory rule (A10) from the
+// roots to the whole image (D180): every strict ancestor of every entry is
+// recorded as not a file, except the names shadowAll declines. The exact
+// names of a probe pass are declined: a layout link recorded there (`lib`,
+// an npm root) is what the image has at that name, and an upper layer
+// writing beneath the name writes through the link, not over it.
+func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool, shadowAll func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
 	out := map[string]FileFromLayer{}
 	found := map[string]bool{}
 	deleted := map[string]bool{}
@@ -174,6 +181,13 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 			}
 			for _, root := range roots {
 				shadowAncestors(last, name, root)
+			}
+			if shadowAll != nil {
+				for p := path.Dir(name); p != "." && p != "/" && p != ""; p = path.Dir(p) {
+					if shadowAll(p) {
+						last[p] = underHit{kind: hitGone}
+					}
+				}
 			}
 			d, base := path.Split(name)
 			switch {
@@ -445,6 +459,38 @@ func (img *Image) FilesProbed(ctx context.Context, roots []string, match func(na
 // (D162) -- at no extra pass. An exact name is never handed to match and
 // never read: only a symlink there is recorded.
 func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool) (map[string]FileFromLayer, map[string]Link, error) {
+	return img.filesProbed(ctx, roots, exact, match, sniff, nil)
+}
+
+// FilesProbedAnywhere is FilesProbedLinks whose pass also looks outside the
+// roots (D180): wide is asked about every entry that is neither an exact
+// name nor under a root, and an entry it accepts is read (through sniff) or,
+// if it is a link, recorded, exactly as a root's entry is. The roots, the
+// exact names, match and sniff mean what they mean in FilesProbedLinks, and
+// what the pass returns for them is the same.
+//
+// The pass's layer rules then hold for the whole image and not only under
+// the roots, because the scope is every entry: a name an upper layer put a
+// file or a link at hides what lower layers hold beneath it with no
+// whiteout (replaced), an entry wide declines still shadows a lower layer's
+// file at its name (A10), and a directory implied by an entry beneath it
+// shadows a lower layer's file at the directory's name. Under the roots
+// that was already so; outside them it is what keeps a tree an upper layer
+// replaced with a symlink from being read as installed. One consequence
+// reaches the roots: a root's own ancestor replaced by a link in an upper
+// layer (`usr/sbin -> bin`) now hides the lower layer's files beneath the
+// old name, where the rooted pass, which never saw the ancestor, kept them.
+//
+// It costs no extra pass. It holds a map entry per non-directory name in
+// the image instead of per name under the roots.
+func (img *Image) FilesProbedAnywhere(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool) (map[string]FileFromLayer, map[string]Link, error) {
+	if wide == nil {
+		return nil, nil, fmt.Errorf("source: a whole-image probe pass needs a wide match")
+	}
+	return img.filesProbed(ctx, roots, exact, match, sniff, wide)
+}
+
+func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool) (map[string]FileFromLayer, map[string]Link, error) {
 	if len(roots) == 0 {
 		return nil, nil, fmt.Errorf("source: a probe pass needs at least one root")
 	}
@@ -474,10 +520,21 @@ func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, m
 		}
 		return false
 	}
+	if wide == nil {
+		return img.collectWith(ctx, norm, func(name string, h *tar.Header) bool {
+			if exactSet[name] {
+				return h.Typeflag == tar.TypeSymlink
+			}
+			return inScope(name) && match(name, h)
+		}, sniff, inScope, true, nil)
+	}
 	return img.collectWith(ctx, norm, func(name string, h *tar.Header) bool {
 		if exactSet[name] {
 			return h.Typeflag == tar.TypeSymlink
 		}
-		return inScope(name) && match(name, h)
-	}, sniff, inScope, true)
+		if inScope(name) {
+			return match(name, h)
+		}
+		return wide(name, h)
+	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] })
 }

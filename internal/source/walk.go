@@ -23,6 +23,14 @@ type FileFromLayer struct {
 	// the layer the path's meaning last changed in, which a link retargeted
 	// in an upper layer changes without touching the bytes (QA 2026-11-11).
 	ViaDiffID string
+	// EntryPath is the name the answer stands at in the image's filesystem:
+	// the path asked for, moved by every SYMLINK the read followed (at the
+	// name or at an ancestor) and by no hardlink -- a hardlink is a second
+	// name for the same inode, and the file read through it is installed at
+	// the hardlink's name, not at its target's. A caller that reads the
+	// whole image by name as well (D180) uses it to know which of those
+	// names a read through links already accounted for.
+	EntryPath string
 }
 
 // Whiteout markers, from the OCI image-spec (layer.md).
@@ -153,7 +161,7 @@ func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFrom
 		// Answered under the name the caller gave, whatever its spelling;
 		// a ".." in it is applied lazily (lazyDotDot), never folded here.
 		n := normaliseLazy(w)
-		qs = append(qs, query{path: n, want: w, top: newest, before: noCeiling, dir: path.Dir(n), via: -1})
+		qs = append(qs, query{path: n, want: w, top: newest, before: noCeiling, dir: path.Dir(n), via: -1, entry: n})
 	}
 
 	out := make(map[string]FileFromLayer, len(want))
@@ -238,6 +246,9 @@ type query struct {
 	// via is the newest layer index among the links followed so far, -1
 	// for none (FileFromLayer.ViaDiffID).
 	via int
+	// entry is FileFromLayer.EntryPath in the making: path, except that a
+	// hardlink hop leaves it at the hardlink's own name.
+	entry string
 }
 
 // whiteout is one deletion marker, the layer that wrote it and its position in
@@ -542,7 +553,7 @@ func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]Fi
 			switch hit.kind {
 			case hitFile:
 				answered[k] = true
-				f := FileFromLayer{Data: hit.data, DiffID: l.DiffID}
+				f := FileFromLayer{Data: hit.data, DiffID: l.DiffID, EntryPath: qs[k].entry}
 				if qs[k].via >= 0 {
 					f.ViaDiffID = img.Layers[qs[k].via].DiffID
 				}
@@ -606,7 +617,13 @@ func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]Fi
 		if !ok {
 			continue
 		}
-		next = append(next, query{path: folded, want: q.want, top: q.top, before: q.before, dir: path.Dir(folded), links: q.links, via: q.via})
+		// A fold renames the path without a hop: the entry name follows it
+		// unless a hardlink already pinned it.
+		entry := q.entry
+		if entry == q.path {
+			entry = folded
+		}
+		next = append(next, query{path: folded, want: q.want, top: q.top, before: q.before, dir: path.Dir(folded), links: q.links, via: q.via, entry: entry})
 	}
 	return next, nil
 }
@@ -775,7 +792,12 @@ func follow(q query, hit layerHit, i, newest int) query {
 	if i > via {
 		via = i
 	}
-	return query{path: target, want: q.want, top: top, before: before, dir: dir, links: q.links + 1, via: via}
+	// A symlink moves the name the answer stands at; a hardlink does not.
+	entry := q.entry
+	if !hit.hard {
+		entry = target
+	}
+	return query{path: target, want: q.want, top: top, before: before, dir: dir, links: q.links + 1, via: via, entry: entry}
 }
 
 // hiddenFrom reports whether a whiteout hides q's path from a read of layer
