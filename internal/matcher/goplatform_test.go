@@ -211,3 +211,47 @@ func TestGoPlatformReason(t *testing.T) {
 		}
 	}
 }
+
+// What is set aside is shown at the severity it would have had: the other
+// authorities' ratings for its CVE are attached as they are on a finding.
+func TestMatch_GoPlatform_RatingsAreAttached(t *testing.T) {
+	s := fakeStore{covers: []string{"Go"},
+		byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {windowsOnly()}},
+		ratings: map[string][]advisory.Rating{"CVE-2099-10001": {{Source: "NVD", CVE: "CVE-2099-10001",
+			Severity: []advisory.Severity{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}}}}}
+	res := matchOne(t, s, stdlibOn("linux", "amd64"))
+	if len(res.NotApplicable) != 1 {
+		t.Fatalf("NotApplicable = %d, want 1", len(res.NotApplicable))
+	}
+	dbs := []string{}
+	for _, r := range res.NotApplicable[0].Finding.Ratings {
+		dbs = append(dbs, r.Database)
+	}
+	if len(dbs) != 2 {
+		t.Errorf("ratings from %v, want the record's own and NVD's", dbs)
+	}
+}
+
+// The order is the packages', then the advisories', whatever order the
+// inventory and the store gave them in.
+func TestMatch_GoPlatform_Sorted(t *testing.T) {
+	second := windowsOnly()
+	second.ID, second.Aliases = "GO-2099-0000", []string{"CVE-2099-10000"}
+	mod := windowsOnly()
+	mod.ID, mod.Aliases = "GO-2099-0009", nil
+	mod.Affected[0].Name = "example.com/a"
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{
+		"Go\x00stdlib":        {windowsOnly(), second},
+		"Go\x00example.com/a": {mod},
+	}}
+	a := pkgmeta.Package{Name: "example.com/a", Version: "v1.0.0", Type: "golang", Ecosystem: "Go", GoOS: "linux"}
+	res := matchOne(t, s, stdlibOn("linux", "amd64"), a)
+	var got []string
+	for _, na := range res.NotApplicable {
+		got = append(got, na.Finding.Package.Name+" "+na.Finding.Advisory.ID)
+	}
+	want := []string{"example.com/a GO-2099-0009", "stdlib GO-2099-0000", "stdlib GO-2099-0001"}
+	if strings.Join(got, ", ") != strings.Join(want, ", ") {
+		t.Errorf("order = %v\n  want  %v", got, want)
+	}
+}
