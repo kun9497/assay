@@ -19,11 +19,15 @@ type fixAdvice struct {
 // It only ever raises a fix the finding already names. A finding with no
 // headline fix keeps none: its displayed record says there is nothing to
 // upgrade to, and whether another record's fix also clears it is that
-// record's statement alone. And the higher fix is named only if it is past
-// every grouped record's last affected version, so the row never advises a
-// version one of its own records still holds. A version the comparer cannot
-// read leaves the headline as it was: a fix is never dropped, and never
-// invented, over a string that would not parse.
+// record's statement alone. And the higher fix is named only if every
+// grouped record is cleared by it: it is past each record's last affected
+// version, and no grouped record is one that names neither a fix nor a last
+// affected version. Such a record holds the installed version through an
+// open range or a list of versions and says nothing of where it stops, so
+// no version can be said to clear it (branch review: the row advised 0.1.13
+// beside a record that listed 0.1.13 as affected). A version the comparer
+// cannot read leaves the headline as it was: a fix is never dropped, and
+// never invented, over a string that would not parse.
 func raisedFix(c version.Comparer, headline string, advice []fixAdvice) string {
 	if headline == "" || c == nil {
 		return ""
@@ -46,6 +50,9 @@ func raisedFix(c version.Comparer, headline string, advice []fixAdvice) string {
 	}
 	for _, a := range advice {
 		if a.lastAffected == "" {
+			if a.fixed == "" {
+				return ""
+			}
 			continue
 		}
 		if n, err := c.Compare(best, a.lastAffected); err != nil || n <= 0 {

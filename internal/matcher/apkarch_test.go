@@ -63,3 +63,18 @@ func TestMatch_D184_AChainguardRecordJudgesItsOwnArchitecture(t *testing.T) {
 		t.Errorf("architecture unknown: %d findings; want both records' (the records share no alias, so two)", len(res.Findings))
 	}
 }
+
+// Docker's words are read on the advisory's side as well: a record that
+// says amd64 applies to an x86_64 package.
+func TestMatch_D184_ARecordSpelledInDockersWordsApplies(t *testing.T) {
+	st := fakeStore{covers: []string{"Chainguard"}, byKey: map[string][]advisory.Advisory{
+		"Chainguard\x00libexpat1": {cga("CGA-aaaa-x86", "amd64", "2.11.1-r0"), cga("CGA-bbbb-arm", "arm64", "2.12.0-r0")}}}
+	res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{
+		{Name: "libexpat1", Version: "2.11.0-r0", Type: "apk", Ecosystem: "Chainguard", Arch: "x86_64"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 || res.Findings[0].Advisory.ID != "CGA-aaaa-x86" {
+		t.Errorf("findings %v; want the amd64 record alone on an x86_64 package", findingIDs(res.Findings))
+	}
+}

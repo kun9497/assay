@@ -72,6 +72,11 @@ func TestRenderers_D185_NameTheFixThatClearsTheFinding(t *testing.T) {
 		t.Errorf("SARIF message does not name 0.1.13 as the fix:\n%s", sarif.String())
 	}
 
+	// The rule's help text carries the remediation as its own line.
+	if !strings.Contains(sarif.String(), "upgrade to 0.1.13") || strings.Contains(sarif.String(), "upgrade to 0.1.10") {
+		t.Errorf("SARIF remediation does not say to upgrade to 0.1.13:\n%s", sarif.String())
+	}
+
 	var ex bytes.Buffer
 	if n, err := Explain(&ex, groupedFinding("0.1.13"), "GHSA-9wv6-86v2-598j"); err != nil || n != 1 {
 		t.Fatalf("explain n=%d err=%v", n, err)

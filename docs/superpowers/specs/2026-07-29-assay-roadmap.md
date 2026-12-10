@@ -11079,8 +11079,20 @@ version the comparer cannot read leaves the row as it was. On a Go finding the p
 advice is the release-line advice of D163 revised, not the record's clearing fix, so the two
 do not contradict.
 
+**Found by the review of the branch, and fixed in it.** The first build checked only a grouped
+record's last affected version. A record that names neither a fix nor a last affected version
+holds the installed version with no stated end: an open range, or a list of affected versions.
+Beside such a record the row advised 0.1.13 and `--explain` said it "clears every record
+grouped into this finding", where one case had 0.1.13 on that record's own list. No version is
+raised now when any grouped record is of that kind. None of the four findings the rule raises
+on the 19 audited images had one. The review also found five things no test held: that two
+groups joined by a third record keep their advice, that the new entry fields survive the store,
+that `related` is narrowed as `upstream` is, the SARIF remediation line, and the Docker
+spelling on the advisory's side.
+
 **Gives up.** Where the displayed record names no fix and another record's fix does clear the
-group (`docker/distribution`), the row still shows none.
+group (`docker/distribution`), the row still shows none. A group holding a record with no
+stated end is advised the displayed record's fix alone.
 
 ---
 

@@ -119,3 +119,24 @@ func TestMatch_AScopedNoticeKeepsWhatIsNotACVE(t *testing.T) {
 		t.Errorf("findings %s, want the notice kept beside the CVE", got)
 	}
 }
+
+// The narrowing reaches related as it does upstream: a real USN names its
+// CVEs there too, and another release's would otherwise still be an
+// identifier of this release's row.
+func TestMatch_AKeptNoticeNarrowsRelatedToo(t *testing.T) {
+	usn := scopedUSN("USN-1-1", "2.0", []string{"CVE-2023-2"}, "CVE-2023-2", "CVE-2023-9")
+	usn.Related = []string{"UBUNTU-CVE-2023-2", "UBUNTU-CVE-2023-9"}
+	fs := matchOpenSSL(t, fakeStore{byKey: keyed([]advisory.Advisory{usn})})
+	if len(fs) != 1 {
+		t.Fatalf("findings %v, want the notice", findingIDs(fs))
+	}
+	if got := strings.Join(fs[0].Advisory.Related, " "); got != "UBUNTU-CVE-2023-2" {
+		t.Errorf("advisory.related = %q, want this release's CVE alone", got)
+	}
+	if slices.Contains(fs[0].Identifiers, "UBUNTU-CVE-2023-9") {
+		t.Errorf("identifiers %v still name another release's CVE", fs[0].Identifiers)
+	}
+	if strings.Join(usn.Related, " ") != "UBUNTU-CVE-2023-2 UBUNTU-CVE-2023-9" {
+		t.Errorf("the stored record's related was edited in place: %v", usn.Related)
+	}
+}
