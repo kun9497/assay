@@ -169,7 +169,9 @@ func TestReadStream_ManyEmptySegmentsAllocateOnce(t *testing.T) {
 	if !errors.Is(err, ErrNotGo) {
 		t.Errorf("err = %v, want ErrNotGo", err)
 	}
-	if grew := after.TotalAlloc - before.TotalAlloc; grew > 64<<20 {
+	// A buffer per segment is 3.6 GiB here. What the reader does allocate is
+	// 8 MiB, and 125 MiB under the race detector, which CI runs with.
+	if grew := after.TotalAlloc - before.TotalAlloc; grew > 1<<30 {
 		t.Errorf("allocated %d MiB scanning %d empty segments", grew>>20, n)
 	}
 }
