@@ -9,14 +9,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/random"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
 )
 
 // spoolRegistry serves a two-layer image and counts the GETs of each layer
@@ -131,8 +135,41 @@ func countTemps(t *testing.T, fail bool) *int {
 	return n
 }
 
+// keepTemps records every file spoolTemp hands out, so a test can see that
+// each was closed: the count of held files says nothing of a file that was
+// dropped from the count and left open.
+func keepTemps(t *testing.T) *[]*os.File {
+	t.Helper()
+	var made []*os.File
+	old := spoolTemp
+	spoolTemp = func() (*os.File, error) {
+		f, err := old()
+		if err == nil {
+			made = append(made, f)
+		}
+		return f, err
+	}
+	t.Cleanup(func() { spoolTemp = old })
+	return &made
+}
+
+func wantAllClosed(t *testing.T, made []*os.File, want int) {
+	t.Helper()
+	if len(made) != want {
+		t.Fatalf("%d temporary files were made, want %d", len(made), want)
+	}
+	for i, f := range made {
+		// A second Close is the one probe that says "closed" the same way
+		// on every platform; Stat on Windows reports an invalid handle.
+		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Errorf("temporary file %d was still open (Close: %v)", i, err)
+		}
+	}
+}
+
 func TestSpool_EveryPassReadsTheOneDownload(t *testing.T) {
 	sr := newSpoolRegistry(t)
+	made := keepTemps(t)
 	img := sr.open(t)
 	base := SpoolFilesOpen()
 	for i, l := range img.Layers {
@@ -153,6 +190,7 @@ func TestSpool_EveryPassReadsTheOneDownload(t *testing.T) {
 	if n := SpoolFilesOpen() - base; n != 0 {
 		t.Errorf("%d temporary files held after Close", n)
 	}
+	wantAllClosed(t, *made, 2)
 	img.Close() // a second Close is a no-op, not a second release
 	if n := SpoolFilesOpen() - base; n != 0 {
 		t.Errorf("a second Close moved the count to %d", n)
@@ -169,24 +207,28 @@ func TestSpool_CloseOnAHandBuiltImage(t *testing.T) {
 func TestSpool_LayerPastTheBudgetIsStreamed(t *testing.T) {
 	sr := newSpoolRegistry(t)
 	old := MaxSpoolBytes
-	// Exactly the first layer read: the boundary is "fits", not "fits with
-	// room", and the second layer then finds nothing left.
 	img := sr.open(t)
-	last, first := img.Layers[1], img.Layers[0]
-	MaxSpoolBytes = sr.sizes[1]
+	// The budget is exactly the larger layer, read first: the boundary is
+	// "fits", not "fits with room". The other layer would fit an empty
+	// budget and finds nothing left of this one.
+	big, small := 1, 0
+	if sr.sizes[0] > sr.sizes[1] {
+		big, small = 0, 1
+	}
+	MaxSpoolBytes = sr.sizes[big]
 	t.Cleanup(func() { MaxSpoolBytes = old })
 	base := SpoolFilesOpen()
 
-	a := mustRead(t, last)
-	mustRead(t, last)
-	b := mustRead(t, first)
-	if again := mustRead(t, first); !bytes.Equal(b, again) || len(a) == 0 {
+	a := mustRead(t, img.Layers[big])
+	mustRead(t, img.Layers[big])
+	b := mustRead(t, img.Layers[small])
+	if again := mustRead(t, img.Layers[small]); !bytes.Equal(b, again) || len(a) == 0 {
 		t.Fatal("the streamed layer read different bytes on its second pass")
 	}
-	if n := sr.gets[sr.blobs[1].String()]; n != 1 {
+	if n := sr.gets[sr.blobs[big].String()]; n != 1 {
 		t.Errorf("the layer that fits exactly was requested %d times, want once", n)
 	}
-	if n := sr.gets[sr.blobs[0].String()]; n != 2 {
+	if n := sr.gets[sr.blobs[small].String()]; n != 2 {
 		t.Errorf("the layer past the budget was requested %d times over two passes, want 2", n)
 	}
 	if n := SpoolFilesOpen() - base; n != 1 {
@@ -264,6 +306,7 @@ func TestSpool_RegistryErrorIsReturnedAndNotRemembered(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newSpoolRegistry(t)
+			made := keepTemps(t)
 			img := sr.open(t)
 			base := SpoolFilesOpen()
 			sr.tamper = tc.tamper
@@ -273,6 +316,7 @@ func TestSpool_RegistryErrorIsReturnedAndNotRemembered(t *testing.T) {
 			if n := SpoolFilesOpen() - base; n != 0 {
 				t.Errorf("%d temporary files held after a failed download", n)
 			}
+			wantAllClosed(t, *made, 1)
 			sr.tamper = nil
 			if len(mustRead(t, img.Layers[1])) == 0 {
 				t.Fatal("the pass after the failure read nothing")
@@ -304,20 +348,72 @@ func TestSpool_BlobNotMatchingItsDigestIsNotHeld(t *testing.T) {
 	}
 }
 
-// A tarball or a layout is already a file: nothing is copied for it.
+// A layout or a tarball is already a file: nothing is copied for it. Driven
+// through Open, which is where the kind of target is decided.
 func TestSpool_OnlyARegistryImageIsHeld(t *testing.T) {
 	temps := countTemps(t, false)
 	img, err := random.Image(1024, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := fromV1(img, nil)
+	dir := filepath.Join(t.TempDir(), "layout")
+	lp, err := layout.Write(dir, empty.Index)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustRead(t, out.Layers[0])
+	if err := lp.AppendImage(img); err != nil {
+		t.Fatal(err)
+	}
+	tar := filepath.Join(t.TempDir(), "image.tar")
+	tag, err := name.NewTag("spool/local:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tarball.WriteToFile(tar, tag, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"oci-dir:" + dir, "docker-archive:" + tar} {
+		out, err := Open(context.Background(), ref, "")
+		if err != nil {
+			t.Fatalf("%s: %v", ref, err)
+		}
+		mustRead(t, out.Layers[0])
+		out.Close()
+	}
 	if *temps != 0 {
-		t.Errorf("a non-registry image made %d temporary file(s)", *temps)
+		t.Errorf("local images made %d temporary file(s)", *temps)
+	}
+}
+
+// The file has no name anyone else can open while it is held, and nothing is
+// left when it is closed -- which is also what a killed process does to it.
+func TestUnlinkedTemp_LeavesNothing(t *testing.T) {
+	dir := t.TempDir()
+	for _, k := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(k, dir)
+	}
+	f, err := unlinkedTemp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("blob")); err != nil {
+		t.Fatal(err)
+	}
+	if other, err := os.Open(f.Name()); err == nil {
+		other.Close()
+		t.Errorf("the temporary file can be opened by name while it is held")
+	}
+	got := make([]byte, 4)
+	if _, err := f.ReadAt(got, 0); err != nil || string(got) != "blob" {
+		t.Errorf("read back %q, %v", got, err)
+	}
+	f.Close()
+	left, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("%d file(s) left in the temporary directory after close", len(left))
 	}
 }
 
