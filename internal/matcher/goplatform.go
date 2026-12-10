@@ -3,9 +3,11 @@ package matcher
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
 // Go platform scope (D181). The Go vulnerability database limits some
@@ -28,7 +30,8 @@ func goPlatformApplies(platforms []advisory.GoPlatform, goos, goarch string) boo
 		return true
 	}
 	for _, pl := range platforms {
-		osOK := len(pl.GOOS) == 0 || goos == "" || slices.Contains(pl.GOOS, goos)
+		osOK := len(pl.GOOS) == 0 || goos == "" || slices.Contains(pl.GOOS, goos) ||
+			(impliedGOOS(goos) != "" && slices.Contains(pl.GOOS, impliedGOOS(goos)))
 		archOK := len(pl.GOARCH) == 0 || goarch == "" || slices.Contains(pl.GOARCH, goarch)
 		if osOK && archOK {
 			return true
@@ -37,18 +40,45 @@ func goPlatformApplies(platforms []advisory.GoPlatform, goos, goarch string) boo
 	return false
 }
 
-// goPlatformKey spells an entry's conditions for coalesceAffected: entries
-// limited to different platforms are different statements and are judged
-// apart.
-func goPlatformKey(platforms []advisory.GoPlatform) string {
-	if len(platforms) == 0 {
-		return ""
+// splitByGoPlatform divides a record's entries for a binary built for
+// goos/goarch: applies is every entry but the ones for the module name that
+// are limited to other platforms, in the record's order, and off is those.
+func splitByGoPlatform(entries []advisory.Affected, name, goos, goarch string) (applies, off []advisory.Affected) {
+	for i, e := range entries {
+		if e.Ecosystem != goEcosystem || pkgmeta.NormalizeName(e.Ecosystem, e.Name) != name ||
+			goPlatformApplies(e.GoPlatforms, goos, goarch) {
+			if applies != nil {
+				applies = append(applies, e)
+			}
+			continue
+		}
+		if applies == nil {
+			// Copied only now, so the common record costs nothing.
+			applies = append(make([]advisory.Affected, 0, len(entries)), entries[:i]...)
+		}
+		off = append(off, e)
 	}
-	parts := make([]string, 0, len(platforms))
-	for _, pl := range platforms {
-		parts = append(parts, strings.Join(pl.GOOS, ",")+"/"+strings.Join(pl.GOARCH, ","))
+	if applies == nil {
+		return entries, nil
 	}
-	return strings.Join(parts, ";")
+	return applies, off
+}
+
+// impliedGOOS is the other GOOS whose files the toolchain also compiles into
+// a build for goos: an android binary holds every linux-tagged file, ios
+// darwin's, illumos solaris's (go help buildconstraint). govulncheck compares
+// the names alone; here a record limited to linux reaches an android binary,
+// because the flawed file is in it.
+func impliedGOOS(goos string) string {
+	switch goos {
+	case "android":
+		return "linux"
+	case "ios":
+		return "darwin"
+	case "illumos":
+		return "solaris"
+	}
+	return ""
 }
 
 // goPlatformWords names the platforms an entry is limited to, as the Go
@@ -68,6 +98,9 @@ func goPlatformWords(platforms []advisory.GoPlatform) string {
 			parts = append(parts, s)
 		}
 	}
+	// Sorted, so the sentence does not follow the order of the record's
+	// entries.
+	sort.Strings(parts)
 	return strings.Join(parts, "; ")
 }
 

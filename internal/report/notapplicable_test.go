@@ -148,3 +148,33 @@ func TestSARIF_NotApplicableIsANotificationNotAResult(t *testing.T) {
 		t.Errorf("no notification %q in:\n%s", want, buf.String())
 	}
 }
+
+// D181 review: a not-applicable record's strings are the target's and the
+// database's, not this program's. --explain prints them escaped, as it does
+// a finding's.
+func TestExplain_NotApplicableIsTerminalSafe(t *testing.T) {
+	esc := string(rune(27)) + "[31m" + string(rune(10)) + "error: forged"
+	res := notApplicableResult()
+	res.NotApplicable[0].Reason += esc
+	res.NotApplicable[0].Finding.Package.Name += esc
+	var buf bytes.Buffer
+	if n, err := Explain(&buf, res, "GO-2099-0001"); err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if strings.ContainsRune(buf.String(), 27) || strings.Contains(buf.String(), string(rune(10))+"error: forged") {
+		t.Errorf("raw control bytes from the record reached the output:\n%q", buf.String())
+	}
+}
+
+// The block's header is dimmed on a terminal and its lines are not: the
+// reason is the part to be read.
+func TestTable_NotApplicableHeaderIsDimmed(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := Table(&buf, notApplicableResult(), oneStdlib, nil, EOLStatus{}, Coverage{}, true); err != nil {
+		t.Fatal(err)
+	}
+	header := wrapSGR(ansiDim, "Not applicable (1), not counted toward the verdict:", true)
+	if !strings.Contains(buf.String(), string(rune(10))+header+string(rune(10))+"  stdlib  1.26.8  GO-2099-0001  (platform: ") {
+		t.Errorf("header not dimmed, or its line is:\n%q", buf.String())
+	}
+}

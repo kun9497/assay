@@ -6,6 +6,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/severity"
 )
 
 func goRange(fixed string) []advisory.Range {
@@ -203,7 +204,7 @@ func TestGoPlatformReason(t *testing.T) {
 		{[]advisory.GoPlatform{{GOARCH: []string{"amd64", "arm64"}}}, "", "s390x",
 			"limited to GOARCH amd64 or arm64 by the Go vulnerability database; this binary's build info says it was built for GOARCH s390x"},
 		{[]advisory.GoPlatform{{GOOS: []string{"windows"}}, {GOOS: []string{"darwin"}}, {GOOS: []string{"windows"}}}, "linux", "",
-			"limited to GOOS windows; GOOS darwin by the Go vulnerability database; this binary's build info says it was built for linux"},
+			"limited to GOOS darwin; GOOS windows by the Go vulnerability database; this binary's build info says it was built for linux"},
 	} {
 		got := goPlatformReason("GO-1", c.platforms, c.goos, c.goarch)
 		if !strings.HasPrefix(got, "GO-1 is ") || strings.TrimPrefix(got, "GO-1 is ") != c.want {
@@ -253,5 +254,121 @@ func TestMatch_GoPlatform_Sorted(t *testing.T) {
 	want := []string{"example.com/a GO-2099-0009", "stdlib GO-2099-0000", "stdlib GO-2099-0001"}
 	if strings.Join(got, ", ") != strings.Join(want, ", ") {
 		t.Errorf("order = %v\n  want  %v", got, want)
+	}
+}
+
+func twoEntries(first, second advisory.Affected) fakeStore {
+	rec := advisory.Advisory{ID: "GO-2099-0100", Database: "GO",
+		Severity: []advisory.Severity{{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},
+		Affected: []advisory.Affected{first, second}}
+	return fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00example.com/m": {rec}}}
+}
+
+func entryM(fixed string, goos ...string) advisory.Affected {
+	e := advisory.Affected{Ecosystem: "Go", Name: "example.com/m", Ranges: goRange(fixed)}
+	if len(goos) > 0 {
+		e.GoPlatforms = []advisory.GoPlatform{{GOOS: goos}}
+	}
+	return e
+}
+
+func moduleM(v, goos string) pkgmeta.Package {
+	return pkgmeta.Package{Name: "example.com/m", Version: v, Type: "golang", Ecosystem: "Go", GoOS: goos,
+		Locations: []pkgmeta.Location{{Path: "app"}}}
+}
+
+// D181 review: the entries that apply to the binary are one union, as they
+// were before a condition was stored, whatever order the record lists them
+// in: the advised fix is the one that clears them all.
+func TestMatch_GoPlatform_ApplicableEntriesAreOneUnion(t *testing.T) {
+	for _, goos := range []string{"", "windows"} {
+		for name, s := range map[string]fakeStore{
+			"conditioned first": twoEntries(entryM("1.5.0", "windows"), entryM("2.0.0")),
+			"conditioned last":  twoEntries(entryM("2.0.0"), entryM("1.5.0", "windows")),
+		} {
+			res := matchOne(t, s, moduleM("v1.1.0", goos))
+			if len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "2.0.0" {
+				t.Errorf("GOOS %q, %s: findings %+v; want one, advised 2.0.0", goos, name, res.Findings)
+			}
+		}
+	}
+}
+
+// D181 review: an entry that does not apply to the binary does not steer the
+// advice either. The windows entry's fix on the installed release line is
+// not this binary's, and the entry that applies is cleared at 1.5.0.
+func TestMatch_GoPlatform_AnOffPlatformEntryDoesNotSteerTheAdvice(t *testing.T) {
+	for name, s := range map[string]fakeStore{
+		"applies first": twoEntries(entryM("1.5.0"), entryM("1.2.5", "windows")),
+		"applies last":  twoEntries(entryM("1.2.5", "windows"), entryM("1.5.0")),
+	} {
+		res := matchOne(t, s, moduleM("v1.2.6", "linux"))
+		if len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "1.5.0" || len(res.NotApplicable) != 0 {
+			t.Errorf("%s: findings %+v, not applicable %d; want one finding advised 1.5.0", name, res.Findings, len(res.NotApplicable))
+		}
+	}
+}
+
+// D181 review: two entries limited to different platforms that both hold the
+// version are one answer naming both, in one order.
+func TestMatch_GoPlatform_TheReasonNamesEveryPlatform(t *testing.T) {
+	const want = "GO-2099-0100 is limited to GOOS darwin; GOOS windows by the Go vulnerability database; this binary's build info says it was built for linux"
+	for name, s := range map[string]fakeStore{
+		"windows first": twoEntries(entryM("1.5.0", "windows"), entryM("1.5.0", "darwin")),
+		"darwin first":  twoEntries(entryM("1.5.0", "darwin"), entryM("1.5.0", "windows")),
+	} {
+		res := matchOne(t, s, moduleM("v1.1.0", "linux"))
+		if len(res.NotApplicable) != 1 || res.NotApplicable[0].Reason != want {
+			t.Errorf("%s: not applicable %+v\n  want one, reason %q", name, res.NotApplicable, want)
+			continue
+		}
+		// Only the entry that holds the version is named.
+		res = matchOne(t, twoEntries(entryM("1.5.0", "windows"), entryM("1.0.0", "darwin")), moduleM("v1.1.0", "linux"))
+		if len(res.NotApplicable) != 1 || !strings.Contains(res.NotApplicable[0].Reason, "limited to GOOS windows by") {
+			t.Errorf("one entry holds it: %+v", res.NotApplicable)
+		}
+	}
+}
+
+// What is set aside carries a finding's fields: the band and score it would
+// have had, and the name it was matched under.
+func TestMatch_GoPlatform_CarriesTheFindingsFields(t *testing.T) {
+	res := matchOne(t, twoEntries(entryM("1.5.0", "windows"), entryM("1.0.0", "darwin")), moduleM("v1.1.0", "linux"))
+	if len(res.NotApplicable) != 1 {
+		t.Fatalf("NotApplicable = %d, want 1", len(res.NotApplicable))
+	}
+	f := res.NotApplicable[0].Finding
+	if f.Severity != severity.Critical || f.Score != 9.8 || f.MatchedName != "example.com/m" {
+		t.Errorf("severity %v, score %v, matched name %q; want critical 9.8 under example.com/m", f.Severity, f.Score, f.MatchedName)
+	}
+}
+
+// Two binaries of one toolchain: the order is the locations', whichever
+// binary the inventory lists first.
+func TestMatch_GoPlatform_SortedByLocation(t *testing.T) {
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {windowsOnly()}}}
+	a, b := stdlibOn("linux", "amd64"), stdlibOn("linux", "amd64")
+	a.Locations, b.Locations = []pkgmeta.Location{{Path: "a/tool"}}, []pkgmeta.Location{{Path: "b/tool"}}
+	for name, pkgs := range map[string][]pkgmeta.Package{"a first": {a, b}, "b first": {b, a}} {
+		res := matchOne(t, s, pkgs...)
+		if len(res.NotApplicable) != 2 || res.NotApplicable[0].Finding.Package.Locations[0].Path != "a/tool" {
+			t.Errorf("%s: order = %+v, want a/tool first", name, res.NotApplicable)
+		}
+	}
+}
+
+// A build for android holds every linux-tagged file, ios darwin's and
+// illumos solaris's: a record limited to the one reaches the other.
+func TestMatch_GoPlatform_ImpliedGOOS(t *testing.T) {
+	for built, limit := range map[string]string{"android": "linux", "ios": "darwin", "illumos": "solaris"} {
+		s := twoEntries(entryM("1.5.0", limit), entryM("1.0.0", limit))
+		if res := matchOne(t, s, moduleM("v1.1.0", built)); len(res.Findings) != 1 || len(res.NotApplicable) != 0 {
+			t.Errorf("limited to %s, built for %s: findings %d, not applicable %d; want the finding", limit, built, len(res.Findings), len(res.NotApplicable))
+		}
+		// Not the other way round: a linux build holds no android-only file.
+		s = twoEntries(entryM("1.5.0", built), entryM("1.0.0", built))
+		if res := matchOne(t, s, moduleM("v1.1.0", limit)); len(res.Findings) != 0 || len(res.NotApplicable) != 1 {
+			t.Errorf("limited to %s, built for %s: findings %d, not applicable %d; want it set aside", built, limit, len(res.Findings), len(res.NotApplicable))
+		}
 	}
 }
