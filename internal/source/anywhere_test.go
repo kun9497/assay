@@ -29,7 +29,7 @@ func acceptAll(string, []byte) bool { return true }
 
 func anywhere(t *testing.T, img *Image, roots, exact []string) (map[string]FileFromLayer, map[string]Link) {
 	t.Helper()
-	files, links, err := img.FilesProbedAnywhere(context.Background(), roots, exact, rootedManifest, acceptAll, wideManifest, nil)
+	files, links, err := img.FilesProbedAnywhere(context.Background(), roots, exact, rootedManifest, acceptAll, wideManifest, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestFilesProbedAnywhere_ReadsOutsideTheRoots(t *testing.T) {
 	if got := bodiesOf(t, files); !reflect.DeepEqual(got, map[string]string{"usr/lib/r/manifest.json": "in", "app/deep/manifest.json": "out"}) {
 		t.Errorf("files = %v", got)
 	}
-	if _, _, err := img.FilesProbedAnywhere(context.Background(), []string{"usr/lib/r"}, nil, rootedManifest, acceptAll, nil, nil); err == nil {
+	if _, _, err := img.FilesProbedAnywhere(context.Background(), []string{"usr/lib/r"}, nil, rootedManifest, acceptAll, nil, nil, nil); err == nil {
 		t.Error("a nil wide match was accepted")
 	}
 }

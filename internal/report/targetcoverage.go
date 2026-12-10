@@ -178,6 +178,9 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				}
 			case a.Reach == ReachImage && a.Ecosystem == "PyPI":
 				what += " in any python3 site-packages or dist-packages directory"
+			case a.Reach == ReachImage && a.Ecosystem == "Go":
+				// D180 stage 2: every executable in the image is looked at.
+				what += " anywhere in the image"
 			case len(a.Roots) > 0:
 				// npm trees are read at any depth under their roots; Go
 				// binaries only as direct children of their directories.
@@ -207,7 +210,13 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				// QA 2026-11-10: a candidate there was a link that did not
 				// resolve; it is listed unread, and the half must not read
 				// as complete (or, with nothing else found, as empty).
-				what += " (some behind links that did not resolve, listed unread)"
+				if a.Ecosystem == "Go" {
+					// A Go binary whose build info the stream reader could
+					// not finish; no link is involved.
+					what += " (some could not be read, listed unread)"
+				} else {
+					what += " (some behind links that did not resolve, listed unread)"
+				}
 			}
 			reads = append(reads, what)
 		case ScopeNotRead:
