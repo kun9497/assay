@@ -2,9 +2,13 @@ package scancmd
 
 import (
 	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/kun9497/assay/internal/cataloger/gobinary"
 	"github.com/kun9497/assay/internal/source"
 )
 
@@ -177,5 +181,63 @@ func TestRun_D183_UnversionedIsOmittedWhenEmpty(t *testing.T) {
 	}
 	if strings.Contains(out.String(), `"unversioned"`) {
 		t.Errorf("the document carries an empty unversioned key:\n%s", out.String())
+	}
+}
+
+// A link in a status.d or pacman database is a package whose record the scan
+// did not read, counted as one is when the database has regular files too
+// (D54); before, with no regular file beside them, the count was dropped.
+func TestRun_D183_LinkOnlyDatabaseRecordsAreCounted(t *testing.T) {
+	_, doc, _ := scanD183(t, Options{}, []probeLayerEntry{
+		{name: dpkgStatusDir + "/base-files", link: "/x/base-files"}, {name: dpkgStatusDir + "/libc6", link: "/x/libc6"}, npmApp})
+	if doc.Summary.NotEvaluated != 2 {
+		t.Errorf("notEvaluated = %d, want 2: one per link in status.d", doc.Summary.NotEvaluated)
+	}
+}
+
+// buildPathlessBinary builds a linux Go binary outside any module: its build
+// info names no main module at all, the shape a GOPATH-mode or Bazel build
+// leaves.
+func buildPathlessBinary(t *testing.T) []byte {
+	t.Helper()
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("go is not on PATH; this test needs a toolchain to build its fixture")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "tool")
+	cmd := exec.Command("go", "build", "-o", bin, "main.go")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOFLAGS=", "GO111MODULE=on", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gobinary.UnversionedMainOf(data) != "" {
+		t.Fatal("the fixture names a main module; it must not, or this test shows nothing")
+	}
+	return data
+}
+
+// A binary that records no main module has nothing to name, and is not
+// counted: its toolchain is still read. Both ways a binary is read.
+func TestRun_D183_ABinaryWithNoMainModuleIsNeitherCountedNorNamed(t *testing.T) {
+	bin := buildPathlessBinary(t)
+	for name, path := range map[string]string{"streamed": "app/tool", "whole": "usr/local/bin/tool"} {
+		code, doc, stderr := scanD183(t, Options{FailOnIncomplete: true}, alpineLayer(), []probeLayerEntry{{name: path, body: bin, mode: 0o755}})
+		if code != 0 || doc.Summary.NotEvaluated != 0 || len(doc.goUnversioned()) != 0 {
+			t.Errorf("%s: exit %d, summary %+v, unversioned %v; want 0 and neither counted nor named\nstderr: %s",
+				name, code, doc.Summary, doc.goUnversioned(), stderr)
+		}
+		for _, a := range doc.InventoryScope.ApplicationScope {
+			if a.Ecosystem == "Go" && a.State != "read" {
+				t.Errorf("%s: Go scope %q, want read: the binary's toolchain was cataloged", name, a.State)
+			}
+		}
 	}
 }
