@@ -11129,6 +11129,16 @@ of the scan and the layers are streamed as before. One scan holds at most 2 GiB
 (`source.MaxSpoolBytes`); a layer that does not fit in what is left is streamed on every pass.
 An error from the registry is returned to the pass that met it and is not remembered.
 
+**Found by the review of the branch, and fixed in it.** The first build read the held file
+through the library's file-backed layer. That type hashes the whole blob and its whole
+expansion when it is built, under no context, and the passes then read the file under none
+either: a layer of 131 KB that expands to 4 GiB was decompressed in full before the walk's
+first check of `--timeout`, where the response body it replaced failed as soon as the context
+was done (D112). The blob is now decompressed here by its first bytes (gzip, zstd, or a tar
+already, as the library tells them apart), nothing is read before the walk reads, and every
+read of the held file checks the scan's context. The second measurement, on the fixed code:
+65.9 s to 14.2 s, 53.2 s to 16.4 s, 78.2 s to 18.7 s, reports identical.
+
 **Weighed and not taken.** Downloading layers in parallel (the prototype reached 7.8 s on the
 first image with four at once): a second concurrency in a path whose reads are documented as
 one goroutine's, for a smaller gain than the one taken. Folding the passes into one: the
