@@ -62,10 +62,9 @@ scan's inventory actually uses and stays blind to ratings on purpose (D59); pass
 `--db-max-rating-age` separately to cover NVD/EPSS/KEV, since ratings are additive and get
 their own gate rather than widening the first one.
 
-This gate covers the image's operating-system packages, plus the npm packages and Python
-distributions anywhere in the image (D180) and the Go binaries directly in the standard bin
-directories (D160). Java archives, Go binaries anywhere else, packages reached only through a
-symbolic link and a Yarn Plug'n'Play install are not inventoried by an image scan
+This gate covers the image's operating-system packages, plus the npm packages, Python
+distributions and Go binaries anywhere in the image (D180). Java archives, packages reached only
+through a symbolic link and a Yarn Plug'n'Play install are not inventoried by an image scan
 (D70, [deferred](deferred-decisions.md)), so a pass here says nothing about them — for those,
 gate the application's own lockfile or source directory (`assay scan dir:.`), its built binary
 or jar, or an SBOM of the image. The table prints how many Java archives the image holds when

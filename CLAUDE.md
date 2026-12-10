@@ -119,7 +119,9 @@ packages under any `node_modules`, a `package.json` outside `node_modules` that 
 a version, and Python metadata in or beneath any `python3*/site-packages`, wherever they are --
 one probe pass over the whole image (`source.FilesProbedAnywhere`), hardlinked manifests read,
 symlinks followed only under the three npm roots, OS-owned manifests outside the roots left to the
-OS inventory, schema 29), and Java archives (counted, not read) and Go binaries elsewhere are D180's stage 2. Findings
+OS inventory, schema 29; in its second stage Go binaries anywhere, their build info read from the
+layer stream by `gobinary.ReadStream` so no file is held and the per-file limit does not hide a
+large binary), and Java archives (counted, not read) are what is left of D180's stage 2. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

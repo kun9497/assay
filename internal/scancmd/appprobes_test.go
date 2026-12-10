@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -256,8 +258,10 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, roots, ok := doc.scopeOf("npm"); !ok || state != "read" || len(roots) != 3 || roots[0] != "usr/lib/node_modules" {
 		t.Errorf("applicationScope npm = %q %v (present %v), want read with the three roots", state, roots, ok)
 	}
-	if state, roots, ok := doc.scopeOf("Go"); !ok || state != "none" || len(roots) != 7 {
-		t.Errorf("applicationScope Go = %q %v (present %v), want none with the seven bin directories", state, roots, ok)
+	// D180 stage 2: the Go probe looks at every executable in the image; a
+	// record that reaches the whole image names no roots.
+	if state, roots, ok := doc.scopeOf("Go"); !ok || state != "none" || len(roots) != 0 {
+		t.Errorf("applicationScope Go = %q %v (present %v), want none and no roots", state, roots, ok)
 	}
 	// D180: the Python probe looked in every site directory of the image
 	// and found none; a record that reaches the whole image names no roots.
@@ -272,9 +276,11 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	}
 }
 
-// The Go probe: a real Go binary in usr/bin is read and its linked module
-// found; the same binary under /opt is not (outside the fixed directories),
-// and a shell script with the execute bit in usr/bin is declined at the sniff.
+// The Go probe: a real Go binary is read and its linked module found
+// wherever it is -- in usr/bin, under /opt, one directory below a bin
+// directory (D180 stage 2: read whole in a bin directory, as a stream
+// elsewhere) -- and a shell script with the execute bit is declined at the
+// sniff. The same bytes without an execute bit are data, not a program.
 func TestRun_D160_GoBinaryInABinDirectoryIsRead(t *testing.T) {
 	bin := buildLinuxBBoltBinary(t)
 	data, err := os.ReadFile(bin)
@@ -287,8 +293,7 @@ func TestRun_D160_GoBinaryInABinDirectoryIsRead(t *testing.T) {
 		probeEntry{name: "usr/bin/tool", body: data, mode: 0o755},
 		probeEntry{name: "opt/tool/bin/tool", body: data, mode: 0o755},
 		probeEntry{name: "usr/bin/wrapper.sh", body: script, mode: 0o755},
-		// The same bytes without the execute bit are data, not a program,
-		// and a binary one directory down is outside the probe.
+		// The same bytes without the execute bit are data, not a program.
 		probeEntry{name: "usr/bin/tool.bak", body: data, mode: 0o644},
 		probeEntry{name: "usr/bin/plugins/tool", body: data, mode: 0o755},
 	))
@@ -306,9 +311,9 @@ func TestRun_D160_GoBinaryInABinDirectoryIsRead(t *testing.T) {
 			}
 		}
 	}
-	if len(bbolt) != 1 || bbolt[0] != "usr/bin/tool" {
-		t.Errorf("bbolt finding locations = %v, want exactly usr/bin/tool (the /opt copy, the 0644 copy and the "+
-			"plugins/ copy are outside the probe)\n%s", bbolt, out.String())
+	sort.Strings(bbolt)
+	if want := []string{"opt/tool/bin/tool", "usr/bin/plugins/tool", "usr/bin/tool"}; !reflect.DeepEqual(bbolt, want) {
+		t.Errorf("bbolt finding locations = %v, want %v (each executable copy; not the 0644 one)\n%s", bbolt, want, out.String())
 	}
 	if state, _, ok := doc.scopeOf("Go"); !ok || state != "read" {
 		t.Errorf("applicationScope Go = %q (present %v), want read", state, ok)
@@ -357,7 +362,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 		t.Fatalf("Run = %d\nstderr: %s", code, errOut.String())
 	}
 	for _, want := range []string{
-		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory and Go binaries directly in usr/bin, usr/local/bin, bin, sbin, usr/sbin, usr/libexec and usr/local/sbin; Go binaries elsewhere and Java packages were not checked\n",
+		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory and Go binaries anywhere in the image; Java packages were not checked\n",
 		"(D70, D180)",
 	} {
 		if !strings.Contains(errOut.String(), want) {
@@ -368,7 +373,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "sarif"}, &sarif, io.Discard); code != 0 {
 		t.Fatalf("Run(sarif) = %d", code)
 	}
-	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "; Go binaries elsewhere and Java packages were not checked.") {
+	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "and Go binaries anywhere in the image; Java packages were not checked.") {
 		t.Errorf("SARIF inventory-scope result does not carry the probed scope:\n%s", s)
 	}
 }

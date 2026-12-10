@@ -39,6 +39,12 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 		{"a Plug'n'Play install is not read", []ApplicationScopeRecord{
 			{Ecosystem: "npm", State: ScopeNone, Reach: ReachImage, Unreadable: []string{"app/.pnp.cjs"}}},
 			"npm packages anywhere in the image", "the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)"},
+		// D180 stage 2: Go reaches the image too, and its partial state is
+		// a binary that could not be read, not a link.
+		{"Go reaching the image", []ApplicationScopeRecord{{Ecosystem: "Go", State: ScopeRead, Reach: ReachImage, OSOwned: intp(0)}},
+			"Go binaries anywhere in the image", ""},
+		{"Go partial", []ApplicationScopeRecord{{Ecosystem: "Go", State: ScopePartial, Reach: ReachImage}},
+			"Go binaries anywhere in the image (some could not be read, listed unread)", ""},
 		{"partial keeps its clause after the roots", []ApplicationScopeRecord{{Ecosystem: "npm", State: ScopePartial, Reach: ReachImage, Roots: []string{"a"}}},
 			"npm packages anywhere in the image (symbolic links followed only under a) (some behind links that did not resolve, listed unread)", ""},
 	} {

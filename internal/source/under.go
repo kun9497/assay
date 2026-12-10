@@ -97,7 +97,7 @@ type Link struct {
 // layer's own entries as they are (OCI image spec) -- and only then is it merged into what the upper layers already decided.
 // Across layers the newest still wins, through found.
 func (img *Image) collect(ctx context.Context, root string, match func(name string) bool) (map[string]FileFromLayer, int, error) {
-	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false, nil, nil)
+	out, links, err := img.collectWith(ctx, []string{root}, func(name string, _ *tar.Header) bool { return match(name) }, nil, nil, false, nil, nil, nil)
 	return out, len(links), err
 }
 
@@ -174,7 +174,11 @@ const sniffBytes = 4
 // and so never charged to the scan's budget. A jar is counted this way
 // (D180): that it is in the image is a fact worth stating, and reading it
 // is a different decision.
-func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool, shadowAll func(name string) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
+//
+// digest, when given, names the matched regular files that are read as a
+// stream and kept as what the caller makes of them, not as their bytes (see
+// Digest).
+func (img *Image) collectWith(ctx context.Context, roots []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, scope func(name string) bool, keepTargets bool, shadowAll func(name string) bool, nameOnly func(name string) bool, digest Digest) (map[string]FileFromLayer, map[string]Link, error) {
 	out := map[string]FileFromLayer{}
 	found := map[string]bool{}
 	deleted := map[string]bool{}
@@ -269,6 +273,23 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 				if nameOnly != nil && nameOnly(name) {
 					last[name] = underHit{kind: hitFile}
 					return nil
+				}
+				if digest != nil {
+					if read := digest(name, h); read != nil {
+						b, keep := read(r)
+						if !keep {
+							last[name] = underHit{kind: hitGone}
+							return nil
+						}
+						// What is kept is charged, as a file read whole is.
+						img.read += int64(len(b))
+						if img.read > MaxScanBytes {
+							return fmt.Errorf("image reads exceeded the %s per-scan limit (D112) at %s",
+								formatBytes(MaxScanBytes), name)
+						}
+						last[name] = underHit{kind: hitFile, data: b}
+						return nil
+					}
 				}
 				rd := r
 				if sniff != nil {
@@ -489,7 +510,7 @@ func (img *Image) FilesProbed(ctx context.Context, roots []string, match func(na
 // (D162) -- at no extra pass. An exact name is never handed to match and
 // never read: only a symlink there is recorded.
 func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool) (map[string]FileFromLayer, map[string]Link, error) {
-	return img.filesProbed(ctx, roots, exact, match, sniff, nil, nil)
+	return img.filesProbed(ctx, roots, exact, match, sniff, nil, nil, nil)
 }
 
 // FilesProbedAnywhere is FilesProbedLinks whose pass also looks outside the
@@ -516,14 +537,30 @@ func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, m
 //
 // nameOnly (optional) names the accepted regular files that are returned
 // for their presence alone, with no Data: they are not read and not charged.
-func (img *Image) FilesProbedAnywhere(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
+// digest (optional) is asked about every other accepted regular file; see
+// Digest.
+func (img *Image) FilesProbedAnywhere(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool, digest Digest) (map[string]FileFromLayer, map[string]Link, error) {
 	if wide == nil {
 		return nil, nil, fmt.Errorf("source: a whole-image probe pass needs a wide match")
 	}
-	return img.filesProbed(ctx, roots, exact, match, sniff, wide, nameOnly)
+	return img.filesProbed(ctx, roots, exact, match, sniff, wide, nameOnly, digest)
 }
 
-func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool) (map[string]FileFromLayer, map[string]Link, error) {
+// Digest lets a probe pass read an accepted file as a stream and keep what
+// it extracts instead of the file's bytes (D180 stage 2): asked about a
+// name and header, it returns nil for a file to be sniffed and read whole
+// as before, or a function that is handed the entry's reader and returns
+// what to keep. keep false is the sniff's "not wanted": nothing is kept,
+// and the entry still shadows a lower layer's file at the name (A10).
+//
+// The per-file limit does not apply to a digested entry -- the file is
+// never held, which is the point: a Go binary's build info is a few
+// kilobytes of a file that may be half a gigabyte -- and what is kept is
+// charged to the scan's budget like any file read. The reader need not be
+// drained; the layer walk moves on to the next entry by itself.
+type Digest func(name string, h *tar.Header) func(r io.Reader) (data []byte, keep bool)
+
+func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match func(name string, h *tar.Header) bool, sniff func(name string, head []byte) bool, wide func(name string, h *tar.Header) bool, nameOnly func(name string) bool, digest Digest) (map[string]FileFromLayer, map[string]Link, error) {
 	if len(roots) == 0 {
 		return nil, nil, fmt.Errorf("source: a probe pass needs at least one root")
 	}
@@ -559,7 +596,7 @@ func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match 
 				return h.Typeflag == tar.TypeSymlink
 			}
 			return inScope(name) && match(name, h)
-		}, sniff, inScope, true, nil, nil)
+		}, sniff, inScope, true, nil, nil, digest)
 	}
 	return img.collectWith(ctx, norm, func(name string, h *tar.Header) bool {
 		if exactSet[name] {
@@ -572,5 +609,5 @@ func (img *Image) filesProbed(ctx context.Context, roots, exact []string, match 
 			return true
 		}
 		return wide(name, h)
-	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] }, nameOnly)
+	}, sniff, func(string) bool { return true }, true, func(name string) bool { return !exactSet[name] }, nameOnly, digest)
 }

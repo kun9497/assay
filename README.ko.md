@@ -208,8 +208,8 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
   바이너리·디렉터리·열세 가지 lockfile 형식에서. pnpm과 yarn berry도 포함됩니다. 컨테이너
   이미지 안에서는(D180) 어떤 `node_modules` 아래의 npm 패키지와 애플리케이션 자신의
   `package.json`, 어떤 `python3*/site-packages`나 `dist-packages`의 Python 배포본(가상 환경 포함),
-  그리고 표준 bin 디렉터리의 Go 바이너리(D160)를 읽습니다. OS 패키지가 설치한 매니페스트는 OS
-  인벤토리에 맡깁니다. Java 아카이브, 그 밖의 위치에 있는 Go 바이너리, 심볼릭 링크로만 닿는
+  그리고 이미지 어디에 있든 Go 바이너리를 읽습니다. 일반적인 위치 밖에서 OS 패키지가 설치한
+  매니페스트나 바이너리는 OS 인벤토리에 맡깁니다. Java 아카이브와 심볼릭 링크로만 닿는
   패키지는 읽지 않습니다(D70, [미룸](docs/deferred-decisions.md)). 스캔은 본 Java 아카이브의
   수를 세어 알려 주고, 모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를 stderr, SARIF, JSON 의
   `inventoryScope` 에 정확히 밝힙니다(D141).

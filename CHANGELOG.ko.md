@@ -29,16 +29,29 @@
   - 그 루트 밖에서 OS 패키지가 설치한 매니페스트는 OS 인벤토리에 맡기고 개수를 셉니다. 루트
     아래에서는 npm 사본을 여전히 소유자와 함께 보고합니다(D162).
 
-  읽지 않는 것은 다음과 같고, 모든 스캔이 그렇게 밝힙니다. Java 아카이브, 표준 bin 디렉터리 밖의 Go
-  바이너리, 심볼릭 링크로만 닿는 패키지, Yarn Plug'n'Play 설치입니다. 표는 이미지가 가진 Java
+  읽지 않는 것은 다음과 같고, 모든 스캔이 그렇게 밝힙니다. Java 아카이브, 심볼릭 링크로만 닿는
+  패키지, Yarn Plug'n'Play 설치입니다. 표는 이미지가 가진 Java
   아카이브 수를 출력합니다(`not read: N Java archive(s) ...`). 이 수를 읽는 카운터나 종료 코드는
   없습니다. 스캔 시간은 두 이미지 모두 1초 안에서 그대로입니다. 로컬 레이아웃에서 `ghost:5`는
   16초, `apache/airflow:3.4.0`은 46초(이전 45초)입니다.
-- JSON 보고서 `schemaVersion` 29(추가이며, 한 레코드에서 필드 하나가 빠집니다):
+- **이미지 스캔이 이미지 어디에 있든 Go 바이너리를 읽습니다(D180, 2단계).** 지금까지는 bin
+  디렉터리 일곱 곳 바로 아래만 읽어서, `/app/server`, `/kube-state-metrics`,
+  `/usr/share/grafana/bin/grafana`에 있는 애플리케이션은 Go 범위가 `none`이었습니다. 애플리케이션
+  이미지 다섯 개의 Go finding 행 수는 kube-state-metrics 0 → 39, grafana 0 → 22,
+  hashicorp/vault 0 → 8, cockroach 0 → 1, argocd 38 → 38입니다. 이제 바이너리의 빌드 정보는
+  레이어가 스트리밍되는 동안 읽고 파일을 통째로 들고 있지 않으므로, 스캔 시간과 메모리는 그대로이며
+  파일당 한도 512 MiB를 넘는 바이너리도 읽습니다. vault의 `/bin/vault`는 527 MiB이고, 아무 말
+  없이 건너뛰어지고 있었습니다. bin 디렉터리 밖에서 OS 패키지가 설치한 바이너리는 OS 인벤토리에
+  맡기고 개수를 셉니다. 그 밖에서 Go 1.18 이전에 빌드한 바이너리는 이 방식으로 읽을 수 없어
+  `unread[]`에 나열하며, `--fail-on-incomplete`가 이를 봅니다. 실행 비트가 없는 Go 바이너리는
+  읽지 않습니다. 버전이 없는 모듈(워크스페이스 모듈, `(devel)`)은 bin 디렉터리에서 이미 그랬듯
+  세어지는 건너뜀이므로, 그런 모듈이 있는 바이너리를 가진 이미지에서는 `--fail-on-incomplete`가
+  2로 바뀔 수 있습니다(grafana 38건, vault 7건).
+- JSON 보고서 `schemaVersion` 29(추가이며, 두 레코드에서 필드 하나가 빠집니다):
   `inventoryScope.applicationScope[]` 레코드에 `reach`(`image` 또는 `roots`), `osOwned`(npm,
-  PyPI), `archives`(Maven), `unreadable`(npm, Yarn Plug'n'Play 로더)가 생겼습니다. npm 레코드의
-  `roots`는 이제 패키지를 읽는 곳이 아니라 심볼릭 링크를 따라가는 곳을 뜻하고, PyPI 레코드에는
-  `roots`가 더 이상 없습니다. `docs/compatibility.md`를 보십시오.
+  PyPI, Go), `archives`(Maven), `unreadable`(npm, Yarn Plug'n'Play 로더)가 생겼습니다. npm
+  레코드의 `roots`는 이제 패키지를 읽는 곳이 아니라 심볼릭 링크를 따라가는 곳을 뜻하고, PyPI와
+  Go 레코드에는 `roots`가 더 이상 없습니다. `docs/compatibility.md`를 보십시오.
 - stderr의 범위 안내와 SARIF의 `assay/inventory-scope` 메시지를 새 범위에 맞게 고쳤고,
   `assay --help`도 함께 고쳤습니다.
 - `cmd/scandiff`가 grype의 `python` 타입을 인벤토리 대상으로 세고, `minApplicationPackages`에서

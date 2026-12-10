@@ -1,0 +1,339 @@
+package gobinary
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"runtime/debug"
+	"sort"
+
+	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/pkgmeta"
+)
+
+// ErrNotGo is ReadStream's answer for a file that is not an ELF executable
+// carrying Go build info: a C program, a shared object, a script, a
+// truncated file. It is not a failure to read a Go binary.
+var ErrNotGo = errors.New("not a Go binary")
+
+// ErrNotStreamable is ReadStream's answer for a file that IS a Go binary
+// whose build info a forward read cannot give: built before Go 1.18, when
+// the header held pointers into the file rather than the strings, or
+// carrying a module list past maxBuildInfo. The caller says the binary was
+// not read; it is never the same as "not a Go binary".
+var ErrNotStreamable = errors.New("Go build info cannot be read from a stream")
+
+// maxBuildInfo bounds what ReadStream holds for one binary: the module list
+// of the largest binary measured (grafana, 513 dependencies) is 48,794
+// bytes.
+const maxBuildInfo = 4 << 20
+
+// The build-info blob, as cmd/go writes it and debug/buildinfo reads it: a
+// 14-byte magic at a 16-byte-aligned address in a writable data segment,
+// the pointer size, a flags byte, and -- since Go 1.18, flag 0x2 -- the
+// toolchain version and the module information inline after a 32-byte
+// header, each a uvarint length and the bytes.
+const (
+	buildInfoMagic      = "\xff Go buildinf:"
+	buildInfoAlign      = 16
+	buildInfoHeaderSize = 32
+	flagsVersionInline  = 0x2
+)
+
+// ReadStream reads a Go binary's build info from r, the file's bytes from
+// its first, reading forward only and holding at most maxBuildInfo of them.
+//
+// debug/buildinfo wants an io.ReaderAt, and an image layer is a tar stream
+// that has none: the image probes read each candidate executable whole to
+// give it one, which is why they were kept to the bin directories and why a
+// binary over the per-file limit was not read at all (hashicorp/vault's
+// /bin/vault is 527 MiB). Random access is needed for two things the
+// stream does not need. The section headers, usually at the end of the
+// file, only name the section the blob is in; the program headers at the
+// start of the file say which segments are writable data, and the blob is
+// found in one of them by its magic, as debug/buildinfo itself falls back
+// to. And since Go 1.18 the blob carries its strings inline instead of
+// pointing at them. So: the ELF header, the program headers, then each
+// writable PT_LOAD segment in file order, scanned for the magic at the
+// alignment the linker gives it.
+//
+// Every writable segment is scanned, not the first alone as the stdlib
+// fallback does: in a position-independent build the blob is not in the
+// first.
+//
+// The first aligned magic found is taken, where debug/buildinfo goes to the
+// section by name. They agree on every binary measured (24 from images, 74
+// built); they could differ on an externally linked binary whose C or
+// pointer-carrying data, which precedes the build info there, happens to
+// hold the 14 magic bytes at a 16-aligned address.
+func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
+	s := &streamReader{r: r}
+	var ident [16]byte
+	if !s.full(ident[:]) || string(ident[:4]) != "\x7fELF" {
+		return "", "", ErrNotGo
+	}
+	var order binary.ByteOrder
+	switch ident[5] {
+	case 1:
+		order = binary.LittleEndian
+	case 2:
+		order = binary.BigEndian
+	default:
+		return "", "", ErrNotGo
+	}
+	var phoff, ehsize uint64
+	var phentsize, phnum int
+	switch ident[4] {
+	case 1: // ELFCLASS32: the header is 52 bytes
+		var h [52 - 16]byte
+		if !s.full(h[:]) {
+			return "", "", ErrNotGo
+		}
+		ehsize = 52
+		phoff = uint64(order.Uint32(h[0x1c-16:]))
+		phentsize = int(order.Uint16(h[0x2a-16:]))
+		phnum = int(order.Uint16(h[0x2c-16:]))
+		if phentsize < 32 {
+			return "", "", ErrNotGo
+		}
+	case 2: // ELFCLASS64: 64 bytes
+		var h [64 - 16]byte
+		if !s.full(h[:]) {
+			return "", "", ErrNotGo
+		}
+		ehsize = 64
+		phoff = order.Uint64(h[0x20-16:])
+		phentsize = int(order.Uint16(h[0x36-16:]))
+		phnum = int(order.Uint16(h[0x38-16:]))
+		if phentsize < 56 {
+			return "", "", ErrNotGo
+		}
+	default:
+		return "", "", ErrNotGo
+	}
+	// 0xffff means the real count is elsewhere (PN_XNUM); no Go linker
+	// writes that many segments.
+	if phnum == 0 || phnum == 0xffff || !s.skipTo(phoff) {
+		return "", "", ErrNotGo
+	}
+	type segment struct{ off, vaddr, size uint64 }
+	var segs []segment
+	ph := make([]byte, phentsize)
+	for i := 0; i < phnum; i++ {
+		if !s.full(ph) {
+			return "", "", ErrNotGo
+		}
+		const ptLoad, pfW = 1, 2
+		var seg segment
+		var flags uint32
+		if ident[4] == 1 {
+			seg = segment{off: uint64(order.Uint32(ph[4:])), vaddr: uint64(order.Uint32(ph[8:])), size: uint64(order.Uint32(ph[16:]))}
+			flags = order.Uint32(ph[24:])
+		} else {
+			seg = segment{off: order.Uint64(ph[8:]), vaddr: order.Uint64(ph[16:]), size: order.Uint64(ph[32:])}
+			flags = order.Uint32(ph[4:])
+		}
+		if order.Uint32(ph[0:]) == ptLoad && flags&pfW != 0 && seg.size > 0 {
+			segs = append(segs, seg)
+		}
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].off < segs[j].off })
+
+	// The program headers normally follow the ELF header at once. A file
+	// whose table was moved behind its data (an ELF rewriter can leave it
+	// there) has been read past its writable segments before this point,
+	// and what they held cannot be scanned any more: that is a file this
+	// reader cannot answer for, not one that is not a Go binary (D180
+	// review). Bytes between the ELF header and the table that lie in a
+	// writable segment are what was passed unseen.
+	passedUnseen := false
+	for _, seg := range segs {
+		if end := seg.off + seg.size; phoff > ehsize && seg.off < phoff && end > ehsize && end >= seg.off {
+			passedUnseen = true
+		}
+	}
+
+	for _, seg := range segs {
+		end := seg.off + seg.size
+		if end < seg.off {
+			// A size that wraps: read to the end of the file.
+			end = ^uint64(0)
+		}
+		// A segment that starts before where the read already is overlaps
+		// one already scanned, or the headers: what is left of it is
+		// scanned from here.
+		start := seg.off
+		if start < s.pos {
+			if end <= s.pos {
+				continue
+			}
+			start = s.pos
+		}
+		if !s.skipTo(start) {
+			break
+		}
+		blob, found := s.findBlob(end-start, seg.vaddr+(start-seg.off))
+		if !found {
+			continue
+		}
+		return decodeBlob(blob)
+	}
+	if passedUnseen {
+		return "", "", fmt.Errorf("%w: its program headers follow its data, so whether it is a Go binary cannot be told from a stream", ErrNotStreamable)
+	}
+	return "", "", ErrNotGo
+}
+
+// decodeBlob reads the version and module strings out of a blob that
+// starts at the magic. A blob without the inline flag is a Go binary this
+// reader cannot finish.
+func decodeBlob(blob []byte) (string, string, error) {
+	if len(blob) < buildInfoHeaderSize {
+		return "", "", ErrNotGo
+	}
+	if blob[15]&flagsVersionInline == 0 {
+		return "", "", fmt.Errorf("%w: built before Go 1.18", ErrNotStreamable)
+	}
+	rest := blob[buildInfoHeaderSize:]
+	vers, rest, ok := decodeString(rest)
+	if !ok {
+		return "", "", fmt.Errorf("%w: the toolchain version runs past %d bytes", ErrNotStreamable, maxBuildInfo)
+	}
+	mod, _, ok := decodeString(rest)
+	if !ok {
+		return "", "", fmt.Errorf("%w: the module list runs past %d bytes", ErrNotStreamable, maxBuildInfo)
+	}
+	if vers == "" {
+		return "", "", ErrNotGo
+	}
+	// The module information sits between two 16-byte sentinels, as
+	// debug/buildinfo strips them; without them the binary carries none.
+	if len(mod) >= 33 && mod[len(mod)-17] == '\n' {
+		mod = mod[16 : len(mod)-16]
+	} else {
+		mod = ""
+	}
+	return vers, mod, nil
+}
+
+func decodeString(b []byte) (string, []byte, bool) {
+	n, w := binary.Uvarint(b)
+	if w <= 0 || n > uint64(len(b)-w) {
+		return "", nil, false
+	}
+	return string(b[w : uint64(w)+n]), b[uint64(w)+n:], true
+}
+
+// streamReader is a forward-only reader that knows its offset.
+type streamReader struct {
+	r   io.Reader
+	pos uint64
+	// buf is findBlob's chunk, allocated once: a crafted header naming
+	// tens of thousands of segments cost a fresh 64 KiB for each.
+	buf []byte
+}
+
+func (s *streamReader) full(b []byte) bool {
+	n, err := io.ReadFull(s.r, b)
+	s.pos += uint64(n)
+	return err == nil
+}
+
+func (s *streamReader) skipTo(off uint64) bool {
+	// A distance past int64 is no offset in any file; converted, it went
+	// negative, CopyN copied nothing and reported success, and the bytes
+	// where the read stood were taken for what was asked for.
+	if off < s.pos || off-s.pos > math.MaxInt64 {
+		return false
+	}
+	n, err := io.CopyN(io.Discard, s.r, int64(off-s.pos))
+	s.pos += uint64(n)
+	return err == nil
+}
+
+// findBlob scans the next size bytes, which the image maps at vaddr, for
+// the magic at a buildInfoAlign-aligned address, and returns what follows
+// it: up to maxBuildInfo bytes, or to the end of the segment. A chunk at a
+// time, keeping only the tail a magic could straddle.
+func (s *streamReader) findBlob(size, vaddr uint64) ([]byte, bool) {
+	const chunk = 64 << 10
+	magic := []byte(buildInfoMagic)
+	if s.buf == nil {
+		s.buf = make([]byte, 0, chunk+len(magic))
+	}
+	buf := s.buf[:0]
+	var base uint64 // offset within the segment of buf[0]
+	for remaining := size; ; {
+		// Search what is held.
+		for from := 0; ; {
+			i := bytes.Index(buf[from:], magic)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			if (vaddr+base+uint64(at))%buildInfoAlign != 0 {
+				from = at + 1
+				continue
+			}
+			blob := append([]byte(nil), buf[at:]...)
+			want := uint64(maxBuildInfo)
+			if want > uint64(len(blob))+remaining {
+				want = uint64(len(blob)) + remaining
+			}
+			if want > uint64(len(blob)) {
+				rest := make([]byte, want-uint64(len(blob)))
+				n, _ := io.ReadFull(s.r, rest)
+				s.pos += uint64(n)
+				blob = append(blob, rest[:n]...)
+			}
+			return blob, true
+		}
+		if remaining == 0 {
+			return nil, false
+		}
+		// Keep the tail, read the next chunk.
+		keep := len(magic) - 1
+		if keep > len(buf) {
+			keep = len(buf)
+		}
+		base += uint64(len(buf) - keep)
+		copy(buf, buf[len(buf)-keep:])
+		buf = buf[:keep]
+		n := uint64(chunk)
+		if n > remaining {
+			n = remaining
+		}
+		got, err := io.ReadFull(s.r, buf[keep:keep+int(n)])
+		s.pos += uint64(got)
+		buf = buf[:keep+got]
+		remaining -= uint64(got)
+		if err != nil {
+			remaining = 0
+		}
+	}
+}
+
+// ParseInfo is ParseBytes for build info ReadStream read: the toolchain
+// version and the module information of a binary located at path inside an
+// image. One rule for what a binary's module list becomes, however it was
+// read: an unstamped main module is not a counted skip, for ParseBytes's
+// reason.
+func ParseInfo(goVersion, modinfo, path string) (pkgmeta.Target, cyclonedx.Stats, error) {
+	bi := &debug.BuildInfo{}
+	if modinfo != "" {
+		parsed, err := debug.ParseBuildInfo(modinfo)
+		if err != nil {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read Go build info from %s: %w", path, err)
+		}
+		bi = parsed
+	}
+	// The module information repeats the toolchain version only for
+	// binaries built by go1.18 or later with it; the blob's own string is
+	// the authority, as in debug/buildinfo.
+	bi.GoVersion = goVersion
+	t, s := inventory(bi, path, false)
+	return t, s, nil
+}

@@ -123,8 +123,10 @@ type InventoryScopeRecord struct {
 // mistaken for "the whole image".
 //
 // D180 (schema 29). Reach says how far the probe looks: ReachImage is the
-// whole image, by the shape of a path (npm, PyPI); ReachRoots is the listed
-// Roots and nothing else (Go). On an npm record of reach image, Roots are
+// whole image (npm and PyPI by the shape of a path, Go by reading every
+// executable's build info); ReachRoots is the listed Roots and nothing
+// else, which no probe is any more since Go left the bin directories in
+// D180's stage 2 -- the value stays for a probe that is. On an npm record of reach image, Roots are
 // no longer where packages are read but where symbolic links are followed:
 // everywhere else a manifest is read only as a file at its own path. A PyPI
 // record of reach image has no Roots.
@@ -178,6 +180,9 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				}
 			case a.Reach == ReachImage && a.Ecosystem == "PyPI":
 				what += " in any python3 site-packages or dist-packages directory"
+			case a.Reach == ReachImage && a.Ecosystem == "Go":
+				// D180 stage 2: every executable in the image is looked at.
+				what += " anywhere in the image"
 			case len(a.Roots) > 0:
 				// npm trees are read at any depth under their roots; Go
 				// binaries only as direct children of their directories.
@@ -207,7 +212,13 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				// QA 2026-11-10: a candidate there was a link that did not
 				// resolve; it is listed unread, and the half must not read
 				// as complete (or, with nothing else found, as empty).
-				what += " (some behind links that did not resolve, listed unread)"
+				if a.Ecosystem == "Go" {
+					// A Go binary whose build info the stream reader could
+					// not finish; no link is involved.
+					what += " (some could not be read, listed unread)"
+				} else {
+					what += " (some behind links that did not resolve, listed unread)"
+				}
 			}
 			reads = append(reads, what)
 		case ScopeNotRead:

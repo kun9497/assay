@@ -2,7 +2,9 @@ package scancmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path"
@@ -97,7 +99,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D180: the same pass looks at the rest of the image too. What it
 	// returns for the roots and the exact names is what the rooted pass
 	// returned; wideCandidate adds the manifests outside them.
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, countedUnread)
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, countedUnread, goDigest)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -412,8 +414,46 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// order (design goal #3 reaches the inventory too).
 	sort.Slice(bins, func(i, j int) bool { return bins[i].path < bins[j].path })
 	goFound := false
+	// unreadGo and goOSOwned are the two things the Go record says beyond
+	// read or none: binaries listed unread, and binaries left to the OS.
+	unreadGo, goOSOwned := 0, 0
 	for _, b := range bins {
-		t, s, err := gobinary.ParseBytes(b.file.Data, b.path)
+		var (
+			t   pkgmeta.Target
+			s   cyclonedx.Stats
+			err error
+		)
+		switch {
+		case bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)), bytes.HasPrefix(b.file.Data, []byte(goInfoTag)):
+			// Read as a stream: outside the bin directories, or in one and
+			// over the per-file limit.
+			inBinDir := isBinDirChild(b.path)
+			if !inBinDir {
+				// Rule 5: outside the bin directories a binary an OS
+				// package installed is the OS inventory's, whether or not
+				// its build info could be read (an owned one that could not
+				// was listed unread, for a file that is the OS package's
+				// to answer for; D180 review). In them D162 stands and
+				// both are reported.
+				if _, ok := owned.lookup(b.path, b.file.DiffID); ok {
+					goFound = true
+					goOSOwned++
+					continue
+				}
+			}
+			if bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)) {
+				// An executable the stream reader could not finish (D180
+				// stage 2): said, never passed over as "not a Go binary".
+				goFound = true
+				unreadGo++
+				img.NoteUnresolved(b.path, "executable whose Go build info could not be read: "+string(b.file.Data[len(goUnreadTag):]))
+				continue
+			}
+			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
+			t, s, err = gobinary.ParseInfo(vers, mod, b.path)
+		default:
+			t, s, err = gobinary.ParseBytes(b.file.Data, b.path)
+		}
 		if err != nil {
 			// An ELF that carries no Go build info is not a Go binary -- a C
 			// program, a stripped runtime -- and so not a package: skipped
@@ -430,7 +470,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, t.Packages...)
 		addStats(&stats, s)
 	}
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: scopeState(goFound), Reach: report.ReachRoots, Roots: goBinDirs})
+	goState := scopeState(goFound)
+	if unreadGo > 0 {
+		goState = report.ScopePartial
+	}
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: goState, Reach: report.ReachImage, OSOwned: &goOSOwned})
 
 	for _, eco := range applicationEcosystemsNotRead {
 		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
@@ -542,7 +586,15 @@ func wideCandidate(name string, h *tar.Header) bool {
 	}
 	manifest := wideManifestName(name)
 	if !manifest {
-		return false
+		// An ownership list the rooted match declined (over the per-file
+		// limit) is not an executable to look into, execute bit or not:
+		// taken here it was read whole and failed the scan (D180 review).
+		if isOwnershipList(name) {
+			return false
+		}
+		// D180 stage 2: an executable anywhere may be a Go binary. It is
+		// not read whole: goDigest reads its build info from the stream.
+		return goStreamCandidate(name, h)
 	}
 	switch h.Typeflag {
 	case tar.TypeLink:
@@ -590,6 +642,71 @@ func presenceOnly(name string) bool {
 		return true
 	}
 	return false
+}
+
+// The marks goDigest leaves on what it kept: build info it read (the
+// toolchain version, a NUL, the module information), or the reason it could
+// not read a file that is a Go binary. A file read whole begins with the
+// ELF magic and can carry neither.
+const (
+	goInfoTag   = "assay-go-buildinfo\x00"
+	goUnreadTag = "assay-go-unread\x00"
+)
+
+// isBinDirChild reports whether name is a direct child of a bin directory.
+func isBinDirChild(name string) bool {
+	d := path.Dir(name)
+	for _, dir := range goBinDirs {
+		if d == dir {
+			return true
+		}
+	}
+	return false
+}
+
+// goStreamCandidate is the executable the stream reader is owed a look at
+// (D180 stage 2): a regular file of at least a kilobyte with an execute
+// bit, anywhere but directly in a bin directory -- those are read whole,
+// as before, which also reads a binary built before Go 1.18 -- unless it is
+// over the per-file limit there, where it was not read at all
+// (hashicorp/vault's /bin/vault is 527 MiB, and its 495 modules were a Go
+// scope of `none`).
+//
+// The execute bit is the test Trivy uses too. All 24 Go binaries measured
+// in five application images carry it; a Go binary without one is not read.
+func goStreamCandidate(name string, h *tar.Header) bool {
+	switch h.Typeflag {
+	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
+	default:
+		return false
+	}
+	// (The size floor changes no result -- nothing that small carries build
+	// info, and the reader would say so -- it saves opening every stub; a
+	// mutation dropping it survives.)
+	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
+		return false
+	}
+	return !isBinDirChild(name) || h.Size > source.MaxFileBytes
+}
+
+// goDigest is the pass's stream reader for those executables: what it keeps
+// of a Go binary is its build info, a few kilobytes whatever the file's
+// size. An executable that is not a Go binary keeps nothing, as one the
+// sniff declines; a Go binary the reader cannot finish keeps the reason.
+func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+	if wideManifestName(name) || countedUnread(name) || isOwnershipList(name) || !goStreamCandidate(name, h) {
+		return nil
+	}
+	return func(r io.Reader) ([]byte, bool) {
+		vers, mod, err := gobinary.ReadStream(r)
+		switch {
+		case err == nil:
+			return []byte(goInfoTag + vers + "\x00" + mod), true
+		case errors.Is(err, gobinary.ErrNotStreamable):
+			return []byte(goUnreadTag + err.Error()), true
+		}
+		return nil, false
+	}
 }
 
 // wideManifestName is wideCandidate's name half.

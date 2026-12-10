@@ -397,8 +397,8 @@ func TestRun_D180_ArchivesAndPlugAndPlayAreNamedNotRead(t *testing.T) {
 				t.Errorf("PyPI record = %+v, want reach image and osOwned present", a)
 			}
 		case "Go":
-			if a.Reach != "roots" || a.OSOwned != nil || a.Archives != nil {
-				t.Errorf("Go record = %+v, want reach roots and neither count", a)
+			if a.Reach != "image" || a.OSOwned == nil || *a.OSOwned != 0 || a.Archives != nil {
+				t.Errorf("Go record = %+v, want reach image, osOwned 0 present, no archive count", a)
 			}
 		case "Maven":
 			// a.jar, b.WAR and c.ear; gone.jar is whited out, notes.jar.txt

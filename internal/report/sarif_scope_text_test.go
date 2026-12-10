@@ -12,15 +12,14 @@ import (
 func TestInventoryScopeRule_NamesWhatIsRead(t *testing.T) {
 	text := inventoryScopeRule().FullDescription.Text
 	for _, want := range []string{
-		"npm packages and Python distributions anywhere in the image (D180)",
-		"Go binaries in the standard bin directories (D160)",
-		"Java archives, Go binaries anywhere else, npm packages reached only through a symbolic link outside the global node_modules roots and the packages of a Yarn Plug'n'Play install are not read",
+		"npm packages, Python distributions and Go binaries anywhere in the image (D180)",
+		"Java archives, npm packages reached only through a symbolic link outside the global node_modules roots and the packages of a Yarn Plug'n'Play install are not read",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rule description does not say %q:\n%s", want, text)
 		}
 	}
-	for _, stale := range []string{"two fixed locations", "three fixed locations", "Python site-packages, jars", "node_modules, Python packages or Go binaries anywhere else"} {
+	for _, stale := range []string{"two fixed locations", "three fixed locations", "Python site-packages, jars", "node_modules, Python packages or Go binaries anywhere else", "standard bin directories", "Go binaries anywhere else"} {
 		if strings.Contains(text, stale) {
 			t.Errorf("rule description still says %q:\n%s", stale, text)
 		}

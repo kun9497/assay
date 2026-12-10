@@ -10629,9 +10629,10 @@ the snapshot's coverage checked, and some will end `unavailable`. See
 ### D180 — an image scan reads npm and Python packages wherever they are
 
 **Decision.** `assay scan <image>` finds npm packages and Python distributions anywhere in the
-image, not only at the fixed roots of D160 and D178. Stage 1 of two: Java archives and Go
-binaries outside the standard bin directories are stage 2, measured together first, because
-both need whole files held against the scan's budget. This revises D70, D160 and D178, which
+image, not only at the fixed roots of D160 and D178. Stage 1 of two: Go binaries outside the
+standard bin directories and Java archives were left to stage 2, to be measured first. The
+measurement showed the two are not alike: Go needs no whole file at all (below), and a Java
+archive needs one and, more to the point, a name. This revises D70, D160 and D178, which
 kept the image path to named roots.
 
 **Why now.** A customer expects one CI command to check what is deployed. On 2026-12-09 the same
@@ -10722,6 +10723,80 @@ and `--fail-on-incomplete` can turn to 2 where an advisory's version list cannot
 (16 such checks on airflow). assay rates a finding at the highest band among its sources (D25),
 so on the tuples all three tools share assay has more at high or critical than the peers do.
 
+**Stage 2, first half: Go binaries anywhere (2026-12-10).** Go was the last probe still tied
+to fixed directories: an executable directly in one of seven bin directories was read whole and
+handed to `debug/buildinfo`, and a Go binary anywhere else was a Go scope of `none`. Measured on
+five application images, that was the application itself on four: `/kube-state-metrics`,
+`/usr/share/grafana/bin/grafana` and its fifteen plugin backends, `/cockroach/cockroach`. On the
+fifth, `hashicorp/vault`, the binary IS in a bin directory, and was still not read: `/bin/vault`
+is 527 MiB, over the per-file limit, and was declined at its header with nothing said.
+
+The reason the probe stayed in the bin directories was D160's: reading every executable whole
+would spend the scan's budget on C programs, and an overrun is exit 2 for the OS verdict too.
+That cost is not needed. `debug/buildinfo` wants random access for two things a forward read
+can do without. The section headers, usually at the end of the file, only name the section the
+build info is in; the program headers at the start say which segments are writable data, and
+the blob is found in one of them by its magic at the linker's alignment, as the standard
+library itself falls back to. And since Go 1.18 the blob carries the toolchain version and the
+module list inline rather than as pointers. `gobinary.ReadStream` reads the ELF header, the
+program headers and each writable segment in file order, and keeps the blob: at most 4 MiB,
+48,794 bytes for the largest binary measured. Every writable segment is scanned, because in a
+position-independent build the blob is not in the first. The probe pass hands it each candidate
+as it streams by (`source.Digest`), so no file is held, nothing is charged but the blob, and
+the per-file limit has nothing to apply to.
+
+The rules, in the terms of stage 1:
+
+- A candidate is a regular file of at least a kilobyte with an execute bit, anywhere. Trivy
+  uses the same test; all 24 Go binaries in the five images carry the bit. Directly in a bin
+  directory a binary under the per-file limit is still read whole, as before, which also reads
+  one built before Go 1.18.
+- A Go binary the stream cannot finish is listed in `unread[]` with its reason and makes the Go
+  record `partial`. It is never the same as "not a Go binary". Built before Go 1.18, outside the
+  bin directories, is the case there is.
+- Rule 5 holds for Go: outside the bin directories a binary an OS package installed is left to
+  the OS inventory and counted; directly in one, D162 stands and it is reported with its owner.
+- A module without a version, a workspace module or `(devel)`, is a counted skip, as it already
+  was for a binary in a bin directory. The unstamped main module is still not counted.
+
+Measured after building it, Go finding rows (database of 2026-12-06):
+
+| Image | Before | After | Trivy 0.74.0 | Grype 0.116.1 | Scan time before / after |
+|---|---|---|---|---|---|
+| kube-state-metrics v2.20.0 | 0 | 39 | 37 | 25 | 1.4 s / 1.8 s |
+| grafana/grafana 13.4.0 | 0 | 22 | 19 | 17 | 31.6 s / 30.7 s |
+| hashicorp/vault 2.2.2 | 0 | 8 | 7 | 12 | 8.4 s / 8.8 s |
+| cockroachdb/cockroach v26.4.2 | 0 | 1 | 1 | 0 | 9.6 s / 10.0 s |
+| argoproj/argocd v3.6.4 | 38 | 38 | 33 | 21 | 12.9 s / 13.9 s |
+
+Every tuple Trivy reports on these images assay reports too. `--fail-on-incomplete` changes on
+two of them: grafana's binaries carry 38 modules without a version and vault's 7.
+
+Not read, each disclosed or stated here: a Go binary without an execute bit; one that exists
+only as a hardlink entry; one built before Go 1.18 outside the bin directories (listed unread);
+a build info blob over 4 MiB (listed unread). Mach-O and PE files are not looked at: an image is
+Linux.
+
+**Found by the review of the Go stage, and fixed in it (2026-12-10).** A binary whose program
+header table had been moved behind its data was answered "not a Go binary" and dropped without a
+word: the forward read has passed the writable segments by the time it learns where they are. It
+is now a file the stream cannot answer for, listed unread. An OS package's binary outside the bin
+directories whose build info could not be read was listed unread and made the Go record
+`partial`; rule 5 comes first, and it is left to the OS inventory. An ownership list (`dpkg`'s
+`.list`, pacman's `files`) with an execute bit and over the per-file limit was taken for an
+executable, read whole and failed the scan; it is declined at its header as before. An offset
+2^63 or more away was "skipped" by skipping nothing, so a file `debug/buildinfo` refuses came
+back as a Go binary. A crafted header naming 65,534 writable segments cost a fresh 64 KiB buffer
+for each, 4.6 GiB for a 3.7 MB file; the buffer is allocated once. Five things no test held
+(the bound on what is held, an over-long module list, segment order and overlap, an executable
+manifest, the state when the only Go binary is OS-owned) each have one now.
+
+One difference from `debug/buildinfo` is kept and stated: the stream takes the first aligned
+magic in a writable segment, where the standard library goes to the section by name. They agree
+on all 98 binaries measured (24 from images, 74 built). They could differ on an externally
+linked binary whose C or pointer-carrying data, which precedes the build info there, holds the
+14 magic bytes at a 16-aligned address; none was found.
+
 **Found by the review of the branch, and fixed in it.** A hardlinked manifest under one of the
 pass's other roots (`usr/lib`, `usr/local/lib`, `usr/libexec`) was read by nobody and reported by
 nobody; hardlinks resolved one by one cost 49 seconds for 5,000 of them in a 100,000-entry layer,
@@ -10731,7 +10806,7 @@ manifest with it; an unresolved Python hardlink marked the npm record. One defec
 this decision was fixed with it, because the name a read ends at made it exact: two names under
 the npm roots that reach one file by different spellings were two packages, and are one.
 
-**Gives up, each disclosed.** Java archives and Go binaries elsewhere (stage 2). A hardlinked
+**Gives up, each disclosed.** Java archives (the second half of stage 2). A hardlinked
 manifest whose target is itself a link, or sits behind a symlinked directory, is listed unread.
 A Java archive directly in a bin directory is not counted. Packages
 reached only through a symbolic link outside the npm roots: an npm workspace package
