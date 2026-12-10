@@ -52,6 +52,14 @@ type Package struct {
 	// an explicit vendor was merged with one that stated none. An empty
 	// override means the named vendor gave no source.
 	VEXDebSource *SourcePackage `json:"-"`
+	// GoOS and GoArch are the platform a Go binary's build info says it was
+	// built for (its "build GOOS=" and "build GOARCH=" settings), in Go's
+	// own spelling, or "" where the scan does not know: an SBOM, a go.mod,
+	// a binary whose build info carries no settings. Read by the matcher to
+	// hold a Go advisory to the platforms it names (D181); never part of a
+	// lookup key. Separate from Arch, which is the distro's word.
+	GoOS   string `json:"-"`
+	GoArch string `json:"-"`
 	// Arch is the architecture the package database records (apk A:, dpkg
 	// Architecture:, rpm ARCH, pacman %ARCH%). Read to spell the purl's
 	// "arch" qualifier (D121) and to tell the system's architecture for an

@@ -706,7 +706,30 @@ type Result struct {
 	// finding does not trip --fail-on precisely because it is no longer in
 	// Findings, but it stays visible in the report.
 	Suppressed []Suppressed
+	// NotApplicable is matches the advisory's own author limits to a
+	// platform the package is not on (D181): the version is in the range,
+	// and the record says the flaw does not exist where this binary runs.
+	// Unlike Suppressed, Match populates it: it is a statement of the data,
+	// not of the user. It never gates and is never a finding, and every
+	// renderer shows it, for the reason Suppressed is shown. A vulnerability
+	// another record still reports for the same package is not listed here:
+	// the finding stands and says so itself.
+	NotApplicable []NotApplicable
 }
+
+// NotApplicable is one match set aside because the record does not apply to
+// the package's platform. Finding is what would have been reported, so a
+// renderer shows it in a finding's own terms; Reason names both platforms.
+type NotApplicable struct {
+	Finding Finding
+	Reason  string
+	// Cause is why the record does not apply. "platform" is the only value:
+	// a Go record's GOOS/GOARCH condition against the binary's build info.
+	Cause string
+}
+
+// NotApplicablePlatform is NotApplicable.Cause for a platform condition.
+const NotApplicablePlatform = "platform"
 
 // Suppressed is one finding a user waiver exonerated, paired with the reason
 // that waiver gave. The reason is mandatory (an ignore rule with no stated
@@ -985,6 +1008,9 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// exists to establish. Given A(CVE-1), B(CVE-2), C(CVE-1, CVE-2):
 		// arriving A, B, C yields two findings and C, A, B yields one.
 		group := make(map[string]int)
+		// D181: this package's matches set aside by platform, settled once
+		// its findings are known (below the lookups).
+		var offPlatform []NotApplicable
 
 		for _, lookupName := range names {
 			wantName := pkgmeta.NormalizeName(p.Ecosystem, lookupName)
@@ -1139,6 +1165,36 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						// package actually carry (D10) — a report telling
 						// someone to upgrade must name the real fix build.
 						evalCmp = moduleTailComparer{inner: cmp}
+					}
+					// D181: an entry the Go database limits to other platforms
+					// than the one this binary was built for. It is judged all
+					// the same, so that what is set aside is a match and not
+					// every record that names the module; a bound that cannot
+					// be read leaves nothing to say about an entry that would
+					// not have applied.
+					if !goPlatformApplies(aff.GoPlatforms, p.GoOS, p.GoArch) {
+						if hit, ev, _, err := version.AffectsVersion(evalCmp, compareVersion, aff); err == nil && hit {
+							band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
+							offPlatform = append(offPlatform, NotApplicable{
+								Finding: Finding{
+									Package:     p,
+									Advisory:    a,
+									Evidence:    ev,
+									MatchedName: lookupName,
+									Severity:    band,
+									Score:       score,
+									Ratings: []Rating{{Database: a.Database, AdvisoryID: a.ID, Severity: band,
+										Score: score, FromCVSSv2: fromV2, Fixed: ev.Fixed, FixState: fixStateOf(ev)}},
+									Identifiers: lookupIDs(a),
+									self:        selfOf(a),
+									related:     relatedOf(a),
+									pkg:         pkgIndex,
+								},
+								Reason: goPlatformReason(a.ID, aff.GoPlatforms, p.GoOS, p.GoArch),
+								Cause:  NotApplicablePlatform,
+							})
+						}
+						continue
 					}
 					aff = readAtInstalledEpoch(ownMinorOnly(aff, compareVersion), compareVersion)
 					hit, ev, unreadable, err := version.AffectsVersion(evalCmp, compareVersion, aff)
@@ -1315,6 +1371,24 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				}
 			}
 		}
+		// D181: a match set aside by platform is reported as not applicable
+		// only when nothing else reports the vulnerability for this package.
+		// Another record of it that matched (its GHSA twin states no
+		// platform), or another entry of the same record that applies here,
+		// is a finding, and a finding beside "not applicable" for one
+		// vulnerability would be two answers.
+		for _, na := range offPlatform {
+			a := na.Finding.Advisory
+			if seen[a.ID] || len(groupsOf(group, identifiers(a))) > 0 {
+				continue
+			}
+			if slices.ContainsFunc(res.NotApplicable, func(o NotApplicable) bool {
+				return o.Finding.pkg == pkgIndex && o.Finding.Advisory.ID == a.ID
+			}) {
+				continue
+			}
+			res.NotApplicable = append(res.NotApplicable, na)
+		}
 	}
 
 	// Drop the entries absorb emptied. Deferred to here because group's values
@@ -1337,6 +1411,29 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 	}
 	sortFindings(res.Findings)
 	sortSkipped(res.Skipped)
+	// The record's other authorities are attached as on a finding, so the
+	// report shows what was set aside at the severity it would have had.
+	for i := range res.NotApplicable {
+		f := &res.NotApplicable[i].Finding
+		f.Identifiers = dedupSorted(f.Identifiers)
+		if err := m.annotate(f, sevMemo); err != nil {
+			return Result{}, err
+		}
+		sortRatings(f.Ratings)
+	}
+	sort.SliceStable(res.NotApplicable, func(i, j int) bool {
+		a, b := res.NotApplicable[i].Finding, res.NotApplicable[j].Finding
+		if a.Package.Name != b.Package.Name {
+			return a.Package.Name < b.Package.Name
+		}
+		if a.Package.Version != b.Package.Version {
+			return a.Package.Version < b.Package.Version
+		}
+		if a.Advisory.ID != b.Advisory.ID {
+			return a.Advisory.ID < b.Advisory.ID
+		}
+		return locationKey(a.Package) < locationKey(b.Package)
+	})
 	return res, nil
 }
 
@@ -1946,7 +2043,9 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 	for _, aff := range in {
 		// Entries of different architecture scopes stay apart: merged, one
 		// architecture's fix would judge another's system (L4).
-		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom, strings.Join(aff.Arches, ",")}
+		// Nor do entries limited to different Go platforms (D181).
+		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom,
+			strings.Join(aff.Arches, ",") + "|" + goPlatformKey(aff.GoPlatforms)}
 		i, ok := at[k]
 		if !ok {
 			at[k] = len(out)

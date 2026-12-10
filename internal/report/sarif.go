@@ -129,6 +129,16 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	}
 
 	var notes []sarifNotification
+	// D181: a match set aside by platform is a notification and not a
+	// result. A result is an alert in code scanning, and this is the record's
+	// own statement that there is nothing to act on; the file still says it.
+	for _, na := range res.NotApplicable {
+		notes = append(notes, sarifNotification{
+			Level: "note",
+			Message: sarifText{Text: fmt.Sprintf("%s %s: %s is not applicable (%s: %s)",
+				na.Finding.Package.Name, na.Finding.Package.Version, na.Finding.Advisory.ID, na.Cause, na.Reason)},
+		})
+	}
 	if len(res.Skipped) > 0 {
 		rules = append(rules, notEvaluatedRule())
 		for _, s := range res.Skipped {

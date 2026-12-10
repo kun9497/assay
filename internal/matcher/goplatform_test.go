@@ -1,0 +1,213 @@
+package matcher
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/pkgmeta"
+)
+
+func goRange(fixed string) []advisory.Range {
+	return []advisory.Range{{Type: advisory.RangeSemver,
+		Events: []advisory.Event{{Introduced: "0"}, {Fixed: fixed}}}}
+}
+
+// windowsOnly is GO-2026-6604's shape: a standard-library record both of
+// whose imports the Go database limits to windows.
+func windowsOnly() advisory.Advisory {
+	return advisory.Advisory{
+		ID: "GO-2099-0001", Database: "GO", Aliases: []string{"CVE-2099-10001"},
+		Affected: []advisory.Affected{{Ecosystem: "Go", Name: "stdlib", Ranges: goRange("1.26.9"),
+			GoPlatforms: []advisory.GoPlatform{{GOOS: []string{"windows"}}}}},
+	}
+}
+
+func stdlibOn(goos, goarch string) pkgmeta.Package {
+	return pkgmeta.Package{Name: "stdlib", Version: "1.26.8", Type: "golang", Ecosystem: "Go",
+		GoOS: goos, GoArch: goarch, Locations: []pkgmeta.Location{{Path: "app"}}}
+}
+
+func matchOne(t *testing.T, s fakeStore, pkgs ...pkgmeta.Package) Result {
+	t.Helper()
+	res, err := New(s).Match(pkgmeta.Target{Packages: pkgs})
+	if err != nil {
+		t.Fatalf("Match: %v", err)
+	}
+	return res
+}
+
+// D181, the caller first: a record limited to windows is not a finding on a
+// binary built for linux, is one on a binary built for windows, and is one
+// where the scan does not know the platform. Set aside, it is not dropped:
+// it is returned with both platforms named.
+func TestMatch_GoPlatform_AWindowsOnlyRecord(t *testing.T) {
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {windowsOnly()}}}
+
+	res := matchOne(t, s, stdlibOn("linux", "amd64"))
+	if len(res.Findings) != 0 || len(res.Skipped) != 0 {
+		t.Fatalf("linux binary: findings %d, skipped %d; want neither", len(res.Findings), len(res.Skipped))
+	}
+	if len(res.NotApplicable) != 1 {
+		t.Fatalf("linux binary: NotApplicable = %d, want 1", len(res.NotApplicable))
+	}
+	na := res.NotApplicable[0]
+	if na.Finding.Advisory.ID != "GO-2099-0001" || na.Cause != NotApplicablePlatform || na.Finding.Evidence.Fixed != "1.26.9" {
+		t.Errorf("not applicable = %s, cause %q, fixed %q", na.Finding.Advisory.ID, na.Cause, na.Finding.Evidence.Fixed)
+	}
+	const want = "GO-2099-0001 is limited to GOOS windows by the Go vulnerability database; this binary's build info says it was built for linux/amd64"
+	if na.Reason != want {
+		t.Errorf("reason = %q\n  want  %q", na.Reason, want)
+	}
+
+	for _, p := range []pkgmeta.Package{stdlibOn("windows", "amd64"), stdlibOn("", "")} {
+		res := matchOne(t, s, p)
+		if len(res.Findings) != 1 || len(res.NotApplicable) != 0 {
+			t.Errorf("GOOS %q: findings %d, not applicable %d; want the finding", p.GoOS, len(res.Findings), len(res.NotApplicable))
+		}
+	}
+}
+
+// A version past the fix is nothing at all: what is set aside is a match,
+// not every platform-limited record that names the module.
+func TestMatch_GoPlatform_OnlyAMatchIsSetAside(t *testing.T) {
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {windowsOnly()}}}
+	p := stdlibOn("linux", "amd64")
+	p.Version = "1.26.9"
+	if res := matchOne(t, s, p); len(res.Findings)+len(res.NotApplicable)+len(res.Skipped) != 0 {
+		t.Errorf("fixed version: %d findings, %d not applicable, %d skipped; want nothing",
+			len(res.Findings), len(res.NotApplicable), len(res.Skipped))
+	}
+}
+
+// The GHSA twin of a platform-limited record states no platform, and it
+// still matches: the vulnerability is a finding, with both records' ratings,
+// and is not also listed as not applicable.
+func TestMatch_GoPlatform_AnotherRecordStillReports(t *testing.T) {
+	const mod = "github.com/quic-go/quic-go"
+	goRec := advisory.Advisory{ID: "GO-2099-0002", Database: "GO", Aliases: []string{"CVE-2099-10002", "GHSA-aaaa-bbbb-cccc"},
+		Affected: []advisory.Affected{{Ecosystem: "Go", Name: mod, Ranges: goRange("0.48.2"),
+			GoPlatforms: []advisory.GoPlatform{{GOOS: []string{"linux"}}}}}}
+	ghsa := advisory.Advisory{ID: "GHSA-aaaa-bbbb-cccc", Database: "GHSA", Aliases: []string{"CVE-2099-10002"},
+		Affected: []advisory.Affected{{Ecosystem: "Go", Name: mod, Ranges: goRange("0.48.2")}}}
+	p := pkgmeta.Package{Name: mod, Version: "v0.48.1", Type: "golang", Ecosystem: "Go", GoOS: "windows", GoArch: "amd64"}
+	for name, order := range map[string][]advisory.Advisory{"GO first": {goRec, ghsa}, "GHSA first": {ghsa, goRec}} {
+		s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00" + mod: order}}
+		res := matchOne(t, s, p)
+		if len(res.Findings) != 1 || res.Findings[0].Advisory.ID != "GHSA-aaaa-bbbb-cccc" || len(res.NotApplicable) != 0 {
+			t.Errorf("%s: findings %d, not applicable %d; want the GHSA finding alone", name, len(res.Findings), len(res.NotApplicable))
+		}
+	}
+	// With no twin the same record is set aside.
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00" + mod: {goRec}}}
+	if res := matchOne(t, s, p); len(res.Findings) != 0 || len(res.NotApplicable) != 1 {
+		t.Errorf("no twin: findings %d, not applicable %d; want one set aside", len(res.Findings), len(res.NotApplicable))
+	}
+}
+
+// One record, two entries for the module: one limited to windows, one with
+// no condition. They are judged apart, and the unconditioned one is a
+// finding on linux; merged, the condition of the first would have decided
+// for both, or been lost for both.
+func TestMatch_GoPlatform_EntriesOfDifferentPlatformsAreJudgedApart(t *testing.T) {
+	const mod = "example.com/m"
+	rec := advisory.Advisory{ID: "GO-2099-0003", Database: "GO",
+		Affected: []advisory.Affected{
+			{Ecosystem: "Go", Name: mod, Ranges: goRange("1.5.0"), GoPlatforms: []advisory.GoPlatform{{GOOS: []string{"windows"}}}},
+			{Ecosystem: "Go", Name: mod, Ranges: goRange("1.2.0")},
+		}}
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00" + mod: {rec}}}
+	on := func(v string) pkgmeta.Package {
+		return pkgmeta.Package{Name: mod, Version: v, Type: "golang", Ecosystem: "Go", GoOS: "linux", GoArch: "arm64"}
+	}
+	// Below both fixes: the unconditioned entry reports it, at ITS fix, and
+	// the record is not also listed as not applicable.
+	res := matchOne(t, s, on("v1.1.0"))
+	if len(res.Findings) != 1 || res.Findings[0].Evidence.Fixed != "1.2.0" || len(res.NotApplicable) != 0 {
+		t.Fatalf("v1.1.0: findings %+v, not applicable %d; want one finding fixed at 1.2.0", res.Findings, len(res.NotApplicable))
+	}
+	// Between them: only the windows entry holds it.
+	res = matchOne(t, s, on("v1.3.0"))
+	if len(res.Findings) != 0 || len(res.NotApplicable) != 1 {
+		t.Errorf("v1.3.0: findings %d, not applicable %d; want one set aside", len(res.Findings), len(res.NotApplicable))
+	}
+}
+
+// The same binary's package at two places is two answers; one advisory for
+// one package is listed once.
+func TestMatch_GoPlatform_OnePerPackage(t *testing.T) {
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {windowsOnly()}}}
+	a, b := stdlibOn("linux", "amd64"), stdlibOn("linux", "amd64")
+	b.Locations = []pkgmeta.Location{{Path: "other"}}
+	if res := matchOne(t, s, a, b); len(res.NotApplicable) != 2 {
+		t.Errorf("NotApplicable = %d, want 2: one per package", len(res.NotApplicable))
+	}
+}
+
+// A platform-limited entry whose bound cannot be read would not have applied
+// to this binary: nothing is skipped on its account. On a binary it does
+// apply to, the skip is reported as ever.
+func TestMatch_GoPlatform_AnUnreadableBoundOffPlatformIsNotASkip(t *testing.T) {
+	rec := windowsOnly()
+	rec.Affected[0].Ranges = goRange("not-a-version")
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {rec}}}
+	if res := matchOne(t, s, stdlibOn("linux", "amd64")); len(res.Skipped)+len(res.NotApplicable)+len(res.Findings) != 0 {
+		t.Errorf("linux: skipped %d, not applicable %d, findings %d; want nothing", len(res.Skipped), len(res.NotApplicable), len(res.Findings))
+	}
+	if res := matchOne(t, s, stdlibOn("windows", "amd64")); len(res.Skipped) != 1 {
+		t.Errorf("windows: skipped %d, want 1", len(res.Skipped))
+	}
+}
+
+func TestGoPlatformApplies(t *testing.T) {
+	win := []advisory.GoPlatform{{GOOS: []string{"windows"}}}
+	jsWasm := []advisory.GoPlatform{{GOOS: []string{"js"}, GOARCH: []string{"wasm"}}}
+	arches := []advisory.GoPlatform{{GOARCH: []string{"amd64", "arm64"}}}
+	two := []advisory.GoPlatform{{GOOS: []string{"windows"}}, {GOOS: []string{"darwin"}, GOARCH: []string{"arm64"}}}
+	for _, c := range []struct {
+		name         string
+		platforms    []advisory.GoPlatform
+		goos, goarch string
+		want         bool
+	}{
+		{"no condition", nil, "linux", "amd64", true},
+		{"os in the list", win, "windows", "amd64", true},
+		{"os not in the list", win, "linux", "amd64", false},
+		{"os unknown", win, "", "amd64", true},
+		{"both unknown", win, "", "", true},
+		{"os and arch both hold", jsWasm, "js", "wasm", true},
+		{"os holds, arch does not", jsWasm, "js", "amd64", false},
+		{"arch holds, os does not", jsWasm, "linux", "wasm", false},
+		{"os unknown, arch does not hold", jsWasm, "", "amd64", false},
+		{"os does not hold, arch unknown", jsWasm, "linux", "", false},
+		{"arch second in its list", arches, "linux", "arm64", true},
+		{"arch not in its list", arches, "linux", "s390x", false},
+		{"arch unknown", arches, "linux", "", true},
+		{"second import holds", two, "darwin", "arm64", true},
+		{"neither import holds", two, "darwin", "amd64", false},
+	} {
+		if got := goPlatformApplies(c.platforms, c.goos, c.goarch); got != c.want {
+			t.Errorf("%s: goPlatformApplies(%v, %q, %q) = %v, want %v", c.name, c.platforms, c.goos, c.goarch, got, c.want)
+		}
+	}
+}
+
+func TestGoPlatformReason(t *testing.T) {
+	for _, c := range []struct {
+		platforms    []advisory.GoPlatform
+		goos, goarch string
+		want         string
+	}{
+		{[]advisory.GoPlatform{{GOOS: []string{"js"}, GOARCH: []string{"wasm"}}}, "linux", "amd64",
+			"limited to GOOS js with GOARCH wasm by the Go vulnerability database; this binary's build info says it was built for linux/amd64"},
+		{[]advisory.GoPlatform{{GOARCH: []string{"amd64", "arm64"}}}, "", "s390x",
+			"limited to GOARCH amd64 or arm64 by the Go vulnerability database; this binary's build info says it was built for GOARCH s390x"},
+		{[]advisory.GoPlatform{{GOOS: []string{"windows"}}, {GOOS: []string{"darwin"}}, {GOOS: []string{"windows"}}}, "linux", "",
+			"limited to GOOS windows; GOOS darwin by the Go vulnerability database; this binary's build info says it was built for linux"},
+	} {
+		got := goPlatformReason("GO-1", c.platforms, c.goos, c.goarch)
+		if !strings.HasPrefix(got, "GO-1 is ") || strings.TrimPrefix(got, "GO-1 is ") != c.want {
+			t.Errorf("reason = %q\n  want GO-1 is %q", got, c.want)
+		}
+	}
+}

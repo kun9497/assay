@@ -101,6 +101,28 @@ type Affected struct {
 	// not know which packages of a module a build imports. Additive like
 	// ModuleStream.
 	Imports []string `json:"imports,omitempty"`
+	// GoPlatforms is the platforms a Go record limits this entry to, one
+	// element per import the record lists (OSV's
+	// ecosystem_specific.imports[].goos / goarch), or none when the entry
+	// applies everywhere (D181). It is set only when EVERY import of the
+	// entry states a condition: an entry with one unconditioned import
+	// applies on every platform through that import, and the scan does not
+	// know which imports a build uses. GO-2026-6604 limits both of its
+	// imports to windows; read without it, a Windows-only standard-library
+	// flaw was reported critical on every Linux binary. The matcher reads it
+	// against the platform a Go binary's build info states
+	// (pkgmeta.Package.GoOS / GoArch) and applies the entry when that is
+	// unknown. Additive like ModuleStream: a database built before the field
+	// reads as "applies everywhere", which is what it did.
+	GoPlatforms []GoPlatform `json:"go_platforms,omitempty"`
+}
+
+// GoPlatform is one import's platform condition in a Go record: the GOOS
+// values and the GOARCH values it is limited to. An empty list is no limit on
+// that axis.
+type GoPlatform struct {
+	GOOS   []string `json:"goos,omitempty"`
+	GOARCH []string `json:"goarch,omitempty"`
 }
 
 // RangeType mirrors OSV. GIT ranges carry commit SHAs, not versions, and must
