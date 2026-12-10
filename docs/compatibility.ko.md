@@ -159,6 +159,10 @@
   이제 `none`(패키지 데이터베이스가 없고 이미지에 OS의 흔적도 없음)이나 `not-read`(배포판을
   밝히는 `os-release` 같은 OS의 흔적은 있는데 스캔이 읽을 수 있는 데이터베이스가 없음. 이때 문서의
   `unread[]`에는 경로 `(OS package database)`가 이유와 함께 들어감)가 될 수 있습니다. 이런 이미지는 이전에는 exit 2였습니다(D183).
+- 스키마 32 (추가): `findings[].advisedFix`(D185)는 finding에 묶인 모든 레코드를 해소하는 버전이며,
+  `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
+  `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
+  finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
 
 ## provenance sidecar, status.json, `db status`
 
