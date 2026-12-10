@@ -12,6 +12,67 @@ Read alongside the Architecture section of [the design doc](DESIGN.md).
 
 ## Deferred work
 
+### Reading a GHSA Go range through the Go database's module versions — **measured and withdrawn**
+
+Tried on 2026-12-10 as D182 (PR #463, closed unmerged), and taken back the same day on a
+measurement. Recorded so it is not tried again without new information.
+
+**The case.** `grafana/grafana:13.4.0` carries `github.com/grafana/tempo` at
+`v1.5.1-0.20260910130453-bcfe9f230c1d`, and assay reports CVE-2026-21728 and CVE-2026-28377 on
+it, both high. Tempo ships as 2.10 from a module at v1.5. The GHSA records state `[1.3.0, 2.8.4)`
+and `[0, 2.10.3)`, the product's versions, which hold every v1 module build. The Go database's
+records of the same CVEs list those windows under `ecosystem_specific.custom_ranges` and restate
+each fix as a module pseudo-version, which the installed build is past. Neither Trivy nor Grype
+reports the two. They are false positives, and they are still reported.
+
+**What was built.** A window of another record that ends where one of the Go record's
+`custom_ranges` windows ends was judged on the Go record's module ranges, when those were all
+bounded. It cleared the tempo pair. 19 mutations were caught; the unit tests were sound.
+
+**Why it was withdrawn.** The rule read `custom_ranges` as "product versions". The field is
+"versions the module proxy does not know", and that is also a window on the module's OWN
+version line whose end the proxy does not serve: an unpublished patch tag, a pseudo-version
+written without `+incompatible`, a release line cut before the `/vN` path. The Go record's
+module ranges then say nothing about that window, the rule replaced it with them, and an
+affected version was held by neither record. Run over the real corpus (OSV `Go/all.zip` of
+2026-12-10: 166 modules with `custom_ranges`, 17,872 probe versions, 87 translating pairs):
+
+| | |
+|---|---|
+| (module, vulnerability) groups that lose a finding | 56, over 21 modules |
+| ...losing only versions past the module fix, or versions the proxy cannot serve (intended) | 37 |
+| ...losing versions that are no version of the module | 2 |
+| ...losing affected versions the proxy serves (silent false negatives) | **17** |
+| No finding turned into a finding | 0 |
+
+The 17: `go.etcd.io/etcd/v3` 3.4.x (CVE-2026-33343, CVE-2026-33413, reviewed Go records),
+`github.com/fleetdm/fleet/v4` 4.73.3 and 4.43.4 (reviewed), `github.com/mattermost/mattermost-server`
+4.0.0 and eight more 2017 CVEs, `github.com/mattermost/mattermost` 10.11.5,
+`go.temporal.io/server` 1.29.0-135.0, `github.com/grafana/grafana` 6.1.6 (CVE-2025-1088),
+`github.com/zitadel/zitadel` 1.83.4 (CVE-2024-28855). Nothing was skipped or set aside for
+them. A second miss of the same kind: an SBOM that names the main module at the product's
+version (`github.com/grafana/tempo` v2.8.3, as a generator reading the release tag writes it)
+lost the finding the GHSA range rightly gave it.
+
+**Narrower forms were tried on the same cases.** "Only when the installed version is a
+pseudo-version" still loses etcd's 2020 pseudo-version. "Only when the installed version is
+past the Go record's last module fix" still loses grafana 6.1.6 and zitadel 1.83.4. The records
+do not say which `custom_ranges` window is the product's and which is the module's own, so no
+rule over the records alone tells them apart.
+
+**What stays.** The matcher judges each record on its own and reports when any one's range
+holds. For the tempo pair that is two false positives a user can waive (`.assay.yaml`, with the
+Go record's fix as the reason); for the 17 groups it is the finding. Also measured and left
+alone: of 5,145 (GO, GHSA) pairs naming the same module, 1,557 state different ranges, and in
+1,333 the Go range is the wider one, so the union reports them either way. "A reviewed Go
+record decides the module's range" would change 78 reviewed pairs and drop windows a GHSA
+record has and an older Go record lacks (cometbft `[0.34.28, 0.34.29)`, docker/docker
+`[0, 23.0.11)`).
+
+**Revisit when** the Go database marks a `custom_ranges` window as product-versioned in a field
+of its own, or a source appears that maps a module's product versions to its module versions.
+Until then a finding is cheaper than a miss.
+
 ### Per-component SARIF results for cataloger skips
 
 D158 puts one aggregate `assay/not-evaluated` result per cataloger counter into SARIF:
