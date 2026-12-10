@@ -133,8 +133,10 @@ func (img *Image) noteUnresolved(p, reason string) {
 // zero bytes, so a reader that treats it as a file reports "found it, here is
 // nothing" for a path it never resolved.
 //
-// Nothing is written to disk. A scan wants a couple of files out of each layer,
-// so the tar is streamed and the wanted entries copied out in passing. Path
+// Nothing is extracted to disk. A scan wants a couple of files out of each layer,
+// so the tar is streamed and the wanted entries copied out in passing. (Since
+// D186 a registry layer's compressed blob is held in a temporary file between
+// passes, spool.go; it is the blob as sent, never an entry of it.) Path
 // traversal, symlink escape, and archive bombs are extraction vulnerabilities;
 // not extracting removes the class rather than defending against it.
 //

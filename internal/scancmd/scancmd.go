@@ -1505,6 +1505,8 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 		}
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, nil, creds, nil, err
 	}
+	// Every pass over the image is made below, inside catalogFromImage.
+	defer img.Close()
 	if c := img.Credentials; c.Source != source.CredentialsNone {
 		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
 	}

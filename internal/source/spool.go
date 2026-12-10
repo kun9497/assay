@@ -1,0 +1,171 @@
+package source
+
+import (
+	"errors"
+	"io"
+	"os"
+	"sync/atomic"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+)
+
+// MaxSpoolBytes is the most temporary disk one registry scan uses to hold
+// compressed layers between passes (D186). A layer that does not fit in what
+// is left of it is streamed from the registry on every pass, as every layer
+// was before. A variable for the reason MaxFileBytes is one: a test lowers it.
+var MaxSpoolBytes int64 = 2 << 30
+
+// spoolTemp makes the file a layer is held in. A variable so a test can make
+// it fail and can count what was made. The file it returns has no name
+// anyone else can open and is gone when it is closed or the process ends,
+// whichever way it ends (spool_unix.go, spool_windows.go).
+var spoolTemp = unlinkedTemp
+
+// layerSpool holds a registry image's compressed layers on disk for one scan
+// (D186).
+//
+// A scan reads an image in several passes over every layer, and a registry
+// layer's Open is a new blob request each time: 84 requests for a 14-layer
+// image, 65 of that scan's 68 seconds. With the spool the first pass that
+// opens a layer writes its compressed blob to a temporary file and every pass
+// reads the file.
+//
+// What it does not change: nothing is extracted (the file is the blob as the
+// registry sent it, so walk.go's reason for not writing to disk still holds),
+// every pass still decompresses, drains to EOF and is held to the diff id
+// (D123), and the one download is held to the manifest's digest and size by
+// the library as each of the several were.
+//
+// It can only fall back, never fail a scan that would have run: a temporary
+// file that cannot be made or written, or a layer past the budget, is read
+// from the registry as before. A registry error is returned to the pass that
+// met it and is not remembered, so the next pass asks again, as before.
+//
+// Not safe for concurrent use, like the Image it belongs to.
+type layerSpool struct {
+	files []*os.File
+	used  int64
+	// off is set when the temporary directory refused a file or a write:
+	// asking again for every remaining layer would fail the same way.
+	off bool
+}
+
+// spoolOpen counts the temporary files held across every image in the
+// process, for SpoolFilesOpen.
+var spoolOpen atomic.Int64
+
+// SpoolFilesOpen is how many temporary layer files are held right now. The
+// files have no name to look for, so this is how a test of a caller sees
+// that it released them.
+func SpoolFilesOpen() int64 { return spoolOpen.Load() }
+
+// close releases every file, which removes it.
+func (s *layerSpool) close() {
+	if s == nil {
+		return
+	}
+	for _, f := range s.files {
+		f.Close()
+		spoolOpen.Add(-1)
+	}
+	s.files = nil
+}
+
+// spooledLayer is one registry layer read through the spool.
+type spooledLayer struct {
+	sp     *layerSpool
+	remote v1.Layer
+	// local is the layer read back from the temporary file, once it is there.
+	local v1.Layer
+}
+
+// uncompressed is the layer's tar stream: from the file when the blob is
+// held, from the registry when it could not be.
+func (l *spooledLayer) uncompressed() (io.ReadCloser, error) {
+	if l.local == nil && !l.sp.off {
+		if err := l.fetch(); err != nil {
+			return nil, err
+		}
+	}
+	if l.local != nil {
+		return l.local.Uncompressed()
+	}
+	return l.remote.Uncompressed()
+}
+
+// fetch writes the compressed blob to a temporary file. It returns an error
+// only for what the registry did; anything the local disk did leaves local
+// nil, and the caller streams.
+func (l *spooledLayer) fetch() error {
+	// The manifest's size, which costs no request. The library holds the
+	// download to it, so a blob cannot grow past what was budgeted here.
+	size, err := l.remote.Size()
+	if err != nil || size < 0 || size > MaxSpoolBytes-l.sp.used {
+		return nil
+	}
+	f, err := spoolTemp()
+	if err != nil {
+		l.sp.off = true
+		return nil
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			f.Close()
+		}
+	}()
+
+	rc, err := l.remote.Compressed()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	// Not io.Copy: which side failed decides what happens next, and io.Copy
+	// returns either side's error as one value.
+	n, werr, rerr := copyTelling(f, rc)
+	if rerr != nil {
+		return rerr
+	}
+	if werr != nil {
+		l.sp.off = true
+		return nil
+	}
+	local, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
+		return io.NopCloser(io.NewSectionReader(f, 0, n)), nil
+	})
+	if err != nil {
+		l.sp.off = true
+		return nil
+	}
+	keep = true
+	l.sp.files = append(l.sp.files, f)
+	spoolOpen.Add(1)
+	l.sp.used += n
+	l.local = local
+	return nil
+}
+
+// copyTelling copies src to dst and says which side stopped it.
+func copyTelling(dst io.Writer, src io.Reader) (n int64, werr, rerr error) {
+	buf := make([]byte, 64<<10)
+	for {
+		m, err := src.Read(buf)
+		if m > 0 {
+			w, e := dst.Write(buf[:m])
+			n += int64(w)
+			if e != nil {
+				return n, e, nil
+			}
+			if w < m {
+				return n, io.ErrShortWrite, nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return n, nil, nil
+		}
+		if err != nil {
+			return n, nil, err
+		}
+	}
+}

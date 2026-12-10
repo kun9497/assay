@@ -138,7 +138,13 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 			return nil, fmt.Errorf("%s: %w", ref, err)
 		}
 	}
-	out, err := fromV1(img)
+	// Only a registry's layers cost a request per pass (D186); a tarball and
+	// a layout are already files.
+	var sp *layerSpool
+	if classify(ref) == kindRegistry {
+		sp = &layerSpool{}
+	}
+	out, err := fromV1(img, sp)
 	if err != nil {
 		if creds.kc != nil {
 			err = asAuthError(err, ref, creds.kc)
@@ -700,7 +706,7 @@ func checkConfigDescriptor(m *v1.Manifest) error {
 	return nil
 }
 
-func fromV1(img v1.Image) (*Image, error) {
+func fromV1(img v1.Image, sp *layerSpool) (*Image, error) {
 	ls, err := img.Layers()
 	if err != nil {
 		return nil, fmt.Errorf("read layers: %w", err)
@@ -709,8 +715,12 @@ func fromV1(img v1.Image) (*Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Image{Layers: make([]Layer, 0, len(ls))}
+	out := &Image{Layers: make([]Layer, 0, len(ls)), spool: sp}
 	for i, l := range ls {
+		uncompressed := l.Uncompressed
+		if sp != nil {
+			uncompressed = (&spooledLayer{sp: sp, remote: l}).uncompressed
+		}
 		// DiffID, not Digest: Digest is the compressed blob's digest and is a
 		// different value for the same layer. Taken from the config rather
 		// than l.DiffID(), which for a local layer may be computed from the
@@ -729,7 +739,7 @@ func fromV1(img v1.Image) (*Image, error) {
 			// to its diff id (D123) -- including oci-dir and docker-archive,
 			// whose blobs the library never verifies.
 			Open: func() (io.ReadCloser, error) {
-				rc, err := l.Uncompressed()
+				rc, err := uncompressed()
 				if err != nil {
 					return nil, err
 				}

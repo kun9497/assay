@@ -81,7 +81,7 @@ func TestFromV1_EachLayerOpensItsOwnBytes(t *testing.T) {
 	img, err := fromV1(fakeImage{layers: []fakeLayer{
 		{diff: sha256Of("layer-a"), body: "layer-a"},
 		{diff: sha256Of("layer-b"), body: "layer-b"},
-	}})
+	}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestFromV1_EachLayerOpensItsOwnBytes(t *testing.T) {
 // and produce a plausible-looking hex string that matches nothing syft reports.
 func TestFromV1_UsesDiffIDNotDigest(t *testing.T) {
 	diff := sha256Of("x")
-	img, err := fromV1(fakeImage{layers: []fakeLayer{{diff: diff, body: "x"}}})
+	img, err := fromV1(fakeImage{layers: []fakeLayer{{diff: diff, body: "x"}}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
