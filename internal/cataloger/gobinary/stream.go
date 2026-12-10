@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"runtime/debug"
 	"sort"
 
@@ -62,6 +63,12 @@ const (
 // Every writable segment is scanned, not the first alone as the stdlib
 // fallback does: in a position-independent build the blob is not in the
 // first.
+//
+// The first aligned magic found is taken, where debug/buildinfo goes to the
+// section by name. They agree on every binary measured (24 from images, 74
+// built); they could differ on an externally linked binary whose C or
+// pointer-carrying data, which precedes the build info there, happens to
+// hold the 14 magic bytes at a 16-aligned address.
 func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	s := &streamReader{r: r}
 	var ident [16]byte
@@ -77,7 +84,7 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	default:
 		return "", "", ErrNotGo
 	}
-	var phoff uint64
+	var phoff, ehsize uint64
 	var phentsize, phnum int
 	switch ident[4] {
 	case 1: // ELFCLASS32: the header is 52 bytes
@@ -85,6 +92,7 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 		if !s.full(h[:]) {
 			return "", "", ErrNotGo
 		}
+		ehsize = 52
 		phoff = uint64(order.Uint32(h[0x1c-16:]))
 		phentsize = int(order.Uint16(h[0x2a-16:]))
 		phnum = int(order.Uint16(h[0x2c-16:]))
@@ -96,6 +104,7 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 		if !s.full(h[:]) {
 			return "", "", ErrNotGo
 		}
+		ehsize = 64
 		phoff = order.Uint64(h[0x20-16:])
 		phentsize = int(order.Uint16(h[0x36-16:]))
 		phnum = int(order.Uint16(h[0x38-16:]))
@@ -133,25 +142,47 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].off < segs[j].off })
 
+	// The program headers normally follow the ELF header at once. A file
+	// whose table was moved behind its data (an ELF rewriter can leave it
+	// there) has been read past its writable segments before this point,
+	// and what they held cannot be scanned any more: that is a file this
+	// reader cannot answer for, not one that is not a Go binary (D180
+	// review). Bytes between the ELF header and the table that lie in a
+	// writable segment are what was passed unseen.
+	passedUnseen := false
 	for _, seg := range segs {
+		if end := seg.off + seg.size; phoff > ehsize && seg.off < phoff && end > ehsize && end >= seg.off {
+			passedUnseen = true
+		}
+	}
+
+	for _, seg := range segs {
+		end := seg.off + seg.size
+		if end < seg.off {
+			// A size that wraps: read to the end of the file.
+			end = ^uint64(0)
+		}
 		// A segment that starts before where the read already is overlaps
 		// one already scanned, or the headers: what is left of it is
 		// scanned from here.
 		start := seg.off
 		if start < s.pos {
-			if seg.off+seg.size <= s.pos {
+			if end <= s.pos {
 				continue
 			}
 			start = s.pos
 		}
 		if !s.skipTo(start) {
-			return "", "", ErrNotGo
+			break
 		}
-		blob, found := s.findBlob(seg.off+seg.size-start, seg.vaddr+(start-seg.off))
+		blob, found := s.findBlob(end-start, seg.vaddr+(start-seg.off))
 		if !found {
 			continue
 		}
 		return decodeBlob(blob)
+	}
+	if passedUnseen {
+		return "", "", fmt.Errorf("%w: its program headers follow its data, so whether it is a Go binary cannot be told from a stream", ErrNotStreamable)
 	}
 	return "", "", ErrNotGo
 }
@@ -200,6 +231,9 @@ func decodeString(b []byte) (string, []byte, bool) {
 type streamReader struct {
 	r   io.Reader
 	pos uint64
+	// buf is findBlob's chunk, allocated once: a crafted header naming
+	// tens of thousands of segments cost a fresh 64 KiB for each.
+	buf []byte
 }
 
 func (s *streamReader) full(b []byte) bool {
@@ -209,7 +243,10 @@ func (s *streamReader) full(b []byte) bool {
 }
 
 func (s *streamReader) skipTo(off uint64) bool {
-	if off < s.pos {
+	// A distance past int64 is no offset in any file; converted, it went
+	// negative, CopyN copied nothing and reported success, and the bytes
+	// where the read stood were taken for what was asked for.
+	if off < s.pos || off-s.pos > math.MaxInt64 {
 		return false
 	}
 	n, err := io.CopyN(io.Discard, s.r, int64(off-s.pos))
@@ -224,7 +261,10 @@ func (s *streamReader) skipTo(off uint64) bool {
 func (s *streamReader) findBlob(size, vaddr uint64) ([]byte, bool) {
 	const chunk = 64 << 10
 	magic := []byte(buildInfoMagic)
-	buf := make([]byte, 0, chunk+len(magic))
+	if s.buf == nil {
+		s.buf = make([]byte, 0, chunk+len(magic))
+	}
+	buf := s.buf[:0]
 	var base uint64 // offset within the segment of buf[0]
 	for remaining := size; ; {
 		// Search what is held.

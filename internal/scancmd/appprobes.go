@@ -424,26 +424,30 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			err error
 		)
 		switch {
-		case bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)):
-			// A Go binary the stream reader could not finish (D180 stage
-			// 2): said, never passed over as "not a Go binary".
-			goFound = true
-			unreadGo++
-			img.NoteUnresolved(b.path, "Go binary whose build info could not be read: "+string(b.file.Data[len(goUnreadTag):]))
-			continue
-		case bytes.HasPrefix(b.file.Data, []byte(goInfoTag)):
+		case bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)), bytes.HasPrefix(b.file.Data, []byte(goInfoTag)):
 			// Read as a stream: outside the bin directories, or in one and
 			// over the per-file limit.
 			inBinDir := isBinDirChild(b.path)
 			if !inBinDir {
 				// Rule 5: outside the bin directories a binary an OS
-				// package installed is the OS inventory's. In them D162
-				// stands and both are reported.
+				// package installed is the OS inventory's, whether or not
+				// its build info could be read (an owned one that could not
+				// was listed unread, for a file that is the OS package's
+				// to answer for; D180 review). In them D162 stands and
+				// both are reported.
 				if _, ok := owned.lookup(b.path, b.file.DiffID); ok {
 					goFound = true
 					goOSOwned++
 					continue
 				}
+			}
+			if bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)) {
+				// An executable the stream reader could not finish (D180
+				// stage 2): said, never passed over as "not a Go binary".
+				goFound = true
+				unreadGo++
+				img.NoteUnresolved(b.path, "executable whose Go build info could not be read: "+string(b.file.Data[len(goUnreadTag):]))
+				continue
 			}
 			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
 			t, s, err = gobinary.ParseInfo(vers, mod, b.path)
@@ -582,6 +586,12 @@ func wideCandidate(name string, h *tar.Header) bool {
 	}
 	manifest := wideManifestName(name)
 	if !manifest {
+		// An ownership list the rooted match declined (over the per-file
+		// limit) is not an executable to look into, execute bit or not:
+		// taken here it was read whole and failed the scan (D180 review).
+		if isOwnershipList(name) {
+			return false
+		}
 		// D180 stage 2: an executable anywhere may be a Go binary. It is
 		// not read whole: goDigest reads its build info from the stream.
 		return goStreamCandidate(name, h)
