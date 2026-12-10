@@ -298,6 +298,13 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// D160: the probes' half, in the record's own words, so the
 			// security tab says what WAS read and what still was not.
 			msg = "This image scan read OS packages and these application packages: " + read + "; " + notRead + " were not checked."
+			if missing := OSPackagesSentence(s); missing != "" {
+				// D183: the scan went on without an OS inventory.
+				msg = "This image scan read no OS package (" + missing + ") and these application packages: " + read + "; " + notRead + " were not checked."
+			}
+			if line := UnversionedGoLine(s); line != "" {
+				msg += " Also: " + line + "."
+			}
 		}
 		locations := targetLocations("image")
 		results = append(results, sarifResult{

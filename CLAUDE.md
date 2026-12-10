@@ -126,7 +126,12 @@ D181 a Go record the Go vulnerability database limits to a platform (`imports[].
 kept on `Affected.GoPlatforms`) is held against the `GOOS`/`GOARCH` a binary's build info states
 (`Package.GoOS`/`GoArch`); a match on another platform is returned in `Result.NotApplicable`
 (`notApplicable[]`, schema 30, never gating, shown by every renderer), an unknown platform
-applies as before, and a GHSA twin that states no platform still reports. Findings
+applies as before, and a GHSA twin that states no platform still reports. Since D183 an image
+with no OS package database is scanned when anything else was read (`osPackages` `none`, or
+`not-read` plus an `unread[]` entry when it names a distribution assay keys; nothing read at
+all is still exit 2), and a Go binary no OS package owns whose main module has no version is a
+counted skip listed under the Go record's `unversioned` (schema 31) -- reading that version
+from linker flags, as Trivy does, is not built. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 30 |
+| `report` | `assay scan --output json` | `schemaVersion` | 31 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -169,6 +169,14 @@ it relied on:
   empty when there is none. Nothing in it gates or is counted in `summary.findings`. Findings
   change with it once the database is one built after this release: such a match was a finding
   before.
+- Schema 31 (additive): the Go record of `inventoryScope.applicationScope[]` gains `unversioned`,
+  the Go binaries no OS package owns whose main module states no version, each as
+  `path (module)`; absent when there is none. Each is also one `notEvaluated` and one
+  `targetIncomplete` in the summary. `inventoryScope.osPackages`, which was always `read` on an
+  image scan, can now be `none` (no package database, and the image names no distribution this
+  build keys advisories for) or `not-read` (it names one and the database was not found; the
+  document's `unread[]` then holds the path `(OS package database)`). Such an image was exit 2
+  before (D183).
 
 ## The provenance sidecar, status.json and `db status`
 

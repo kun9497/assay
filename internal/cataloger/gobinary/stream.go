@@ -2,6 +2,7 @@ package gobinary
 
 import (
 	"bytes"
+	"debug/buildinfo"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -321,7 +322,9 @@ func (s *streamReader) findBlob(size, vaddr uint64) ([]byte, bool) {
 // image. One rule for what a binary's module list becomes, however it was
 // read: an unstamped main module is not a counted skip, for ParseBytes's
 // reason.
-func ParseInfo(goVersion, modinfo, path string) (pkgmeta.Target, cyclonedx.Stats, error) {
+// ownMain is ParseBytes's: the binary is not an OS package's, so its
+// unversioned main module is counted (D183).
+func ParseInfo(goVersion, modinfo, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi := &debug.BuildInfo{}
 	if modinfo != "" {
 		parsed, err := debug.ParseBuildInfo(modinfo)
@@ -334,6 +337,27 @@ func ParseInfo(goVersion, modinfo, path string) (pkgmeta.Target, cyclonedx.Stats
 	// binaries built by go1.18 or later with it; the blob's own string is
 	// the authority, as in debug/buildinfo.
 	bi.GoVersion = goVersion
-	t, s := inventory(bi, path, false)
+	t, s := inventory(bi, path, ownMain)
 	return t, s, nil
+}
+
+// UnversionedMain returns the main module's path when the build info states
+// one and gives it no version ("(devel)", or none), and "" otherwise: the
+// name a scan gives to the module it could not compare (D183). modinfo is
+// what ReadStream returned.
+func UnversionedMain(modinfo string) string {
+	bi, err := debug.ParseBuildInfo(modinfo)
+	if err != nil || bi.Main.Path == "" || !isUnversioned(bi.Main.Version) {
+		return ""
+	}
+	return bi.Main.Path
+}
+
+// UnversionedMainOf is UnversionedMain for a binary held whole.
+func UnversionedMainOf(data []byte) string {
+	bi, err := buildinfo.Read(bytes.NewReader(data))
+	if err != nil || bi.Main.Path == "" || !isUnversioned(bi.Main.Version) {
+		return ""
+	}
+	return bi.Main.Path
 }

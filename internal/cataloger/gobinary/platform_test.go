@@ -14,7 +14,7 @@ import (
 func TestInventory_PackagesCarryTheBuildPlatform(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
 		data := buildFor(t, arch)
-		whole, _, err := ParseBytes(data, "app")
+		whole, _, err := ParseBytes(data, "app", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -22,7 +22,7 @@ func TestInventory_PackagesCarryTheBuildPlatform(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		streamed, _, err := ParseInfo(vers, mod, "app")
+		streamed, _, err := ParseInfo(vers, mod, "app", false)
 		if err != nil {
 			t.Fatal(err)
 		}

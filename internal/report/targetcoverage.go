@@ -146,6 +146,44 @@ type ApplicationScopeRecord struct {
 	OSOwned    *int     `json:"osOwned,omitempty"`
 	Archives   *int     `json:"archives,omitempty"`
 	Unreadable []string `json:"unreadable,omitempty"`
+	// Unversioned (schema 31, D183) names, on the Go record, the binaries
+	// no OS package owns whose main module states no version, as
+	// "path (module)": the program itself was compared with no advisory,
+	// only its dependencies and toolchain were. Each is one counted skip in
+	// the summary (notEvaluated, targetIncomplete), as it is when the
+	// binary is scanned as a file.
+	Unversioned []string `json:"unversioned,omitempty"`
+}
+
+// OSPackagesSentence says, for an image scan that went on without an OS
+// package inventory (D183), why there is none; "" when OS packages were read.
+func OSPackagesSentence(s *InventoryScopeRecord) string {
+	if s == nil {
+		return ""
+	}
+	switch s.OSPackages {
+	case ScopeNone:
+		return "no OS package database was found in the image, so no OS package was checked"
+	case ScopeNotRead:
+		return "the image names an OS distribution but its package database was not found, so its OS packages were not checked"
+	}
+	return ""
+}
+
+// UnversionedGoLine is the sentence for the Go binaries whose own module
+// carries no version (D183), or "" when there is none.
+func UnversionedGoLine(s *InventoryScopeRecord) string {
+	if s == nil {
+		return ""
+	}
+	for _, a := range s.ApplicationScope {
+		if a.Ecosystem != "Go" || len(a.Unversioned) == 0 {
+			continue
+		}
+		return fmt.Sprintf("%d Go binary(ies) state no version for their own module (%s): advisories for the program itself were not checked, its dependencies and toolchain were",
+			len(a.Unversioned), strings.Join(a.Unversioned, ", "))
+	}
+	return ""
 }
 
 // The values of ApplicationScopeRecord.Reach.

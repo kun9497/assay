@@ -149,11 +149,12 @@ func TestRun_D160_ProbedPackagesAreLocatedInTheirOwnLayer(t *testing.T) {
 	if got["minimatch"] != ids[1] || got["go.etcd.io/bbolt"] != ids[1] {
 		t.Errorf("layer digests = %v, want minimatch and bbolt both in the middle layer %s (layers: %v)", got, ids[1], ids)
 	}
-	// Every (devel) main module is left out of the component count by the
-	// probe (not a thing the image could have versioned), so an image with
-	// one Go binary and two npm packages is fully evaluated.
-	if doc.Summary.NotEvaluated != 0 {
-		t.Errorf("summary = %+v, want notEvaluated 0: the binary's unstamped main module is not a component here", doc.Summary)
+	// D183: no OS package owns usr/bin/tool here, so it is the image's own
+	// program, and its (devel) main module is the one component the scan
+	// could not compare. Before D183 the probe left every unstamped main
+	// module out of the count.
+	if doc.Summary.NotEvaluated != 1 {
+		t.Errorf("summary = %+v, want notEvaluated 1: the unowned binary's unstamped main module", doc.Summary)
 	}
 }
 

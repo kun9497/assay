@@ -82,12 +82,20 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 // It reads a thin binary only: the probe admits ELF alone at its sniff, so a
 // Mach-O universal binary never reaches here, and Parse's slice-by-slice read
 // (QA 2026-12-03 I3) is not repeated for bytes nothing hands it.
-func ParseBytes(data []byte, path string) (pkgmeta.Target, cyclonedx.Stats, error) {
+//
+// D183: that holds for a binary an OS package installed, and for no other.
+// Since D180 the probe reads the application itself (/kube-state-metrics,
+// /bin/vault), which no OS package owns and no OS inventory judged; its
+// unversioned main module is the program the image exists to run, and
+// leaving it uncounted reported "everything evaluated" over the one module
+// nothing was compared for. ownMain says the binary is such a one, and its
+// main module is then counted as Parse counts it.
+func ParseBytes(data []byte, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi, err := buildinfo.Read(bytes.NewReader(data))
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read Go build info from %s: %w", path, err)
 	}
-	t, s := inventory(bi, path, false)
+	t, s := inventory(bi, path, ownMain)
 	return t, s, nil
 }
 
