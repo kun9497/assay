@@ -112,6 +112,18 @@ func inventoryOf(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool
 		pkgs    []pkgmeta.Package
 		skipped []string
 	)
+	// D181: the platform the binary was built for, kept on every package
+	// read from it so an advisory limited to other platforms is not held
+	// against it. Absent settings leave both empty, which is "unknown".
+	var goos, goarch string
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "GOOS":
+			goos = s.Value
+		case "GOARCH":
+			goarch = s.Value
+		}
+	}
 	add := func(name, version string) {
 		if isUnversioned(version) {
 			// Not a version any advisory range can be compared against, so
@@ -127,6 +139,8 @@ func inventoryOf(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool
 			Ecosystem: "Go",
 			PURL:      "pkg:golang/" + name + "@" + version,
 			Locations: []pkgmeta.Location{{Path: path}},
+			GoOS:      goos,
+			GoArch:    goarch,
 		})
 	}
 
@@ -147,6 +161,9 @@ func inventoryOf(bi *buildinfo.BuildInfo, path string, countUnversionedMain bool
 	addStdlib(&pkgs, &stdStats, bi.GoVersion, path)
 	if stdStats.SkippedNoVersion > 0 {
 		skipped = append(skipped, stdlibName)
+	} else {
+		std := &pkgs[len(pkgs)-1]
+		std.GoOS, std.GoArch = goos, goarch
 	}
 	return pkgmeta.Target{Packages: pkgs}, skipped
 }

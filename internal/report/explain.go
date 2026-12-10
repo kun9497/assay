@@ -64,6 +64,21 @@ func Explain(w io.Writer, res matcher.Result, id string) (int, error) {
 		}
 		n++
 	}
+	// D181: asked about a vulnerability that was set aside by platform, the
+	// answer is that and why, not "no finding matches".
+	for _, na := range res.NotApplicable {
+		if !identifiesFinding(na.Finding, id) {
+			continue
+		}
+		na = terminalSafe(na)
+		if _, err := fmt.Fprintf(w, "not applicable: not counted toward the verdict (%s: %s)\n", na.Cause, na.Reason); err != nil {
+			return n, err
+		}
+		if err := explainOne(w, na.Finding); err != nil {
+			return n, err
+		}
+		n++
+	}
 	return n, nil
 }
 

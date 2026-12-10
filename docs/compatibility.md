@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 29 |
+| `report` | `assay scan --output json` | `schemaVersion` | 30 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -160,6 +160,15 @@ it relied on:
   must read `reach` first. Findings change with the scope: an image whose application packages
   sit outside the old fixed locations reports them now, so its counts, its severity gate and its
   incomplete-check count can all move with no flag changed.
+- Schema 30 (additive): `notApplicable[]` and `summary.notApplicable` (D181). A match the
+  advisory's own author limits to a platform the package is not on is listed here and is not a
+  finding: a Go record the Go vulnerability database limits to `GOOS windows`, against a binary
+  whose build info says `linux`. Each entry carries a finding's fields plus `reason`, which
+  names both platforms, and `cause`, which is `platform`; treat any other `cause` as "not
+  applicable for a reason this version of the page does not list". The array is present and
+  empty when there is none. Nothing in it gates or is counted in `summary.findings`. Findings
+  change with it once the database is one built after this release: such a match was a finding
+  before.
 
 ## The provenance sidecar, status.json and `db status`
 

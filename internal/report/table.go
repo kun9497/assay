@@ -53,6 +53,10 @@ type Summary struct {
 	// is counted apart and shown with its reason, never hidden — a suppressed
 	// count of zero and an absent one must not look alike.
 	Suppressed int `json:"suppressed"`
+	// NotApplicable (schema 30, D181) is the number of matches set aside
+	// because the record does not apply to the package's platform
+	// (matcher.Result.NotApplicable). Always present, like Suppressed.
+	NotApplicable int `json:"notApplicable"`
 	// UnknownSeverity is the number of findings whose severity could not be
 	// rated — no vector scored (D17). It is populated whether or not it is
 	// zero, because a --fail-on-unknown gate reads it directly and a count
@@ -508,6 +512,19 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		}
 	}
 
+	// D181: matches the record's own author limits to another platform.
+	// Shown for the reason a suppression is: a CVE another scanner reports
+	// and this one says nothing about cannot be checked. The reason names
+	// both platforms, so the line is left plain under a dimmed header.
+	if len(res.NotApplicable) > 0 {
+		header := fmt.Sprintf("Not applicable (%d), not counted toward the verdict:", len(res.NotApplicable))
+		fmt.Fprintf(w, "\n%s\n", wrapSGR(ansiDim, header, colorize))
+		for _, na := range res.NotApplicable {
+			fmt.Fprintf(w, "  %s  %s  %s  (%s: %s)\n",
+				na.Finding.Package.Name, na.Finding.Package.Version, na.Finding.Advisory.ID, na.Cause, na.Reason)
+		}
+	}
+
 	// Gated on both counts. Keying only on notEvaluated hid every
 	// advisory-scoped skip whenever the rest of the document was fully
 	// evaluated — reintroducing, one advisory at a time, the silence this
@@ -688,6 +705,7 @@ func Summarize(res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread,
 		UnreadManifests:  unreadManifests,
 		Findings:         len(res.Findings),
 		Suppressed:       len(res.Suppressed),
+		NotApplicable:    len(res.NotApplicable),
 		UnknownSeverity:  unknownSeverity,
 		Unfixable:        unfixable,
 		WontFix:          wontFix,

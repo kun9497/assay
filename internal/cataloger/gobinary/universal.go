@@ -96,6 +96,15 @@ func parseUniversal(r io.ReaderAt, size int64, path string, countUnversionedMain
 			key := p.Name + "@" + p.Version
 			if at, seen := index[key]; seen {
 				t.Packages[at].Locations = append(t.Packages[at].Locations, p.Locations...)
+				// D181: one package read from slices of different
+				// architectures is on no single one, and an advisory
+				// limited to an architecture must still reach it.
+				if t.Packages[at].GoArch != p.GoArch {
+					t.Packages[at].GoArch = ""
+				}
+				if t.Packages[at].GoOS != p.GoOS {
+					t.Packages[at].GoOS = ""
+				}
 				continue
 			}
 			index[key] = len(t.Packages)

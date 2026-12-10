@@ -72,7 +72,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 29
+const schemaVersion = 30
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -100,6 +100,11 @@ type Document struct {
 	// discipline Skipped follows: a consumer must be able to tell "no
 	// waivers" from "this document predates the field".
 	Suppressed []SuppressedRecord `json:"suppressed"`
+	// NotApplicable (schema 30, D181) is the matches the advisory's own
+	// author limits to a platform the package is not on, each with the
+	// reason: never a finding, never gating, and shown rather than dropped.
+	// Present and empty when there is none, on Suppressed's reasoning.
+	NotApplicable []NotApplicableRecord `json:"notApplicable"`
 	// Unread is every manifest a directory scan found and could not read
 	// (D109), each with its reason - counted apart and never folded into
 	// Findings or Skipped, on Suppressed's own shape: present and empty
@@ -496,6 +501,16 @@ type SuppressedRecord struct {
 	Source string `json:"source"`
 }
 
+// NotApplicableRecord is one match set aside because its record does not
+// apply to the package's platform (D181): the finding it would have been,
+// inlined as in SuppressedRecord, plus the reason and its cause. Cause is
+// "platform", the only value there is.
+type NotApplicableRecord struct {
+	FindingRecord
+	Reason string `json:"reason"`
+	Cause  string `json:"cause"`
+}
+
 type SkippedRecord struct {
 	Package    PackageRecord `json:"package"`
 	AdvisoryID string        `json:"advisoryId,omitempty"`
@@ -533,6 +548,7 @@ func JSON(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan
 		Findings:       make([]FindingRecord, 0, len(res.Findings)),
 		Skipped:        make([]SkippedRecord, 0, len(res.Skipped)),
 		Suppressed:     make([]SuppressedRecord, 0, len(res.Suppressed)),
+		NotApplicable:  make([]NotApplicableRecord, 0, len(res.NotApplicable)),
 		Unread:         unreadRecords(unread),
 		Summary:        sum,
 		EOL:            eol.Record(),
@@ -551,6 +567,13 @@ func JSON(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan
 			FindingRecord: findingRecord(s.Finding),
 			Reason:        s.Reason,
 			Source:        s.Source,
+		})
+	}
+	for _, na := range res.NotApplicable {
+		doc.NotApplicable = append(doc.NotApplicable, NotApplicableRecord{
+			FindingRecord: findingRecord(na.Finding),
+			Reason:        na.Reason,
+			Cause:         na.Cause,
 		})
 	}
 	for _, s := range res.Skipped {

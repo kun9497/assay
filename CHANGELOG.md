@@ -65,6 +65,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A Go advisory the Go vulnerability database limits to another platform is no longer a
+  finding (D181). Findings and the severity gate can change with no flag changed, once the
+  database is one built after this release.** `CVE-2026-56857` (GO-2026-6604), a flaw in
+  `os.Root` on Windows, was reported critical 9.8 on every Linux Go binary built by an affected
+  toolchain. The Go database states the platform per import (`goos`, `goarch`); assay kept the
+  import paths and not the condition. 35 of its 4,889 records carry one, 17 of them for the
+  standard library. The condition is now stored and read against the `GOOS` and `GOARCH` a
+  binary's build info states. Where the scan does not know the platform (an SBOM, a `go.mod`, a
+  binary without build settings) the record applies as before. A vulnerability a GHSA record
+  also reports stays a finding, because GHSA states no platform.
+- **What is set aside is shown, not dropped: `notApplicable[]`, JSON schema 30 (additive).**
+  Each entry is the finding it would have been, with `reason` (both platforms named) and `cause`
+  (`platform`). `summary.notApplicable` counts them. The table prints them in their own block,
+  `--explain <id>` answers for them, and SARIF carries a notification and no result. They never
+  gate.
 - The SARIF `assay/inventory-scope` rule description and the gate paragraph of
   `docs/integrations.md` still said an image scan does not read Python packages. Since D178 it
   reads the standard site directories, as the scan's own note says. Wording only.

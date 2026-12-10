@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 29 |
+| `report` | `assay scan --output json` | `schemaVersion` | 30 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -144,6 +144,14 @@
   소비자는 `reach`를 먼저 읽어야 합니다. 범위가 바뀌면서 탐지 결과도 바뀝니다. 애플리케이션 패키지가
   예전 고정 위치 밖에 있던 이미지는 이제 그것들을 보고하므로, 플래그를 바꾸지 않아도 건수와 심각도
   게이트, 완료하지 못한 검사 수가 달라질 수 있습니다.
+- 스키마 30 (추가): `notApplicable[]`과 `summary.notApplicable`(D181). 권고 작성자 스스로 패키지가
+  있지 않은 플랫폼으로 한정한 매칭은 여기에 나열되며 finding이 아닙니다. 예를 들어 Go 취약점
+  데이터베이스가 `GOOS windows`로 한정한 Go 레코드를, 빌드 정보가 `linux`라고 말하는 바이너리에
+  대조한 경우입니다. 각 항목은 finding의 필드에 더해 두 플랫폼을 밝히는 `reason`과 `platform`인
+  `cause`를 가집니다. 다른 `cause`는 "이 문서가 나열하지 않는 이유로 적용되지 않음"으로 다루십시오.
+  배열은 항목이 없어도 존재하며 비어 있습니다. 이 안의 어떤 것도 게이트에 관여하지 않고
+  `summary.findings`에 세어지지 않습니다. 이 릴리스 이후에 빌드한 데이터베이스를 쓰면 이로 인해
+  finding이 달라집니다. 그런 매칭은 이전에는 finding이었습니다.
 
 ## provenance sidecar, status.json, `db status`
 

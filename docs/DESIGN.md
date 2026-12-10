@@ -1163,6 +1163,10 @@ exited 0 while 24 findings went unmentioned.
       the per-file limit is read too; OS-owned binaries outside the bin directories left to the OS
       inventory; one built before Go 1.18 outside them is listed unread; kube-state-metrics Go
       rows 0 → 39, grafana 0 → 22, vault 0 → 8
+- [x] A Go record limited to a platform is held to that platform (D181) — the Go database's
+      per-import `goos`/`goarch` stored and read against the binary's build settings; a match on
+      another platform is `notApplicable[]` with its reason, not a finding and not dropped
+      (schema 30); unknown platform applies as before; a GHSA twin still reports
 - [ ] Java archives inside an image (D180, stage 2) — decide how an archive without
       `pom.properties` is named, after measuring how often a guess is right; archives are counted
       and named not read until then

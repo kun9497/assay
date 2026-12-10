@@ -10815,6 +10815,92 @@ libraries. A distribution a third-party OS package ships inside its own virtual 
 left to the OS inventory by rule 5, although no distribution advisory covers it. A
 `package.json` over the per-file limit still fails the scan, as it did under the roots.
 
+### D181 — a Go record limited to a platform is held to that platform, and what is set aside is shown
+
+**Decision (2026-12-10).** The Go vulnerability database limits some records to the platforms
+the flaw exists on, per import (`ecosystem_specific.imports[].goos` / `goarch`). assay now
+stores that condition and reads it against the platform a Go binary's build info states. A match
+on a binary of another platform is not a finding. It is not dropped either: it is returned in a
+new report class, `notApplicable[]`, with the reason naming both platforms.
+
+**Why.** Found by the record-level comparison with Trivy and Grype on five Go images
+(2026-12-10): `CVE-2026-56857` (GO-2026-6604), a flaw in `os.Root` on Windows, was reported
+critical 9.8 on every Linux binary built by an affected toolchain, and failed `--fail-on
+critical`. The Go database marks both of the record's imports `goos: ["windows"]`. The OSV
+provider read `ecosystem_specific` for the import paths alone (QA C8), so the published database
+held the paths and no platform, and the matcher had no platform on either side.
+
+**Measured** (Go vulnerability database of 2026-12-04, 4,889 records): 35 carry a condition,
+and in all 35 every import is conditioned. By value: windows 22, darwin 5, linux 2, js with wasm
+1, an architecture list alone 5. By package: the standard library 17, the toolchain 5,
+third-party modules 13. The 17 standard-library records reach every Go binary, because the
+cataloger records the toolchain as `stdlib`.
+
+**The rule.**
+
+- The provider keeps one `GoPlatform{GOOS, GOARCH}` per import on `Affected.GoPlatforms`, and
+  only when EVERY import of the entry states a condition. An entry with one unconditioned import
+  applies everywhere through that import, and the scan does not know which imports a build uses.
+  A block that does not parse keeps nothing, which is "applies everywhere".
+- The cataloger keeps the `GOOS` and `GOARCH` build settings on every package read from a
+  binary (`Package.GoOS`, `Package.GoArch`), on both readers: whole (`debug/buildinfo`) and
+  streamed (D180). A universal Mach-O package read from slices of different architectures
+  carries none.
+- The matcher applies govulncheck's rule: an import matches when each of its lists is empty or
+  holds the binary's value, and the entry stands when any import matches. A side the scan does
+  not know satisfies any condition on that axis. So an SBOM, a `go.mod` and a binary without
+  build settings are judged exactly as before: an entry dropped for a platform the scan only
+  guessed at is a silent miss.
+- An entry that does not apply is still judged. Only a match is set aside, so `notApplicable[]`
+  lists what would have been reported, not every platform-limited record that names the module;
+  and a bound that cannot be read is no skip for an entry that would not have applied.
+- A vulnerability another record still reports for the same package stays a finding and is not
+  also listed. 11 of the 35 have a GHSA twin that states no platform (quic-go's
+  GHSA-px8v-pp82-rcvr says "on Linux" in prose only); the finding stands through it. Reading a
+  GHSA record through its Go twin's condition is not done here.
+- A record's entries for the module that do not apply to the binary are taken out before
+  anything reads them. The ones that do apply are one union, judged and advised on as before
+  (QA C8), in whatever order the record lists them; the ones taken out that hold the version are
+  one `notApplicable` entry whose reason names every platform they are limited to, sorted.
+- One departure from govulncheck, in the direction of reporting: a build for `android` holds
+  every `linux`-tagged file, `ios` darwin's and `illumos` solaris's (`go help buildconstraint`),
+  so a record limited to the one reaches a binary built for the other. govulncheck compares the
+  names alone.
+
+**How it is shown.** Three ways were weighed. Dropping the match silently is what govulncheck
+does and what the Oracle architecture gate (QA L4) does, but `--explain CVE-2026-56857` would
+then say nothing about a CVE Trivy reports, against goal #1. Keeping the finding and adding
+words (D163's shape) leaves a critical on a binary the flaw is not in, and the gate still red.
+Taken: `Result.NotApplicable`, populated by the matcher, where `Suppressed` is the user's
+waivers and stays so. Each record is the finding it would have been plus `reason` and `cause`
+(`platform`, the only value). The table prints a block after the suppressed one, `--explain`
+answers for it under any of its identifiers, and SARIF carries a notification and no result,
+because a result is an alert in code scanning and this is the record saying there is nothing to
+act on. It never gates and is not counted in `findings`; `summary.notApplicable` counts it.
+JSON schema 30, additive.
+
+**Database.** The field is additive on `Affected`, like `Imports` and `Arches`: no store schema
+bump. A database built before it reads as "applies everywhere", so a new binary on an old
+database behaves as it did, and the next nightly build populates it.
+
+**Found by the review of the branch, and fixed in it.** The first build kept entries of
+different platforms apart by putting the condition in `coalesceAffected`'s key. That undid C8
+for them: with a windows-limited entry `[0, 1.5.0)` listed before an unconditioned `[0, 2.0.0)`,
+an SBOM's module was advised 1.5.0 or 2.0.0 by the order of the entries, where a database
+without the field advised 2.0.0. An entry that did not apply still steered the release-line
+advice: a linux binary at 1.2.6 lost its advised fix to a windows-only entry fixed at 1.2.5. Two
+entries limited to windows and to darwin named whichever came first. All three are the one
+change above (take the entries out first). Five things no test held, the band and score of what
+is set aside, the name it matched under, its order by location, `--explain`'s escaping of it and
+the dimmed table header, each have a test now. The implied operating systems above came from
+the same review.
+
+**Gives up, stated.** A platform-limited record whose GHSA twin matches is still a finding (11
+records). Symbol-level reachability, which is how Grype came to drop this CVE, is not built: a
+record that applies to the binary's platform is reported whether or not the binary links the
+flawed function. An image's own platform (D119) is not used: the binary's build info is the
+closer evidence, and an image scan reads only ELF files in any case.
+
 ---
 
 ## 6. Benchmarking notes
