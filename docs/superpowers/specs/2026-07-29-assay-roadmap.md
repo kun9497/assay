@@ -10777,6 +10777,26 @@ only as a hardlink entry; one built before Go 1.18 outside the bin directories (
 a build info blob over 4 MiB (listed unread). Mach-O and PE files are not looked at: an image is
 Linux.
 
+**Found by the review of the Go stage, and fixed in it (2026-12-10).** A binary whose program
+header table had been moved behind its data was answered "not a Go binary" and dropped without a
+word: the forward read has passed the writable segments by the time it learns where they are. It
+is now a file the stream cannot answer for, listed unread. An OS package's binary outside the bin
+directories whose build info could not be read was listed unread and made the Go record
+`partial`; rule 5 comes first, and it is left to the OS inventory. An ownership list (`dpkg`'s
+`.list`, pacman's `files`) with an execute bit and over the per-file limit was taken for an
+executable, read whole and failed the scan; it is declined at its header as before. An offset
+2^63 or more away was "skipped" by skipping nothing, so a file `debug/buildinfo` refuses came
+back as a Go binary. A crafted header naming 65,534 writable segments cost a fresh 64 KiB buffer
+for each, 4.6 GiB for a 3.7 MB file; the buffer is allocated once. Five things no test held
+(the bound on what is held, an over-long module list, segment order and overlap, an executable
+manifest, the state when the only Go binary is OS-owned) each have one now.
+
+One difference from `debug/buildinfo` is kept and stated: the stream takes the first aligned
+magic in a writable segment, where the standard library goes to the section by name. They agree
+on all 98 binaries measured (24 from images, 74 built). They could differ on an externally
+linked binary whose C or pointer-carrying data, which precedes the build info there, holds the
+14 magic bytes at a 16-aligned address; none was found.
+
 **Found by the review of the branch, and fixed in it.** A hardlinked manifest under one of the
 pass's other roots (`usr/lib`, `usr/local/lib`, `usr/libexec`) was read by nobody and reported by
 nobody; hardlinks resolved one by one cost 49 seconds for 5,000 of them in a 100,000-entry layer,
