@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -297,15 +298,19 @@ func TestSpool_RegistryErrorIsReturnedAndNotRemembered(t *testing.T) {
 			http.Error(w, "gone", http.StatusNotFound)
 			return true
 		}},
-		// The size the manifest states, and fewer bytes than that.
-		{"cut mid-stream", func(w http.ResponseWriter, _ *http.Request, _ string) bool {
-			w.Header().Set("Content-Length", "4096")
-			w.Write([]byte("short"))
-			return true
-		}},
+		{"cut mid-stream", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sr := newSpoolRegistry(t)
+			if tc.tamper == nil {
+				// The size the manifest states, so the request is accepted,
+				// and fewer bytes than that: the failure arrives on a Read.
+				tc.tamper = func(w http.ResponseWriter, _ *http.Request, _ string) bool {
+					w.Header().Set("Content-Length", strconv.FormatInt(sr.sizes[1], 10))
+					w.Write([]byte("short"))
+					return true
+				}
+			}
 			made := keepTemps(t)
 			img := sr.open(t)
 			base := SpoolFilesOpen()
