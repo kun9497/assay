@@ -2,6 +2,7 @@
 package scancmd
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -2023,6 +2024,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// (D54, D36).
 		skippedRecords += pacmanLinks
 	}
+	var noOSDatabase error
 	if len(pkgs) == 0 {
 		// Naming the shapes that were looked for, and the ones that are known
 		// and not supported, because "no database" and "a database this build
@@ -2040,7 +2042,14 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 					"database; this result cannot be trusted%s",
 				ref, target.Distro.ID, rpmDBPaths(), unresolvedNote(img))
 		}
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf(
+		// D183: not refused yet. An image that is one Go binary on scratch,
+		// or a busybox base with no package database, has no OS inventory
+		// to read and an application the probes below do read; refusing it
+		// here left prometheus, node-exporter and their like unscannable
+		// while both peers scan them. The refusal stands when the probes
+		// find nothing either (below), so an empty inventory is still never
+		// a clean result.
+		noOSDatabase = fmt.Errorf(
 			"no supported package database found in %s (looked for %v, %s, %s/, %s/*/desc "+
 				"and an rpm database under %v)%s",
 			ref, apkDBPaths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir, rpmDBDirs, unresolvedNote(img))
@@ -2122,17 +2131,59 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	target.Packages = append(target.Packages, appPkgs...)
 	skippedRecords += appStats.SkippedNoVersion
 
-	// D111. OSPackages is always read here, and that is not a shortcut: an
-	// image whose OS package database was not found, or held nothing, never
-	// reaches this line — the len(pkgs) == 0 refusal above (D43) returns an
-	// error, Run exits 2 before any renderer runs, and so "none" is a value
-	// this build's image path cannot produce for it. ApplicationPackages is
+	// D183: with no OS database, the scan stands on what the other halves
+	// read. Nothing read at all is the refusal D43 made, unchanged. With
+	// something read, the OS half is stated for what it is: "none" where
+	// the image names no distribution this build keys advisories for (a
+	// scratch or busybox base), and "not-read" where it does, because an
+	// Alpine or Debian image without its database has packages the scan
+	// could not list -- that one is also an unread path, so
+	// --fail-on-incomplete sees it (D109).
+	osScope := report.ScopeRead
+	if noOSDatabase != nil {
+		if len(target.Packages) == 0 && skippedRecords == 0 {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, noOSDatabase
+		}
+		// "none" is only for an image with no sign of an OS at all. Any of
+		// these says packages exist that the scan could not list, and the
+		// branch review found each read as "none" with nothing incomplete:
+		// an os-release that names a distribution, keyed release or not
+		// (Debian sid states no VERSION_ID); a status.d or pacman database
+		// made only of links, whose count the switch above never reached;
+		// a database path that is a link to somewhere outside the image,
+		// which the walk reports as an absent file.
+		why := ""
+		switch {
+		case target.Distro != nil && target.Distro.ID != "":
+			why = fmt.Sprintf("the image reports itself as %s but no package database was found", target.Distro.ID)
+		case statusDLinks > 0 || pacmanLinks > 0:
+			why = "its package database is made of links that were not followed"
+		default:
+			link, err := danglingOSDatabase(ctx, img)
+			if err != nil {
+				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			}
+			if link != "" {
+				why = link + " is a link whose target is not in the image"
+			}
+		}
+		// Counted where a database of that kind counts them (D54, D36).
+		skippedRecords += statusDLinks + pacmanLinks
+		osScope = report.ScopeNone
+		if why != "" {
+			osScope = report.ScopeNotRead
+			img.NoteUnresolved(missingOSDatabasePath, why+", so its OS packages were not checked")
+		}
+	}
+
+	// D111, as D183 left it: OSPackages is "read" unless the image had no
+	// database and the scan went on (above). ApplicationPackages is
 	// partial always (D160, D178): the npm, Go and Python probes ran, over
 	// their fixed locations only, and Java was not read -- neither "read" nor
 	// "not-read" would be true of the half, and ApplicationScope says which
 	// ecosystem is which.
 	scope := report.InventoryScopeRecord{
-		OSPackages:          report.ScopeRead,
+		OSPackages:          osScope,
 		Bitnami:             bitnamiScope,
 		ApplicationPackages: report.ScopePartial,
 		ApplicationScope:    appScope,
@@ -2149,6 +2200,36 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		SkippedNoVersion: skippedRecords,
 	}, scope, nil
 }
+
+// danglingOSDatabase returns the first OS package database path that is a
+// link in the image, or "". It is asked only when no database was read
+// (D183): such a link led nowhere the walk could follow -- a database kept
+// on a volume -- and Files reports that as an absent file. One pass, on a
+// path only images without a database take.
+func danglingOSDatabase(ctx context.Context, img *source.Image) (string, error) {
+	paths := append([]string{}, apkDBPaths...)
+	paths = append(paths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir)
+	paths = append(paths, rpmDBDirs...)
+	paths = append(paths, rpmDBPaths()...)
+	// The pass wants a root; proc holds nothing in an image, and match
+	// declines whatever a layer put there.
+	_, links, err := img.FilesProbedLinks(ctx, []string{"proc"}, paths,
+		func(string, *tar.Header) bool { return false }, func(string, []byte) bool { return false })
+	if err != nil {
+		return "", err
+	}
+	for _, p := range paths {
+		if _, ok := links[p]; ok {
+			return p, nil
+		}
+	}
+	return "", nil
+}
+
+// missingOSDatabasePath is what an image that names a distribution and
+// carries no package database lists as unread (D183): not one path, because
+// which was looked for depends on the family, and all were.
+const missingOSDatabasePath = "(OS package database)"
 
 // setLayer records diffID as the layer every location of pkgs was read from:
 // the layer the one file the packages were parsed out of belongs to.

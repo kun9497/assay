@@ -65,6 +65,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An image with no OS package database is scanned for the application packages it holds
+  (D183). An image that was exit 2 can now be exit 0 or 1.** A Go program shipped as one binary
+  on `scratch` or a busybox base has no package database, and the scan refused it: "no supported
+  package database found", exit 2, for `prometheus` and `node-exporter` among others. Now the
+  scan goes on when it read anything else, `inventoryScope.osPackages` is `none`, and stderr and
+  SARIF say no OS package was checked. That is for an image with no sign of an OS. One that
+  shows a sign of one and no database (an `os-release` naming a distribution, a database made
+  only of links, or a database path that is a link out of the image) is `not-read` and an entry
+  in `unread[]`, so `--fail-on-incomplete` still fails it. An image in which nothing at all was
+  read is refused as before, and so is an RPM distribution without its database.
+- **A Go program whose own module carries no version is counted and named (D183, JSON schema
+  31, additive). `--fail-on-incomplete` can now fail an image it passed.** A binary no OS
+  package installed, such as `/kube-state-metrics`, whose build info gives its main module as
+  `(devel)`: the scan compared its dependencies and toolchain and never the program itself, and
+  reported every component evaluated. It is now one `notEvaluated` / `targetIncomplete`, and
+  the Go record of `inventoryScope.applicationScope[]` lists it under `unversioned` as
+  `path (module)`. A binary an OS package installed is unchanged. Reading the version from
+  linker flags, as Trivy does, is not built.
 - **A Go advisory the Go vulnerability database limits to another platform is no longer a
   finding (D181). Findings and the severity gate can change with no flag changed, once the
   database is one built after this release.** `CVE-2026-56857` (GO-2026-6604), a flaw in

@@ -22,7 +22,7 @@ func TestParseBytes_MatchesParseAndLocatesAtTheGivenPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fromBytes, statsBytes, err := ParseBytes(data, "usr/bin/tool")
+	fromBytes, statsBytes, err := ParseBytes(data, "usr/bin/tool", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestParseBytes_MatchesParseAndLocatesAtTheGivenPath(t *testing.T) {
 // Bytes that are not a Go binary are an error naming the path, so the image
 // probe can skip them silently while a direct caller still learns which file.
 func TestParseBytes_RejectsNonGoBytesNamingThePath(t *testing.T) {
-	_, _, err := ParseBytes([]byte("\x7fELF not really an elf file at all"), "usr/bin/cprogram")
+	_, _, err := ParseBytes([]byte("\x7fELF not really an elf file at all"), "usr/bin/cprogram", false)
 	if err == nil || !strings.Contains(err.Error(), "usr/bin/cprogram") {
 		t.Errorf("err = %v, want an error naming usr/bin/cprogram", err)
 	}

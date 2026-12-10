@@ -1167,6 +1167,15 @@ exited 0 while 24 findings went unmentioned.
       per-import `goos`/`goarch` stored and read against the binary's build settings; a match on
       another platform is `notApplicable[]` with its reason, not a finding and not dropped
       (schema 30); unknown platform applies as before; a GHSA twin still reports
+- [x] An image with no OS package database is scanned for what it holds (D183) — a Go binary on
+      `scratch` or busybox was exit 2 ("no supported package database"); now scanned with
+      `osPackages: none`, refused only when nothing at all was read; a known distribution without
+      its database is `not-read` and listed unread
+- [x] A program whose own module has no version is counted and named (D183) — an unowned Go
+      binary's `(devel)` main module is one `targetIncomplete` and is listed under `unversioned`
+      (schema 31); an OS package's binary is unchanged
+- [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
+      an inference whose precision is not measured
 - [ ] Java archives inside an image (D180, stage 2) — decide how an archive without
       `pom.properties` is named, after measuring how often a guess is right; archives are counted
       and named not read until then

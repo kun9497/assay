@@ -10901,6 +10901,90 @@ record that applies to the binary's platform is reported whether or not the bina
 flawed function. An image's own platform (D119) is not used: the binary's build info is the
 closer evidence, and an image scan reads only ELF files in any case.
 
+### D183 — an image with no OS package database is scanned for what it does hold, and a program whose own module has no version is counted
+
+**Decision (2026-12-10).** Two things D180 left as they were when it sent the Go probe
+everywhere, and that its own premise no longer supported.
+
+1. An image in which no OS package database is found is no longer refused when the other
+   halves read something. It is scanned, and the report says the OS half is absent.
+2. A Go binary no OS package installed whose main module states no version is a counted skip,
+   and is named. A binary an OS package installed is as before.
+
+**Why, 1.** `catalogFromImage` returned "no supported package database found" and exit 2 for
+any image with an empty OS inventory (D43): an empty inventory must never read as a clean
+image. That was the whole inventory then. Since D160 and D180 the image path also reads npm,
+Python and Go wherever they are, and a Go program shipped as one binary on `scratch` or on a
+busybox base has no package database by design. Measured on 2026-12-10 with main at 4e53957d:
+`quay.io/prometheus/prometheus:v3.5.0` and `quay.io/prometheus/node-exporter:v1.9.1` both exit
+2. Trivy 0.74.0 reports 266 Go findings on the first and Grype 0.116.1 161. The refusal was
+loud, not silent, but it left a common shape of Go image unscannable.
+
+**Why, 2.** `gobinary.ParseBytes` did not count an unversioned main module, on this reasoning:
+a binary found inside an image is identified by the OS package that installed it, which the OS
+inventory already judged, and counting `(devel)` would add one `targetIncomplete` to every
+image that ships gosu. True of gosu. Not true of `/kube-state-metrics`, which no package
+installed: on `kube-state-metrics:v2.20.0` the scan reported 108 of 108 components evaluated,
+`notEvaluated: 0`, Go scope `read`, and the main module `k8s.io/kube-state-metrics/v2` was in
+neither the findings nor the skips. The program the image exists to run was compared with no
+advisory, and nothing said so. Trivy reads its version (below).
+
+**The rules.**
+
+- No OS database, and nothing else read (no Bitnami marker, no application package, no counted
+  skip): refused as before, same message, exit 2. An RPM distribution without its database is
+  refused as before in every case (D43's own sentence).
+- No OS database, something read: the scan goes on. `inventoryScope.osPackages` is `none` only
+  when the image shows no sign of an OS at all, and `not-read` when it shows one: an
+  `os-release` that names any distribution (a keyed release or not: Debian sid states no
+  `VERSION_ID`), a `status.d` or pacman database made only of links, or a database path that is
+  a link to somewhere outside the image. `not-read` means packages exist that the scan could not
+  list, so it is also an entry in `unread[]` (path `(OS package database)`, with which of the
+  three it was), counted toward `targetIncomplete`, and `--fail-on-incomplete` turns it into
+  exit 2.
+- stderr and SARIF's `assay/inventory-scope` result say which, before the sentence about what
+  was read.
+- A Go binary the probe reads is the application's own when no OS package owns its path. Then
+  an unversioned main module is counted as `Parse` counts it for a `file:` target
+  (`notEvaluated`, `targetIncomplete`), and the binary is listed on the Go scope record as
+  `unversioned: ["path (module)"]`, in a stderr note and in the SARIF scope result. Owned by an
+  OS package (directly in a bin directory, D162), it is not counted and not listed.
+- A main module with no path at all (a build that records none) is neither.
+- The stderr note names ten binaries and counts the rest; the JSON record holds them all.
+
+**Found by the review of the branch, and fixed in it.** Three ways a broken scan read as a clean
+one, each an image that was exit 2 before this decision and exit 0 under `--fail-on-incomplete`
+after its first build. The rule for `not-read` asked whether the release could be keyed, so
+Debian sid and an Alpine with no `VERSION_ID` were `none`. A `status.d` or pacman database made
+only of links was counted inside a branch reached only when a regular file was found, so with
+none the count was dropped and the image was `none`. A database path that is a link out of the
+image (a database kept on a volume) is an absent file to the walk, and was `none`. `none` is now
+only "no sign of an OS", and each of the three is `not-read` with its reason. The same review
+found the stderr note printing a binary's path unescaped, a binary with no main module path
+counted and never named (against the rule above), and eight things no test held, among them
+that an RPM distribution without its database is still refused when the image holds a Go
+binary, and that the `--fail-on-incomplete` assertion for `not-read` passed on the unversioned
+binary beside it and not on the database.
+
+**Measured after.** prometheus v3.5.0: exit 0, 419 components, 268 findings (Trivy 266),
+`osPackages: none`. kube-state-metrics v2.20.0: 109 components, 108 evaluated,
+`notEvaluated: 1`, `unversioned: ["kube-state-metrics (k8s.io/kube-state-metrics/v2)"]`, the 39
+findings unchanged.
+
+**What changes for a user, stated.** An image that was exit 2 can now be exit 0 or 1. An image
+whose application binary carries no version gains one `targetIncomplete`, so
+`--fail-on-incomplete` and `--fail-on-incomplete=target` now fail it. That is the scan saying
+what it could not do; a user who accepts it scans without the flag, or stamps the version at
+build.
+
+**Not built: reading the version from linker flags.** Trivy reports prometheus's main module
+as 3.5.0 and kube-state-metrics's as v2.20.0, where the build info says `(devel)`: it takes a
+version from the `-ldflags -X ...=` settings the build recorded. That is an inference (which of
+several `-X` strings is the version, and whether it is the module's or the product's), and the
+measurement that withdrew the Go range rule this same week was about product versions read as
+module versions. Deferred until its precision is measured on released binaries; this decision
+only makes the gap visible. JSON schema 31, additive.
+
 ---
 
 ## 6. Benchmarking notes

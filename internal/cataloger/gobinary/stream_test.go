@@ -96,11 +96,11 @@ func TestReadStream_AgreesWithDebugBuildinfo(t *testing.T) {
 				if !strings.HasPrefix(mod, "path\t") || !strings.HasSuffix(mod, "\n") {
 					t.Errorf("%s: module info is not bare: %q ... %q", how.name, mod[:min(len(mod), 24)], mod[max(0, len(mod)-24):])
 				}
-				tgt, _, err := ParseInfo(vers, mod, "app")
+				tgt, _, err := ParseInfo(vers, mod, "app", false)
 				if err != nil {
 					t.Fatalf("%s: ParseInfo: %v", how.name, err)
 				}
-				ref, _, err := ParseBytes(data, "app")
+				ref, _, err := ParseBytes(data, "app", false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -134,7 +134,7 @@ func TestReadStream_ModuleListWithDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref, refStats, err := ParseBytes(data, "app")
+	ref, refStats, err := ParseBytes(data, "app", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestReadStream_ModuleListWithDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tgt, stats, err := ParseInfo(vers, mod, "app")
+	tgt, stats, err := ParseInfo(vers, mod, "app", false)
 	if err != nil {
 		t.Fatal(err)
 	}

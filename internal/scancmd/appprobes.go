@@ -417,11 +417,15 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// unreadGo and goOSOwned are the two things the Go record says beyond
 	// read or none: binaries listed unread, and binaries left to the OS.
 	unreadGo, goOSOwned := 0, 0
+	// goUnversioned names the binaries no OS package owns whose main module
+	// states no version (D183), as "path (module)".
+	var goUnversioned []string
 	for _, b := range bins {
 		var (
-			t   pkgmeta.Target
-			s   cyclonedx.Stats
-			err error
+			t        pkgmeta.Target
+			s        cyclonedx.Stats
+			err      error
+			mainName string
 		)
 		switch {
 		case bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)), bytes.HasPrefix(b.file.Data, []byte(goInfoTag)):
@@ -450,9 +454,22 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				continue
 			}
 			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
-			t, s, err = gobinary.ParseInfo(vers, mod, b.path)
+			// D183: a binary no OS package installed is the application,
+			// and its unversioned main module is a thing nothing judged.
+			// Here an owned one is in a bin directory (the others were
+			// left to the OS above).
+			// A build that records no main module at all has nothing to
+			// name, and is not counted: a skip nobody can identify is a
+			// number without a remedy.
+			if _, osOwned := owned.lookup(b.path, b.file.DiffID); !osOwned {
+				mainName = gobinary.UnversionedMain(mod)
+			}
+			t, s, err = gobinary.ParseInfo(vers, mod, b.path, mainName != "")
 		default:
-			t, s, err = gobinary.ParseBytes(b.file.Data, b.path)
+			if _, osOwned := owned.lookup(b.path, b.file.DiffID); !osOwned {
+				mainName = gobinary.UnversionedMainOf(b.file.Data)
+			}
+			t, s, err = gobinary.ParseBytes(b.file.Data, b.path, mainName != "")
 		}
 		if err != nil {
 			// An ELF that carries no Go build info is not a Go binary -- a C
@@ -462,6 +479,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			continue
 		}
 		goFound = true
+		if mainName != "" {
+			goUnversioned = append(goUnversioned, b.path+" ("+mainName+")")
+		}
 		for i := range t.Packages {
 			for j := range t.Packages[i].Locations {
 				t.Packages[i].Locations[j].LayerDigest = b.file.DiffID
@@ -474,7 +494,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	if unreadGo > 0 {
 		goState = report.ScopePartial
 	}
-	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: goState, Reach: report.ReachImage, OSOwned: &goOSOwned})
+	sort.Strings(goUnversioned)
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: goState, Reach: report.ReachImage, OSOwned: &goOSOwned,
+		Unversioned: goUnversioned})
 
 	for _, eco := range applicationEcosystemsNotRead {
 		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
@@ -1604,13 +1626,24 @@ func addStats(into *cyclonedx.Stats, s cyclonedx.Stats) {
 // wording holds the one that is printed.
 func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 	read, notRead := report.ApplicationScopeSentence(s)
+	osHalf := "reads OS packages (and Bitnami markers)"
+	if missing := report.OSPackagesSentence(s); missing != "" {
+		// D183: the scan went on without an OS inventory, and says so
+		// first.
+		fmt.Fprintln(w, "note: "+missing)
+		osHalf = "read no OS package"
+	}
 	switch {
 	case read == "":
-		fmt.Fprintln(w, "note: an image scan reads OS packages (and Bitnami markers), not application "+
+		fmt.Fprintln(w, "note: an image scan "+osHalf+", not application "+
 			"packages installed in the image -- npm, Python, Java and Go binaries were not checked")
 	default:
-		fmt.Fprintf(w, "note: an image scan reads OS packages (and Bitnami markers) plus %s; %s were not checked\n", read, notRead)
+		fmt.Fprintf(w, "note: an image scan %s plus %s; %s were not checked\n", osHalf, read, notRead)
 	}
 	fmt.Fprintln(w, "  scan the application's lockfile, directory or binary, or an SBOM of the image, "+
 		"for those (D70, D180)")
+	if line := report.UnversionedGoLine(s); line != "" {
+		// The paths and module names are the image's own text.
+		fmt.Fprintln(w, "note: "+report.Text(line))
+	}
 }
