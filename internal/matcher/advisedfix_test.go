@@ -102,3 +102,32 @@ func TestRaisedFix(t *testing.T) {
 		t.Errorf("no comparer: %q, want none", got)
 	}
 }
+
+// lexical orders any two strings and never fails, as some ecosystems'
+// comparers do: the guards in raisedFix must not rest on a comparer
+// refusing an empty version.
+type lexical struct{}
+
+func (lexical) Compare(a, b string) (int, error) {
+	switch {
+	case a < b:
+		return -1, nil
+	case a > b:
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func TestRaisedFix_GuardsThatDoNotRestOnTheComparer(t *testing.T) {
+	// No headline fix: the displayed record names nothing to upgrade to,
+	// and another record's fix is not put in its place.
+	if got := raisedFix(lexical{}, "", []fixAdvice{{}, {fixed: "1.2.0"}}); got != "" {
+		t.Errorf("no headline: raisedFix = %q, want none", got)
+	}
+	// One fix that cannot be read leaves the row as it was, even with a
+	// readable higher fix beside it: the unread one may be higher still.
+	c, _ := version.For("npm")
+	if got := raisedFix(c, "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "not a version"}, {fixed: "1.2.0"}}); got != "" {
+		t.Errorf("an unreadable fix beside a higher one: raisedFix = %q, want none", got)
+	}
+}
