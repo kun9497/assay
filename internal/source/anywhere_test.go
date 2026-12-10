@@ -3,8 +3,10 @@ package source
 import (
 	"archive/tar"
 	"context"
+	"io"
 	"path"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -174,5 +176,51 @@ func TestFiles_EntryPath(t *testing.T) {
 		if f.EntryPath != entryPath {
 			t.Errorf("%s: EntryPath = %q, want %q", want, f.EntryPath, entryPath)
 		}
+	}
+}
+
+// A digested entry is read as a stream and kept as what the caller made of
+// it: the per-file limit does not apply to the file, what is kept is
+// charged to the scan, and an entry the digest does not keep still shadows
+// a lower layer's file at its name.
+func TestFilesProbedAnywhere_Digest(t *testing.T) {
+	oldFile, oldScan := MaxFileBytes, MaxScanBytes
+	MaxFileBytes, MaxScanBytes = 8, 64
+	defer func() { MaxFileBytes, MaxScanBytes = oldFile, oldScan }()
+
+	wide := func(name string, h *tar.Header) bool { return path.Ext(name) == ".bin" && h.Typeflag == tar.TypeReg }
+	first := func(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+		if path.Ext(name) != ".bin" {
+			return nil
+		}
+		return func(r io.Reader) ([]byte, bool) {
+			b := make([]byte, 4)
+			if _, err := io.ReadFull(r, b); err != nil || string(b) == "skip" {
+				return nil, false
+			}
+			return b, true
+		}
+	}
+	big := "keep" + string(make([]byte, 4096))
+	img := imageOf(
+		layerOfOrdered(t, "sha256:l0", entry{name: "app/a.bin", body: big}, entry{name: "app/b.bin", body: big}),
+		layerOfOrdered(t, "sha256:l1", entry{name: "app/b.bin", body: "skip" + big}, entry{name: "app/c.bin", body: big}),
+	)
+	files, _, err := img.FilesProbedAnywhere(context.Background(), []string{"usr/lib/r"}, nil, rootedManifest, acceptAll, wide, nil, first)
+	if err != nil {
+		t.Fatalf("a 4 KiB file digested to four bytes failed under an 8-byte per-file limit: %v", err)
+	}
+	if got := bodiesOf(t, files); !reflect.DeepEqual(got, map[string]string{"app/a.bin": "keep", "app/c.bin": "keep"}) {
+		t.Errorf("files = %v, want a and c digested and b shadowed by the one not kept", got)
+	}
+	if img.read != 8 {
+		t.Errorf("charged %d bytes, want the 8 that were kept", img.read)
+	}
+
+	// What is kept counts against the scan's budget.
+	MaxScanBytes = 7
+	img2 := imageOf(layerOfOrdered(t, "sha256:l0", entry{name: "app/a.bin", body: big}, entry{name: "app/c.bin", body: big}))
+	if _, _, err := img2.FilesProbedAnywhere(context.Background(), []string{"usr/lib/r"}, nil, rootedManifest, acceptAll, wide, nil, first); err == nil || !strings.Contains(err.Error(), "per-scan limit") {
+		t.Errorf("err = %v, want the per-scan limit", err)
 	}
 }
