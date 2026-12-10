@@ -12,6 +12,69 @@ Read alongside the Architecture section of [the design doc](DESIGN.md).
 
 ## Deferred work
 
+### Go CVEs with no Go-ecosystem record — a stated limit, and a narrow source measured and not built
+
+**The limit.** assay reports a Go module's vulnerability only when a GO-* record or a
+Go-ecosystem GHSA record exists for it (OSV's `Go` ecosystem). A CVE whose CNA names the module
+and that neither database has filed is not reported. Recorded 2026-12-10.
+
+**The case.** `hashicorp/vault:2.2.2` links `github.com/apache/thrift` v0.24.0. Five CVEs
+Apache published on 2026-10-02 (CVE-2026-63772, CVE-2026-66055, CVE-2026-82458, CVE-2026-83663,
+CVE-2026-94637) affect it below 0.25.0; three are flaws in the Go library alone, and the fix is
+visible between the two tags in `lib/go/thrift`. Grype reports all five. assay and Trivy report
+none. No GO record exists, and the five GHSA records are `unreviewed` with no package, so OSV
+serves nothing for the Go ecosystem. NVD has no CPE configuration for them either: Grype reaches
+them through Anchore's own curation (`anchore/cve-data-enrichment`), which copies the CNA's
+`pkg:golang` entry. The earlier reading of this case, "Grype's NVD/CPE matcher", was wrong.
+
+**Size, measured.** Of 2,391 CVEs Anchore types as `go-module`, 557 have no live Go-ecosystem
+record in OSV, 519 of them from 2026. That is not the distance to Grype: Grype's database
+carries 12 of the 557 as Go module rows (thrift 5, consul-template 3, go-getter 2, consul-k8s 1,
+anchorectl 1) and matches the other 545 only by CPE, which it does not apply to Go modules by
+default. So assay is level with Trivy on this class and 12 CVEs behind Grype; 545 are missed by
+all three at their defaults.
+
+**Asking upstream was tried by someone else, and did not work.** Pull requests adding the Go
+package to each of the five GHSA records (github/advisory-database #10156, #10159, #10164,
+#10165, #10167) were opened on 2026-10-04 and closed unmerged by their author on 2026-11-17
+with no curator comment in 44 days. golang/vulndb's worker matches a CVE by its reference URLs
+and does not read `packageURL`, and reads only GHSA records that already carry the Go
+ecosystem, so it never saw them. A direct request to golang/vulndb is the route left; similar
+requests took 5 to 130 days (median 26), and thrift carries a "possibly not Go" history there.
+Not filed by this project, by the owner's decision of 2026-12-10.
+
+**A narrow source was measured, and failed its gate.** The proposal: read CNA-written
+`pkg:golang` entries from CVE records, and accept a CVE only when the path is exactly a module
+on the Go proxy, every range has an exclusive upper bound that exists as a tag, and no Go
+record exists. 149 of the 557 pass (thrift 5, VulnCheck 144, 29 modules); `pkg:golang` is in
+practice one CNA's field (384 of 384 outside thrift are VulnCheck's). Two gates were set before
+building anything:
+
+| Gate | Result |
+|---|---|
+| 24 accepted VulnCheck ranges adjudicated against the projects' own source, each "wrong" re-checked independently; fail at 3 wrong | 15 correct, **9 wrong**, all in the lower bound |
+| The real matcher over 101 targets with a database of only the 149 | 15 false positives on fix releases, all a main module stamped with a pseudo-version; 0 with "a pseudo-version main module is not judged", which also drops 8 true findings |
+
+The nine: five ranges start at 0 where the flawed code arrived later (filebrowser's TUS
+endpoint exists from v2.24.0 and the range holds 59 earlier versions; kyverno, coder), which
+are false positives; four leave affected versions out (WeKnora v0.3.2 to v0.5.1, traefik and
+openbao pre-releases), which are misses a reader would take for "judged and clear". Every
+upper bound was right. Also seen: 12 of 26 affected releases produced nothing because the main
+module was `(devel)` or absent, and an application's CVEs land on every program that links it
+as a library (coder links hugo and takes twelve hugo CVEs on its own fix release). On 29 images
+not chosen for being affected the source added 11 findings, ten of them the thrift five on two
+vault tags.
+
+**Why not the thrift five alone.** A source that accepts only the CNA's own project entries
+(Apache writing about Apache Thrift) passed every check made of it, and is five CVEs. Not built:
+a provider, a nightly download of the CVE list and a proxy lookup, for five records an upstream
+filing would also close.
+
+**Revisit when** GitHub reviews Go advisories for multi-language projects at the pace it does
+Maven ones (median 1.1 to 1.4 days against 38.5), or the Go database's worker starts reading
+`packageURL`, or a curated Go-module mapping exists that is not one scanner vendor's. Until
+then the limit is this entry.
+
 ### Reading a GHSA Go range through the Go database's module versions — **measured and withdrawn**
 
 Tried on 2026-12-10 as D182 (PR #463, closed unmerged), and taken back the same day on a
