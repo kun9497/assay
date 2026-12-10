@@ -1854,7 +1854,9 @@ reach images: `manifests` "stays zero for every target that is not a directory"
 (`scancmd.go:412`–`:414`) and is assigned only on the directory path (`scancmd.go:493`). An
 image with no package database at all is not silent — `catalogFromImage` refuses an empty
 inventory with "no supported package database found" and exit 2 (`scancmd.go:1191`) — so the
-silence falls on images that carry a distro as well, as both real images below do.
+silence falls on images that carry a distro as well, as both real images below do. (Since D183,
+2026-12-10, that refusal is for an image in which nothing at all was read; one with application
+packages and no OS database is scanned and says the OS half is absent.)
 
 **Measured on real images.** The weekly differential of 2026-09-27 (run 36359686086, artifact
 `scanner-diff-capture` 10945426619) shows the residue on two targets. On `ubi8n18`

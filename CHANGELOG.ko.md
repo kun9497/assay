@@ -72,10 +72,11 @@
   위에 바이너리 하나로 배포되는 Go 프로그램에는 패키지 데이터베이스가 없고, 스캔은 이를 거부했습니다.
   "no supported package database found"와 exit 2였고, `prometheus`와 `node-exporter` 등이 그
   예입니다. 이제는 다른 것을 하나라도 읽었다면 스캔을 계속하고, `inventoryScope.osPackages`는
-  `none`이며, stderr와 SARIF는 OS 패키지를 하나도 검사하지 않았다고 말합니다. assay가 아는 배포판을
-  밝히면서 데이터베이스가 없는 이미지는 `not-read`이며 `unread[]`의 항목이므로
-  `--fail-on-incomplete`가 여전히 이를 실패시킵니다. 아무것도 읽지 못한 이미지는 이전처럼
-  거부합니다.
+  `none`이며, stderr와 SARIF는 OS 패키지를 하나도 검사하지 않았다고 말합니다. 이는 OS의
+  흔적이 없는 이미지의 경우입니다. OS의 흔적이 있는데 데이터베이스가 없는 이미지(배포판을 밝히는
+  `os-release`, 링크로만 이루어진 데이터베이스, 이미지 밖을 가리키는 링크인 데이터베이스 경로)는
+  `not-read`이며 `unread[]`의 항목이므로 `--fail-on-incomplete`가 여전히 이를 실패시킵니다.
+  아무것도 읽지 못한 이미지는 이전처럼 거부하고, 데이터베이스가 없는 RPM 배포판도 그렇습니다.
 - **자기 모듈에 버전이 없는 Go 프로그램을 세고 이름을 밝힙니다(D183, JSON 스키마 31, 추가).
   `--fail-on-incomplete`가 이전에는 통과시킨 이미지를 실패시킬 수 있습니다.** 어떤 OS 패키지도
   설치하지 않은 바이너리, 예를 들어 `/kube-state-metrics`는 빌드 정보가 main 모듈을 `(devel)`로

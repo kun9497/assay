@@ -10934,11 +10934,14 @@ advisory, and nothing said so. Trivy reads its version (below).
 - No OS database, and nothing else read (no Bitnami marker, no application package, no counted
   skip): refused as before, same message, exit 2. An RPM distribution without its database is
   refused as before in every case (D43's own sentence).
-- No OS database, something read: the scan goes on. `inventoryScope.osPackages` is `none` when
-  the image names no distribution this build keys advisories for, and `not-read` when it does.
-  The second is an Alpine or Debian image whose database was removed: its packages exist and
-  were not listed, so it is also an entry in `unread[]` (path `(OS package database)`), counted
-  toward `targetIncomplete`, and `--fail-on-incomplete` turns it into exit 2.
+- No OS database, something read: the scan goes on. `inventoryScope.osPackages` is `none` only
+  when the image shows no sign of an OS at all, and `not-read` when it shows one: an
+  `os-release` that names any distribution (a keyed release or not: Debian sid states no
+  `VERSION_ID`), a `status.d` or pacman database made only of links, or a database path that is
+  a link to somewhere outside the image. `not-read` means packages exist that the scan could not
+  list, so it is also an entry in `unread[]` (path `(OS package database)`, with which of the
+  three it was), counted toward `targetIncomplete`, and `--fail-on-incomplete` turns it into
+  exit 2.
 - stderr and SARIF's `assay/inventory-scope` result say which, before the sentence about what
   was read.
 - A Go binary the probe reads is the application's own when no OS package owns its path. Then
@@ -10947,6 +10950,21 @@ advisory, and nothing said so. Trivy reads its version (below).
   `unversioned: ["path (module)"]`, in a stderr note and in the SARIF scope result. Owned by an
   OS package (directly in a bin directory, D162), it is not counted and not listed.
 - A main module with no path at all (a build that records none) is neither.
+- The stderr note names ten binaries and counts the rest; the JSON record holds them all.
+
+**Found by the review of the branch, and fixed in it.** Three ways a broken scan read as a clean
+one, each an image that was exit 2 before this decision and exit 0 under `--fail-on-incomplete`
+after its first build. The rule for `not-read` asked whether the release could be keyed, so
+Debian sid and an Alpine with no `VERSION_ID` were `none`. A `status.d` or pacman database made
+only of links was counted inside a branch reached only when a regular file was found, so with
+none the count was dropped and the image was `none`. A database path that is a link out of the
+image (a database kept on a volume) is an absent file to the walk, and was `none`. `none` is now
+only "no sign of an OS", and each of the three is `not-read` with its reason. The same review
+found the stderr note printing a binary's path unescaped, a binary with no main module path
+counted and never named (against the rule above), and eight things no test held, among them
+that an RPM distribution without its database is still refused when the image holds a Go
+binary, and that the `--fail-on-incomplete` assertion for `not-read` passed on the unversioned
+binary beside it and not on the database.
 
 **Measured after.** prometheus v3.5.0: exit 0, 419 components, 268 findings (Trivy 266),
 `osPackages: none`. kube-state-metrics v2.20.0: 109 components, 108 evaluated,

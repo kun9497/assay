@@ -10121,10 +10121,12 @@ Go 범위 `read`로 보고했고, main 모듈 `k8s.io/kube-state-metrics/v2`는 
   없음): 같은 메시지로, exit 2로 이전처럼 거부합니다. 데이터베이스가 없는 RPM 배포판은 모든 경우에
   이전처럼 거부합니다(D43 자신의 문장).
 - OS 데이터베이스가 없고 다른 것을 읽은 경우: 스캔을 계속합니다. `inventoryScope.osPackages`는
-  이미지가 이 빌드가 권고를 키로 가진 배포판을 밝히지 않으면 `none`이고, 밝히면 `not-read`입니다.
-  뒤의 경우는 데이터베이스를 지운 Alpine이나 Debian 이미지입니다. 패키지는 있는데 나열되지
-  않았으므로 `unread[]`의 항목(경로 `(OS package database)`)이기도 하고 `targetIncomplete`로
-  세며, `--fail-on-incomplete`가 이를 exit 2로 바꿉니다.
+  이미지에 OS의 흔적이 전혀 없을 때만 `none`이고, 흔적이 있으면 `not-read`입니다. 흔적은 세
+  가지입니다. 배포판을 밝히는 `os-release`(릴리스를 키로 삼을 수 있든 없든 해당합니다. Debian sid는
+  `VERSION_ID`를 적지 않습니다), 링크로만 이루어진 `status.d`나 pacman 데이터베이스, 이미지 밖을
+  가리키는 링크인 데이터베이스 경로입니다. `not-read`는 패키지가 있는데 스캔이 나열하지 못했다는
+  뜻입니다. 그래서 `unread[]`의 항목(경로 `(OS package database)`, 셋 중 어느 것인지와 함께)이기도
+  하고 `targetIncomplete`로 세며, `--fail-on-incomplete`가 이를 exit 2로 바꿉니다.
 - stderr와 SARIF의 `assay/inventory-scope` 결과는 읽은 것에 대한 문장보다 앞에서 어느 쪽인지
   말합니다.
 - 프로브가 읽은 Go 바이너리는 어떤 OS 패키지도 그 경로를 소유하지 않을 때 애플리케이션 자신의
@@ -10133,6 +10135,22 @@ Go 범위 `read`로 보고했고, main 모듈 `k8s.io/kube-state-metrics/v2`는 
   `unversioned: ["path (module)"]`로, stderr 안내와 SARIF 범위 결과에 나열됩니다. OS 패키지가
   소유한 경우(bin 디렉터리 안에 직접 있는 경우, D162)에는 세지도 나열하지도 않습니다.
 - 경로가 아예 없는 main 모듈(경로를 기록하지 않는 빌드)은 둘 다 아닙니다.
+- stderr 안내는 바이너리 열 개까지 이름을 적고 나머지는 개수로 적습니다. JSON 레코드에는 전부
+  들어 있습니다.
+
+**브랜치 리뷰에서 찾아 같은 브랜치에서 고친 것.** 깨진 스캔이 깨끗한 결과로 읽히는 경우가 세
+가지였습니다. 셋 다 이 결정 전에는 exit 2였고, 첫 구현에서는 `--fail-on-incomplete`를 줘도 exit 0이
+되었습니다. `not-read`의 규칙이 릴리스를 키로 삼을 수 있는지를 물었기 때문에 Debian sid와
+`VERSION_ID`가 없는 Alpine은 `none`이었습니다. 링크로만 이루어진 `status.d`나 pacman
+데이터베이스는 일반 파일이 하나라도 있어야 도달하는 분기 안에서 세었으므로, 일반 파일이 없으면 그
+수가 버려지고 이미지는 `none`이 되었습니다. 이미지 밖을 가리키는 링크인 데이터베이스
+경로(볼륨에 둔 데이터베이스)는 walk에는 없는 파일이라 `none`이었습니다. 이제 `none`은 "OS의 흔적이
+없음"일 때뿐이고, 세 경우는 각각 이유와 함께 `not-read`입니다. 같은 리뷰가 찾은 것이 더 있습니다.
+stderr 안내가 바이너리 경로를 이스케이프하지 않고 출력했고, main 모듈 경로가 없는 바이너리를 세기만
+하고 이름을 적지 않았습니다(위 규칙에 어긋남). 어떤 테스트도 붙들지 않던 것이 여덟 가지였는데, 그중에는
+데이터베이스 없는 RPM 배포판이 Go 바이너리가 있어도 여전히 거부된다는 것과, `not-read`에 대한
+`--fail-on-incomplete` 검증이 데이터베이스가 아니라 옆에 있던 버전 없는 바이너리 때문에 통과하고
+있었다는 것이 있습니다.
 
 **이후 측정.** prometheus v3.5.0: exit 0, 구성 요소 419개, finding 268개(Trivy 266개),
 `osPackages: none`. kube-state-metrics v2.20.0: 구성 요소 109개, 평가 108개, `notEvaluated: 1`,

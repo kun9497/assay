@@ -173,9 +173,10 @@ it relied on:
   the Go binaries no OS package owns whose main module states no version, each as
   `path (module)`; absent when there is none. Each is also one `notEvaluated` and one
   `targetIncomplete` in the summary. `inventoryScope.osPackages`, which was always `read` on an
-  image scan, can now be `none` (no package database, and the image names no distribution this
-  build keys advisories for) or `not-read` (it names one and the database was not found; the
-  document's `unread[]` then holds the path `(OS package database)`). Such an image was exit 2
+  image scan, can now be `none` (no package database and no sign of an OS in the image) or
+  `not-read` (a sign of one, such as an `os-release` naming a distribution, and no database the
+  scan could read; the document's `unread[]` then holds the path `(OS package database)` with
+  the reason). Such an image was exit 2
   before (D183).
 
 ## The provenance sidecar, status.json and `db status`

@@ -68,3 +68,28 @@ func TestSARIF_D183_ScopeResultSaysTheOSHalfIsAbsentAndNamesUnversionedBinaries(
 		t.Errorf("an ordinary image lost its sentence:\n%s", plain)
 	}
 }
+
+// The SARIF sentence for an image that names a distribution and has no
+// database is its own: saying it "read OS packages" there would be false.
+func TestSARIF_D183_NotReadIsNotReportedAsRead(t *testing.T) {
+	var buf bytes.Buffer
+	if _, err := SARIF(&buf, matcher.Result{}, cyclonedx.Stats{Components: 1, Cataloged: 1}, nil, "img", "", "test", EOLStatus{}, Coverage{InventoryScope: goScope(ScopeNotRead)}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "This image scan read no OS package (the image names an OS distribution but its package database was not found, so its OS packages were not checked) and these application packages: "
+	if !strings.Contains(buf.String(), want) || strings.Contains(buf.String(), "This image scan read OS packages and") {
+		t.Errorf("SARIF scope sentence for not-read:\n%s", buf.String())
+	}
+}
+
+// More than ten are counted in full and named ten at a time.
+func TestUnversionedGoLine_NamesTen(t *testing.T) {
+	var many []string
+	for i := 0; i < 12; i++ {
+		many = append(many, "bin/p"+string(rune('a'+i))+" (m)")
+	}
+	got := UnversionedGoLine(goScope(ScopeRead, many...))
+	if !strings.HasPrefix(got, "12 Go binary(ies) ") || !strings.Contains(got, "bin/pj (m) and 2 more)") || strings.Contains(got, "bin/pk") {
+		t.Errorf("line = %q", got)
+	}
+}

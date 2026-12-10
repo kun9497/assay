@@ -2,6 +2,7 @@
 package scancmd
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -2143,11 +2144,35 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		if len(target.Packages) == 0 && skippedRecords == 0 {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, noOSDatabase
 		}
+		// "none" is only for an image with no sign of an OS at all. Any of
+		// these says packages exist that the scan could not list, and the
+		// branch review found each read as "none" with nothing incomplete:
+		// an os-release that names a distribution, keyed release or not
+		// (Debian sid states no VERSION_ID); a status.d or pacman database
+		// made only of links, whose count the switch above never reached;
+		// a database path that is a link to somewhere outside the image,
+		// which the walk reports as an absent file.
+		why := ""
+		switch {
+		case target.Distro != nil && target.Distro.ID != "":
+			why = fmt.Sprintf("the image reports itself as %s but no package database was found", target.Distro.ID)
+		case statusDLinks > 0 || pacmanLinks > 0:
+			why = "its package database is made of links that were not followed"
+		default:
+			link, err := danglingOSDatabase(ctx, img)
+			if err != nil {
+				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			}
+			if link != "" {
+				why = link + " is a link whose target is not in the image"
+			}
+		}
+		// Counted where a database of that kind counts them (D54, D36).
+		skippedRecords += statusDLinks + pacmanLinks
 		osScope = report.ScopeNone
-		if eco, err := distroEcosystem(target.Distro); err == nil && eco != "" {
+		if why != "" {
 			osScope = report.ScopeNotRead
-			img.NoteUnresolved(missingOSDatabasePath, fmt.Sprintf(
-				"the image reports itself as %s but no package database was found, so its OS packages were not checked", target.Distro.ID))
+			img.NoteUnresolved(missingOSDatabasePath, why+", so its OS packages were not checked")
 		}
 	}
 
@@ -2176,13 +2201,29 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	}, scope, nil
 }
 
-// distroEcosystem is the advisory key of an image's distribution, or "" for
-// an image that names none.
-func distroEcosystem(d *pkgmeta.Distro) (string, error) {
-	if d == nil {
-		return "", nil
+// danglingOSDatabase returns the first OS package database path that is a
+// link in the image, or "". It is asked only when no database was read
+// (D183): such a link led nowhere the walk could follow -- a database kept
+// on a volume -- and Files reports that as an absent file. One pass, on a
+// path only images without a database take.
+func danglingOSDatabase(ctx context.Context, img *source.Image) (string, error) {
+	paths := append([]string{}, apkDBPaths...)
+	paths = append(paths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir)
+	paths = append(paths, rpmDBDirs...)
+	paths = append(paths, rpmDBPaths()...)
+	// The pass wants a root; proc holds nothing in an image, and match
+	// declines whatever a layer put there.
+	_, links, err := img.FilesProbedLinks(ctx, []string{"proc"}, paths,
+		func(string, *tar.Header) bool { return false }, func(string, []byte) bool { return false })
+	if err != nil {
+		return "", err
 	}
-	return d.Ecosystem()
+	for _, p := range paths {
+		if _, ok := links[p]; ok {
+			return p, nil
+		}
+	}
+	return "", nil
 }
 
 // missingOSDatabasePath is what an image that names a distribution and

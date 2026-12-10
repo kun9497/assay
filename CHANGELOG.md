@@ -70,9 +70,11 @@ All notable changes to this project are documented here. The format follows
   on `scratch` or a busybox base has no package database, and the scan refused it: "no supported
   package database found", exit 2, for `prometheus` and `node-exporter` among others. Now the
   scan goes on when it read anything else, `inventoryScope.osPackages` is `none`, and stderr and
-  SARIF say no OS package was checked. An image that names a distribution assay knows and has no
-  database is `not-read` and an entry in `unread[]`, so `--fail-on-incomplete` still fails it.
-  An image in which nothing at all was read is refused as before.
+  SARIF say no OS package was checked. That is for an image with no sign of an OS. One that
+  shows a sign of one and no database (an `os-release` naming a distribution, a database made
+  only of links, or a database path that is a link out of the image) is `not-read` and an entry
+  in `unread[]`, so `--fail-on-incomplete` still fails it. An image in which nothing at all was
+  read is refused as before, and so is an RPM distribution without its database.
 - **A Go program whose own module carries no version is counted and named (D183, JSON schema
   31, additive). `--fail-on-incomplete` can now fail an image it passed.** A binary no OS
   package installed, such as `/kube-state-metrics`, whose build info gives its main module as

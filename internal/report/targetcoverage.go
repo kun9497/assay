@@ -180,8 +180,17 @@ func UnversionedGoLine(s *InventoryScopeRecord) string {
 		if a.Ecosystem != "Go" || len(a.Unversioned) == 0 {
 			continue
 		}
-		return fmt.Sprintf("%d Go binary(ies) state no version for their own module (%s): advisories for the program itself were not checked, its dependencies and toolchain were",
-			len(a.Unversioned), strings.Join(a.Unversioned, ", "))
+		// Ten are named; an image of hundreds of plugin binaries would
+		// otherwise print one line of tens of kilobytes. The JSON record
+		// holds them all.
+		shown := a.Unversioned
+		more := ""
+		if len(shown) > 10 {
+			more = fmt.Sprintf(" and %d more", len(shown)-10)
+			shown = shown[:10]
+		}
+		return fmt.Sprintf("%d Go binary(ies) state no version for their own module (%s%s): advisories for the program itself were not checked, its dependencies and toolchain were",
+			len(a.Unversioned), strings.Join(shown, ", "), more)
 	}
 	return ""
 }

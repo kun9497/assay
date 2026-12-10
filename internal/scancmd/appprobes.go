@@ -458,17 +458,18 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// and its unversioned main module is a thing nothing judged.
 			// Here an owned one is in a bin directory (the others were
 			// left to the OS above).
-			_, osOwned := owned.lookup(b.path, b.file.DiffID)
-			t, s, err = gobinary.ParseInfo(vers, mod, b.path, !osOwned)
-			if err == nil && !osOwned {
+			// A build that records no main module at all has nothing to
+			// name, and is not counted: a skip nobody can identify is a
+			// number without a remedy.
+			if _, osOwned := owned.lookup(b.path, b.file.DiffID); !osOwned {
 				mainName = gobinary.UnversionedMain(mod)
 			}
+			t, s, err = gobinary.ParseInfo(vers, mod, b.path, mainName != "")
 		default:
-			_, osOwned := owned.lookup(b.path, b.file.DiffID)
-			t, s, err = gobinary.ParseBytes(b.file.Data, b.path, !osOwned)
-			if err == nil && !osOwned {
+			if _, osOwned := owned.lookup(b.path, b.file.DiffID); !osOwned {
 				mainName = gobinary.UnversionedMainOf(b.file.Data)
 			}
+			t, s, err = gobinary.ParseBytes(b.file.Data, b.path, mainName != "")
 		}
 		if err != nil {
 			// An ELF that carries no Go build info is not a Go binary -- a C
@@ -1642,6 +1643,7 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 	fmt.Fprintln(w, "  scan the application's lockfile, directory or binary, or an SBOM of the image, "+
 		"for those (D70, D180)")
 	if line := report.UnversionedGoLine(s); line != "" {
-		fmt.Fprintln(w, "note: "+line)
+		// The paths and module names are the image's own text.
+		fmt.Fprintln(w, "note: "+report.Text(line))
 	}
 }
