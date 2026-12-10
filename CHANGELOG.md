@@ -75,6 +75,17 @@ All notable changes to this project are documented here. The format follows
   binary's build info states. Where the scan does not know the platform (an SBOM, a `go.mod`, a
   binary without build settings) the record applies as before. A vulnerability a GHSA record
   also reports stays a finding, because GHSA states no platform.
+- **A GHSA range written in a product's versions no longer holds every build of its Go module
+  (D182). Findings and the severity gate can change with no flag changed, once the database is
+  one built after this release.** `grafana/grafana:13.4.0` carries `github.com/grafana/tempo` at
+  a v1.5 pseudo-version, and CVE-2026-21728 and CVE-2026-28377 were reported on it, both high:
+  the GHSA records state `[1.3.0, 2.8.4)` and `[0, 2.10.3)`, Tempo's product versions, and the
+  module is at v1. The Go vulnerability database lists those windows apart (`custom_ranges`)
+  and restates each fix as a module version, which the installed build is past. A window of
+  another record that ends where one of those product windows ends is now read on the Go
+  record's module range. A build before the module fix is still a finding, rated by both
+  records and advised the module version. Where the Go record states no module fix, and for a
+  window it does not name, nothing changes.
 - **What is set aside is shown, not dropped: `notApplicable[]`, JSON schema 30 (additive).**
   Each entry is the finding it would have been, with `reason` (both platforms named) and `cause`
   (`platform`). `summary.notApplicable` counts them. The table prints them in their own block,

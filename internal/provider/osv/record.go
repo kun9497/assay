@@ -468,11 +468,12 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 			// to plain "Packagist" here, at ingestion, so no lookup path has to
 			// know the qualified shape exists (foldPackagistEcosystem's own
 			// comment; same rationale as D16).
-			Ecosystem:   foldPackagistEcosystem(ra.Package.Ecosystem),
-			Name:        ra.Package.Name,
-			Versions:    ra.Versions, // verbatim: OSV publishes non-canonical forms (D13)
-			Imports:     goImports(ra.Package.Ecosystem, ra.EcosystemSpecific),
-			GoPlatforms: goPlatforms(ra.Package.Ecosystem, ra.EcosystemSpecific),
+			Ecosystem:       foldPackagistEcosystem(ra.Package.Ecosystem),
+			Name:            ra.Package.Name,
+			Versions:        ra.Versions, // verbatim: OSV publishes non-canonical forms (D13)
+			Imports:         goImports(ra.Package.Ecosystem, ra.EcosystemSpecific),
+			GoPlatforms:     goPlatforms(ra.Package.Ecosystem, ra.EcosystemSpecific),
+			GoProductRanges: goProductRanges(ra.Package.Ecosystem, ra.EcosystemSpecific),
 		}
 		for _, rr := range ra.Ranges {
 			typ := advisory.RangeType(strings.ToUpper(rr.Type))

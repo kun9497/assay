@@ -67,3 +67,41 @@ func goPlatforms(ecosystem string, raw json.RawMessage) []advisory.GoPlatform {
 	}
 	return out
 }
+
+// goProductRanges reads the ranges a Go entry states in versions that are
+// not the module's (D182; advisory.Affected.GoProductRanges says what they
+// are for): the Go database's custom_ranges, kept as written. A block that
+// does not parse yields nil, and the record is then judged as it was before
+// the field existed.
+func goProductRanges(ecosystem string, raw json.RawMessage) []advisory.Range {
+	if ecosystem != "Go" || len(raw) == 0 {
+		return nil
+	}
+	var es struct {
+		CustomRanges []struct {
+			Type   string `json:"type"`
+			Events []struct {
+				Introduced   string `json:"introduced"`
+				Fixed        string `json:"fixed"`
+				LastAffected string `json:"last_affected"`
+			} `json:"events"`
+		} `json:"custom_ranges"`
+	}
+	if json.Unmarshal(raw, &es) != nil {
+		return nil
+	}
+	var out []advisory.Range
+	for _, cr := range es.CustomRanges {
+		r := advisory.Range{Type: advisory.RangeType(cr.Type)}
+		for _, e := range cr.Events {
+			if e.Introduced == "" && e.Fixed == "" && e.LastAffected == "" {
+				continue
+			}
+			r.Events = append(r.Events, advisory.Event{Introduced: e.Introduced, Fixed: e.Fixed, LastAffected: e.LastAffected})
+		}
+		if len(r.Events) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}

@@ -126,7 +126,11 @@ D181 a Go record the Go vulnerability database limits to a platform (`imports[].
 kept on `Affected.GoPlatforms`) is held against the `GOOS`/`GOARCH` a binary's build info states
 (`Package.GoOS`/`GoArch`); a match on another platform is returned in `Result.NotApplicable`
 (`notApplicable[]`, schema 30, never gating, shown by every renderer), an unknown platform
-applies as before, and a GHSA twin that states no platform still reports. Findings
+applies as before, and a GHSA twin that states no platform still reports. Since D182 a window
+of another record that ends where a Go record's product window ends (`custom_ranges`, kept on
+`Affected.GoProductRanges`) is read on that Go record's module ranges, when those are bounded
+(grafana/tempo's GHSA range is in product versions); every other disagreement between two
+records of one vulnerability is still judged record by record. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

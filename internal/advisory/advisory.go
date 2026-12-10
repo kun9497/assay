@@ -115,6 +115,18 @@ type Affected struct {
 	// unknown. Additive like ModuleStream: a database built before the field
 	// reads as "applies everywhere", which is what it did.
 	GoPlatforms []GoPlatform `json:"go_platforms,omitempty"`
+	// GoProductRanges is the ranges a Go record states in versions that are
+	// NOT the module's (OSV's ecosystem_specific.custom_ranges, the Go
+	// database's non_go_versions: "versions the module proxy does not
+	// know"), kept as written (D182). Grafana Tempo ships as 2.10 from a
+	// module at v1.5; GO-2026-5528 lists the product windows here and
+	// restates the fix in Ranges as a module version. They are never
+	// compared with an installed version. The matcher reads where they end,
+	// to recognise the same product window in another record of the
+	// vulnerability (GHSA's [1.3.0, 2.8.4), which holds every v1 module
+	// build) and read that window on this entry's module Ranges instead.
+	// Additive like ModuleStream.
+	GoProductRanges []Range `json:"go_product_ranges,omitempty"`
 }
 
 // GoPlatform is one import's platform condition in a Go record: the GOOS

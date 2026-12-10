@@ -10882,6 +10882,80 @@ record that applies to the binary's platform is reported whether or not the bina
 flawed function. An image's own platform (D119) is not used: the binary's build info is the
 closer evidence, and an image scan reads only ELF files in any case.
 
+### D182 — a range the Go database marks as product versions is read on its module versions
+
+**Decision (2026-12-10).** When a Go vulnerability database record keeps a module's product
+versions apart (`ecosystem_specific.custom_ranges`) and restates the fix as a module version,
+a window of another record of the same vulnerability that ends where one of those product
+windows ends is judged on the Go record's module ranges, not on its own bounds. Nothing else
+about how two records of one vulnerability are judged changes.
+
+**Why.** Found by the record-level comparison with Trivy and Grype (2026-12-10).
+`grafana/grafana:13.4.0` carries `github.com/grafana/tempo` at
+`v1.5.1-0.20260910130453-bcfe9f230c1d`, and assay reported CVE-2026-21728 and CVE-2026-28377
+on it, both high. Tempo ships as 2.10 from a module at v1.5. GHSA-p4r4-xvrq-gvmc states
+`[1.3.0, 2.8.4)`, the product's versions, and every v1 module build is inside it. The Go
+database's record of the same CVE, GO-2026-5528, says what those numbers are: it lists
+`0..2.8.4`, `2.9.0..2.9.2` and `2.10.0..2.10.2` under `custom_ranges` (its `non_go_versions`:
+"versions the module proxy does not know") and gives the module range
+`[1.3.0, 1.5.1-0.20260220174128-650eb1985a07)`, which the installed build is past. Neither
+peer reported the two.
+
+The matcher judges each record on its own and reports when any one's range holds. That is
+not a stated rule; it is what the loop does, and D25 rests on it (a finding keeps every
+source's rating). It is right when records disagree about module versions, because a miss is
+silent. Here they do not disagree: one of them is not written in module versions, and the
+other says so.
+
+**Measured** (OSV `Go/all.zip` of 2026-12-10; 4,869 GO and 5,068 GHSA records not withdrawn).
+4,559 vulnerabilities have both a GO and a GHSA record, and of 5,145 pairs naming the same
+module 1,557 (30.3%) state different ranges. In 1,333 the GO range is the wider one, which is
+a finding either way. 554 pairs have `custom_ranges` on the GO side; in 416 of those the GO
+module range is open from 0 with no fix (397 of them unreviewed records), so there is no
+translation to read. Measured with an approximation of the rule (a window set aside when its
+end is a product window's end), a verdict changes in 54 pairs: 17 reviewed, 37 unreviewed. The
+rule as built is narrower than that, since it also needs the Go range bounded.
+
+**The rule.**
+
+- The provider keeps `custom_ranges` as written on `Affected.GoProductRanges`. They are never
+  compared with an installed version.
+- For one Go module, a Go record translates when its entries for the module carry product
+  ranges and every module range of theirs is bounded (each window closed by `fixed` or
+  `last_affected`, no commit range, no enumerated versions). An open module range is no
+  translation: read in place of "fixed at 2.8.4" it would say "never fixed".
+- Another record that shares an identifier with it has each of its ranges tested: a range all
+  of whose windows end at a version some product window ends at (a leading `v` aside) is a
+  product range, and is replaced by the Go record's module ranges. A range with one window the
+  Go record does not name is judged as written, whole.
+- A window the record states for the module itself that holds the version is that record's own
+  finding, reported as written, with no mention of the Go record.
+- A hit through the Go record's ranges keeps the record's own rating (D25) and says in the
+  reason whose range was read: "(GHSA-… states its range up to 2.8.4, which GO-… records as a
+  version of the product and not of the Go module; read on GO-…'s module versions)". The
+  advised fix is the module version.
+
+Tempo before the module fix is one finding rated by both records and advised the
+pseudo-version; past it, nothing, as for any version past a fix.
+
+**Weighed and not taken.** "A reviewed Go record decides the module's range" would also clear
+`gorilla/websocket` 1.5.1 and 1.5.2 (GHSA fixed 1.5.3 where the Go record is right), and 78
+reviewed pairs in all. It would also drop every window a GHSA record has and an older Go record
+lacks: cometbft `[0.34.28, 0.34.29)` is not in GO-2023-1882, docker/docker `[0, 23.0.11)` not in
+GO-2024-2659. Those are silent misses, and the 78 were not adjudicated one by one. The rule
+taken uses only what the Go record itself states about version schemes. Reporting the
+disagreement and keeping the verdict leaves the two tempo findings failing `--fail-on high`.
+
+**Database.** Additive on `Affected`, like `GoPlatforms`: no store schema bump, populated by the
+next build, and absent on an older database, where nothing is read differently.
+
+**Gives up, stated.** GHSA ranges that are wrong about module versions with no `custom_ranges`
+on the Go side stay findings (websocket 1.5.1 and 1.5.2). The 416 pairs whose Go record is open
+from 0 are untouched: every version of those modules is reported, by the Go record, as before.
+A record the Go database does not pair with (no shared identifier) is judged as written.
+Matching a window by where it ends is by string, after a leading `v`: `2.8.4` and `2.8.4+incompatible`
+are different ends.
+
 ---
 
 ## 6. Benchmarking notes

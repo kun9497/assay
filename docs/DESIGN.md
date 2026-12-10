@@ -1167,6 +1167,11 @@ exited 0 while 24 findings went unmentioned.
       per-import `goos`/`goarch` stored and read against the binary's build settings; a match on
       another platform is `notApplicable[]` with its reason, not a finding and not dropped
       (schema 30); unknown platform applies as before; a GHSA twin still reports
+- [x] A range the Go database marks as product versions is read on its module versions (D182)
+      — `custom_ranges` kept on `Affected.GoProductRanges`; a GHSA window ending where a product
+      window ends is judged on the Go record's bounded module range (grafana/tempo: two high
+      findings on a build past the module fix); an open Go range or an unnamed window changes
+      nothing
 - [ ] Java archives inside an image (D180, stage 2) — decide how an archive without
       `pom.properties` is named, after measuring how often a guess is right; archives are counted
       and named not read until then

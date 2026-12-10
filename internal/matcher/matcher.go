@@ -1072,6 +1072,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				return Result{}, fmt.Errorf("lookup %s/%s: %w", p.Ecosystem, lookupName, err)
 			}
 
+			var goProduct []goTranslation
+			if p.Ecosystem == goEcosystem {
+				goProduct = goTranslations(candidates, wantName)
+			}
 			for _, a := range candidates {
 				if seen[a.ID] {
 					continue
@@ -1196,6 +1200,22 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						}
 						continue
 					}
+					// D182: a window this record states in the product's
+					// versions is read on the module versions the Go record
+					// of the same vulnerability restates it in.
+					var viaGo, productVersion string
+					if p.Ecosystem == goEcosystem {
+						var own advisory.Affected
+						aff, own, viaGo, productVersion = throughGoModuleVersions(aff, a, goProduct)
+						if viaGo != "" {
+							// A window the record states for the module
+							// itself that holds the version is the record's
+							// own finding, and is reported as written.
+							if h, _, _, err := version.AffectsVersion(evalCmp, compareVersion, own); err == nil && h {
+								aff, viaGo = own, ""
+							}
+						}
+					}
 					aff = readAtInstalledEpoch(ownMinorOnly(aff, compareVersion), compareVersion)
 					hit, ev, unreadable, err := version.AffectsVersion(evalCmp, compareVersion, aff)
 					// D30: the advisory WAS evaluated, and some enumerated
@@ -1266,7 +1286,16 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						// Rating so a finding the advice declines to name a
 						// version for is not made unfixable by that.
 						recordFixed := ev.Fixed
-						if p.Ecosystem == goEcosystem {
+						if viaGo != "" {
+							// Said, because the range shown is not the one
+							// this record wrote (D10). The release-line
+							// advice below reads the record's own entries,
+							// which are the product's here, so it is not
+							// taken.
+							ev.Reason = fmt.Sprintf(
+								"%s (%s states its range up to %s, which %s records as a version of the product and not of the Go module; read on %s's module versions)",
+								ev.Reason, a.ID, productVersion, viaGo, viaGo)
+						} else if p.Ecosystem == goEcosystem {
 							ev = goReleaseLineAdvice(evalCmp, compareVersion, lookupName,
 								goEntriesFor(a, p.Ecosystem, wantName, pkgmeta.NormalizeName), ev)
 						}
