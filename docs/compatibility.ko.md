@@ -152,6 +152,13 @@
   배열은 항목이 없어도 존재하며 비어 있습니다. 이 안의 어떤 것도 게이트에 관여하지 않고
   `summary.findings`에 세어지지 않습니다. 이 릴리스 이후에 빌드한 데이터베이스를 쓰면 이로 인해
   finding이 달라집니다. 그런 매칭은 이전에는 finding이었습니다.
+- 스키마 31 (추가): `inventoryScope.applicationScope[]`의 Go 레코드에 `unversioned`가 생깁니다.
+  OS 패키지가 소유하지 않으면서 main 모듈이 버전을 밝히지 않는 Go 바이너리이며, 각각
+  `path (module)` 형태입니다. 없으면 생략됩니다. 각 항목은 요약에서 `notEvaluated` 하나와
+  `targetIncomplete` 하나로도 셉니다. 이미지 스캔에서 항상 `read`였던 `inventoryScope.osPackages`는
+  이제 `none`(패키지 데이터베이스가 없고, 이미지가 이 빌드가 권고를 키로 가진 배포판을 밝히지
+  않음)이나 `not-read`(배포판을 밝혔는데 데이터베이스를 찾지 못함. 이때 문서의 `unread[]`에는
+  경로 `(OS package database)`가 들어감)가 될 수 있습니다. 이런 이미지는 이전에는 exit 2였습니다(D183).
 
 ## provenance sidecar, status.json, `db status`
 

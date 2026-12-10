@@ -67,6 +67,23 @@
 
 ### Fixed
 
+- **OS 패키지 데이터베이스가 없는 이미지도 담고 있는 애플리케이션 패키지를 기준으로 스캔합니다
+  (D183). exit 2였던 이미지가 이제 exit 0 또는 1이 될 수 있습니다.** `scratch`나 busybox 베이스
+  위에 바이너리 하나로 배포되는 Go 프로그램에는 패키지 데이터베이스가 없고, 스캔은 이를 거부했습니다.
+  "no supported package database found"와 exit 2였고, `prometheus`와 `node-exporter` 등이 그
+  예입니다. 이제는 다른 것을 하나라도 읽었다면 스캔을 계속하고, `inventoryScope.osPackages`는
+  `none`이며, stderr와 SARIF는 OS 패키지를 하나도 검사하지 않았다고 말합니다. assay가 아는 배포판을
+  밝히면서 데이터베이스가 없는 이미지는 `not-read`이며 `unread[]`의 항목이므로
+  `--fail-on-incomplete`가 여전히 이를 실패시킵니다. 아무것도 읽지 못한 이미지는 이전처럼
+  거부합니다.
+- **자기 모듈에 버전이 없는 Go 프로그램을 세고 이름을 밝힙니다(D183, JSON 스키마 31, 추가).
+  `--fail-on-incomplete`가 이전에는 통과시킨 이미지를 실패시킬 수 있습니다.** 어떤 OS 패키지도
+  설치하지 않은 바이너리, 예를 들어 `/kube-state-metrics`는 빌드 정보가 main 모듈을 `(devel)`로
+  적습니다. 스캔은 그 의존성과 툴체인만 비교하고 프로그램 자체는 비교하지 않은 채 모든 구성 요소를
+  평가했다고 보고했습니다. 이제는 `notEvaluated` / `targetIncomplete` 하나로 세며,
+  `inventoryScope.applicationScope[]`의 Go 레코드가 이를 `unversioned` 아래에 `path (module)`로
+  나열합니다. OS 패키지가 설치한 바이너리는 그대로입니다. Trivy처럼 링커 플래그에서 버전을
+  읽는 일은 만들지 않았습니다.
 - **Go 취약점 데이터베이스가 다른 플랫폼으로 한정한 Go 권고는 더 이상 finding이 아닙니다(D181).
   이 릴리스 이후에 빌드한 데이터베이스를 쓰면 플래그를 바꾸지 않아도 finding과 심각도 게이트가
   달라질 수 있습니다.** Windows의 `os.Root`에 있는 결함인 `CVE-2026-56857`(GO-2026-6604)이, 영향받는

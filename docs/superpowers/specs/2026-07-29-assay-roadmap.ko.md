@@ -10087,6 +10087,70 @@ import에 조건이 있습니다. 값별로는 windows 22, darwin 5, linux 2, wa
 이미지 자신의 플랫폼(D119)은 쓰지 않습니다. 바이너리의 빌드 정보가 더 가까운 증거이고, 이미지 스캔은
 어차피 ELF 파일만 읽기 때문입니다.
 
+### D183 — OS 패키지 데이터베이스가 없는 이미지도 담고 있는 것을 기준으로 스캔하고, 자기 모듈에 버전이 없는 프로그램은 센다
+
+**결정 (2026-12-10).** D180이 Go 프로브를 어디에나 적용하면서 그대로 둔 두 가지이며, D180 자신의
+전제가 더는 뒷받침하지 않는 것입니다.
+
+1. OS 패키지 데이터베이스를 찾지 못한 이미지라도, 나머지 절반이 무언가를 읽었다면 더는 거부하지
+   않습니다. 스캔하되, 리포트는 OS 쪽이 없다고 말합니다.
+2. OS 패키지가 설치하지 않았고 main 모듈이 버전을 밝히지 않는 Go 바이너리는 센 건너뜀이며, 이름을
+   밝힙니다. OS 패키지가 설치한 바이너리는 이전과 같습니다.
+
+**왜, 1.** `catalogFromImage`는 OS 인벤토리가 빈 이미지에 대해 "no supported package database
+found"와 exit 2를 돌려주었습니다(D43). 빈 인벤토리가 깨끗한 이미지로 읽혀서는 안 되기
+때문입니다. 당시에는 그것이 인벤토리의 전부였습니다. D160과 D180 이후 이미지 경로는 npm, Python,
+Go도 어디에 있든 읽으며, `scratch`나 busybox 베이스 위에 바이너리 하나로 배포되는 Go 프로그램에는
+설계상 패키지 데이터베이스가 없습니다. 2026-12-10에 main 4e53957d로 측정했습니다.
+`quay.io/prometheus/prometheus:v3.5.0`과 `quay.io/prometheus/node-exporter:v1.9.1`은 둘 다 exit
+2입니다. Trivy 0.74.0은 앞의 것에서 Go finding 266개를, Grype 0.116.1은 161개를 보고합니다. 이
+거부는 조용한 것이 아니라 시끄러운 것이었지만, 흔한 형태의 Go 이미지를 스캔할 수 없게 만들었습니다.
+
+**왜, 2.** `gobinary.ParseBytes`는 버전이 없는 main 모듈을 세지 않았고, 근거는 이러했습니다.
+이미지 안에서 찾은 바이너리는 그것을 설치한 OS 패키지로 식별되며 OS 인벤토리가 이미 판정했으므로,
+`(devel)`을 세면 gosu를 싣는 모든 이미지에 `targetIncomplete`가 하나씩 늘어난다는 것입니다. gosu에
+대해서는 맞습니다. 그러나 어떤 패키지도 설치하지 않은 `/kube-state-metrics`에는 맞지 않습니다.
+`kube-state-metrics:v2.20.0`에서 스캔은 구성 요소 108개 중 108개를 평가했다고, `notEvaluated: 0`,
+Go 범위 `read`로 보고했고, main 모듈 `k8s.io/kube-state-metrics/v2`는 finding에도 건너뜀에도
+없었습니다. 이미지가 실행하려고 존재하는 프로그램이 어떤 권고와도 비교되지 않았는데 아무 말도
+없었습니다. Trivy는 그 버전을 읽습니다(아래).
+
+**규칙.**
+
+- OS 데이터베이스가 없고 다른 것도 읽지 못한 경우(Bitnami 마커도, 애플리케이션 패키지도, 센 건너뜀도
+  없음): 같은 메시지로, exit 2로 이전처럼 거부합니다. 데이터베이스가 없는 RPM 배포판은 모든 경우에
+  이전처럼 거부합니다(D43 자신의 문장).
+- OS 데이터베이스가 없고 다른 것을 읽은 경우: 스캔을 계속합니다. `inventoryScope.osPackages`는
+  이미지가 이 빌드가 권고를 키로 가진 배포판을 밝히지 않으면 `none`이고, 밝히면 `not-read`입니다.
+  뒤의 경우는 데이터베이스를 지운 Alpine이나 Debian 이미지입니다. 패키지는 있는데 나열되지
+  않았으므로 `unread[]`의 항목(경로 `(OS package database)`)이기도 하고 `targetIncomplete`로
+  세며, `--fail-on-incomplete`가 이를 exit 2로 바꿉니다.
+- stderr와 SARIF의 `assay/inventory-scope` 결과는 읽은 것에 대한 문장보다 앞에서 어느 쪽인지
+  말합니다.
+- 프로브가 읽은 Go 바이너리는 어떤 OS 패키지도 그 경로를 소유하지 않을 때 애플리케이션 자신의
+  것입니다. 이때 버전이 없는 main 모듈은 `file:` 대상에 대해 `Parse`가 세는 방식으로
+  셉니다(`notEvaluated`, `targetIncomplete`). 바이너리는 Go 범위 레코드에
+  `unversioned: ["path (module)"]`로, stderr 안내와 SARIF 범위 결과에 나열됩니다. OS 패키지가
+  소유한 경우(bin 디렉터리 안에 직접 있는 경우, D162)에는 세지도 나열하지도 않습니다.
+- 경로가 아예 없는 main 모듈(경로를 기록하지 않는 빌드)은 둘 다 아닙니다.
+
+**이후 측정.** prometheus v3.5.0: exit 0, 구성 요소 419개, finding 268개(Trivy 266개),
+`osPackages: none`. kube-state-metrics v2.20.0: 구성 요소 109개, 평가 108개, `notEvaluated: 1`,
+`unversioned: ["kube-state-metrics (k8s.io/kube-state-metrics/v2)"]`, finding 39개는 그대로입니다.
+
+**사용자에게 달라지는 것, 밝혀 둡니다.** exit 2였던 이미지가 이제 exit 0 또는 1이 될 수 있습니다.
+애플리케이션 바이너리에 버전이 없는 이미지는 `targetIncomplete`가 하나 늘어, 이제
+`--fail-on-incomplete`와 `--fail-on-incomplete=target`이 이를 실패시킵니다. 이는 스캔이 하지 못한
+것을 말하는 것입니다. 이를 받아들이는 사용자는 플래그 없이 스캔하거나 빌드 때 버전을 새깁니다.
+
+**만들지 않은 것: 링커 플래그에서 버전 읽기.** Trivy는 빌드 정보가 `(devel)`이라고 하는 곳에서
+prometheus의 main 모듈을 3.5.0, kube-state-metrics의 것을 v2.20.0으로 보고합니다. 빌드가 기록한
+`-ldflags -X ...=` 설정에서 버전을 가져오는 것입니다. 이것은 추론입니다(여러 `-X` 문자열 중 어느
+것이 버전인지, 그리고 그것이 모듈의 버전인지 제품의 버전인지). 같은 주에 Go 범위 규칙을
+철회하게 만든 측정도 제품 버전을 모듈 버전으로 읽은 것에 관한 것이었습니다. 릴리스된
+바이너리에서 정밀도를 측정할 때까지 보류하며, 이 결정은 그 공백을 보이게 할 뿐입니다. JSON
+스키마 31, 추가입니다.
+
 ---
 
 ## 6. 벤치마킹 노트
