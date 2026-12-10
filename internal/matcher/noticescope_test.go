@@ -84,7 +84,7 @@ func TestMatch_AKeptNoticeCarriesOnlyItsReleasesCVEs(t *testing.T) {
 	}
 	// The record the store handed out is not narrowed: another package, or
 	// another release's scan, reads the same one.
-	if len(usn.Upstream) != 4 {
+	if strings.Join(usn.Upstream, " ") != "CVE-2023-2 CVE-2023-9 UBUNTU-CVE-2023-2 UBUNTU-CVE-2023-9" {
 		t.Errorf("the stored record's upstream was edited in place: %v", usn.Upstream)
 	}
 }
@@ -106,4 +106,16 @@ func findingIDs(fs []Finding) []string {
 		out = append(out, f.Advisory.ID)
 	}
 	return out
+}
+
+// An identifier that names no CVE is not the map's to remove: a notice that
+// names a bug beside its CVE still says something no CVE finding does, and
+// stays (D172).
+func TestMatch_AScopedNoticeKeepsWhatIsNotACVE(t *testing.T) {
+	a := rollRec("UBUNTU-CVE-2023-1", "2.0", "CVE-2023-1")
+	usn := scopedUSN("USN-4-1", "2.0", []string{"CVE-2023-1"}, "CVE-2023-1", "LP-1")
+	fs := matchOpenSSL(t, fakeStore{byKey: keyed([]advisory.Advisory{usn, a})})
+	if got := strings.Join(dedupSorted(findingIDs(fs)), " "); got != "UBUNTU-CVE-2023-1 USN-4-1" {
+		t.Errorf("findings %s, want the notice kept beside the CVE", got)
+	}
 }
