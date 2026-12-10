@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/source"
 )
 
@@ -263,5 +264,29 @@ func TestRun_D180_GoFindingsOutsideTheBinDirectoriesReachTheGate(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no bbolt finding at app/server with its layer:\n%s", out.String())
+	}
+}
+
+// A binary over the per-file limit directly in a bin directory is read as
+// a stream, and is still the bin directories' to report: an OS package
+// that owns it does not take it out (D162), as it does not for a binary
+// under the limit there.
+func TestProbes_D180_AnOwnedOversizeBinaryInABinDirectoryIsStillReported(t *testing.T) {
+	bin := bboltBinary(t)
+	lowerLimit(t, &source.MaxFileBytes, int64(len(bin)/2))
+	const apkFiles = "P:vault\nV:1.0-r0\nA:x86_64\no:vault\nF:bin\nR:vault\nF:opt/vault\nR:helper\n\n"
+	got, state, owned, _ := goInventory(t, func(img *source.Image) *fileOwners {
+		o := newFileOwners(img)
+		vault := []pkgmeta.Package{{Name: "vault", Version: "1.0-r0", Ecosystem: "Alpine:v3.19"}}
+		if err := o.fromAPK([]byte(apkFiles), vault, "sha256:layera"); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}, []probeLayerEntry{
+		{name: "bin/vault", body: bin, mode: 0o755},
+		{name: "opt/vault/helper", body: bin, mode: 0o755},
+	})
+	if want := []string{"bin/vault sha256:layera"}; !reflect.DeepEqual(got, want) || state != "read" || owned == nil || *owned != 1 {
+		t.Errorf("bbolt at %v, Go %q, osOwned %v; want %v read, and the owned helper outside the bin directories counted once", got, state, owned, want)
 	}
 }

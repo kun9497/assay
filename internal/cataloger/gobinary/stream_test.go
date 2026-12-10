@@ -90,6 +90,12 @@ func TestReadStream_AgreesWithDebugBuildinfo(t *testing.T) {
 				if vers != want.GoVersion {
 					t.Errorf("%s: toolchain = %q, want %q", how.name, vers, want.GoVersion)
 				}
+				// The module information as debug/buildinfo hands it on:
+				// without the sentinels around it, beginning at its first
+				// line.
+				if !strings.HasPrefix(mod, "path\t") || !strings.HasSuffix(mod, "\n") {
+					t.Errorf("%s: module info is not bare: %q ... %q", how.name, mod[:min(len(mod), 24)], mod[max(0, len(mod)-24):])
+				}
 				tgt, _, err := ParseInfo(vers, mod, "app")
 				if err != nil {
 					t.Fatalf("%s: ParseInfo: %v", how.name, err)
@@ -240,4 +246,64 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// syntheticELF is a little-endian ELF64 with one PT_LOAD segment of the
+// given flags, mapped at vaddr, whose bytes are seg.
+func syntheticELF(flags uint32, vaddr uint64, seg []byte) []byte {
+	b := make([]byte, 64+56)
+	copy(b, "\x7fELF")
+	b[4], b[5] = 2, 1
+	binary.LittleEndian.PutUint64(b[0x20:], 64)
+	binary.LittleEndian.PutUint16(b[0x36:], 56)
+	binary.LittleEndian.PutUint16(b[0x38:], 1)
+	binary.LittleEndian.PutUint32(b[64:], 1)
+	binary.LittleEndian.PutUint32(b[64+4:], flags)
+	binary.LittleEndian.PutUint64(b[64+8:], 120)
+	binary.LittleEndian.PutUint64(b[64+16:], vaddr)
+	binary.LittleEndian.PutUint64(b[64+32:], uint64(len(seg)))
+	return append(b, seg...)
+}
+
+// syntheticBlob is an inline-format build-info blob for the given strings.
+func syntheticBlob(version, modinfo string) []byte {
+	b := make([]byte, buildInfoHeaderSize)
+	copy(b, buildInfoMagic)
+	b[14], b[15] = 8, flagsVersionInline
+	b = binary.AppendUvarint(b, uint64(len(version)))
+	b = append(b, version...)
+	sentinel := "0123456789abcdef"
+	mod := sentinel + modinfo + sentinel
+	b = binary.AppendUvarint(b, uint64(len(mod)))
+	return append(b, mod...)
+}
+
+// The magic is found wherever it falls against the reader's chunks: here it
+// starts eight bytes before a 64 KiB boundary, so a reader that searched
+// each chunk alone would never see it whole.
+func TestReadStream_MagicAcrossAChunkBoundary(t *testing.T) {
+	const at = 64<<10 - 8
+	seg := make([]byte, at)
+	seg = append(seg, syntheticBlob("go1.99.1", "path\texample.test/app\nmod\texample.test/app\t(devel)\t\n")...)
+	seg = append(seg, make([]byte, 4096)...)
+	// Mapped at 8, so the blob's address, 8 + at, is 16-aligned.
+	vers, mod, err := ReadStream(bytes.NewReader(syntheticELF(6, 8, seg)))
+	if err != nil {
+		t.Fatalf("ReadStream: %v", err)
+	}
+	if vers != "go1.99.1" || !strings.HasPrefix(mod, "path\texample.test/app\n") || !strings.HasSuffix(mod, "(devel)\t\n") {
+		t.Errorf("version %q, module info %q; want go1.99.1 and the module info without its sentinels", vers, mod)
+	}
+}
+
+// Only writable data is searched: the same blob in a read-only segment is
+// a string in someone's rodata, not this binary's build info.
+func TestReadStream_BlobInAReadOnlySegmentIsNotBuildInfo(t *testing.T) {
+	seg := append(syntheticBlob("go1.99.1", "path\tx\n"), make([]byte, 1024)...)
+	if _, _, err := ReadStream(bytes.NewReader(syntheticELF(4, 0, seg))); !errors.Is(err, ErrNotGo) {
+		t.Errorf("read-only segment: err = %v, want ErrNotGo", err)
+	}
+	if vers, _, err := ReadStream(bytes.NewReader(syntheticELF(6, 0, seg))); err != nil || vers != "go1.99.1" {
+		t.Errorf("writable segment (control): %q, %v", vers, err)
+	}
 }

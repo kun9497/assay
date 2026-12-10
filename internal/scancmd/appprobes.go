@@ -670,6 +670,9 @@ func goStreamCandidate(name string, h *tar.Header) bool {
 	default:
 		return false
 	}
+	// (The size floor changes no result -- nothing that small carries build
+	// info, and the reader would say so -- it saves opening every stub; a
+	// mutation dropping it survives.)
 	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
 		return false
 	}
