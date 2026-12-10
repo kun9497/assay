@@ -72,7 +72,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 31
+const schemaVersion = 32
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -185,6 +185,12 @@ type ImageRecord struct {
 // change this document's shape out from under a consumer relying on it.
 type FindingRecord struct {
 	Package PackageRecord `json:"package"`
+	// AdvisedFix (schema 32, D185) is the version that clears every record
+	// grouped into this finding, present only when it is higher than
+	// evidence.fixed, the displayed record's own fix. A consumer that wants
+	// "what to upgrade to" reads this first and evidence.fixed when it is
+	// absent; evidence and ratings[] still say what each record says.
+	AdvisedFix string `json:"advisedFix,omitempty"`
 	// MatchedName is always present, never omitted even when it equals
 	// Package.Name (a direct match): a field that only appears for the D8
 	// indirection case would make its own absence ambiguous between "matched
@@ -658,6 +664,7 @@ func findingRecord(f matcher.Finding) FindingRecord {
 			LastAffected: f.Evidence.LastAffected,
 			Reason:       f.Evidence.Reason,
 		},
+		AdvisedFix: f.AdvisedFix,
 		Ratings:    ratings,
 		Unfixable:  f.Unfixable(),
 		FixState:   f.FixState().String(),

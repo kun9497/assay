@@ -264,6 +264,13 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	lines = append(lines, fmt.Sprintf(
 		"range:    type=%s introduced=%s fixed=%q lastAffected=%q",
 		ev.RangeType, introduced, ev.Fixed, ev.LastAffected))
+	if f.AdvisedFix != "" {
+		// D185: said beside the range, because the range above is one
+		// record's and names a lower fix.
+		lines = append(lines, fmt.Sprintf(
+			"upgrade:  %s clears every record grouped into this finding; the range above is %s's alone",
+			f.AdvisedFix, f.Advisory.ID))
+	}
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"

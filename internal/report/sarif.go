@@ -657,8 +657,8 @@ func findingMessage(f matcher.Finding, target string) string {
 	}
 	switch f.FixState() {
 	case advisory.FixStateFixed:
-		if f.Evidence.Fixed != "" {
-			fmt.Fprintf(&b, ". Fixed in %s.", f.Evidence.Fixed)
+		if fix := f.FixToUpgradeTo(); fix != "" {
+			fmt.Fprintf(&b, ". Fixed in %s.", fix)
 		}
 	case advisory.FixStateWontFix:
 		b.WriteString(". The vendor has said this will not be fixed; " +
@@ -730,8 +730,8 @@ func helpText(f matcher.Finding) string {
 func fixSentence(f matcher.Finding) string {
 	switch f.FixState() {
 	case advisory.FixStateFixed:
-		if f.Evidence.Fixed != "" {
-			return "upgrade to " + f.Evidence.Fixed
+		if fix := f.FixToUpgradeTo(); fix != "" {
+			return "upgrade to " + fix
 		}
 		return "a fix exists"
 	case advisory.FixStateWontFix:
