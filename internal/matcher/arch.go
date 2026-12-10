@@ -20,7 +20,7 @@ import (
 // records for p, lower-cased; "" when neither does.
 func packageArch(p pkgmeta.Package) string {
 	if p.Arch != "" {
-		return strings.ToLower(p.Arch)
+		return canonArch(strings.ToLower(p.Arch))
 	}
 	if p.PURL == "" {
 		return ""
@@ -29,7 +29,22 @@ func packageArch(p pkgmeta.Package) string {
 	if err != nil {
 		return ""
 	}
-	return strings.ToLower(u.Qualifiers["arch"])
+	return canonArch(strings.ToLower(u.Qualifiers["arch"]))
+}
+
+// canonArch reads the two architecture words a container tool writes in
+// Docker's spelling as the package managers' own (D184). An SBOM that says
+// amd64 names an x86_64 system; left as written it is a decisive word that
+// equals no advisory's, and every entry scoped to an architecture would be
+// skipped for it without a word.
+func canonArch(a string) string {
+	switch a {
+	case "amd64":
+		return "x86_64"
+	case "arm64":
+		return "aarch64"
+	}
+	return a
 }
 
 // decisiveArch reports whether a package architecture names its system's:
@@ -79,11 +94,14 @@ func archApplies(arches []string, a, sys string) bool {
 	if len(arches) == 0 {
 		return true
 	}
+	holds := func(want string) bool {
+		return slices.ContainsFunc(arches, func(s string) bool { return canonArch(s) == want })
+	}
 	switch {
 	case decisiveArch(a):
-		return slices.Contains(arches, a)
+		return holds(a)
 	case sys != "":
-		return slices.Contains(arches, sys)
+		return holds(sys)
 	case x86_32(a):
 		// A 32-bit x86 package is on a 32-bit x86 system or an x86_64 one.
 		return slices.ContainsFunc(arches, func(s string) bool { return x86_32(s) || s == "x86_64" })

@@ -473,6 +473,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 			Versions:    ra.Versions, // verbatim: OSV publishes non-canonical forms (D13)
 			Imports:     goImports(ra.Package.Ecosystem, ra.EcosystemSpecific),
 			GoPlatforms: goPlatforms(ra.Package.Ecosystem, ra.EcosystemSpecific),
+			Arches:      apkEntryArches(ra.Package.Ecosystem, ra.Package.PURL),
 		}
 		for _, rr := range ra.Ranges {
 			typ := advisory.RangeType(strings.ToUpper(rr.Type))
