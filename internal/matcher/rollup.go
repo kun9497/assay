@@ -1,6 +1,7 @@
 package matcher
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -183,4 +184,24 @@ func bundlesAliases(a advisory.Advisory) bool {
 		}
 	}
 	return len(seen) > 1
+}
+
+// scopedToNotice returns a, a notice record, naming only the CVEs its
+// matched entry states for the package's release (D172 revised): upstream
+// and related keep the identifiers whose CVE is in cves, and any identifier
+// that names no CVE. The slices are new ones; the record a lookup returned
+// is shared with every other package it was returned for.
+func scopedToNotice(a advisory.Advisory, cves []string) advisory.Advisory {
+	keep := func(ids []string) []string {
+		out := make([]string, 0, len(ids))
+		for _, id := range ids {
+			if c := cveOf(id); c == "" || slices.Contains(cves, c) {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	a.Upstream = keep(a.Upstream)
+	a.Related = keep(a.Related)
+	return a
 }

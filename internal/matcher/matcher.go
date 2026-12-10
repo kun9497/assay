@@ -1287,6 +1287,14 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								ev.Reason, lookupName, compareVersion, p.Version)
 						}
 						seen[a.ID] = true
+						// D172 revised: a notice that states its CVEs per
+						// release is the notice for this release alone, in
+						// everything read from here on: the identifiers a
+						// fold looks for, the ratings joined by CVE, the
+						// report.
+						if aff.NoticeScoped {
+							a = scopedToNotice(a, aff.NoticeCVEs)
+						}
 						// QA 2026-12-03 C9: an entry rated on its own is
 						// rated for its package alone, and the finding --
 						// its band, its displayed record -- carries that

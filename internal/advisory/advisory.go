@@ -115,6 +115,20 @@ type Affected struct {
 	// unknown. Additive like ModuleStream: a database built before the field
 	// reads as "applies everywhere", which is what it did.
 	GoPlatforms []GoPlatform `json:"go_platforms,omitempty"`
+	// NoticeCVEs is the CVEs a security notice states for THIS entry's
+	// release (D172 revised 2026-12-11), and NoticeScoped says the notice
+	// stated such a list at all, so "the list is empty" and "there is no
+	// list" stay different facts. A USN covers several Ubuntu releases and
+	// its record's upstream is the union of every release's CVEs;
+	// Canonical's record also gives each release its own list
+	// (affected[].database_specific.cves_map). Read by the union, a jammy
+	// row carried and was rated by CVEs that exist only on 25.10, and was
+	// never folded into the findings it duplicates, because a CVE that does
+	// not apply to the release is by definition not reported for it. The
+	// matcher narrows a scoped notice's identifiers to this list. Additive
+	// like ModuleStream.
+	NoticeCVEs   []string `json:"notice_cves,omitempty"`
+	NoticeScoped bool     `json:"notice_scoped,omitempty"`
 }
 
 // GoPlatform is one import's platform condition in a Go record: the GOOS

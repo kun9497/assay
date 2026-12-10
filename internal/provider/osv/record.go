@@ -53,6 +53,9 @@ type rawAffected struct {
 	// it typed would fail a whole Debian or Ubuntu record over a field this
 	// reader never wanted.
 	EcosystemSpecific json.RawMessage `json:"ecosystem_specific"`
+	// DatabaseSpecific is read for a USN's per-release CVE list only
+	// (noticeCVEs). Raw, for EcosystemSpecific's reason.
+	DatabaseSpecific json.RawMessage `json:"database_specific"`
 }
 
 type rawRange struct {
@@ -525,6 +528,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 		// ubuntuTracker.lookup's own nil check; ubuntuReleaseFromEcosystem's
 		// own false return is what makes it a no-op for every non-Ubuntu
 		// entry convert() ever builds, Ubuntu fetch or not.
+		aff.NoticeCVEs, aff.NoticeScoped = noticeCVEs(r.ID, aff.Ecosystem, aff.Name, ra.DatabaseSpecific, r.Upstream, tracker)
 		if tracker != nil {
 			stampUbuntuFixState(&aff, ubuntuCVE, tracker, st)
 		}
