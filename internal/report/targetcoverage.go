@@ -123,8 +123,10 @@ type InventoryScopeRecord struct {
 // mistaken for "the whole image".
 //
 // D180 (schema 29). Reach says how far the probe looks: ReachImage is the
-// whole image, by the shape of a path (npm, PyPI); ReachRoots is the listed
-// Roots and nothing else (Go). On an npm record of reach image, Roots are
+// whole image (npm and PyPI by the shape of a path, Go by reading every
+// executable's build info); ReachRoots is the listed Roots and nothing
+// else, which no probe is any more since Go left the bin directories in
+// D180's stage 2 -- the value stays for a probe that is. On an npm record of reach image, Roots are
 // no longer where packages are read but where symbolic links are followed:
 // everywhere else a manifest is read only as a file at its own path. A PyPI
 // record of reach image has no Roots.

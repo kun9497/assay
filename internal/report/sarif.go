@@ -498,11 +498,10 @@ func inventoryScopeRule() sarifRule {
 		ShortDescription: sarifText{Text: "Application packages inside the image were not, or only partly, checked"},
 		FullDescription: sarifText{Text: "An image scan inventories the operating system's packages " +
 			"(apk, dpkg, rpm, pacman), Bitnami's component markers, and application packages: npm " +
-			"packages and Python distributions anywhere in the image (D180), and Go binaries in the " +
-			"standard bin directories (D160). Java archives, Go binaries anywhere else, npm packages " +
-			"reached only through a symbolic link outside the global node_modules roots and the " +
-			"packages of a Yarn Plug'n'Play install are not read, so an empty result says nothing " +
-			"about them (D70)."},
+			"packages, Python distributions and Go binaries anywhere in the image (D180). Java " +
+			"archives, npm packages reached only through a symbolic link outside the global " +
+			"node_modules roots and the packages of a Yarn Plug'n'Play install are not read, so an " +
+			"empty result says nothing about them (D70)."},
 		Help: &sarifHelp{
 			Text: "Scan the application's own lockfile or source directory (`assay scan dir:.`), its " +
 				"built binary or jar, or an SBOM of the image, to cover those packages.",

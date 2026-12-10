@@ -28,11 +28,11 @@ SBOMs against it. It reads a container image's operating-system packages directl
 not in the loop for those; the weekly differential (D93) compares the findings with grype's
 tuple by tuple — the same CVEs, not just the same count — and [the comparison](comparison.md)
 classifies every family's divergence. Application packages installed inside an image are read
-at two fixed locations only (D160, 2026-11-09): installed `package.json` files under the global
-`node_modules` roots become npm packages, and Go binaries directly in the standard bin
-directories become Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Python
-`*.dist-info`, jars, and npm trees or Go binaries anywhere else are not read, and the report says
-so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
+wherever they are (D180, 2026-12-09): installed `package.json` files under any `node_modules`
+and an application's own `package.json` become npm packages, metadata in any
+`python3*/site-packages` becomes PyPI packages, and any executable carrying Go build info becomes
+Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Java archives are counted and not
+read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
 container images" in [`docs/deferred-decisions.md`](deferred-decisions.md) — holds the rest).
 The same files are read whole when the target is a directory, a jar or a binary. The cost that
 motivated D160 was measured on the 2026-09-27 weekly run: all 22 tuples grype reported on
@@ -79,10 +79,9 @@ separate projects — `syft`, `vunnel` + `grype-db`, and `grype`.
 deliberate and recorded with what would change it. Some are announced by the scan they
 affect (the first three below); the rest hold for every scan and are stated only here.
 
-- **Application packages inside an image** (D70, revised by D160). An image scan checks the
-  operating-system packages, Bitnami's `/opt/bitnami` markers, and two fixed locations: npm
-  packages installed under the global `node_modules` roots and Go binaries in the standard bin
-  directories. Python, Java, and npm trees or Go binaries anywhere else are not read; the
+- **Application packages inside an image** (D70, revised by D160 and D180). An image scan checks
+  the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
+  distributions and Go binaries anywhere in the image. Java archives are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
   the rest. `dir:` scans go the other way — they prune `node_modules` (D26), because a checkout's
@@ -1159,8 +1158,14 @@ exited 0 while 24 findings went unmentioned.
       symlinks followed only under the three npm roots, OS-owned manifests left to the OS
       inventory; JSON schema 29 (`reach`, `osOwned`, `archives`, `unreadable`); `ghost:5` npm rows
       118 → 527, `apache/airflow:3.4.0` PyPI rows 0 → 53
-- [ ] Java archives and Go binaries elsewhere inside an image (D180, stage 2) — measure together
-      first; archives are counted and named not read until then
+- [x] Go binaries anywhere inside an image (D180, stage 2) — every executable's build info, read
+      from the layer stream without holding the file (`gobinary.ReadStream`), so a binary over
+      the per-file limit is read too; OS-owned binaries outside the bin directories left to the OS
+      inventory; one built before Go 1.18 outside them is listed unread; kube-state-metrics Go
+      rows 0 → 39, grafana 0 → 22, vault 0 → 8
+- [ ] Java archives inside an image (D180, stage 2) — decide how an archive without
+      `pom.properties` is named, after measuring how often a guess is right; archives are counted
+      and named not read until then
 - [x] An image-scoped VEX statement names exactly the image it names (D121, QA 2026-12-02/03) —
       an image product's `arch`/`os`/`platform` qualifiers are held to the platform the scan
       selected, so an index digest no longer waives every platform it lists; a digest in either

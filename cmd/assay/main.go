@@ -73,12 +73,11 @@ Commands:
                   go.mod names what the module requires, not what a build
                   would link (scan the binary for that). An image is
                   checked for its OS packages (and Bitnami markers), plus
-                  these application packages: the npm packages and
-                  Python distributions anywhere in it (D180) and the Go
-                  binaries directly in the standard bin directories
-                  (D160); Java archives, Go binaries elsewhere and
-                  packages reached only through a symbolic link are not
-                  read, and the scan's stderr names what was (D70). What a
+                  these application packages: the npm packages, Python
+                  distributions and Go binaries anywhere in it (D180);
+                  Java archives and packages reached only through a
+                  symbolic link are not read, and the scan's stderr
+                  names what was (D70). What a
                   bare path names is decided by its content; prefix it with
                   sbom:, file:, or dir: to say which it is when that would
                   be ambiguous.

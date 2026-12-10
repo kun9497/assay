@@ -28,16 +28,29 @@ All notable changes to this project are documented here. The format follows
     links are followed only under the three global `node_modules` roots, as before.
   - Outside those roots a manifest an OS package installed is left to the OS inventory and
     counted; under them the npm copy is still reported with its owner (D162).
-  Not read, and said so by every scan: Java archives, Go binaries outside the standard bin
-  directories, packages reached only through a symbolic link, a Yarn Plug'n'Play install. The
+  Not read, and said so by every scan: Java archives, packages reached only through a symbolic
+  link, a Yarn Plug'n'Play install. The
   table prints the number of Java archives an image holds (`not read: N Java archive(s) ...`);
   no counter and no exit code reads it. Scan time is unchanged within
   a second on both: `ghost:5` from a local layout 16 s, `apache/airflow:3.4.0` 46 s (45 s before).
-- JSON report `schemaVersion` 29 (additive, with one field removed from one record):
+- **An image scan reads Go binaries anywhere in the image (D180, stage 2).** They were read only
+  directly in seven bin directories, so an application at `/app/server`, `/kube-state-metrics`
+  or `/usr/share/grafana/bin/grafana` was a Go scope of `none`. Go finding rows on five
+  application images: kube-state-metrics 0 → 39, grafana 0 → 22, hashicorp/vault 0 → 8,
+  cockroach 0 → 1, argocd 38 → 38. A binary's build info is now read from the layer as it
+  streams, without holding the file, so scan time and memory are unchanged and a binary over the
+  512 MiB per-file limit is read too: vault's `/bin/vault` is 527 MiB and was passed over with no
+  word. A binary an OS package installed outside the bin directories is left to the OS inventory
+  and counted; one built before Go 1.18 outside them cannot be read this way and is listed in
+  `unread[]`, which `--fail-on-incomplete` sees. A Go binary without an execute bit is not read.
+  A module without a version (a workspace module, `(devel)`) is a counted skip as it already was
+  in the bin directories, so `--fail-on-incomplete` can turn to 2 on an image whose binary has
+  some (38 on grafana, 7 on vault).
+- JSON report `schemaVersion` 29 (additive, with one field removed from two records):
   `inventoryScope.applicationScope[]` records gain `reach` (`image` or `roots`), `osOwned` (npm,
-  PyPI), `archives` (Maven) and `unreadable` (npm, Yarn Plug'n'Play loaders). On the npm record
-  `roots` now means where symbolic links are followed, not where packages are read; the PyPI
-  record no longer carries `roots`. See `docs/compatibility.md`.
+  PyPI, Go), `archives` (Maven) and `unreadable` (npm, Yarn Plug'n'Play loaders). On the npm
+  record `roots` now means where symbolic links are followed, not where packages are read; the
+  PyPI and Go records no longer carry `roots`. See `docs/compatibility.md`.
 - The stderr scope note and the SARIF `assay/inventory-scope` message are reworded for the new
   scope, and `assay --help` with them.
 - `cmd/scandiff` counts grype's `python` type as inventoried and accepts a `PyPI` floor in

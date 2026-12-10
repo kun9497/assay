@@ -1803,11 +1803,13 @@ skip it, and reject a repeat rather than take the last.
 distributions anywhere in the image, and the application's own `package.json`. The revisit
 trigger fired as written: application CVEs outside the probes, measured on `ghost:5` (112 of the
 470 npm tuples Trivy and Grype reported) and `apache/airflow:3.4.0` (no Python package read).
-Still deferred, as stage 2 of D180: Java archives and Go binaries outside the standard bin
-directories. Both need whole files held against the scan's budget (D112), and a jar without
-`pom.properties` has no identity this project will guess (44 of 109 jars in `apache/kafka`, 64
-of 145 in `openzipkin/zipkin`, measured 2026-12-09); they are to be measured together before a
-design. Also not read, and disclosed by every scan: packages reached only through a symbolic
+Go binaries anywhere in the image followed on 2026-12-10, as the first half of D180's stage 2:
+their build info is read from the layer stream, so no whole file is held. Still deferred: Java
+archives. A jar has to be held whole (D112), and one without `pom.properties` has no identity
+this project will guess: `pom.properties` names 55 to 62 percent of the archives in four of five
+application images measured (85 percent in `jenkins/jenkins`), and on `guacamole/guacamole` 49
+of the 78 Java tuples Trivy reports are on archives without it. Whether to name those from the
+file name and the manifest, as the peers do, waits on a measurement of how often that is right. Also not read, and disclosed by every scan: packages reached only through a symbolic
 link outside the three npm roots, a Yarn Plug'n'Play install, and pip's vendored libraries. The
 text below is the record as it stood before D180.
 
