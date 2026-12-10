@@ -1080,7 +1080,17 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				if seen[a.ID] {
 					continue
 				}
-				for _, aff := range coalesceAffected(a.Affected) {
+				// D181: the record's entries for this package that the Go
+				// database limits to other platforms than the binary's are
+				// taken out before anything reads them. What is left is
+				// judged, and advised on, as one union as before (C8): an
+				// entry that does not apply here must not hold the version,
+				// clear it, or steer the advice.
+				entries, offPlatformEntries := a.Affected, []advisory.Affected(nil)
+				if p.Ecosystem == goEcosystem {
+					entries, offPlatformEntries = splitByGoPlatform(a.Affected, wantName, p.GoOS, p.GoArch)
+				}
+				for _, aff := range coalesceAffected(entries) {
 					// The store is keyed on (ecosystem, name), so a returned
 					// advisory can still carry entries for sibling packages — a Go
 					// advisory naming both github.com/foo/bar and .../bar/v2, for
@@ -1169,36 +1179,6 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						// package actually carry (D10) — a report telling
 						// someone to upgrade must name the real fix build.
 						evalCmp = moduleTailComparer{inner: cmp}
-					}
-					// D181: an entry the Go database limits to other platforms
-					// than the one this binary was built for. It is judged all
-					// the same, so that what is set aside is a match and not
-					// every record that names the module; a bound that cannot
-					// be read leaves nothing to say about an entry that would
-					// not have applied.
-					if !goPlatformApplies(aff.GoPlatforms, p.GoOS, p.GoArch) {
-						if hit, ev, _, err := version.AffectsVersion(evalCmp, compareVersion, aff); err == nil && hit {
-							band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
-							offPlatform = append(offPlatform, NotApplicable{
-								Finding: Finding{
-									Package:     p,
-									Advisory:    a,
-									Evidence:    ev,
-									MatchedName: lookupName,
-									Severity:    band,
-									Score:       score,
-									Ratings: []Rating{{Database: a.Database, AdvisoryID: a.ID, Severity: band,
-										Score: score, FromCVSSv2: fromV2, Fixed: ev.Fixed, FixState: fixStateOf(ev)}},
-									Identifiers: lookupIDs(a),
-									self:        selfOf(a),
-									related:     relatedOf(a),
-									pkg:         pkgIndex,
-								},
-								Reason: goPlatformReason(a.ID, aff.GoPlatforms, p.GoOS, p.GoArch),
-								Cause:  NotApplicablePlatform,
-							})
-						}
-						continue
 					}
 					// D182: a window this record states in the product's
 					// versions is read on the module versions the Go record
@@ -1296,8 +1276,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								"%s (%s states its range up to %s, which %s records as a version of the product and not of the Go module; read on %s's module versions)",
 								ev.Reason, a.ID, productVersion, viaGo, viaGo)
 						} else if p.Ecosystem == goEcosystem {
+							applies := a
+							applies.Affected = entries
 							ev = goReleaseLineAdvice(evalCmp, compareVersion, lookupName,
-								goEntriesFor(a, p.Ecosystem, wantName, pkgmeta.NormalizeName), ev)
+								goEntriesFor(applies, p.Ecosystem, wantName, pkgmeta.NormalizeName), ev)
 						}
 						// D95, rule 3: the Evidence must say the join was via
 						// provides and name the provide (D10) — without this a
@@ -1396,6 +1378,47 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							group[id] = idx
 						}
 						break
+					}
+				}
+				// D181: the entries taken out above are judged all the same,
+				// so that what is set aside is a match and not every record
+				// that names the module. A bound that cannot be read leaves
+				// nothing to say about an entry that would not have applied.
+				// Entries limited to different platforms that both hold the
+				// version are one answer, naming every platform.
+				if len(offPlatformEntries) > 0 && !seen[a.ID] {
+					var held []advisory.GoPlatform
+					var first version.Evidence
+					for _, aff := range offPlatformEntries {
+						hit, ev, _, err := version.AffectsVersion(cmp, compareVersion, aff)
+						if err != nil || !hit {
+							continue
+						}
+						if len(held) == 0 {
+							first = ev
+						}
+						held = append(held, aff.GoPlatforms...)
+					}
+					if len(held) > 0 {
+						band, score, fromV2 := memoHighest(sevMemo, vectorsOf(a))
+						offPlatform = append(offPlatform, NotApplicable{
+							Finding: Finding{
+								Package:     p,
+								Advisory:    a,
+								Evidence:    first,
+								MatchedName: lookupName,
+								Severity:    band,
+								Score:       score,
+								Ratings: []Rating{{Database: a.Database, AdvisoryID: a.ID, Severity: band,
+									Score: score, FromCVSSv2: fromV2, Fixed: first.Fixed, FixState: fixStateOf(first)}},
+								Identifiers: lookupIDs(a),
+								self:        selfOf(a),
+								related:     relatedOf(a),
+								pkg:         pkgIndex,
+							},
+							Reason: goPlatformReason(a.ID, held, p.GoOS, p.GoArch),
+							Cause:  NotApplicablePlatform,
+						})
 					}
 				}
 			}
@@ -2072,9 +2095,10 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 	for _, aff := range in {
 		// Entries of different architecture scopes stay apart: merged, one
 		// architecture's fix would judge another's system (L4).
-		// Nor do entries limited to different Go platforms (D181).
-		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom,
-			strings.Join(aff.Arches, ",") + "|" + goPlatformKey(aff.GoPlatforms)}
+		// Go platform conditions (D181) are not part of the key: an entry
+		// that does not apply to the binary is taken out before this, and
+		// the ones that do are one union.
+		k := key{aff.Ecosystem, pkgmeta.NormalizeName(aff.Ecosystem, aff.Name), aff.ModuleStream, aff.CrossMappedFrom, strings.Join(aff.Arches, ",")}
 		i, ok := at[k]
 		if !ok {
 			at[k] = len(out)

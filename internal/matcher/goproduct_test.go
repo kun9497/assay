@@ -181,3 +181,28 @@ func TestGoTranslations_OnlyBoundedModuleRanges(t *testing.T) {
 		}
 	}
 }
+
+// The Go record is not read through itself. Where a module's version is the
+// product's (the range ends at a version the record also lists as a product
+// window), its finding is its own and says nothing of product versions.
+func TestMatch_GoProductVersions_TheGoRecordIsNotReadThroughItself(t *testing.T) {
+	goRec, _ := tempoRecords()
+	goRec.Affected[0].Ranges = []advisory.Range{window("0", "2.8.4")}
+	res := matchOne(t, tempoStore(goRec), tempoAt("v1.5.1"))
+	if len(res.Findings) != 1 || strings.Contains(res.Findings[0].Evidence.Reason, "version of the product") {
+		t.Errorf("findings = %+v; want the Go record's own finding with its own reason", res.Findings)
+	}
+}
+
+// A window the other record states for the module itself is still read
+// beside the translated ones: one whose bound cannot be read is a reported
+// skip, not a statement that quietly disappears with the product windows.
+func TestMatch_GoProductVersions_TheRecordsOwnWindowsAreStillRead(t *testing.T) {
+	goRec, ghsa := tempoRecords()
+	ghsa.Affected = append(ghsa.Affected, advisory.Affected{Ecosystem: "Go", Name: tempo,
+		Ranges: []advisory.Range{window("0", "not-a-version")}})
+	res := matchOne(t, tempoStore(goRec, ghsa), tempoAt("v1.5.1-0.20260910130453-bcfe9f230c1d"))
+	if len(res.Skipped) != 1 || res.Skipped[0].AdvisoryID != "GHSA-p4r4-xvrq-gvmc" {
+		t.Errorf("skipped = %+v; want the GHSA record's unreadable window reported", res.Skipped)
+	}
+}

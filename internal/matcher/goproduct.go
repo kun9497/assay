@@ -138,9 +138,6 @@ func throughGoModuleVersions(aff advisory.Affected, a advisory.Advisory, ts []go
 // one of uppers, and "" otherwise: a range with one window the Go record
 // does not name is judged as written.
 func productUpper(r advisory.Range, uppers []string) string {
-	if r.Type == advisory.RangeGit {
-		return ""
-	}
 	last := ""
 	for _, ev := range r.Events {
 		u := upperOf(ev)
@@ -152,6 +149,8 @@ func productUpper(r advisory.Range, uppers []string) string {
 		}
 		last = u
 	}
+	// rangeBounded also refuses a commit range, whose events are not
+	// versions at all.
 	if last == "" || !rangeBounded(r) {
 		return ""
 	}

@@ -10858,7 +10858,14 @@ cataloger records the toolchain as `stdlib`.
   also listed. 11 of the 35 have a GHSA twin that states no platform (quic-go's
   GHSA-px8v-pp82-rcvr says "on Linux" in prose only); the finding stands through it. Reading a
   GHSA record through its Go twin's condition is not done here.
-- Entries of one record limited to different platforms are judged apart (`coalesceAffected`).
+- A record's entries for the module that do not apply to the binary are taken out before
+  anything reads them. The ones that do apply are one union, judged and advised on as before
+  (QA C8), in whatever order the record lists them; the ones taken out that hold the version are
+  one `notApplicable` entry whose reason names every platform they are limited to, sorted.
+- One departure from govulncheck, in the direction of reporting: a build for `android` holds
+  every `linux`-tagged file, `ios` darwin's and `illumos` solaris's (`go help buildconstraint`),
+  so a record limited to the one reaches a binary built for the other. govulncheck compares the
+  names alone.
 
 **How it is shown.** Three ways were weighed. Dropping the match silently is what govulncheck
 does and what the Oracle architecture gate (QA L4) does, but `--explain CVE-2026-56857` would
@@ -10875,6 +10882,18 @@ JSON schema 30, additive.
 **Database.** The field is additive on `Affected`, like `Imports` and `Arches`: no store schema
 bump. A database built before it reads as "applies everywhere", so a new binary on an old
 database behaves as it did, and the next nightly build populates it.
+
+**Found by the review of the branch, and fixed in it.** The first build kept entries of
+different platforms apart by putting the condition in `coalesceAffected`'s key. That undid C8
+for them: with a windows-limited entry `[0, 1.5.0)` listed before an unconditioned `[0, 2.0.0)`,
+an SBOM's module was advised 1.5.0 or 2.0.0 by the order of the entries, where a database
+without the field advised 2.0.0. An entry that did not apply still steered the release-line
+advice: a linux binary at 1.2.6 lost its advised fix to a windows-only entry fixed at 1.2.5. Two
+entries limited to windows and to darwin named whichever came first. All three are the one
+change above (take the entries out first). Five things no test held, the band and score of what
+is set aside, the name it matched under, its order by location, `--explain`'s escaping of it and
+the dimmed table header, each have a test now. The implied operating systems above came from
+the same review.
 
 **Gives up, stated.** A platform-limited record whose GHSA twin matches is still a finding (11
 records). Symbol-level reachability, which is how Grype came to drop this CVE, is not built: a
