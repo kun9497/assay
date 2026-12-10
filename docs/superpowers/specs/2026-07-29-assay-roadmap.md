@@ -10154,6 +10154,38 @@ stays when it is rated above a CVE finding it would fold into, or states a fix a
 folded into a Low CVE fixed in 2.0, and the scan passed a High gate at a version the notice still
 covered. An unrated notice that says nothing else folds as before.
 
+**Revised (2026-12-11): a USN is the notice for the scanned release alone.** Found by the
+comparison with Trivy and Grype of 2026-12-10: on three Ubuntu images 82 USN rows stayed
+unfolded, 66 of them naming CVEs, and 109 of the 279 tuples assay alone reported came from
+them. A USN covers several Ubuntu releases, and its record's `upstream` is the union of every
+release's CVEs. A CVE that does not apply to the scanned release has no record for it, so it is
+"not reported for the package", and the rule above could never fold the notice. The row then
+took the NVD rating of every CVE on it: seven rows were banded by a CVE that is not that
+release's (focal's libsqlite3-0 critical through one). Of 65 unreported (release, source, CVE)
+pairs checked against Canonical's tracker, 63 were not-affected.
+
+Canonical's record says which CVEs are each release's: `affected[].database_specific.cves_map`.
+The provider keeps that list on the entry (`Affected.NoticeCVEs`, with `NoticeScoped` so an
+empty list and no list stay apart), and the matcher narrows a scoped notice's `upstream` and
+`related` to it before anything reads them: the fold, the ratings joined by CVE, the report.
+An identifier that names no CVE is kept, and so is the stored record, which other packages
+share.
+
+One addition keeps what the map alone would lose. With the tracker loaded (D85), a CVE the
+record's upstream names and the map leaves out stays on the entry when the tracker still calls
+the source affected in that release (`ignored`, `needed`, `needs-triage`, `pending`,
+`deferred`). CVE-2024-26720 on focal's `linux` is the case: USN-6767-1 fixed it, the fix was
+reverted, Canonical took the CVE out of the notice's map, and the tracker says "ignored (end
+of standard support, was needed)". The notice is the one place that CVE shows for the package.
+
+Measured by simulation on the saved outputs (not on a rebuilt database): of the 66 CVE-bearing
+rows 62 fold, and all 16 notices that name no CVE stay. jammy 497 findings to 458, kavita
+1,213 to 1,197, miniforge 111 to 104; no per-CVE finding is removed. Weighed and not taken:
+also removing a map CVE the tracker calls not-affected, which would trust the tracker over the
+notice on seven focal kernel pairs where they disagree. Without the tracker
+(`UBUNTU_TRACKER_ENABLE=0`) the list is the map alone. A database built before this reads as
+it did.
+
 ### D173 — A database records what it holds, and can be checked against it
 
 **Decision (2026-11-23).** The build stores a sha256 of each data bucket's entries in `Meta.Digests`.
@@ -10984,6 +11016,71 @@ several `-X` strings is the version, and whether it is the module's or the produ
 measurement that withdrew the Go range rule this same week was about product versions read as
 module versions. Deferred until its precision is measured on released binaries; this decision
 only makes the gap visible. JSON schema 31, additive.
+
+### D184 — a Chainguard or Wolfi record is held to the architecture its purl states
+
+**Decision (2026-12-11).** The OSV provider reads the `arch` qualifier of a Chainguard or
+Wolfi entry's purl into `Affected.Arches`, and the matcher's architecture gate (QA L4, built
+for Oracle) holds the record to it. The matcher also reads `amd64` and `arm64` as `x86_64`
+and `aarch64`.
+
+**Why.** Found by the comparison of 2026-12-10: a Chainguard python image on amd64 showed 30
+rows for 12 (package, CVE) pairs. The feed changed shape after D88 measured it. It now
+publishes one record per (package, architecture), and 13,942 Chainguard (package, CVE) groups
+state different ranges per architecture. Read without the qualifier, an amd64 package was
+judged by the aarch64 record as well: twice the rows, and the other architecture's fix among
+them. On the audited image the change takes 30 rows to 15 and keeps all 12 pairs.
+
+**The spelling.** The gate compares exact words. An SBOM written by a container tool says
+`amd64`, which is a decisive architecture equal to no advisory's `x86_64`, and every scoped
+entry would have been skipped for it without a word. `canonArch` reads the two Docker words as
+the package managers', on both sides of the comparison. Where the scan cannot tell the
+architecture every record applies, as before.
+
+**Not decided here: the subpackage flag.** Every Chainguard entry also carries
+`applies_to_subpackages: false` (1,783,801 of 1,783,814 entries; `true` on none, and
+Chainguard's specification does not document it). Honouring it as written would switch off
+the origin lookup (D8) for these two keys and remove 100,161 (subpackage, CVE) pairs on Wolfi
+x86_64 that have no record of their own, 14,627 of them unfixed, `libcurl4` under `curl`
+among them. Not done. The narrower rule (an origin record is not applied to a package that has
+its own record for the same CVE) is a matcher change that waits for the owner.
+
+**Gives up, stated.** 36,092 Chainguard groups exist only for aarch64 and 54,467 only for
+x86_64; an amd64 scan no longer sees the aarch64-only ones, which is the vendor's statement
+read as written. An inventory naming more than one architecture has no single system
+architecture, and its noarch packages keep both architectures' records.
+
+---
+
+### D185 — a finding advises the fix that clears every record grouped into it
+
+**Decision (2026-12-11).** A finding gains `AdvisedFix`: the highest fix among the records
+grouped into it, set only when that is higher than the displayed record's own fix and past
+every grouped record's last affected version. The table's FIXED IN, SARIF's "Fixed in" and
+remediation text use it; JSON carries it as `advisedFix` beside `evidence.fixed` (schema 32,
+additive); `--explain` says both. Grouping, bands, ratings, evidence and exit codes are
+untouched.
+
+**Why.** Found by the comparison of 2026-12-10. `path-to-regexp` 0.1.7 was one row "fixed
+0.1.10". The row groups two vulnerabilities: OSV puts both CVEs and both GHSA ids in each
+record's alias set, so D25 makes one finding of them, and the headline fix was the displayed
+record's alone. CVE-2026-4867 is fixed at 0.1.13. A reader who upgraded to the version the
+report named kept the finding. Detection was right; the advice was not. In the 19 audited
+images 4 of 6,113 findings had a headline below another grouped record's fix; in the database
+1,424 of 13,311 multi-record groups name different fix sets.
+
+**The rule, and why it only raises.** Within one record the advised fix is already "the fix
+that clears every range holding the version" (`settleFix`); this is the same rule across the
+group. It never gives a fix to a finding that names none: the displayed record then says there
+is nothing to upgrade to, and whether another record's fix also clears it is that record's
+statement alone (`python-jose`: a grouped record affected through 3.5.0 beside another fixed
+at 3.4.0). It does not name a version at or below a grouped record's last affected version. A
+version the comparer cannot read leaves the row as it was. On a Go finding the per-record
+advice is the release-line advice of D163 revised, not the record's clearing fix, so the two
+do not contradict.
+
+**Gives up.** Where the displayed record names no fix and another record's fix does clear the
+group (`docker/distribution`), the row still shows none.
 
 ---
 
