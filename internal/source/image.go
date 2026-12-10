@@ -142,7 +142,7 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	// a layout are already files.
 	var sp *layerSpool
 	if classify(ref) == kindRegistry {
-		sp = &layerSpool{}
+		sp = &layerSpool{ctx: ctx}
 	}
 	out, err := fromV1(img, sp)
 	if err != nil {

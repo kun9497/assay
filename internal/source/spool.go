@@ -1,13 +1,17 @@
 package source
 
 import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"os"
 	"sync/atomic"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/klauspost/compress/zstd"
 )
 
 // MaxSpoolBytes is the most temporary disk one registry scan uses to hold
@@ -44,6 +48,10 @@ var spoolTemp = unlinkedTemp
 //
 // Not safe for concurrent use, like the Image it belongs to.
 type layerSpool struct {
+	// ctx is the scan's, the one the registry requests carry. A read of a
+	// held blob is checked against it, so a pass over the file stops for an
+	// expired --timeout where a pass over the response body did (D112).
+	ctx   context.Context
 	files []*os.File
 	used  int64
 	// off is set when the temporary directory refused a file or a write:
@@ -76,26 +84,72 @@ func (s *layerSpool) close() {
 type spooledLayer struct {
 	sp     *layerSpool
 	remote v1.Layer
-	// local is the layer read back from the temporary file, once it is there.
-	local v1.Layer
+	// held is the temporary file the blob is in, once it is there, and size
+	// how much of it is the blob.
+	held *os.File
+	size int64
 }
 
 // uncompressed is the layer's tar stream: from the file when the blob is
 // held, from the registry when it could not be.
 func (l *spooledLayer) uncompressed() (io.ReadCloser, error) {
-	if l.local == nil && !l.sp.off {
+	if l.held == nil && !l.sp.off {
 		if err := l.fetch(); err != nil {
 			return nil, err
 		}
 	}
-	if l.local != nil {
-		return l.local.Uncompressed()
+	if l.held != nil {
+		// A fresh reader over the same file for every pass: ReadAt does not
+		// move a shared offset, so a pass that is still open is not disturbed.
+		return decompressed(&ctxReader{ctx: l.sp.ctx, r: io.NewSectionReader(l.held, 0, l.size)})
 	}
 	return l.remote.Uncompressed()
 }
 
+// ctxReader fails a read once the context is done.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c *ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+var (
+	gzipMagic = []byte{0x1f, 0x8b}
+	zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+)
+
+// decompressed is the tar stream of a layer blob: gzip, zstd or already a
+// tar, told apart by the blob's first bytes and not by its media type, which
+// is how the library reads the same blob off the registry. It reads nothing
+// past those bytes before the caller does: the library's own file-backed
+// layer hashes the whole blob and its whole expansion when it is built,
+// outside any context, which the first version of this did (branch review).
+func decompressed(r io.Reader) (io.ReadCloser, error) {
+	br := bufio.NewReader(r)
+	// A blob shorter than the magic is not compressed; the error, if it was
+	// one, comes back on the caller's first Read.
+	magic, _ := br.Peek(len(zstdMagic))
+	switch {
+	case bytes.HasPrefix(magic, gzipMagic):
+		return gzip.NewReader(br)
+	case bytes.HasPrefix(magic, zstdMagic):
+		d, err := zstd.NewReader(br)
+		if err != nil {
+			return nil, err
+		}
+		return d.IOReadCloser(), nil
+	}
+	return io.NopCloser(br), nil
+}
+
 // fetch writes the compressed blob to a temporary file. It returns an error
-// only for what the registry did; anything the local disk did leaves local
+// only for what the registry did; anything the local disk did leaves held
 // nil, and the caller streams.
 func (l *spooledLayer) fetch() error {
 	// The manifest's size, which costs no request. The library holds the
@@ -131,18 +185,11 @@ func (l *spooledLayer) fetch() error {
 		l.sp.off = true
 		return nil
 	}
-	local, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) {
-		return io.NopCloser(io.NewSectionReader(f, 0, n)), nil
-	})
-	if err != nil {
-		l.sp.off = true
-		return nil
-	}
 	keep = true
 	l.sp.files = append(l.sp.files, f)
 	spoolOpen.Add(1)
 	l.sp.used += n
-	l.local = local
+	l.held, l.size = f, n
 	return nil
 }
 

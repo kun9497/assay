@@ -947,7 +947,8 @@ func normaliseEntry(name string) string {
 // oci-dir layer holding one enormous entry delays an expired context by
 // however long that entry takes to decompress. A registry layer does not
 // have that gap: its blob is fetched on a request carrying the same context,
-// so the read itself fails once the context is done.
+// so the read itself fails once the context is done, and a pass over the
+// held copy of it (D186) checks the same context on every read.
 func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Header, r io.Reader) error) error {
 	rc, err := l.Open()
 	if err != nil {
