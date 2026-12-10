@@ -372,3 +372,15 @@ func TestMatch_GoPlatform_ImpliedGOOS(t *testing.T) {
 		}
 	}
 }
+
+// A record's entry for ANOTHER module is not this package's, whatever
+// platform it is limited to: it is neither held against the package nor
+// listed as set aside for it.
+func TestMatch_GoPlatform_AnotherModulesEntryIsNotThisPackages(t *testing.T) {
+	other := entryM("9.0.0", "windows")
+	other.Name = "example.com/other"
+	s := twoEntries(other, entryM("1.0.0"))
+	if res := matchOne(t, s, moduleM("v1.1.0", "linux")); len(res.Findings)+len(res.NotApplicable) != 0 {
+		t.Errorf("findings %d, not applicable %d; want nothing: v1.1.0 is past this module's fix", len(res.Findings), len(res.NotApplicable))
+	}
+}
