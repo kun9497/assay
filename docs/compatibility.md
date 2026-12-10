@@ -178,6 +178,11 @@ it relied on:
   scan could read; the document's `unread[]` then holds the path `(OS package database)` with
   the reason). Such an image was exit 2
   before (D183).
+- Schema 32 (additive): `findings[].advisedFix` (D185), the version that clears every record
+  grouped into the finding, present only when it is higher than `evidence.fixed`. Read it first
+  for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
+  still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
+  finding's fields.
 
 ## The provenance sidecar, status.json and `db status`
 

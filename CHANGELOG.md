@@ -65,6 +65,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A USN is read as the notice for the scanned release alone (D172 revised). Ubuntu finding
+  counts and bands change with no flag changed, once the database is one built after this
+  release.** A USN covers several Ubuntu releases and its record lists every release's CVEs. A
+  jammy row carried CVEs that exist only on another release, took their rating, and was never
+  folded into the per-CVE findings it duplicates: 82 such rows on three Ubuntu images, seven
+  banded by a CVE that is not that release's. The notice is now narrowed to the list Canonical
+  states for the release, plus any CVE the tracker still calls affected there. Measured by
+  simulation: jammy 497 findings to 458, with no per-CVE finding removed and every notice that
+  names no CVE kept. A `.assay.yaml` rule naming a USN that now folds matches nothing.
+- **A Chainguard or Wolfi package is judged by its own architecture's record (D184).** The feed
+  publishes one record per architecture, and an amd64 image was judged by the aarch64 record
+  as well: 30 rows for 12 (package, CVE) pairs on one image, with the other architecture's fix
+  among them. Now 15. `amd64` and `arm64` in an SBOM are read as `x86_64` and `aarch64`.
+- **The fix a finding names clears every record grouped into it (D185, JSON schema 32,
+  additive).** `path-to-regexp` 0.1.7 was one row "fixed 0.1.10" for two vulnerabilities, the
+  second fixed at 0.1.13. FIXED IN, SARIF's "Fixed in" and the remediation text now name
+  0.1.13; JSON adds `advisedFix` beside `evidence.fixed`, which still says what the displayed
+  record says. No finding, band or exit code changes.
 - **An image with no OS package database is scanned for the application packages it holds
   (D183). An image that was exit 2 can now be exit 0 or 1.** A Go program shipped as one binary
   on `scratch` or a busybox base has no package database, and the scan refused it: "no supported
