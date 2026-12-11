@@ -120,6 +120,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **An image with nothing to read says so in full.** The exit-2 refusal named only the
+  missing package database, from when that was all an image scan read. It now also says that
+  none of the application packages an image scan reads was found, and what to scan instead.
+  The exit code is unchanged.
 - **A registry image scans in a quarter of the time (D186). The report is unchanged.** A scan
   makes five or six passes over every layer and downloaded every layer again on each: 84 blob
   requests for a 14-layer image. A layer is now downloaded once and held, compressed, in a
