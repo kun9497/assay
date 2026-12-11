@@ -10740,7 +10740,9 @@ OS 패키지의 파일 목록도 이름을 대지 않은 것(D162). OS 패키지
    레코드 안의 모든 벡터가 그 배포판의 점수로 표시되었습니다. CVE-2026-31789에서 9.8은 NVD의 것이고
    Ubuntu 자신의 말은 low인데도 "UBUNTU critical (9.8)"로 보였습니다. 이제 저장하며
    (`advisory.Severity.Source`, D13), NVD scorer와 같은 방식으로 레이팅 아래에 보여 줍니다. JSON의
-   `ratings[].assessments[]`, `--explain`과 SARIF의 "scored by" 줄입니다. 라벨은 레코드가 적은 그대로입니다.
+   `ratings[].assessments[]`, `--explain`과 SARIF의 "scored by" 줄입니다. 라벨은 레코드가 적은 그대로이며, 레코드가 라벨을 붙이지 않은 항목은 라벨이 없다고
+   말합니다(Ubuntu는 일부를 그렇게 둡니다. CVE-2025-9230의 레코드에 있는 9.8은 CISA의 것이고 라벨이
+   없습니다). 레코드 자신의 단어는 "stated"이며 그 옆에 숫자는 없습니다.
 2. *단어를 대신하는 점수는 그렇다고 말한다.* 벤더의 severity 단어는 대표 숫자(Critical 9.0, Important
    7.0, Moderate 4.0, Low 0.1)를 거쳐 band가 되는데, 보고서는 그 숫자를 벤더의 점수로 찍었습니다. 숫자가
    6.8뿐인 문서에서 "REDHAT critical (9.0)"처럼 말입니다. 벡터가 아니라 단어가 band를 정했을 때
@@ -10764,6 +10766,15 @@ OS 패키지의 파일 목록도 이름을 대지 않은 것(D162). OS 패키지
 레코드 안에서 여전히 세며, NVD가 배포하는 Secondary 점수는 여전히 NVD의 레이팅으로 칩니다. 그 배포판
 자신의 말이 그 패키지의 band를 묶어야 하는가는 측정과 함께 `docs/deferred-decisions.md`("Severity: the
 highest across sources, against the vendor's own word")에 열린 질문으로 기록되어 있습니다.
+
+**브랜치 리뷰에서 찾아 같은 브랜치에서 고친 것.** 라벨이 두 severity 항목을 같은 것으로 만드는 요소의
+일부였고, 그래서 한 벡터를 서로 다른 두 라벨로 지닌 두 패키지가 더는 같게 레이팅되지 않아 레코드가 둘이
+공유하는 레이팅을 잃었습니다. 이 변경이 표시만 하는 것이 아니었던 유일한 곳입니다. Canonical의 priority는
+"scored by SELF ... low (0.1)"로 찍혔는데, 이 결정이 다른 곳에서 없애는 바로 그 단어 대신 숫자였습니다.
+SARIF는 finding에 두 번째 레이팅이 있을 때만 레코드의 라벨을 보여 주었습니다. `notApplicable[]`의
+레이팅은 두 필드 모두 지니지 않았습니다. 매치된 레코드마다 단어를 스캔별 memo 밖에서 도출하는 것은 큰
+Ubuntu 스캔에서 memo가 아낀 만큼의 비용이 들었습니다. 호환성 페이지는 `type`이 비어 있는 곳에서 없다고
+적었고, deferred 항목의 개수는 튜플 7개를 빠뜨렸으며 두 모집단을 섞었습니다.
 
 **남은 일.** 정합성 복구 빌드(D136의 것과 같은 `NVD_SINCE_DAYS=120`)가 저장된 NVD 레이팅 대부분에
 scorer를 줄 것입니다. 그것이 돌기 전까지 독자가 보는 것은 세 번째 교정입니다. 이것은 게시 워크플로의 운영자
