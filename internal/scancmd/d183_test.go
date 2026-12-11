@@ -100,6 +100,15 @@ func TestRun_D183_AnImageWithNothingToReadIsStillRefused(t *testing.T) {
 		if code != 2 || !strings.Contains(stderr, "no supported package database found") {
 			t.Errorf("%s: exit = %d, want 2 naming the missing database\nstderr: %s", name, code, stderr)
 		}
+		// The database is half of what was looked for. The sentence says
+		// the other half found nothing either, and what to scan instead,
+		// in one error line.
+		const rest = "; and none of the application packages an image scan reads " +
+			"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), " +
+			"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image\n"
+		if !strings.HasSuffix(stderr, rest) || strings.Count(stderr, "error: ") != 1 {
+			t.Errorf("%s: the refusal does not say what else was looked for:\n%s", name, stderr)
+		}
 	}
 }
 

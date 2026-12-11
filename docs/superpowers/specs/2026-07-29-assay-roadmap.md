@@ -10977,7 +10977,10 @@ advisory, and nothing said so. Trivy reads its version (below).
 
 - No OS database, and nothing else read (no Bitnami marker, no application package, no counted
   skip): refused as before, same message, exit 2. An RPM distribution without its database is
-  refused as before in every case (D43's own sentence).
+  refused as before in every case (D43's own sentence). (Revised 2026-12-11: that message
+  named only the package database. It now goes on to say that none of the application
+  packages an image scan reads was found either, and what to scan instead; the RPM refusal,
+  which can stand beside application packages, does not say so. No exit code changes.)
 - No OS database, something read: the scan goes on. `inventoryScope.osPackages` is `none` only
   when the image shows no sign of an OS at all, and `not-read` when it shows one: an
   `os-release` that names any distribution (a keyed release or not: Debian sid states no

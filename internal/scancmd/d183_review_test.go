@@ -94,6 +94,11 @@ func TestRun_D183_AnRPMDistributionWithoutItsDatabaseIsStillRefused(t *testing.T
 	if code != 2 || !strings.Contains(stderr, `reports itself as "rhel", an RPM distribution, but none of`) {
 		t.Errorf("exit = %d, want 2 with the RPM sentence\nstderr: %s", code, stderr)
 	}
+	// This image does hold application packages: the sentence for an image
+	// with nothing to read would be false here.
+	if strings.Contains(stderr, "none of the application packages") {
+		t.Errorf("the RPM refusal claims no application package was found:\n%s", stderr)
+	}
 }
 
 // A counted skip is something read, so the missing database is not what

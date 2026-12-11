@@ -2195,7 +2195,16 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	osScope := report.ScopeRead
 	if noOSDatabase != nil {
 		if len(target.Packages) == 0 && skippedRecords == 0 {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, noOSDatabase
+			// The message was written when a package database was all an
+			// image scan read. Since D180 it is half of what was looked
+			// for, and a reader told only of the database goes looking for
+			// one in an image that was never going to have it (a static
+			// binary on scratch): say the other half found nothing too.
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf(
+				"%w; and none of the application packages an image scan reads "+
+					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), "+
+					"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image",
+				noOSDatabase)
 		}
 		// "none" is only for an image with no sign of an OS at all. Any of
 		// these says packages exist that the scan could not list, and the
