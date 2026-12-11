@@ -3,6 +3,7 @@
 package composerlock
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -66,6 +67,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
+	pkgs, stats, skipped := catalog([][]entry{doc.Packages, doc.PackagesDev}, path)
+	return pkgs, stats, skipped, nil
+}
+
+// catalog is the entry rules of Parse, shared with Installed so an installed
+// package is declined, skipped or kept by the one definition a locked one is.
+func catalog(sections [][]entry, path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped) {
 	var (
 		pkgs    []pkgmeta.Package
 		stats   cyclonedx.Stats
@@ -81,7 +89,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	// CI too, the same reasoning Pipfile's develop section gets - and unlike
 	// pipfilelock's object keys these are JSON arrays, so there is no map to
 	// sort for determinism.
-	for _, section := range [][]entry{doc.Packages, doc.PackagesDev} {
+	for _, section := range sections {
 		for _, e := range section {
 			if e.Name == "" {
 				// No name at all names no component - nothing to count,
@@ -146,5 +154,37 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		}
 	}
 
+	return pkgs, stats, skipped
+}
+
+// IsInstalledJSON reports whether name (an image path) is the record
+// Composer keeps of what it installed: installed.json in a directory named
+// composer, which is where every vendor directory has it whatever the
+// vendor directory itself is called. An installed.json elsewhere is some
+// other program's file.
+func IsInstalledJSON(name string) bool {
+	return strings.HasSuffix("/"+name, "/composer/installed.json")
+}
+
+// Installed reads a vendor/composer/installed.json (D187): what Composer
+// installed, which is what an image holds, where composer.lock beside it
+// also lists the packages-dev a production install left out (57 of
+// phpmyadmin's 113 locked packages are not in its image). Composer 2 writes
+// an object with a packages array; Composer 1 wrote the array itself, and
+// both are read. The entries are composer.lock's and are judged by its
+// rules.
+func Installed(data []byte, path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	var doc lockDoc
+	var err error
+	if len(data) > 0 && data[0] == '[' {
+		err = json.Unmarshal(data, &doc.Packages)
+	} else {
+		err = json.Unmarshal(data, &doc)
+	}
+	if err != nil {
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	pkgs, stats, skipped := catalog([][]entry{doc.Packages}, path)
 	return pkgs, stats, skipped, nil
 }

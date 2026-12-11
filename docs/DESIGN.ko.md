@@ -30,7 +30,9 @@ Fedora의 Bodhi; SUSE의 CSAF VEX; Photon, Arch, Azure Linux 자체 피드까지
 2026-12-09): 어떤 `node_modules` 아래의 설치된 `package.json`과 애플리케이션 자신의
 `package.json`은 npm 패키지가 되고, 어떤 `python3*/site-packages`의 메타데이터는 PyPI 패키지가
 되며, Go 빌드 정보를 가진 모든 실행 파일은 Go 패키지가 되어 Bitnami 자체의 `/opt/bitnami`
-마커(D99)와 나란히 놓입니다. Java 아카이브는 세기만 하고 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
+마커(D99)와 나란히 놓입니다. D187부터는 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 각 생태계가
+설치를 기록하는 곳(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`)에서 읽습니다.
+Java 아카이브는 세기만 하고, Rust crate는 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
 [`docs/deferred-decisions.ko.md`](deferred-decisions.ko.md)의 "컨테이너 이미지 안의 애플리케이션
 패키지" 항목이 나머지를 쥐고 있습니다). 대상이 디렉터리·jar·바이너리일 때는 같은 파일들을 통째로
 읽습니다. D160의 동기가 된 대가는 2026-09-27 주간 실행에서 측정됐습니다: grype가 `ubi8/nodejs-18`에서
@@ -77,7 +79,8 @@ this result cannot be trusted").
 
 - **이미지 안의 애플리케이션 패키지**(D70, D160과 D180으로 개정). 이미지 스캔은 운영체제 패키지,
   Bitnami의 `/opt/bitnami` 마커, 그리고 이미지 어디에 있든 npm 패키지, Python 배포본, Go 바이너리를
-  검사합니다. Java 아카이브는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
+  검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도 검사합니다(D187).
+  Java 아카이브와 Rust crate는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
   노트와 SARIF 결과가 그것을 반복합니다. 나머지는 애플리케이션의 lockfile, 디렉터리, 바이너리, 또는
   이미지의 SBOM을 스캔하십시오. `dir:` 스캔은 반대로 갑니다 — `node_modules`를 잘라냅니다(D26). 체크아웃의
   설치 트리는 선언된 의존성이 아니기 때문이고, 이미지에는 선호할 lockfile이 없으므로 프로브는 설치된 것을
@@ -1110,6 +1113,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] 이미지 스캔이 설치된 gem, Composer 패키지, NuGet 패키지를 읽음 (D187) — 각 생태계가 설치를
+      적어 두는 기록(생성된 gemspec, `composer/installed.json`, `deps.json`)에서; OS가 소유한
+      레코드는 OS 인벤토리에 맡김; crates.io는 읽지 않음으로 밝힘; 스키마 33
 - [x] 레지스트리 레이어는 스캔당 한 번 내려받음 (D186) — 다섯 번 또는 여섯 번의 패스 사이에 이름 없는
       임시 파일에 압축된 채로 두며 최대 2 GiB, 둘 수 없으면 이전처럼 스트리밍; 레이어 14개 이미지에서
       68.7초에서 14.3초, 보고서는 같음

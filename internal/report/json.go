@@ -72,7 +72,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 32
+const schemaVersion = 33
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).

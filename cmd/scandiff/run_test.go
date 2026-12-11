@@ -1826,9 +1826,9 @@ func appFixture(t *testing.T, name string, ceiling map[string]int, assayExtra []
 // 1. Read by both the weekly-mode and the -regressions-only test, so the flag
 // is the only thing that differs between their verdicts.
 func twoGemOverOne(t *testing.T) (targetsPath, dir string) {
-	return appFixture(t, "app-gem", map[string]int{"gem": 1}, nil, []grypeMatch{
-		{Artifact: grypeArtifact{Name: "leftpad", Type: "gem"}, Vulnerability: grypeVuln{ID: "CVE-2026-72001"}},
-		{Artifact: grypeArtifact{Name: "leftpad", Type: "gem"}, Vulnerability: grypeVuln{ID: "CVE-2026-72002"}},
+	return appFixture(t, "app-gem", map[string]int{"dart-pub": 1}, nil, []grypeMatch{
+		{Artifact: grypeArtifact{Name: "leftpad", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "CVE-2026-72001"}},
+		{Artifact: grypeArtifact{Name: "leftpad", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "CVE-2026-72002"}},
 	})
 }
 
@@ -1841,7 +1841,7 @@ func TestRun_GrypeOnlyApp_WeeklyModeBreachesNamingType(t *testing.T) {
 	if got != exitFindings {
 		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitFindings, stderr.String())
 	}
-	want := "breach: target=app-gem floor=maxGrypeOnlyApp.gem want=<=1 got=2"
+	want := "breach: target=app-gem floor=maxGrypeOnlyApp.dart-pub want=<=1 got=2"
 	if !slices.Contains(stderrLines(stderr.String()), want) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}
@@ -1859,7 +1859,7 @@ func TestRun_GrypeOnlyApp_RegressionsOnlyPrintsInfo(t *testing.T) {
 	if got != exitOK {
 		t.Fatalf("exit = %d, want %d -- a ceiling must not block the gate (stderr=%q)", got, exitOK, stderr.String())
 	}
-	want := "info: target=app-gem ceiling=maxGrypeOnlyApp.gem want=<=1 got=2 (not judged: -regressions-only)"
+	want := "info: target=app-gem ceiling=maxGrypeOnlyApp.dart-pub want=<=1 got=2 (not judged: -regressions-only)"
 	if !slices.Contains(stderrLines(stderr.String()), want) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}
@@ -1874,10 +1874,11 @@ func TestRun_GrypeOnlyApp_RegressionsOnlyPrintsInfo(t *testing.T) {
 
 // A type the map does not name has a ceiling of zero: this target carries an
 // gem allowance, and one java-archive tuple must still trip rather than
-// borrow gem's headroom. (python was the example until D180 made it an
+// borrow its headroom. (gem was the named type until D187 made it an
+// inventoried one; python was the example until D180 made it an
 // inventoried type.)
 func TestRun_GrypeOnlyApp_UnnamedTypeHasCeilingZero(t *testing.T) {
-	targetsPath, dir := appFixture(t, "app-unnamed", map[string]int{"gem": 5}, nil, []grypeMatch{
+	targetsPath, dir := appFixture(t, "app-unnamed", map[string]int{"dart-pub": 5}, nil, []grypeMatch{
 		{Artifact: grypeArtifact{Name: "commons-text", Type: "java-archive"}, Vulnerability: grypeVuln{ID: "CVE-2026-74001"}},
 	})
 
@@ -1937,8 +1938,8 @@ func TestRun_GrypeOnlyApp_TupleAssayAlsoReportsIsNotCounted(t *testing.T) {
 			{Package: assayPackage{Name: "leftpad"}, Advisory: assayAdvisory{ID: "GHSA-aaaa-bbbb-cccc", Aliases: []string{"CVE-2026-76001"}}},
 		},
 		[]grypeMatch{
-			{Artifact: grypeArtifact{Name: "leftpad", Type: "gem"}, Vulnerability: grypeVuln{ID: "CVE-2026-76001"}},
-			{Artifact: grypeArtifact{Name: "leftpad", Type: "gem"}, Vulnerability: grypeVuln{ID: "CVE-2026-76002"}},
+			{Artifact: grypeArtifact{Name: "leftpad", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "CVE-2026-76001"}},
+			{Artifact: grypeArtifact{Name: "leftpad", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "CVE-2026-76002"}},
 		})
 
 	var stdout, stderr bytes.Buffer
@@ -1947,7 +1948,7 @@ func TestRun_GrypeOnlyApp_TupleAssayAlsoReportsIsNotCounted(t *testing.T) {
 	if got != exitFindings {
 		t.Fatalf("exit = %d, want %d (stderr=%q)", got, exitFindings, stderr.String())
 	}
-	want := "breach: target=app-shared floor=maxGrypeOnlyApp.gem want=<=0 got=1"
+	want := "breach: target=app-shared floor=maxGrypeOnlyApp.dart-pub want=<=0 got=1"
 	if !slices.Contains(stderrLines(stderr.String()), want) {
 		t.Errorf("stderr = %q, want the exact line %q", stderr.String(), want)
 	}
@@ -1957,7 +1958,7 @@ func TestRun_GrypeOnlyApp_TupleAssayAlsoReportsIsNotCounted(t *testing.T) {
 // each, and the breaches come out in sorted type order.
 func TestRun_GrypeOnlyApp_TupleUnderTwoTypesCountsUnderEach(t *testing.T) {
 	targetsPath, dir := appFixture(t, "app-dual", nil, nil, []grypeMatch{
-		{Artifact: grypeArtifact{Name: "dualpkg", Type: "gem"}, Vulnerability: grypeVuln{ID: "CVE-2026-77001"}},
+		{Artifact: grypeArtifact{Name: "dualpkg", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "CVE-2026-77001"}},
 		{Artifact: grypeArtifact{Name: "dualpkg", Type: "rust-crate"}, Vulnerability: grypeVuln{ID: "CVE-2026-77001"}},
 	})
 
@@ -1974,7 +1975,7 @@ func TestRun_GrypeOnlyApp_TupleUnderTwoTypesCountsUnderEach(t *testing.T) {
 		}
 	}
 	want := []string{
-		"breach: target=app-dual floor=maxGrypeOnlyApp.gem want=<=0 got=1",
+		"breach: target=app-dual floor=maxGrypeOnlyApp.dart-pub want=<=0 got=1",
 		"breach: target=app-dual floor=maxGrypeOnlyApp.rust-crate want=<=0 got=1",
 	}
 	if !slices.Equal(breaches, want) {
@@ -1993,7 +1994,7 @@ func TestRun_GrypeOnlyApp_CountsOnBridgedSets(t *testing.T) {
 			{Package: assayPackage{Name: "lp"}, Advisory: assayAdvisory{ID: "OSV-LP-1", Aliases: []string{"CVE-2026-78001", "GHSA-qqqq-rrrr-ssss"}}},
 		},
 		[]grypeMatch{
-			{Artifact: grypeArtifact{Name: "lp", Type: "gem"}, Vulnerability: grypeVuln{ID: "GHSA-qqqq-rrrr-ssss"}},
+			{Artifact: grypeArtifact{Name: "lp", Type: "dart-pub"}, Vulnerability: grypeVuln{ID: "GHSA-qqqq-rrrr-ssss"}},
 		})
 
 	var stdout, stderr bytes.Buffer

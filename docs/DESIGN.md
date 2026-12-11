@@ -31,8 +31,10 @@ classifies every family's divergence. Application packages installed inside an i
 wherever they are (D180, 2026-12-09): installed `package.json` files under any `node_modules`
 and an application's own `package.json` become npm packages, metadata in any
 `python3*/site-packages` becomes PyPI packages, and any executable carrying Go build info becomes
-Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Java archives are counted and not
-read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
+Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
+Composer packages and NuGet packages are read from each ecosystem's own record of installation
+(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Java archives are counted and not
+read, Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
 container images" in [`docs/deferred-decisions.md`](deferred-decisions.md) — holds the rest).
 The same files are read whole when the target is a directory, a jar or a binary. The cost that
 motivated D160 was measured on the 2026-09-27 weekly run: all 22 tuples grype reported on
@@ -81,7 +83,8 @@ affect (the first three below); the rest hold for every scan and are stated only
 
 - **Application packages inside an image** (D70, revised by D160 and D180). An image scan checks
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
-  distributions and Go binaries anywhere in the image. Java archives are not read; the
+  distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
+  NuGet packages its records of installation name (D187). Java archives and Rust crates are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
   the rest. `dir:` scans go the other way — they prune `node_modules` (D26), because a checkout's
@@ -1177,6 +1180,10 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] The image scan reads installed gems, Composer packages and NuGet packages (D187) — from
+      each ecosystem's own record of installation (a generated gemspec,
+      `composer/installed.json`, a `deps.json`), OS-owned records left to the OS inventory;
+      crates.io named as not read; schema 33
 - [x] A registry layer is downloaded once per scan (D186) — held compressed in an unnamed
       temporary file between the five or six passes, 2 GiB at most, streamed as before when it
       cannot be; 68.7 s to 14.3 s on a 14-layer image, report identical
