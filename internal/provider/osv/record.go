@@ -73,7 +73,18 @@ type rawEvent struct {
 type rawSeverity struct {
 	Type  string `json:"type"`
 	Score string `json:"score"`
+	// Source is not in OSV's schema; Ubuntu writes it on its entries (D192).
+	Source string `json:"source"`
 }
+
+// rated is what a severity entry rates with, less who the record says
+// wrote it. Two entries are the same rating when these are: the label is
+// kept and shown, and decides nothing (D192 review -- keyed whole, two
+// packages carrying one vector under two labels stopped being "uniform" and
+// the record lost its top-level rating).
+type rated struct{ Type, Score string }
+
+func (s rawSeverity) rated() rated { return rated{s.Type, s.Score} }
 
 // mainlineUbuntuKey is the only Ubuntu shape this build ingests: a long-term
 // release carries the suffix, an interim one does not. It is deliberately a
@@ -375,7 +386,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 		out.Related = r.Related
 	}
 	for _, sev := range r.Severity {
-		out.Severity = append(out.Severity, advisory.Severity{Type: sev.Type, Score: sev.Score})
+		out.Severity = append(out.Severity, advisory.Severity{Type: sev.Type, Score: sev.Score, Source: sev.Source})
 	}
 	// OSV 1.5 moved severity onto each affected entry for a record that rates
 	// them separately, and Bitnami rates only there, so every Bitnami advisory
@@ -739,11 +750,11 @@ func entrySeverity(perEntry bool, raw []rawSeverity) []advisory.Severity {
 		return nil
 	}
 	var out []advisory.Severity
-	seen := map[rawSeverity]bool{}
+	seen := map[rated]bool{}
 	for _, sev := range raw {
-		if !seen[sev] {
-			seen[sev] = true
-			out = append(out, advisory.Severity{Type: sev.Type, Score: sev.Score})
+		if !seen[sev.rated()] {
+			seen[sev.rated()] = true
+			out = append(out, advisory.Severity{Type: sev.Type, Score: sev.Score, Source: sev.Source})
 		}
 	}
 	return out
@@ -754,15 +765,15 @@ func entrySeverity(perEntry bool, raw []rawSeverity) []advisory.Severity {
 // an entry stating none differs from one stating some.
 func uniformAffectedSeverity(affected []rawAffected) []advisory.Severity {
 	var first []advisory.Severity
-	var firstSet map[rawSeverity]bool
+	var firstSet map[rated]bool
 	named := false
 	for _, ra := range affected {
 		if ra.Package.Name == "" {
 			continue
 		}
-		set := map[rawSeverity]bool{}
+		set := map[rated]bool{}
 		for _, sev := range ra.Severity {
-			set[sev] = true
+			set[sev.rated()] = true
 		}
 		if !named {
 			named, firstSet, first = true, set, entrySeverity(true, ra.Severity)

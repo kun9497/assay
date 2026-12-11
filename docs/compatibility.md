@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 35 |
+| `report` | `assay scan --output json` | `schemaVersion` | 36 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -183,6 +183,14 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 36 (additive): `findings[].ratings[].vendorWord` (D192), the vendor's severity word
+  when that word, and no CVSS vector, set the rating's `severity`; `score` is then the number
+  the band stands at, which the vendor did not publish. And `ratings[].assessments[]`, which
+  only NVD's rows carried, now appears on a matched record's rating too where the record
+  itself says who wrote each entry (Ubuntu's: `scorer` is `NVD`, `CNA` or `SELF`, as written,
+  and empty for an entry the record does not label; `type` is empty). For the record's own
+  word (Canonical's priority) `vector` is the word and `score` is 0: a word names a band and
+  is no score. Both fields are in `suppressed[]` and `notApplicable[]` as well.
 - Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
   Python interpreters an image holds that no OS package installed, each with `name`, `path`
   and, where the executable states one, `version`. They were compared with no advisory.

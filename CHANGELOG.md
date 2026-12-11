@@ -42,6 +42,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A rating says whose score it shows (D192). No band, count or exit code changes.** Three
+  attributions a report got wrong are corrected.
+  - A distribution's record that carries someone else's vector says so. Ubuntu labels each
+    severity entry (`NVD`, `CNA`, or `SELF` for its own priority); the label was dropped, and
+    NVD's 9.8 was shown as "UBUNTU critical (9.8)" beside Ubuntu's own "low". The labels are
+    now in `ratings[].assessments[]` and under the rating in `--explain` and SARIF.
+  - A score that stands for a vendor's word says so: `ratings[].vendorWord`, and a note in
+    `--explain`. "REDHAT critical (9.0)" was a band's number, not one Red Hat published.
+  - An NVD rating stored before scorers were recorded says "scorer not recorded" in
+    `--explain` and SARIF, where it had read as NIST's own.
+  JSON `schemaVersion` 36, additive. The first of these comes with the database.
 - **An image scan names the language runtimes no OS package installed (D191). No finding,
   count or exit code changes.** The official `node`, `php` and `python` images build the
   interpreter from source into `/usr/local`; it is in no package database, and until now

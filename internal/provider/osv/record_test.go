@@ -1,6 +1,7 @@
 package osv
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -749,5 +750,72 @@ func TestConvert_EchoNotAffectedSentinel(t *testing.T) {
 	}
 	if st.EchoNotAffectedSentinel != 0 {
 		t.Errorf("EchoNotAffectedSentinel = %d, want 0 -- a real fix must never increment the sentinel counter", st.EchoNotAffectedSentinel)
+	}
+}
+
+// D192: Ubuntu labels each severity entry with who wrote it, and the label
+// is kept, on the record and on an entry that rates itself.
+func TestConvert_D192_KeepsTheSeveritySource(t *testing.T) {
+	a, ok, err := Convert([]byte(`{"id":"UBUNTU-CVE-2026-31789","upstream":["CVE-2026-31789"],
+		"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"NVD"},
+			{"type":"Ubuntu","score":"low","source":"SELF"},
+			{"type":"CVSS_V3","score":"CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:H"}],
+		"affected":[{"package":{"name":"openssl","ecosystem":"Ubuntu:22.04:LTS"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}`), "Ubuntu")
+	if err != nil || !ok {
+		t.Fatalf("Convert: %v %v", ok, err)
+	}
+	var got []string
+	for _, s := range a.Severity {
+		got = append(got, s.Type+"/"+s.Source)
+	}
+	if want := "CVSS_V3/NVD Ubuntu/SELF CVSS_V3/"; strings.Join(got, " ") != want {
+		t.Errorf("sources = %v, want %s", got, want)
+	}
+
+	// Rated per entry (no top-level severity): the label is the entry's.
+	b, ok, err := Convert([]byte(`{"id":"X-1","affected":[
+		{"package":{"name":"a","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"CNA"}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]},
+		{"package":{"name":"b","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"NVD"}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`), "npm")
+	if err != nil || !ok {
+		t.Fatalf("Convert: %v %v", ok, err)
+	}
+	for _, aff := range b.Affected {
+		want := map[string]string{"a": "CNA", "b": "NVD"}[aff.Name]
+		if len(aff.Severity) != 1 || aff.Severity[0].Source != want {
+			t.Errorf("%s: entry severity %+v, want source %s", aff.Name, aff.Severity, want)
+		}
+	}
+}
+
+// D192 review: the label is shown and decides nothing. Two packages that
+// carry one vector under two labels are still rated alike, so the record
+// keeps the rating they share; keyed with the label, they stopped being
+// uniform and the record fell back to its database_specific word.
+func TestConvert_D192_ALabelDoesNotChangeWhatARecordIsRatedBy(t *testing.T) {
+	const vec = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+	rec := func(srcA, srcB string) string {
+		lab := func(s string) string {
+			if s == "" {
+				return ""
+			}
+			return `,"source":"` + s + `"`
+		}
+		return `{"id":"GHSA-aaaa-bbbb-cccc","database_specific":{"severity":"LOW"},"affected":[
+			{"package":{"name":"a","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcA) + `}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]},
+			{"package":{"name":"b","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcB) + `},{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcA) + `}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`
+	}
+	for _, labels := range [][2]string{{"", ""}, {"CNA", "NVD"}, {"NVD", ""}} {
+		a, ok, err := Convert([]byte(rec(labels[0], labels[1])), "npm")
+		if err != nil || !ok {
+			t.Fatalf("%v: Convert: %v %v", labels, ok, err)
+		}
+		if len(a.Severity) != 1 || a.Severity[0].Type != "CVSS_V3" || a.Severity[0].Score != vec {
+			t.Errorf("labels %v: record severity %+v, want the one vector both packages carry", labels, a.Severity)
+		}
+		for _, aff := range a.Affected {
+			if len(aff.Severity) > 1 {
+				t.Errorf("labels %v: %s keeps one vector %d times", labels, aff.Name, len(aff.Severity))
+			}
+		}
 	}
 }

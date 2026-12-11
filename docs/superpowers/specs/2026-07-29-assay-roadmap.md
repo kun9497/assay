@@ -11600,6 +11600,67 @@ statement that the image has no such runtime.
 source that speaks about the upstream build: `docs/deferred-decisions.md`, "Ecosystem
 coverage against grype".
 
+### D192 — a rating says whose score it shows
+
+**Decision (2026-12-11, the owner's: correct the labels now, and leave the gate as it is).**
+Three places where a report attributed a score to someone who did not write it are corrected.
+No band, count or exit code changes. Schema 36, additive.
+
+1. *A record's own labels are kept.* Ubuntu's OSV records say who wrote each severity entry:
+   `NVD` or `CNA` on a vector it copied, `SELF` on its own priority. The field was dropped at
+   ingestion, so every vector in a distribution's record was shown as that distribution's
+   score: "UBUNTU critical (9.8)" for CVE-2026-31789, where the 9.8 is NVD's and Ubuntu's own
+   word is low. It is stored now (`advisory.Severity.Source`, D13) and shown under the rating
+   as the NVD scorers are: `ratings[].assessments[]` in JSON, a "scored by" line in
+   `--explain` and SARIF. The label is the record's, as written; an entry the record does
+   not label is said to be unlabelled (Ubuntu leaves some so: the 9.8 on its record for
+   CVE-2025-9230 is CISA's and carries no label). The record's own word is "stated", with no
+   number beside it.
+2. *A score that stands for a word says so.* A vendor's severity word bands through a
+   representative number (Critical 9.0, Important 7.0, Moderate 4.0, Low 0.1), and the report
+   printed that number as the vendor's score: "REDHAT critical (9.0)" for a document whose
+   only number is 6.8. `ratings[].vendorWord` carries the word when the word, and no vector,
+   set the band, and `--explain` says the score stands for the band. This was already so for
+   AlmaLinux, Oracle, Amazon and Azure Linux, and D189 extended it to Red Hat and SUSE.
+3. *An NVD rating with no recorded scorer says so.* NVD distributes NIST's own score and
+   other scorers' beside it (a CNA's, CISA's ADP). Since 2026-12-04 the scorer is stored
+   (D27 revised), but a rating is rewritten only when NVD returns the CVE again: in the
+   database of 2026-12-09, 406,453 of 417,767 NVD ratings had none, and a bare "NVD critical
+   (9.8)" read as NIST's. For CVE-2025-9230 it is CISA's, NIST having scored nothing.
+   `--explain` and SARIF now print "scorer not recorded" under such a rating. JSON is as it
+   was: `assessments` absent already meant not attributed.
+
+**Why only this.** Found by the comparison with Trivy and Grype of 2026-12-10: assay's band
+is above both peers on 1,130 of 4,207 shared tuples, because a finding's band is the highest
+across every source (D25) and both peers take the distribution's own word for its packages.
+That is a decision, recorded and kept; what was wrong regardless of it was the attribution.
+On the 1,130 the report named the real scorer for 53. Of 1,709 Ubuntu rows on the audited
+images, 11 carry a vector that is not also NVD's.
+
+**What it does not do.** It moves no band: the highest still gates, a copied vector still
+counts in the record that copied it, and a Secondary score NVD distributes still counts as
+NVD's rating. Whether the distribution's own word should bound the band for its packages is
+recorded as an open question, with the measurement, in `docs/deferred-decisions.md`
+("Severity: the highest across sources, against the vendor's own word").
+
+**Found by the review of the branch, and fixed in it.** The label was part of what made two
+severity entries the same, so two packages carrying one vector under two labels stopped being
+rated alike and the record lost the rating they share: the one place the change was not
+display only. Canonical's priority was printed as "scored by SELF ... low (0.1)", the very
+number-for-a-word this decision removes elsewhere. SARIF showed a record's labels only when a
+finding had a second rating. A rating in `notApplicable[]` carried neither field. Deriving
+the word for each matched record outside the per-scan memo cost what the memo had saved on a
+large Ubuntu scan. The compatibility page said `type` is absent where it is empty, and the
+deferred entry's counts left seven tuples out and mixed two populations.
+
+**Owed.** A reconciliation build (`NVD_SINCE_DAYS=120`, as D136's) would give most stored NVD
+ratings their scorers; until one runs, the third correction is what a reader sees. It is an
+operator's step on the publishing workflow and has not been run.
+
+**Not measured.** Which other OSV sources label their severity entries: the field is read
+wherever it appears, and only Ubuntu's records were looked at. The database's growth from
+the kept labels.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

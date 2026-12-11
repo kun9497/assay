@@ -290,8 +290,15 @@ type Rating struct {
 	// Secondary arrive under one Database ("NVD"), and Severity/Score above
 	// are the highest across them, as before. Display only - nothing reads it
 	// to decide a band, so the verdict is exactly what it was without it.
-	// Empty for every OSV record and for a database built before the field.
+	// Empty for a database built before the field. Since D192 a matched
+	// record's rating carries them too, where the record says who wrote each
+	// of its entries (Ubuntu's does): the vectors it copied from NVD or the
+	// CNA, and its own word.
 	Assessments []Assessment
+	// Word is the vendor's severity word when that word, and no vector, set
+	// Severity (D192): Score is then the band's representative number, which
+	// the vendor did not publish.
+	Word string
 }
 
 // Assessment is one scorer's vector with the band derived from it at query
@@ -304,6 +311,9 @@ type Assessment struct {
 	Severity    severity.Band
 	Score       float64
 	StatedScore float64 // what the feed said; 0 when it said nothing
+	// Word says Vector is a word and no vector (D192): a record's own
+	// priority or severity word. Severity is the band it names; Score is 0.
+	Word bool
 }
 
 // assessmentsOf derives each stored assessment's band from its own vector,
@@ -790,6 +800,11 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 	// One severity cache per Match call — memoHighest's own comment carries
 	// the measurement and the D13 reasoning for this exact scope.
 	sevMemo := make(map[string]sevScore)
+	// wordMemo is sevMemo's twin for D192's banding word: every Ubuntu
+	// record carries a priority beside its vectors, and re-deriving which
+	// of them set the band per matched record undid what sevMemo saved
+	// (branch review).
+	wordMemo := make(map[string]string)
 
 	// Which ecosystems this database actually holds (D20). Read once, before
 	// any lookup, because a lookup cannot answer the question: an ecosystem
@@ -1334,6 +1349,9 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							Fixed:      ratingEv.Fixed,
 							FixState:   fixStateOf(ratingEv),
 						}
+						// D192: who wrote each entry, where the record says,
+						// and the word a word-derived score stands for.
+						r.Assessments, r.Word = recordAttribution(a.Severity, fromV2, sevMemo, wordMemo)
 						idx := -1
 						for _, g := range groupsOf(group, ids) {
 							if idx == -1 {
@@ -1419,8 +1437,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								MatchedName: lookupName,
 								Severity:    band,
 								Score:       score,
-								Ratings: []Rating{{Database: a.Database, AdvisoryID: a.ID, Severity: band,
-									Score: score, FromCVSSv2: fromV2, Fixed: first.Fixed, FixState: fixStateOf(first)}},
+								Ratings:     []Rating{notApplicableRating(a, band, score, fromV2, first, sevMemo, wordMemo)},
 								Identifiers: lookupIDs(a),
 								self:        selfOf(a),
 								related:     relatedOf(a),
@@ -1960,6 +1977,62 @@ func memoHighest(memo map[string]sevScore, vectors []string) (severity.Band, flo
 	b, s, v2 := severity.HighestDetail(vectors)
 	memo[key] = sevScore{band: b, score: s, fromV2: v2}
 	return b, s, v2
+}
+
+// recordAttribution is D192's two display facts about a matched record's
+// rating, read from the record's own severity entries: who wrote each one,
+// when the record says so for any of them, and the vendor's word when a word
+// set the band. Neither decides anything.
+func recordAttribution(sev []advisory.Severity, fromV2 bool, sevMemo map[string]sevScore, wordMemo map[string]string) ([]Assessment, string) {
+	labelled, worded := false, false
+	for _, s := range sev {
+		labelled = labelled || s.Source != ""
+		worded = worded || !strings.HasPrefix(s.Score, "CVSS:")
+	}
+	word := ""
+	// (BandingWord says "" for a band a v2 vector set, so the fromV2 test
+	// changes no answer and a mutation dropping it survives; it saves the
+	// lookup.)
+	if worded && !fromV2 {
+		vectors := make([]string, 0, len(sev))
+		for _, s := range sev {
+			vectors = append(vectors, s.Score)
+		}
+		key := strings.Join(vectors, "|")
+		w, ok := wordMemo[key]
+		if !ok {
+			w = severity.BandingWord(vectors)
+			wordMemo[key] = w
+		}
+		word = w
+	}
+	if !labelled {
+		return nil, word
+	}
+	out := make([]Assessment, 0, len(sev))
+	for _, s := range sev {
+		band, score, v2 := memoHighest(sevMemo, []string{s.Score})
+		a := Assessment{Scorer: s.Source, Vector: s.Score, Severity: band, Score: score}
+		if rest, ok := strings.CutPrefix(s.Score, "CVSS:"); ok {
+			a.Version, _, _ = strings.Cut(rest, "/")
+		} else if !v2 {
+			// A word, not a vector: the record's own priority or severity
+			// word. It bands; it is no score, and the number a word stands
+			// at is not shown as one (branch review).
+			a.Word, a.Score = true, 0
+		}
+		out = append(out, a)
+	}
+	return out, word
+}
+
+// notApplicableRating is the one rating a NotApplicable finding carries,
+// with the attribution a finding's own rating has (D192 review).
+func notApplicableRating(a advisory.Advisory, band severity.Band, score float64, fromV2 bool, ev version.Evidence, sevMemo map[string]sevScore, wordMemo map[string]string) Rating {
+	r := Rating{Database: a.Database, AdvisoryID: a.ID, Severity: band, Score: score, FromCVSSv2: fromV2,
+		Fixed: ev.Fixed, FixState: fixStateOf(ev)}
+	r.Assessments, r.Word = recordAttribution(a.Severity, fromV2, sevMemo, wordMemo)
+	return r
 }
 
 func vectorsOf(a advisory.Advisory) []string {

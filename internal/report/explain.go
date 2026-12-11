@@ -8,6 +8,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/matcher"
+	"github.com/kun9497/assay/internal/severity"
 )
 
 // Explain writes a human-readable account of every finding in res whose
@@ -383,6 +384,10 @@ func ratingLine(r matcher.Rating) string {
 		// D156: the band rests on the older metric NVD never replaced.
 		line += "  (CVSS v2)"
 	}
+	if r.Word != "" {
+		// D192: the number is the band's, not one the vendor published.
+		line += "  (the vendor's word, " + r.Word + "; the score stands for the band)"
+	}
 	if r.URL != "" {
 		line += "  " + r.URL
 	}
@@ -396,12 +401,36 @@ func ratingLine(r matcher.Rating) string {
 // under that line so it reads as the rating's breakdown, not as another
 // source.
 func assessmentLines(r matcher.Rating) []string {
+	if len(r.Assessments) == 0 && r.Database == "NVD" && !r.NoSeverityOpinion && r.Severity != severity.Unknown {
+		// D192. NVD distributes NIST's own score and other scorers' (a CNA,
+		// CISA's ADP). A rating stored before scorers were recorded cannot
+		// say which this is, and printed bare it read as NIST's.
+		return []string{"    scorer not recorded: NVD distributed this score; whether NIST or another scorer wrote it was not stored"}
+	}
 	out := make([]string, 0, len(r.Assessments))
 	for _, a := range r.Assessments {
-		out = append(out, fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",
-			orDash(a.Scorer), orDash(a.Type), orDash(a.Version), formatSeverity(a.Severity, a.Score)))
+		out = append(out, assessmentLine(a, true))
 	}
 	return out
+}
+
+// assessmentLine is one scorer's line under a rating, for --explain (with
+// the CVSS version) and SARIF (without). A record's own word is stated, not
+// scored, and has no number; an entry the record did not label is said to
+// be unlabelled, not "scored by -" (D192 review).
+func assessmentLine(a matcher.Assessment, withVersion bool) string {
+	scorer := a.Scorer
+	if scorer == "" {
+		scorer = "a scorer the record does not name"
+	}
+	if a.Word {
+		return fmt.Sprintf("    stated by %s: %s", scorer, a.Vector)
+	}
+	if withVersion {
+		return fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",
+			scorer, orDash(a.Type), orDash(a.Version), formatSeverity(a.Severity, a.Score))
+	}
+	return fmt.Sprintf("    scored by %s (%s): %s", scorer, orDash(a.Type), formatSeverity(a.Severity, a.Score))
 }
 
 func orDash(s string) string {

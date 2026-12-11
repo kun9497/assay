@@ -1113,6 +1113,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] 레이팅은 누구의 점수를 보여 주는지 말함 (D192) — 레코드 자신의 severity 라벨 보존
+      (`Severity.Source`), 단어가 band를 정한 곳에는 `vendorWord`, 귀속되지 않은 NVD 레이팅에는 "scorer not
+      recorded"; band는 움직이지 않음; 스키마 36
 - [x] 이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댐 (D191) — Node.js, PHP, Python
       실행 파일을 이름으로, 파일이 밝히는 버전과 함께; 나열만 하고 어떤 advisory와도 비교하지 않음;
       스키마 35

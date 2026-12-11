@@ -384,3 +384,42 @@ func TestMatch_GoPlatform_AnotherModulesEntryIsNotThisPackages(t *testing.T) {
 		t.Errorf("findings %d, not applicable %d; want nothing: v1.1.0 is past this module's fix", len(res.Findings), len(res.NotApplicable))
 	}
 }
+
+// D192 review: a record set aside for its platform carries the attribution
+// a finding's rating carries: who wrote each of its entries, and the word
+// its score stands for.
+func TestMatch_GoPlatform_TheRatingSetAsideSaysWhoseScoreItShows(t *testing.T) {
+	a := windowsOnly()
+	a.Severity = []advisory.Severity{
+		{Type: "CVSS_V3", Score: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N", Source: "CNA"},
+		{Type: "VENDOR_WORD", Score: "Critical", Source: "SELF"},
+	}
+	s := fakeStore{covers: []string{"Go"}, byKey: map[string][]advisory.Advisory{"Go\x00stdlib": {a}}}
+	res := matchOne(t, s, stdlibOn("linux", "amd64"))
+	if len(res.NotApplicable) != 1 || len(res.NotApplicable[0].Finding.Ratings) != 1 {
+		t.Fatalf("not applicable = %+v", res.NotApplicable)
+	}
+	r := res.NotApplicable[0].Finding.Ratings[0]
+	if r.Severity != severity.Critical || r.Word != "Critical" || len(r.Assessments) != 2 ||
+		r.Assessments[0].Scorer != "CNA" || r.Assessments[0].Word || r.Assessments[0].Score != 6.8 ||
+		r.Assessments[1].Scorer != "SELF" || !r.Assessments[1].Word || r.Assessments[1].Score != 0 || r.Assessments[1].Severity != severity.Critical {
+		t.Errorf("rating = %+v", r)
+	}
+	// The same record on its own platform says the same.
+	res = matchOne(t, s, stdlibOn("windows", "amd64"))
+	if len(res.Findings) != 1 || res.Findings[0].Ratings[0].Word != "Critical" || len(res.Findings[0].Ratings[0].Assessments) != 2 {
+		t.Errorf("finding rating = %+v", res.Findings)
+	}
+}
+
+// A labelled entry that is a CVSS v2 vector is a score, not a word: it has
+// no "CVSS:" prefix, and neither has a word.
+func TestRecordAttribution_AV2VectorIsNotAWord(t *testing.T) {
+	as, word := recordAttribution([]advisory.Severity{
+		{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P", Source: "NVD"},
+		{Type: "Ubuntu", Score: "low", Source: "SELF"},
+	}, true, map[string]sevScore{}, map[string]string{})
+	if word != "" || len(as) != 2 || as[0].Word || as[0].Score != 7.5 || !as[1].Word || as[1].Score != 0 {
+		t.Errorf("assessments = %+v, word %q; want the v2 vector scored 7.5 and the priority a word", as, word)
+	}
+}
