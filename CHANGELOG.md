@@ -30,6 +30,15 @@ All notable changes to this project are documented here. The format follows
     these as `unknown` (`none` in the table) and `--fail-on` counts them.
   - In SARIF the result keeps its level; `--explain` marks the rating that says it.
 
+- **Red Hat's and SUSE's own severity word now counts toward the rating (D189). A finding's
+  band can rise, and a SUSE finding that was unrated can reach a band, with no flag changed.**
+  Red Hat's word (Critical, Important, Moderate, Low) was dropped wherever the document also
+  carried a CVSS vector, and SUSE's was never read. A vendor's rating is now the higher of its
+  word and its vector, as Oracle's already was. `ca-certificates` CVE-2026-114406, Red Hat's
+  Critical, goes from medium to critical; 19 findings rise on the 19 images compared, none
+  falls. The JSON report is unchanged. The change comes with the database: it applies once
+  `assay db update` installs one built with it.
+
 ### Added
 
 - **An image scan reads the Ruby gems, Composer packages and NuGet packages installed in the

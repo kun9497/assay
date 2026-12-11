@@ -11367,6 +11367,66 @@ honestly as Debian resolves entries. The tracker document's terms of use were no
 established; OSV already redistributes a conversion of the same file, and one status flag per
 range is what is added.
 
+### D189 — Red Hat's and SUSE's severity word is stored as that vendor's rating, beside its vector
+
+**Decision (2026-12-11, the owner's, after seeing how both peers handle it).** The Red Hat
+provider stores the vendor's word (Critical, Important, Moderate, Low) whether or not the
+document carries a CVSS vector, and the SUSE provider, which read no word at all, reads
+SUSE's. A vendor's rating in a finding is then the higher of its word and its vector, and the
+finding's severity is still the highest across sources (D25). This revises D71 decision 2,
+which spoke only of a feed without CVSS, and makes Red Hat and SUSE do what Oracle has done
+since D74. No report field changes; bands and exit codes can.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10, where assay rated 19 rpm
+tuples below both. In every one Red Hat's word was above Red Hat's own vector, and the
+provider dropped the word wherever a v3 or v4 vector existed, "since it would otherwise
+compete with the vector". Competing is what a rating does. Red Hat's classification states
+that the four-point scale is its severity rating and that CVSS alone does not set it; the
+word is what Red Hat published (D13), and D25 cannot take the highest of a rating that was
+thrown away. `ca-certificates` CVE-2026-114406 is Red Hat's Critical, Trivy's and Grype's
+Critical, and was "REDHAT medium (6.8)" here. Of 38,880 Red Hat records in the database only
+6,574 held the word. SUSE's word was never read, and 14,683 of 52,000 SUSE records carried no
+severity at all: a finding on one was unrated, which no `--fail-on` band counts (D17), unless
+NVD had scored the CVE. Both peers use the vendor's word for these packages.
+
+**Checked against live documents (2026-12-11).** `ca-certificates` CVE-2026-114406: medium
+6.8 to critical. `krb5` CVE-2026-112315: medium 5.3 to high. `java-17-openjdk`
+CVE-2024-21011: low 3.7 to medium. SUSE CVE-2025-6020: its vector with `important` beside
+it, high. From the groundwork's replay of the stored scans, not a rebuilt database: 19
+findings rise on the audited images (12 low to medium, 5 medium to high, 2 medium to
+critical) and none falls; of 13,690 Red Hat CVEs published in 2026 with a word, 69 rise; in a
+sample of 300 SUSE records 36 rise and 19 go from unrated to rated.
+
+**What is stored.** One `VENDOR_WORD` entry, spelled the way the shared table keys it, from
+the vulnerability's `threats` entry of category `impact` (the first that states a word) and,
+for SUSE, from the document's `aggregate_severity` where the vulnerability states none. SUSE
+writes lower case; stored that way `critical` and `low` would be read by the table kept for
+Canonical's priorities, which stands in for a vector and never beside one, and `important`
+and `moderate` by nothing. A word outside the vendor's four is not stored: the table that
+bands a word is shared by every vendor, and `Urgent` or `High` under Red Hat's name would be
+read as Fedora's or Amazon's. Until now Red Hat's provider stored such a word as written
+where there was no vector; none is known to exist.
+
+**What does not change.** A vector above the word stays: Red Hat's own vector is above its
+word on 209 of the audited RHEL findings, and those and the 180 where only NVD is higher are
+D25's highest-across-sources, not this. A vector of 0.0 beside a word no longer makes the
+vendor's rating `none` (gnutls CVE-2026-67693 had read "REDHAT none (0.0)" while Red Hat said
+Moderate). Ubuntu is unchanged: Canonical's priority still stands in for a vector only
+(D71 revised 2026-11-23), because Canonical says it schedules fixes and does not rate
+severity.
+
+**What a reader sees.** A band that rises, on the `REDHAT` or `SUSE` row of `ratings[]`,
+with the word's representative score (Critical 9.0, Important 7.0, Moderate 4.0, Low 0.1),
+which the vendor did not publish as a number. That is how a word-derived rating has always
+been printed for AlmaLinux, Oracle, Amazon and Azure Linux; it is wrong in the same way for
+all of them and is not fixed here. A SUSE finding that was unrated can now reach a band, so a
+pipeline on `--fail-on` can newly exit 1. The change arrives with the database, not the
+binary: a released binary reading a database built this way shows the same bands.
+
+**Not measured.** No database was rebuilt and rescanned; the counts above are a replay.
+Whether Red Hat's word differs between products inside one document was checked on 18
+documents (one value each), not on the corpus. No SLES image was among the audited ones.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.
