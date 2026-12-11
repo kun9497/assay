@@ -11,10 +11,13 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/kun9497/assay/internal/cataloger/composerlock"
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/cataloger/dpkgdb"
+	"github.com/kun9497/assay/internal/cataloger/geminstalled"
 	"github.com/kun9497/assay/internal/cataloger/gobinary"
 	"github.com/kun9497/assay/internal/cataloger/npminstalled"
+	"github.com/kun9497/assay/internal/cataloger/nugetdeps"
 	"github.com/kun9497/assay/internal/cataloger/pythoninstalled"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/report"
@@ -49,7 +52,32 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 // not, under a strict gate that still exited 0. D162's file ownership, which
 // had not existed when Python was deferred, is what lets the probe drop the
 // distributions an OS package installed instead of reporting them twice.
-var applicationEcosystemsNotRead = []string{"Maven"}
+// RubyGems, Packagist and NuGet were never on this list and were not read
+// either, which is what D187 found: 78 tuples both peers reported on three
+// images, under a note that named Java alone. They are read now. crates.io
+// joins the list in their place: a Rust binary's crates are readable only
+// from cargo-auditable data, which needs the file's section table and so
+// the file held whole, and no image measured carries any.
+var applicationEcosystemsNotRead = []string{"Maven", "crates.io"}
+
+// installedManifest names the ecosystem whose record of installed packages
+// name is, by the shape of the path alone (D187): an installed gem's
+// specification, Composer's installed.json, a .NET dependency manifest. ""
+// for every other name.
+func installedManifest(name string) string {
+	switch {
+	case geminstalled.IsSpecification(name):
+		return "RubyGems"
+	case composerlock.IsInstalledJSON(name):
+		return "Packagist"
+	case nugetdeps.IsDepsJSON(name):
+		return "NuGet"
+	}
+	return ""
+}
+
+// installedManifestEcosystems is the order their records are reported in.
+var installedManifestEcosystems = []string{"RubyGems", "Packagist", "NuGet"}
 
 // isELF is the sniff the Go probe hands ExecutablesIn: the four-byte ELF
 // magic. A non-ELF executable in a bin directory (a shell script, a Python
@@ -160,6 +188,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// widePy is every distribution's metadata outside the standard site
 	// directories, or beneath one rather than directly in it.
 	widePy := map[string][]byte{}
+	// manifests is every gem specification, installed.json and deps.json
+	// the pass read (D187), told apart again by installedManifest.
+	manifests := map[string][]byte{}
 	// A manifest directly in the physical directory is not under it in the
 	// sense that matters: re-homed it would be <root>/package.json, which is
 	// no install, and where it stands it is the application's own manifest
@@ -200,6 +231,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		case pythoninstalled.IsMetadataAnywhere(p):
 			widePy[p] = f.Data
 			layerOf[p] = f.DiffID
+		case installedManifest(p) != "":
+			// Before the default, which is the Go reader's: handed there a
+			// manifest is "not a Go binary" and gone without a count.
+			manifests[p] = f.Data
+			layerOf[p] = f.DiffID
 		default:
 			bins = append(bins, goBin{p, f})
 		}
@@ -209,6 +245,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// (source.HardlinkedFiles). One more pass for all of them, and only when
 	// there is one: an image without such a link pays nothing.
 	unresolvedWideNpm, unresolvedWidePy := 0, 0
+	unresolvedManifests := map[string]int{}
 	want := map[string]source.Link{}
 	for name, l := range wideLinks {
 		switch {
@@ -235,7 +272,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		// Python metadata over the per-file limit is declined, as the pass
 		// declines it as a regular file; a package.json over it fails the
 		// scan, as it does everywhere.
-		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string) bool { return path.Base(name) != "package.json" })
+		got, declined, err := img.HardlinkedFiles(ctx, want, pythoninstalled.IsMetadataAnywhere)
 		if err != nil {
 			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
 		}
@@ -246,14 +283,18 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		sort.Strings(names)
 		for _, name := range names {
 			isNpm := path.Base(name) == "package.json"
+			kind := installedManifest(name)
 			f, ok := got[name]
 			if !ok {
 				if declined[name] {
 					continue
 				}
-				if isNpm {
+				switch {
+				case isNpm:
 					unresolvedWideNpm++
-				} else {
+				case kind != "":
+					unresolvedManifests[kind]++
+				default:
 					unresolvedWidePy++
 				}
 				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target))
@@ -263,9 +304,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// (uv pip install --system) goes with the others: the anywhere
 			// rule admits every name the standard rule does, and catalogs
 			// and subtracts it the same way.
-			if isNpm {
+			switch {
+			case isNpm:
 				wideNpm[name] = f.Data
-			} else {
+			case kind != "":
+				manifests[name] = f.Data
+			default:
 				widePy[name] = f.Data
 			}
 			// The link's own layer: that is when the image got a manifest
@@ -289,6 +333,23 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		if _, ok := owned.lookup(p, layerOf[p]); ok {
 			delete(widePy, p)
 			widePyOSOwned++
+		}
+	}
+	// D187 holds its manifests to the same rule, wherever they are: the gems
+	// a distribution packages (Alpine's ruby-libs owns 69 of fluentd's 101
+	// specifications, Debian's ruby-* packages their own) are judged by the
+	// distribution on its own revisions. A gem no package owns -- every one
+	// of a Ruby built from source -- is read. The test is the file list,
+	// never the path: `specifications/default` says a gem came with Ruby,
+	// not who answers for it.
+	manifestsFound := map[string]bool{}
+	manifestsOSOwned := map[string]int{}
+	for p := range manifests {
+		kind := installedManifest(p)
+		manifestsFound[kind] = true
+		if _, ok := owned.lookup(p, layerOf[p]); ok {
+			delete(manifests, p)
+			manifestsOSOwned[kind]++
 		}
 	}
 
@@ -497,6 +558,61 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	sort.Strings(goUnversioned)
 	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Go", State: goState, Reach: report.ReachImage, OSOwned: &goOSOwned,
 		Unversioned: goUnversioned})
+
+	// D187: the gems, Composer packages and NuGet packages the image's own
+	// records of installation name, each located at the record that names
+	// it. One package per record and path (D180 rule 1): two applications
+	// with one dependency are two packages.
+	gemFiles := map[string][]byte{}
+	for p, data := range manifests {
+		if installedManifest(p) == "RubyGems" {
+			gemFiles[p] = data
+		}
+	}
+	found := map[string][]pkgmeta.Package{}
+	gemPkgs, gemStats := geminstalled.Catalog(gemFiles)
+	found["RubyGems"] = gemPkgs
+	addStats(&stats, gemStats)
+	for _, p := range sortedNames(manifests) {
+		var (
+			got []pkgmeta.Package
+			s   cyclonedx.Stats
+			err error
+		)
+		kind := installedManifest(p)
+		switch kind {
+		case "Packagist":
+			// A package Composer installed from a path repository is the
+			// application's own code under a name of its choosing: no
+			// component, as in a composer.lock, and nothing here lists it.
+			got, s, _, err = composerlock.Installed(manifests[p], p)
+		case "NuGet":
+			got, s, err = nugetdeps.Catalog(manifests[p], p)
+		default:
+			continue
+		}
+		if err != nil {
+			// A record that is not the JSON it should be: one counted skip,
+			// as an installed package.json that does not parse is.
+			s = cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}
+		}
+		found[kind] = append(found[kind], got...)
+		addStats(&stats, s)
+	}
+	for _, kind := range installedManifestEcosystems {
+		for i := range found[kind] {
+			for j := range found[kind][i].Locations {
+				found[kind][i].Locations[j].LayerDigest = layerOf[found[kind][i].Locations[j].Path]
+			}
+		}
+		pkgs = append(pkgs, found[kind]...)
+		state := scopeState(manifestsFound[kind])
+		if unresolvedManifests[kind] > 0 {
+			state = report.ScopePartial
+		}
+		n := manifestsOSOwned[kind]
+		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: kind, State: state, Reach: report.ReachImage, OSOwned: &n})
+	}
 
 	for _, eco := range applicationEcosystemsNotRead {
 		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
@@ -736,13 +852,13 @@ func wideManifestName(name string) bool {
 	if path.Base(name) == "package.json" {
 		return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
 	}
-	return pythoninstalled.IsMetadataAnywhere(name)
+	return pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != ""
 }
 
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
-	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) {
+	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != "" {
 		return true
 	}
 	return isELF(head)
@@ -1636,7 +1752,7 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 	switch {
 	case read == "":
 		fmt.Fprintln(w, "note: an image scan "+osHalf+", not application "+
-			"packages installed in the image -- npm, Python, Java and Go binaries were not checked")
+			"packages installed in the image -- npm, Python, Ruby, PHP, .NET, Java and Go binaries were not checked")
 	default:
 		fmt.Fprintf(w, "note: an image scan %s plus %s; %s were not checked\n", osHalf, read, notRead)
 	}

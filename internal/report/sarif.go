@@ -293,7 +293,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	if s := cov.InventoryScope; inventoryScopeResult(cov) {
 		rules = append(rules, inventoryScopeRule())
 		msg := "This image scan read OS packages, not the application packages installed in the " +
-			"image (npm, Python, Java, Go binaries); vulnerabilities in those were not checked."
+			"image (npm, Python, Ruby, PHP, .NET, Java, Go binaries); vulnerabilities in those were not checked."
 		if read, notRead := ApplicationScopeSentence(s); read != "" {
 			// D160: the probes' half, in the record's own words, so the
 			// security tab says what WAS read and what still was not.
@@ -515,8 +515,9 @@ func inventoryScopeRule() sarifRule {
 		ShortDescription: sarifText{Text: "Application packages inside the image were not, or only partly, checked"},
 		FullDescription: sarifText{Text: "An image scan inventories the operating system's packages " +
 			"(apk, dpkg, rpm, pacman), Bitnami's component markers, and application packages: npm " +
-			"packages, Python distributions and Go binaries anywhere in the image (D180). Java " +
-			"archives, npm packages reached only through a symbolic link outside the global " +
+			"packages, Python distributions and Go binaries anywhere in the image (D180), and Ruby " +
+			"gems, Composer packages and NuGet packages by the image's own records of what is " +
+			"installed (D187). Java archives, Rust crates, npm packages reached only through a symbolic link outside the global " +
 			"node_modules roots and the packages of a Yarn Plug'n'Play install are not read, so an " +
 			"empty result says nothing about them (D70)."},
 		Help: &sarifHelp{

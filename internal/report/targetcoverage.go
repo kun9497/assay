@@ -230,6 +230,14 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 			case a.Reach == ReachImage && a.Ecosystem == "Go":
 				// D180 stage 2: every executable in the image is looked at.
 				what += " anywhere in the image"
+			case a.Reach == ReachImage && a.Ecosystem == "RubyGems":
+				// D187: by the record of installation each ecosystem keeps,
+				// wherever in the image it is.
+				what += " by their installed specifications anywhere in the image"
+			case a.Reach == ReachImage && a.Ecosystem == "Packagist":
+				what += " in any vendor directory's composer/installed.json"
+			case a.Reach == ReachImage && a.Ecosystem == "NuGet":
+				what += " named by any .deps.json in the image"
 			case len(a.Roots) > 0:
 				// npm trees are read at any depth under their roots; Go
 				// binaries only as direct children of their directories.
@@ -305,6 +313,12 @@ func scopeProse(eco string) string {
 		return "Python packages"
 	case "Maven":
 		return "Java packages"
+	case "RubyGems":
+		return "Ruby gems"
+	case "Packagist":
+		return "Composer packages"
+	case "crates.io":
+		return "Rust crates"
 	}
 	return eco + " packages"
 }
