@@ -203,8 +203,10 @@ func TestProbes_D193_Archives(t *testing.T) {
 		{name: "app/empty.jar"},
 		// A hardlink entry is seen and not read at that name.
 		{name: "app/link.jar", link: "app/a.jar", hard: true},
-		// In a bin directory an executable named .jar is the Go probe's.
+		// In a bin directory an executable named .jar is the Go probe's
+		// (D180); one with no execute bit is an archive like any other.
 		{name: "usr/bin/tool.jar", mode: 0o755, body: lib},
+		{name: "usr/bin/data.jar", body: jarWith(t, "org.example", "data", "4.0", nil)},
 	})}}
 	pkgs, stats, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
@@ -217,9 +219,16 @@ func TestProbes_D193_Archives(t *testing.T) {
 			continue
 		}
 		got = append(got, p.Name+"@"+p.Version+" @ "+p.Locations[0].Path+" "+p.Locations[0].LayerDigest)
+		// The archive's own hash crosses the pass with its packages, so a
+		// VEX statement scoped to one build's bytes reaches it here as it
+		// does in a dir: scan.
+		if len(p.Digests["sha256"]) != 64 {
+			t.Errorf("%s at %s carries hash %q", p.Name, p.Locations[0].Path, p.Digests["sha256"])
+		}
 	}
 	sort.Strings(got)
 	want := []string{
+		"org.example:data@4.0 @ usr/bin/data.jar sha256:one",
 		"org.example:ear@3.0 @ app/b.ear sha256:one",
 		"org.example:lib@1.0 @ app/a.jar sha256:one",
 		"org.example:plugin@2.0 @ app/plugin.HPI sha256:one",
@@ -245,8 +254,11 @@ func TestProbes_D193_Archives(t *testing.T) {
 		t.Errorf("unread =\n  %s\nwant\n  %s", strings.Join(unread, "\n  "), strings.Join(wantUnread, "\n  "))
 	}
 	for _, s := range scope {
-		if s.Ecosystem == "Maven" && (s.State != "partial" || s.Archives == nil || *s.Archives != 7) {
-			t.Errorf("Maven record = %+v (archives %v), want partial with the 7 archives outside the bin directory", s, s.Archives)
+		// Every archive the image holds but the executable in the bin
+		// directory: the three read, the four unread, and the one in
+		// usr/bin with no execute bit.
+		if s.Ecosystem == "Maven" && (s.State != "partial" || s.Archives == nil || *s.Archives != 8) {
+			t.Errorf("Maven record = %+v (archives %d), want partial with 8 archives", s, *s.Archives)
 		}
 	}
 }
@@ -258,7 +270,7 @@ func TestRun_D193_OSOwnedAndLargeArchives(t *testing.T) {
 	lowerLimit(t, &source.MaxScanBytes, 1<<20)
 	lowerLimit(t, &source.MaxFileBytes, 64<<10)
 	const apkDB = "P:busybox-binsh\nV:1.36.1-r15\nA:x86_64\no:busybox\n\n" +
-		"P:java-common\nV:1.0-r0\nA:noarch\no:java-common\nF:usr/share/java\nR:owned.jar\n\n"
+		"P:java-common\nV:1.0-r0\nA:noarch\no:java-common\nF:usr/share/java\nR:owned.jar\nR:alias.jar\n\n"
 	// 600 KiB of class data that does not compress beside each identity:
 	// three such jars are 1.8 MiB of files against a 1 MiB scan budget.
 	big := make([]byte, 0, 600<<10)
@@ -270,6 +282,9 @@ func TestRun_D193_OSOwnedAndLargeArchives(t *testing.T) {
 		{name: osReleasePath, body: []byte(osReleaseAlpine319)},
 		{name: apkDBPath, body: []byte(apkDB)},
 		{name: "usr/share/java/owned.jar", body: jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.1", nil)},
+		// The same archive at a second name, by a hardlink entry: the OS
+		// package's too, and not an unread path.
+		{name: "usr/share/java/alias.jar", link: "usr/share/java/owned.jar", hard: true},
 		{name: "app/big1.jar", body: jarWith(t, "org.example", "big1", "1.0", map[string][]byte{"a/Big.class": big})},
 		{name: "app/big2.jar", body: jarWith(t, "org.example", "big2", "1.0", map[string][]byte{"a/Big.class": big})},
 		{name: "app/big3.jar", body: jarWith(t, "org.example", "big3", "1.0", map[string][]byte{"a/Big.class": big})},
@@ -284,7 +299,7 @@ func TestRun_D193_OSOwnedAndLargeArchives(t *testing.T) {
 	if d.Summary.Components != 5 || d.Summary.Findings != 0 {
 		t.Errorf("summary = %+v, want 5 components and no finding", d.Summary)
 	}
-	if !strings.Contains(errOut.String(), "(1 installed by OS packages are left to the OS inventory)") {
+	if !strings.Contains(errOut.String(), "(2 installed by OS packages are left to the OS inventory)") {
 		t.Errorf("the note does not say what was left to the OS inventory:\n%s", errOut.String())
 	}
 }

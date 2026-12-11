@@ -28,6 +28,8 @@ type rawEntry struct {
 	descriptor, noSig, wide bool
 	// unlisted leaves the entry out of the central directory.
 	unlisted bool
+	// badCRC states a checksum, in both places, that is not the body's.
+	badCRC bool
 }
 
 func le16(b *bytes.Buffer, v uint16) { binary.Write(b, binary.LittleEndian, v) }
@@ -53,6 +55,9 @@ func rawZip(t *testing.T, entries ...rawEntry) []byte {
 			data, method = z.Bytes(), methodDeflate
 		}
 		crc := crc32.ChecksumIEEE(e.body)
+		if e.badCRC {
+			crc++
+		}
 		offset := uint32(out.Len())
 		flags := uint16(0)
 		hcrc, hc, hu := crc, uint32(len(data)), uint32(len(e.body))
@@ -147,11 +152,6 @@ func both(t *testing.T, name string, data []byte) StreamResult {
 	if got.Unreadable != "" {
 		t.Fatalf("%s: the stream reader says unreadable (%s) where Parse read %d package(s)", name, got.Unreadable, len(pkgs))
 	}
-	// Parse stamps the file's own hash on the packages located at it; the
-	// stream reader's caller has the layer's bytes, not a file.
-	for i := range pkgs {
-		pkgs[i].Digests = nil
-	}
 	if !reflect.DeepEqual(got.Packages, pkgs) || got.Stats != stats {
 		t.Errorf("%s: stream\n  %+v\n  %+v\nParse\n  %+v\n  %+v", name, got.Packages, got.Stats, pkgs, stats)
 	}
@@ -243,7 +243,7 @@ func TestReadStream_Unreadable(t *testing.T) {
 		"another archive after it":   {append(append([]byte(nil), whole...), whole...), "bytes follow its end record"},
 		"empty":                      {nil, "it is empty"},
 		"not a zip":                  {[]byte("just some text, long enough to have four bytes"), "does not begin with a zip entry"},
-		"a directory naming nothing": {shifted, "lists 1 entr(y/ies) that are not where it says"},
+		"a directory naming nothing": {shifted, "its central directory lists an entry that is not where it says (byte 7)"},
 	} {
 		got := ReadStream(bytes.NewReader(tc.data), "app.jar")
 		if !strings.Contains(got.Unreadable, tc.want) || len(got.Packages) != 0 || got.Stats != (StreamResult{}).Stats {

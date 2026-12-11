@@ -211,7 +211,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		}
 		return false
 	}
-	// What is counted and not read (D180 rules 5 and 7): Java archives, and
+	// What is taken by its name (D180 rules 5 and 7): Java archives, read since D193, and
 	// the loader a Yarn Plug'n'Play install leaves instead of node_modules.
 	javaArchives := 0
 	// jars is what the stream reader made of each archive (D193), by path.
@@ -223,8 +223,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
 		switch {
-		case countedUnread(p):
-			if path.Base(p) == pnpLoader {
+		case isPnpLoader(p) || bytes.HasPrefix(f.Data, []byte(jarTag)):
+			if isPnpLoader(p) {
 				plugAndPlay = append(plugAndPlay, p)
 			} else {
 				javaArchives++
@@ -232,6 +232,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				if rest, ok := bytes.CutPrefix(f.Data, []byte(jarTag)); !ok || json.Unmarshal(rest, &res) != nil {
 					res = jar.StreamResult{Unreadable: "its reading was not recorded"}
 				}
+				// Package.Digests does not cross the JSON the result was
+				// carried in; the archive's hash does.
+				res.Stamp(p)
 				jars[p] = res
 				layerOf[p] = f.DiffID
 			}
@@ -833,7 +836,7 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // name no rule here matches. catalogApplicationProbes reads those at their
 // own names afterwards.
 func wideCandidate(name string, h *tar.Header) bool {
-	if countedUnread(name) {
+	if isPnpLoader(name) || javaArchiveHere(name, h) {
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont, tar.TypeLink:
 			return true
@@ -874,18 +877,23 @@ func wideCandidate(name string, h *tar.Header) bool {
 // here reads them.
 const pnpLoader = ".pnp.cjs"
 
-// countedUnread is presenceOnly for the pass's name-only rule, less the
-// direct children of the bin directories: there a name ending .jar may be
-// an executable the Go probe is owed a look at (it is sniffed and read as
-// before), so an archive directly in a bin directory is not counted.
-func countedUnread(name string) bool {
-	if !presenceOnly(name) {
+// javaArchiveHere says whether the entry is read as a Java archive: any
+// file with an archive's name, except an executable directly in a bin
+// directory, where a name ending .jar may be a Go binary and the Go probe
+// is owed its look, as before D193 (D180). Until the D193 review every
+// direct child of a bin directory was left out, and a jar in /usr/bin with
+// no execute bit was neither read nor counted: the record said the image
+// held no Java.
+func javaArchiveHere(name string, h *tar.Header) bool {
+	if !source.IsJavaArchiveName(name) {
 		return false
 	}
-	d := path.Dir(name)
-	for _, dir := range goBinDirs {
-		if d == dir {
-			return false
+	if h.Typeflag != tar.TypeLink && h.Mode&0o111 != 0 {
+		d := path.Dir(name)
+		for _, dir := range goBinDirs {
+			if d == dir {
+				return false
+			}
 		}
 	}
 	return true
@@ -910,7 +918,7 @@ const jarTag = "assay-jar\x00"
 // Maven identities (D193), an executable for its Go build info (D180 stage
 // 2). Neither is held.
 func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if countedUnread(name) && path.Base(name) != pnpLoader {
+	if javaArchiveHere(name, h) {
 		return func(r io.Reader) ([]byte, bool) {
 			b, err := json.Marshal(jar.ReadStream(r, name))
 			if err != nil {
@@ -976,7 +984,7 @@ func goStreamCandidate(name string, h *tar.Header) bool {
 // size. An executable that is not a Go binary keeps nothing, as one the
 // sniff declines; a Go binary the reader cannot finish keeps the reason.
 func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if wideManifestName(name) || countedUnread(name) || isOwnershipList(name) || !goStreamCandidate(name, h) {
+	if wideManifestName(name) || isPnpLoader(name) || javaArchiveHere(name, h) || isOwnershipList(name) || !goStreamCandidate(name, h) {
 		return nil
 	}
 	return func(r io.Reader) ([]byte, bool) {

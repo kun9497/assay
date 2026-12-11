@@ -273,9 +273,7 @@ type grypeArtifact struct {
 // type nobody listed must land on the side that is judged (a ceiling of
 // zero), not on the side that is ignored. Since D180 python is inventoried
 // too: an image scan reads Python distributions anywhere in the image, as
-// it reads npm packages. java-archive stays on the judged side: nothing
-// reads a jar inside an image, and the day its ceiling trips is the day
-// stage 2 is due. Since D187 gem, php-composer and dotnet are inventoried:
+// it reads npm packages. Since D187 gem, php-composer and dotnet are inventoried:
 // installed gems, Composer's installed.json and .NET dependency manifests
 // are read wherever they are in the image.
 var inventoriedTypes = map[string]bool{"apk": true, "deb": true, "rpm": true, "alpm": true, "bitnami": true, "npm": true, "go-module": true, "python": true,

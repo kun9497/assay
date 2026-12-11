@@ -3,10 +3,15 @@ package jar
 import (
 	"bufio"
 	"compress/flate"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"hash/maphash"
 	"io"
+	"sort"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -41,6 +46,8 @@ type StreamResult struct {
 	Packages   []pkgmeta.Package
 	Stats      cyclonedx.Stats
 	Unreadable string
+	// SHA256 is the archive's own hash, in hex, when it was read.
+	SHA256 string
 }
 
 const (
@@ -88,6 +95,47 @@ type kept struct {
 	pom   bool
 }
 
+// MaxStreamEntries and MaxStreamKept bound what one archive may make the
+// walk remember before its central directory is reached: a record per local
+// entry, and what each pom.properties and nested archive contributed. The
+// largest jars built hold a few hundred thousand entries and a few hundred
+// libraries; a layer of bare local headers compresses a thousandfold, and
+// without a bound a few megabytes of it were gigabytes of heap (D193
+// review). Variables so a test can lower them.
+var (
+	MaxStreamEntries = 1 << 20
+	MaxStreamKept    = 1 << 16
+)
+
+// localRec is what the walk remembers of one local entry: where it stood,
+// a keyed hash of what it said it was, and what it contributed.
+type localRec struct {
+	off    int64
+	sum    uint64
+	keep   int32 // index into the walk's kept list, -1 for an entry nothing was kept of
+	listed bool
+}
+
+// entrySum hashes the facts a local entry and its central directory record
+// both state. A JVM reads an entry by the directory's name, method and
+// sizes; the walk read it by the local header's. Where the two disagree the
+// walk did not read what a JVM would, and says so rather than guess (D193
+// review: a pom.properties only one of them called a pom.properties, and one
+// whose local size stopped short of the version a JVM reads). The seed is
+// made per archive, so no archive can be written to collide.
+func entrySum(seed maphash.Seed, name []byte, method uint16, crc uint32, csize, usize int64) uint64 {
+	var h maphash.Hash
+	h.SetSeed(seed)
+	var b [22]byte
+	binary.LittleEndian.PutUint16(b[0:], method)
+	binary.LittleEndian.PutUint32(b[2:], crc)
+	binary.LittleEndian.PutUint64(b[6:], uint64(csize))
+	binary.LittleEndian.PutUint64(b[14:], uint64(usize))
+	h.Write(b[:])
+	h.Write(name)
+	return h.Sum64()
+}
+
 // errUnreadable carries the reason an archive cannot be read as a stream.
 type errUnreadable struct{ why string }
 
@@ -101,7 +149,8 @@ func unreadable(format string, args ...any) error {
 // the archive in every package's location, as Parse's argument does.
 func ReadStream(r io.Reader, path string) StreamResult {
 	p := newParser(path)
-	entries, err := p.walk(&countReader{r: bufio.NewReaderSize(r, 64<<10)}, path)
+	sum := sha256.New()
+	entries, err := p.walk(&countReader{r: bufio.NewReaderSize(io.TeeReader(r, sum), 64<<10)}, path)
 	if err != nil {
 		return StreamResult{Unreadable: err.Error()}
 	}
@@ -120,14 +169,38 @@ func ReadStream(r io.Reader, path string) StreamResult {
 		p.stats.SkippedNoVersion++
 	}
 	sortPackages(p.pkgs)
-	return StreamResult{Packages: p.pkgs, Stats: p.stats}
+	// The walk ends at the stream's end, so the hash is the whole file's.
+	res := StreamResult{Packages: p.pkgs, Stats: p.stats, SHA256: hex.EncodeToString(sum.Sum(nil))}
+	res.Stamp(path)
+	return res
+}
+
+// Stamp gives the archive's own packages the archive's hash, as Parse does
+// (QA 2026-12-03 L3): a VEX statement scoped to one build's bytes reaches
+// that build. A nested archive's packages carry none. It is a method
+// because Package.Digests does not survive the JSON a result is carried in
+// between the layer pass and the catalog, and the caller stamps again.
+func (s *StreamResult) Stamp(path string) {
+	stampDigest(s.Packages, path, s.SHA256)
+}
+
+func stampDigest(pkgs []pkgmeta.Package, path, sum string) {
+	if sum == "" {
+		return
+	}
+	for i := range pkgs {
+		if len(pkgs[i].Locations) > 0 && pkgs[i].Locations[0].Path == path {
+			pkgs[i].Digests = map[string]string{"sha256": sum}
+		}
+	}
 }
 
 // walk reads the archive and returns what the entries its central directory
 // lists contributed, in the order they stand in the file.
 func (p *parser) walk(cr *countReader, path string) ([]kept, error) {
-	byOffset := map[int64]kept{}
-	var order []int64
+	seed := maphash.MakeSeed()
+	var locals []localRec
+	var keeps []kept
 	for {
 		at := cr.n
 		sig, err := readU32(cr)
@@ -142,27 +215,32 @@ func (p *parser) walk(cr *countReader, path string) ([]kept, error) {
 		}
 		switch {
 		case sig == sigLocal:
-			k, err := p.localEntry(cr, path)
+			if len(locals) >= MaxStreamEntries {
+				return nil, unreadable("it holds more than %d entries", MaxStreamEntries)
+			}
+			k, wanted, sum, err := p.localEntry(cr, path, seed)
 			if err != nil {
 				return nil, err
 			}
-			byOffset[at] = k
-			order = append(order, at)
+			rec := localRec{off: at, sum: sum, keep: -1}
+			if wanted {
+				if len(keeps) >= MaxStreamKept {
+					return nil, unreadable("it holds more than %d pom.properties and nested archives", MaxStreamKept)
+				}
+				rec.keep = int32(len(keeps))
+				keeps = append(keeps, k)
+			}
+			locals = append(locals, rec)
 			continue
-		case sig == sigCentral || sig == sigEnd:
-			listed, err := centralDirectory(cr, sig)
-			if err != nil {
+		case sig == sigCentral || sig == sigEnd || sig == sigEnd64:
+			if err := centralDirectory(cr, sig, seed, locals); err != nil {
 				return nil, err
 			}
 			var out []kept
-			for _, off := range order {
-				if listed[off] {
-					out = append(out, byOffset[off])
-					delete(listed, off)
+			for _, l := range locals {
+				if l.listed && l.keep >= 0 {
+					out = append(out, keeps[l.keep])
 				}
-			}
-			if len(listed) > 0 {
-				return nil, unreadable("its central directory lists %d entr(y/ies) that are not where it says", len(listed))
 			}
 			return out, nil
 		case at == 0:
@@ -173,36 +251,40 @@ func (p *parser) walk(cr *countReader, path string) ([]kept, error) {
 }
 
 // localEntry reads one entry, its header's signature already consumed, and
-// leaves the stream at the next record.
-func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
+// leaves the stream at the next record. wanted says whether the entry is
+// one the reader keeps something of; sum is entrySum of what the entry
+// turned out to be.
+func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k kept, wanted bool, sum uint64, err error) {
 	var h [26]byte
 	if _, err := io.ReadFull(cr, h[:]); err != nil {
-		return kept{}, unreadable("it ends inside an entry's header (truncated)")
+		return kept{}, false, 0, unreadable("it ends inside an entry's header (truncated)")
 	}
 	flags := binary.LittleEndian.Uint16(h[2:])
 	method := binary.LittleEndian.Uint16(h[4:])
+	crc := binary.LittleEndian.Uint32(h[10:])
 	csize := int64(binary.LittleEndian.Uint32(h[14:]))
 	usize := int64(binary.LittleEndian.Uint32(h[18:]))
 	nameLen := int(binary.LittleEndian.Uint16(h[22:]))
 	extraLen := int(binary.LittleEndian.Uint16(h[24:]))
 	rest := make([]byte, nameLen+extraLen)
 	if _, err := io.ReadFull(cr, rest); err != nil {
-		return kept{}, unreadable("it ends inside an entry's header (truncated)")
+		return kept{}, false, 0, unreadable("it ends inside an entry's header (truncated)")
 	}
 	name := string(rest[:nameLen])
 	if csize == 0xffffffff || usize == 0xffffffff {
 		// zip64: the local header's extra field carries both sizes.
 		u, c, ok := zip64Sizes(rest[nameLen:])
 		if !ok {
-			return kept{}, unreadable("entry %s declares zip64 sizes and carries none", name)
+			return kept{}, false, 0, unreadable("entry %s declares zip64 sizes and carries none", name)
 		}
 		usize, csize = u, c
 	}
 
-	wanted := isPomProperties(name) || isNestedArchive(name)
-	var k kept
+	wanted = isPomProperties(name) || isNestedArchive(name)
 	k.pom = isPomProperties(name)
 	before, statsBefore := len(p.pkgs), p.stats
+	// take makes of a wanted entry what parseArchive makes of it, once its
+	// sizes and checksum are known.
 	take := func(data []byte, readErr error) error {
 		if !wanted {
 			return nil
@@ -210,6 +292,12 @@ func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
 		var be *budgetError
 		if errors.As(readErr, &be) {
 			return unreadable("%s", readErr.Error())
+		}
+		if readErr == nil && (int64(len(data)) != usize || crc32.ChecksumIEEE(data) != crc) {
+			// archive/zip refuses the entry at its last byte for the same
+			// two reasons, and Parse counts it as it counts any entry it
+			// could not read.
+			readErr = fmt.Errorf("%s does not have the size and checksum it states", name)
 		}
 		switch {
 		case k.pom:
@@ -230,7 +318,7 @@ func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
 		}
 		return nil
 	}
-	finish := func() kept {
+	finish := func() (kept, bool, uint64, error) {
 		k.pkgs = append([]pkgmeta.Package(nil), p.pkgs[before:]...)
 		p.pkgs = p.pkgs[:before]
 		k.stats = cyclonedx.Stats{
@@ -239,7 +327,7 @@ func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
 			SkippedNoVersion: p.stats.SkippedNoVersion - statsBefore.SkippedNoVersion,
 		}
 		p.stats = statsBefore
-		return k
+		return k, wanted, entrySum(seed, rest[:nameLen], method, crc, csize, usize), nil
 	}
 
 	if flags&flagDescriptor == 0 {
@@ -253,22 +341,22 @@ func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
 			case flags&flagEncrypted != 0:
 				readErr = fmt.Errorf("%s is encrypted", name)
 			case method == methodStored:
-				data, readErr = p.readBounded(lr, name, path)
+				data, _, readErr = p.readBounded(lr, name, path)
 			case method == methodDeflate:
 				fr := flate.NewReader(lr)
-				data, readErr = p.readBounded(fr, name, path)
+				data, _, readErr = p.readBounded(fr, name, path)
 				fr.Close()
 			default:
 				readErr = fmt.Errorf("%s is compressed by method %d", name, method)
 			}
 		}
 		if err := take(data, readErr); err != nil {
-			return kept{}, err
+			return kept{}, false, 0, err
 		}
 		if _, err := io.Copy(io.Discard, lr); err != nil || lr.N != 0 {
-			return kept{}, unreadable("it ends inside entry %s (truncated)", name)
+			return kept{}, false, 0, unreadable("it ends inside entry %s (truncated)", name)
 		}
-		return finish(), nil
+		return finish()
 	}
 
 	// The sizes follow the data. A deflate stream says where it ends, so the
@@ -276,71 +364,78 @@ func (p *parser) localEntry(cr *countReader, path string) (kept, error) {
 	// does not, and nothing short of the central directory says where it
 	// stops.
 	if method != methodDeflate || flags&flagEncrypted != 0 {
-		return kept{}, unreadable("entry %s is stored with its size written after it, which cannot be read forward", name)
+		return kept{}, false, 0, unreadable("entry %s is stored with its size written after it, which cannot be read forward", name)
 	}
 	start := cr.n
 	fr := flate.NewReader(cr)
 	var data []byte
+	var taken int64
 	var readErr error
 	if wanted {
-		data, readErr = p.readBounded(fr, name, path)
-	}
-	if err := take(data, readErr); err != nil {
-		return kept{}, err
+		data, taken, readErr = p.readBounded(fr, name, path)
 	}
 	// Whatever was not taken is inflated and dropped, under the archive's
 	// budget: this is where a small entry that inflates without end stops.
-	n, err := io.Copy(io.Discard, io.LimitReader(fr, p.budget+1))
+	n, copyErr := io.Copy(io.Discard, io.LimitReader(fr, p.budget+1))
 	fr.Close()
 	p.budget -= n
-	inflated := n + int64(len(data))
 	if p.budget < 0 {
-		return kept{}, unreadable("%s", source.ArchiveLimitError(p.path, name).Error())
+		return kept{}, false, 0, unreadable("%s", source.ArchiveLimitError(p.path, name).Error())
 	}
-	if err != nil {
-		return kept{}, unreadable("entry %s does not inflate, so where it ends cannot be told", name)
+	if copyErr != nil {
+		return kept{}, false, 0, unreadable("entry %s does not inflate, so where it ends cannot be told", name)
 	}
-	if err := skipDescriptor(cr, cr.n-start, inflated); err != nil {
-		return kept{}, unreadable("entry %s: %s", name, err.Error())
+	// taken, not len(data): an entry refused for its size was still read
+	// that far, and counting it short made its descriptor look wrong and the
+	// whole archive unreadable where Parse counts one skip (D193 review).
+	csize, usize = cr.n-start, taken+n
+	if crc, err = skipDescriptor(cr, csize, usize); err != nil {
+		return kept{}, false, 0, unreadable("entry %s: %s", name, err.Error())
 	}
-	return finish(), nil
+	if err := take(data, readErr); err != nil {
+		return kept{}, false, 0, err
+	}
+	return finish()
 }
 
 // readBounded is readEntry for a reader: the whole content, refused past the
-// per-file cap, charged to the archive's budget.
-func (p *parser) readBounded(r io.Reader, name, location string) ([]byte, error) {
+// per-file cap, charged to the archive's budget. The count is what was read
+// of r, returned or not.
+func (p *parser) readBounded(r io.Reader, name, location string) ([]byte, int64, error) {
 	limit := source.MaxFileBytes
 	bound := min(limit, p.budget)
 	data, err := io.ReadAll(io.LimitReader(r, bound+1))
-	p.budget -= int64(len(data))
+	n := int64(len(data))
+	p.budget -= n
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", name, err)
+		return nil, n, fmt.Errorf("read %s: %w", name, err)
 	}
 	if p.budget < 0 {
-		return nil, &budgetError{source.ArchiveLimitError(p.path, name)}
+		return nil, n, &budgetError{source.ArchiveLimitError(p.path, name)}
 	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", name, limit)
+	if n > limit {
+		return nil, n, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", name, limit)
 	}
-	return data, nil
+	return data, n, nil
 }
 
 // skipDescriptor reads the data descriptor that follows an entry whose
-// data was csize bytes and inflated to usize: an optional signature, the
-// checksum, and the two sizes as 32-bit or, for zip64, 64-bit numbers. Which
-// of the two it is, is told by which one states the sizes that were read;
-// where both would (an empty entry), by whether a record's signature
-// follows the shorter.
-func skipDescriptor(cr *countReader, csize, usize int64) error {
+// data was csize bytes and inflated to usize, and returns the checksum it
+// states: an optional signature, the checksum, and the two sizes as 32-bit
+// or, for zip64, 64-bit numbers. Which of the two it is, is told by which
+// one states the sizes that were read; where both would (an empty entry),
+// by whether a record's signature follows the shorter.
+func skipDescriptor(cr *countReader, csize, usize int64) (uint32, error) {
 	head, err := cr.r.Peek(4)
 	if err != nil {
-		return errors.New("the archive ends before its data descriptor (truncated)")
+		return 0, errors.New("the archive ends before its data descriptor (truncated)")
 	}
 	if binary.LittleEndian.Uint32(head) == sigDescriptor {
 		io.CopyN(io.Discard, cr, 4)
 	}
-	if _, err := io.CopyN(io.Discard, cr, 4); err != nil { // the checksum
-		return errors.New("the archive ends inside its data descriptor (truncated)")
+	crc, err := readU32(cr)
+	if err != nil {
+		return 0, errors.New("the archive ends inside its data descriptor (truncated)")
 	}
 	sizes, _ := cr.r.Peek(16)
 	narrow := len(sizes) >= 8 && csize <= 0xffffffff && usize <= 0xffffffff &&
@@ -356,25 +451,46 @@ func skipDescriptor(cr *countReader, csize, usize int64) error {
 	case wide:
 		io.CopyN(io.Discard, cr, 16)
 	default:
-		return errors.New("its data descriptor does not state the sizes that were read")
+		return 0, errors.New("its data descriptor does not state the sizes that were read")
 	}
-	return nil
+	return crc, nil
 }
 
 // centralDirectory reads the central directory, whose first signature is
-// already consumed, through the end record, and returns the offsets of the
-// local entries it lists. The stream must end where the end record does:
-// bytes after it are the mark of a damaged or doctored archive, which the
-// whole-file reader refuses for the same reason (source.OpenZip).
-func centralDirectory(cr *countReader, sig uint32) (map[int64]bool, error) {
-	listed := map[int64]bool{}
+// already consumed, through the end record, and marks in locals the entries
+// it lists. It holds the directory to what the walk read, and the end record
+// to the directory:
+//
+//   - a record names an entry by where its local header stands; one that
+//     names a place no entry began, or one entry twice, or an entry whose
+//     name, method, sizes or checksum are not the ones the walk read, is an
+//     archive a JVM would read differently than the walk did;
+//   - the end record says where the directory starts, how long it is and how
+//     many records it holds, and that is the directory a JVM reads: records
+//     outside it are not in the archive (D193 review);
+//   - the stream must end where the end record does. Bytes after it are the
+//     mark of a damaged or doctored archive, which the whole-file reader
+//     refuses for the same reason (source.OpenZip).
+func centralDirectory(cr *countReader, sig uint32, seed maphash.Seed, locals []localRec) error {
+	start := cr.n - 4
+	var count int64
+	recordsEnd := int64(-1) // where the records stopped, once something else began
+	end64At := int64(-1)
+	var n64, size64, off64 int64
+	located := false
 	for {
+		at := cr.n - 4
 		switch sig {
 		case sigCentral:
+			if recordsEnd >= 0 {
+				return unreadable("a central directory record follows its zip64 end record")
+			}
 			var h [42]byte
 			if _, err := io.ReadFull(cr, h[:]); err != nil {
-				return nil, unreadable("it ends inside its central directory (truncated)")
+				return unreadable("it ends inside its central directory (truncated)")
 			}
+			method := binary.LittleEndian.Uint16(h[6:])
+			crc := binary.LittleEndian.Uint32(h[12:])
 			csize := int64(binary.LittleEndian.Uint32(h[16:]))
 			usize := int64(binary.LittleEndian.Uint32(h[20:]))
 			nameLen := int(binary.LittleEndian.Uint16(h[24:]))
@@ -383,51 +499,90 @@ func centralDirectory(cr *countReader, sig uint32) (map[int64]bool, error) {
 			offset := int64(binary.LittleEndian.Uint32(h[38:]))
 			rest := make([]byte, nameLen+extraLen+commentLen)
 			if _, err := io.ReadFull(cr, rest); err != nil {
-				return nil, unreadable("it ends inside its central directory (truncated)")
+				return unreadable("it ends inside its central directory (truncated)")
 			}
-			if offset == 0xffffffff {
-				o, ok := zip64Offset(rest[nameLen:nameLen+extraLen], usize == 0xffffffff, csize == 0xffffffff)
+			if usize == 0xffffffff || csize == 0xffffffff || offset == 0xffffffff {
+				ok := zip64Central(rest[nameLen:nameLen+extraLen], &usize, &csize, &offset)
 				if !ok {
-					return nil, unreadable("its central directory declares a zip64 offset and carries none")
+					return unreadable("its central directory declares zip64 values and carries none")
 				}
-				offset = o
 			}
-			listed[offset] = true
+			i := sort.Search(len(locals), func(i int) bool { return locals[i].off >= offset })
+			switch {
+			case i == len(locals) || locals[i].off != offset:
+				return unreadable("its central directory lists an entry that is not where it says (byte %d)", offset)
+			case locals[i].listed:
+				return unreadable("its central directory lists the entry at byte %d twice", offset)
+			case locals[i].sum != entrySum(seed, rest[:nameLen], method, crc, csize, usize):
+				return unreadable("its central directory and the entry at byte %d disagree on the entry's name, method, size or checksum", offset)
+			}
+			locals[i].listed = true
+			count++
 		case sigEnd64:
+			if recordsEnd >= 0 {
+				return unreadable("it has two zip64 end records")
+			}
+			recordsEnd, end64At = at, at
 			var n [8]byte
 			if _, err := io.ReadFull(cr, n[:]); err != nil {
-				return nil, unreadable("it ends inside its zip64 end record (truncated)")
+				return unreadable("it ends inside its zip64 end record (truncated)")
 			}
 			size := binary.LittleEndian.Uint64(n[:])
-			if size > 1<<20 {
-				return nil, unreadable("its zip64 end record claims %d bytes", size)
+			if size < 44 || size > 1<<20 {
+				return unreadable("its zip64 end record claims %d bytes", size)
 			}
-			if _, err := io.CopyN(io.Discard, cr, int64(size)); err != nil {
-				return nil, unreadable("it ends inside its zip64 end record (truncated)")
+			body := make([]byte, size)
+			if _, err := io.ReadFull(cr, body); err != nil {
+				return unreadable("it ends inside its zip64 end record (truncated)")
 			}
+			n64 = int64(binary.LittleEndian.Uint64(body[20:]))
+			size64 = int64(binary.LittleEndian.Uint64(body[28:]))
+			off64 = int64(binary.LittleEndian.Uint64(body[36:]))
 		case sigEnd64Loc:
-			if _, err := io.CopyN(io.Discard, cr, 16); err != nil {
-				return nil, unreadable("it ends inside its zip64 end locator (truncated)")
+			var l [16]byte
+			if _, err := io.ReadFull(cr, l[:]); err != nil {
+				return unreadable("it ends inside its zip64 end locator (truncated)")
 			}
+			if located || end64At < 0 || int64(binary.LittleEndian.Uint64(l[4:])) != end64At {
+				return unreadable("its zip64 end locator does not point at its zip64 end record")
+			}
+			located = true
 		case sigEnd:
+			if end64At >= 0 && !located {
+				return unreadable("its zip64 end record has no locator")
+			}
+			if recordsEnd < 0 {
+				recordsEnd = at
+			}
 			var h [18]byte
 			if _, err := io.ReadFull(cr, h[:]); err != nil {
-				return nil, unreadable("it ends inside its end record (truncated)")
+				return unreadable("it ends inside its end record (truncated)")
+			}
+			n := int64(binary.LittleEndian.Uint16(h[6:]))
+			size := int64(binary.LittleEndian.Uint32(h[8:]))
+			off := int64(binary.LittleEndian.Uint32(h[12:]))
+			if end64At >= 0 {
+				// The zip64 record is the one a reader believes when it is
+				// there; the narrow fields are then placeholders.
+				n, size, off = n64, size64, off64
+			}
+			if n != count || size != recordsEnd-start || off != start {
+				return unreadable("its end record does not describe the central directory in front of it")
 			}
 			commentLen := int64(binary.LittleEndian.Uint16(h[16:]))
 			if _, err := io.CopyN(io.Discard, cr, commentLen); err != nil {
-				return nil, unreadable("it ends inside its end record (truncated)")
+				return unreadable("it ends inside its end record (truncated)")
 			}
 			if _, err := cr.ReadByte(); err != io.EOF {
-				return nil, unreadable("bytes follow its end record")
+				return unreadable("bytes follow its end record")
 			}
-			return listed, nil
+			return nil
 		default:
-			return nil, unreadable("unexpected data in its central directory")
+			return unreadable("unexpected data in its central directory")
 		}
 		next, err := readU32(cr)
 		if err != nil {
-			return nil, unreadable("it ends before its end record (truncated)")
+			return unreadable("it ends before its end record (truncated)")
 		}
 		sig = next
 	}
@@ -451,25 +606,25 @@ func zip64Sizes(extra []byte) (usize, csize int64, ok bool) {
 	return int64(binary.LittleEndian.Uint64(body)), int64(binary.LittleEndian.Uint64(body[8:])), true
 }
 
-// zip64Offset reads the local header offset from a central entry's zip64
-// extra field, which carries only the values its fixed fields left out, in
-// order: uncompressed size, compressed size, offset.
-func zip64Offset(extra []byte, hasUsize, hasCsize bool) (int64, bool) {
+// zip64Central fills, from a central record's zip64 extra field, the values
+// its fixed fields left out. The field carries only those, in order:
+// uncompressed size, compressed size, offset.
+func zip64Central(extra []byte, usize, csize, offset *int64) bool {
 	body, ok := extraField(extra, 0x0001)
 	if !ok {
-		return 0, false
+		return false
 	}
-	skip := 0
-	if hasUsize {
-		skip += 8
+	for _, v := range []*int64{usize, csize, offset} {
+		if *v != 0xffffffff {
+			continue
+		}
+		if len(body) < 8 {
+			return false
+		}
+		*v = int64(binary.LittleEndian.Uint64(body))
+		body = body[8:]
 	}
-	if hasCsize {
-		skip += 8
-	}
-	if len(body) < skip+8 {
-		return 0, false
-	}
-	return int64(binary.LittleEndian.Uint64(body[skip:])), true
+	return true
 }
 
 func extraField(extra []byte, id uint16) ([]byte, bool) {

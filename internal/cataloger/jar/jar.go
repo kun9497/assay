@@ -123,12 +123,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
 			h := sha256.New()
 			if _, err := io.Copy(h, f); err == nil {
-				sum := hex.EncodeToString(h.Sum(nil))
-				for i := range p.pkgs {
-					if len(p.pkgs[i].Locations) > 0 && p.pkgs[i].Locations[0].Path == path {
-						p.pkgs[i].Digests = map[string]string{"sha256": sum}
-					}
-				}
+				stampDigest(p.pkgs, path, hex.EncodeToString(h.Sum(nil)))
 			}
 		}
 	}
