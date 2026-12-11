@@ -147,7 +147,10 @@ pack), leaving OS-owned gem and Composer records to the OS inventory; crates.io 
 `FixStateUndetermined`: reported, counted in `summary.undetermined`, and passed over by
 `--fail-on <band>` alone (schema 34). Since D189 the Red Hat provider stores the vendor's
 severity word beside a CVSS vector and the SUSE provider reads SUSE's (`VENDOR_WORD`, only the
-vendor's own four words), so that vendor's rating is the higher of the two. Findings
+vendor's own four words; Red Hat's per product), so that vendor's rating is the higher of
+the two. Since D190 `db build` reads Alpine's secdb (`ALPINE_SECDB_ENABLE`, on by default)
+and adds, under `ALPINE-SECDB-<CVE>` ids, the fixes OSV's Alpine archive has no record for.
+Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

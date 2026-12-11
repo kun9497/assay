@@ -2497,6 +2497,10 @@ Support is decided per language rather than promised as a category.
 
 ### Alpine tracker candidates (D179's second step)
 
+**Narrowed by D190 (2026-12-11).** The fix rows OSV's conversion of secdb drops are now read
+from secdb itself. Still not read, and not what this entry is about: secdb identifiers that
+are not CVEs, and rows whose version the apk comparer does not read.
+
 D179 decided that every Alpine result states that its scope is the fixes Alpine has recorded, and that
 the Alpine security tracker's `fixed=false` states may later be shown as a separate list of
 candidates the distribution has not confirmed. The statement is the first step, built 2026-12-07
