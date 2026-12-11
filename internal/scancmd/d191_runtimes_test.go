@@ -138,7 +138,9 @@ func TestProbes_D191_WhichFilesAreRuntimes(t *testing.T) {
 // A version phrase is found however the stream is cut, and the first bytes
 // are kept to tell an ELF.
 func TestRuntimeScan(t *testing.T) {
-	data := append(append([]byte("\x7fELF"), bytes.Repeat([]byte{'a'}, 5000)...), []byte("node.js/v20.12.1 and later node.js/v99.0.0")...)
+	// The last number has two digits: cut between them, a piece ends on a
+	// version that is not the whole of it (branch review: 20.12.1).
+	data := append(append([]byte("\x7fELF"), bytes.Repeat([]byte{'a'}, 5000)...), []byte("node.js/v20.12.10 and later node.js/v99.0.0")...)
 	for _, chunk := range []int{1, 3, 7, 64, 100, 4096, len(data)} {
 		s := &runtimeScan{kind: "Node.js"}
 		for i := 0; i < len(data); i += chunk {
@@ -150,14 +152,29 @@ func TestRuntimeScan(t *testing.T) {
 				t.Fatalf("chunk %d: Write = %d, %v", chunk, n, err)
 			}
 		}
-		if s.version != "20.12.1" || !isELF(s.head) {
-			t.Errorf("chunk %d: version %q, head %q; want the first phrase and the ELF magic", chunk, s.version, s.head)
+		if s.result() != "20.12.10" || !isELF(s.head) {
+			t.Errorf("chunk %d: version %q, head %q; want the first phrase whole and the ELF magic", chunk, s.result(), s.head)
+		}
+	}
+	// A file that ends on its version: what was read is the answer.
+	for _, chunk := range []int{1, 5, 1000} {
+		s := &runtimeScan{kind: "PHP"}
+		end := []byte("\x7fELF....X-Powered-By: PHP/8.2.27")
+		for i := 0; i < len(end); i += chunk {
+			j := i + chunk
+			if j > len(end) {
+				j = len(end)
+			}
+			s.Write(end[i:j])
+		}
+		if s.result() != "8.2.27" {
+			t.Errorf("chunk %d: a file ending on its version read %q", chunk, s.result())
 		}
 	}
 	s := &runtimeScan{kind: "Python"}
 	s.Write([]byte("ab"))
-	if s.version != "" || isELF(s.head) {
-		t.Errorf("a short file of a runtime with no phrase: version %q, head %q", s.version, s.head)
+	if s.result() != "" || isELF(s.head) {
+		t.Errorf("a short file of a runtime with no phrase: version %q, head %q", s.result(), s.head)
 	}
 }
 
@@ -180,5 +197,43 @@ func TestRun_D191_AnOSPackagesRuntimeIsNotListed(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "1 language runtime(s) not installed by an OS package were found and compared with no advisory: PHP 8.2.27 (usr/bin/php)\n") {
 		t.Errorf("stderr should list php and not the packaged node:\n%s", errOut.String())
+	}
+}
+
+// Branch review: two images where "no OS package owns it" is not what the
+// scan can say. A distroless image's packages come from dpkg's status.d,
+// which lists no files, so its packaged python3.11 has no owner on record;
+// and a runtime under opt/bitnami is Bitnami's own component, inventoried
+// from its marker and judged by its records.
+func TestRun_D191_NotListedWhereOwnershipIsUnknownOrBitnamis(t *testing.T) {
+	const stanza = "Package: python3.11-minimal\nStatus: install ok installed\nArchitecture: amd64\nVersion: 3.11.2-6+deb12u4\n"
+	for name, entries := range map[string][]probeLayerEntry{
+		"distroless": {
+			{name: osReleasePath, body: []byte("ID=debian\nVERSION_ID=\"12\"\n")},
+			{name: "var/lib/dpkg/status.d/python3.11-minimal", body: []byte(stanza)},
+			{name: "usr/bin/python3.11", mode: 0o755, body: elfNamed("x")},
+			// Not under /usr/local either: nothing says who owns anything.
+			{name: "usr/local/bin/node", mode: 0o755, body: elfNamed("node.js/v20.12.1")},
+		},
+		"bitnami": append(alpineLayer(),
+			probeLayerEntry{name: "opt/bitnami/node/bin/node", mode: 0o755, body: elfNamed("node.js/v20.12.1")},
+			probeLayerEntry{name: "opt/bitnami/php/sbin/php-fpm", mode: 0o755, body: elfNamed("X-Powered-By: PHP/8.2.27")}),
+	} {
+		tarPath := filepath.Join(t.TempDir(), name+".tar")
+		writeLayeredProbeImage(t, tarPath, entries)
+		var out, errOut bytes.Buffer
+		Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut)
+		if strings.Contains(errOut.String(), "language runtime") || strings.Contains(out.String(), "unpackagedRuntimes") {
+			t.Errorf("%s: a runtime was listed as installed by no OS package:\n%s", name, errOut.String())
+		}
+	}
+	// The same node on an image whose packages do list their files is listed.
+	tarPath := filepath.Join(t.TempDir(), "alpine.tar")
+	writeLayeredProbeImage(t, tarPath, append(alpineLayer(),
+		probeLayerEntry{name: "opt/app/bin/node", mode: 0o755, body: elfNamed("node.js/v20.12.1")}))
+	var out, errOut bytes.Buffer
+	Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut)
+	if !strings.Contains(errOut.String(), "Node.js 20.12.1 (opt/app/bin/node)") {
+		t.Errorf("control: the unpackaged node was not listed:\n%s", errOut.String())
 	}
 }

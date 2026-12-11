@@ -123,6 +123,17 @@ func newFileOwners(img *source.Image) *fileOwners {
 
 func (o *fileOwners) layerOf(diffID string) int { return o.layerIndex[diffID] }
 
+// knowsFiles reports whether any file list was read at all. An image whose
+// packages came from dpkg's status.d (distroless, D54) has none: nothing
+// there says which package a file belongs to, so "no owner found" is not
+// "no owner" (D191 review).
+func (o *fileOwners) knowsFiles() bool {
+	// An apk or rpm database is its own file list, whatever it holds: read
+	// at all, it has said who owns what. dpkg and pacman say so only in
+	// lists beside the database.
+	return o != nil && (o.rpm != nil || o.apkByName != nil || len(o.lists) > 0 || len(o.debLists) > 0)
+}
+
 // fromRPM takes the file lists an rpmdb read collected, with the layer the
 // database came from.
 func (o *fileOwners) fromRPM(res rpmdb.Result, diffID string) {

@@ -54,15 +54,22 @@ func runtimeKind(p string) string {
 // runtimeVersion is the release an executable of that runtime states in its
 // own bytes, or "".
 func runtimeVersion(kind string, data []byte) string {
+	v, _ := runtimeVersionAt(kind, data)
+	return v
+}
+
+// runtimeVersionAt is runtimeVersion, and whether the version it read runs
+// to the very end of data: more digits may follow in bytes not yet seen.
+func runtimeVersionAt(kind string, data []byte) (version string, atEnd bool) {
 	for _, r := range runtimeNames {
 		if r.kind != kind || r.version == nil {
 			continue
 		}
-		if m := r.version.FindSubmatch(data); m != nil {
-			return string(m[1])
+		if m := r.version.FindSubmatchIndex(data); m != nil {
+			return string(data[m[2]:m[3]]), m[3] == len(data)
 		}
 	}
-	return ""
+	return "", false
 }
 
 // runtimeScan reads a runtime's version from a stream it does not hold: the
@@ -73,6 +80,18 @@ type runtimeScan struct {
 	head    []byte
 	tail    []byte
 	version string
+	// pending is a version read up to the end of a piece: its last number
+	// may go on in the next one (20.12.1 of 20.12.10, branch review), so it
+	// is the answer only if nothing follows.
+	pending string
+}
+
+// result is the version once the stream has ended.
+func (s *runtimeScan) result() string {
+	if s.version != "" {
+		return s.version
+	}
+	return s.pending
 }
 
 // runtimeScanOverlap is longer than any phrase a version expression matches.
@@ -86,9 +105,16 @@ func (s *runtimeScan) Write(p []byte) (int, error) {
 		}
 		s.head = append(s.head, p[:n]...)
 	}
-	if s.version == "" {
+	if s.version == "" && len(p) > 0 {
 		buf := append(s.tail, p...)
-		s.version = runtimeVersion(s.kind, buf)
+		v, atEnd := runtimeVersionAt(s.kind, buf)
+		if atEnd {
+			// Kept in the overlap, phrase and all, and read again with
+			// what comes next.
+			s.pending = v
+		} else {
+			s.version, s.pending = v, ""
+		}
 		if len(buf) > runtimeScanOverlap {
 			buf = buf[len(buf)-runtimeScanOverlap:]
 		}

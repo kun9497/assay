@@ -1,6 +1,9 @@
 package report
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // ApplicationScopeSentence's arms the one production record never exercises:
 // nil, a single entry on a side, and no roots. The Run-level D160 tests hold
@@ -65,3 +68,31 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 }
 
 func intp(n int) *int { return &n }
+
+// D191's sentence: a runtime with no version is named without one, and ten
+// are named of however many there are.
+func TestUnpackagedRuntimesLine(t *testing.T) {
+	if got := UnpackagedRuntimesLine(nil); got != "" {
+		t.Errorf("nil record: %q", got)
+	}
+	if got := UnpackagedRuntimesLine(&InventoryScopeRecord{}); got != "" {
+		t.Errorf("no runtime: %q", got)
+	}
+	s := &InventoryScopeRecord{UnpackagedRuntimes: []RuntimeRecord{
+		{Name: "Node.js", Version: "20.12.1", Path: "usr/local/bin/node"},
+		{Name: "Python", Path: "usr/local/bin/python3.10"},
+	}}
+	const want = "2 language runtime(s) not installed by an OS package were found and compared with no advisory: " +
+		"Node.js 20.12.1 (usr/local/bin/node), Python (usr/local/bin/python3.10)"
+	if got := UnpackagedRuntimesLine(s); got != want {
+		t.Errorf("line = %q\nwant   %q", got, want)
+	}
+	var many []RuntimeRecord
+	for i := 0; i < 12; i++ {
+		many = append(many, RuntimeRecord{Name: "PHP", Path: "opt/" + string(rune('a'+i)) + "/php"})
+	}
+	got := UnpackagedRuntimesLine(&InventoryScopeRecord{UnpackagedRuntimes: many})
+	if !strings.HasPrefix(got, "12 language runtime(s)") || !strings.HasSuffix(got, "PHP (opt/j/php) and 2 more") || strings.Contains(got, "opt/k/php") {
+		t.Errorf("twelve runtimes: %q", got)
+	}
+}

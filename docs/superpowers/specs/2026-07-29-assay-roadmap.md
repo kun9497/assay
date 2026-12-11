@@ -11575,6 +11575,18 @@ phrase in its executable and is listed by its name. It costs no extra pass: an e
 a bin directory is already held, and one elsewhere is already read as a stream for its Go
 build info.
 
+**Where it says nothing.** Two places where "no OS package owns it" is not something the
+scan can state. An image whose OS packages came with no file list at all (distroless: dpkg's
+`status.d` names packages and not their files) gives no evidence of who owns anything, so
+nothing is listed there. And a runtime under `opt/bitnami` is the component Bitnami's own
+marker inventories and its records judge (D99).
+
+**Found by the review of the branch, and fixed in it.** Both of those: the first build
+listed a distroless image's packaged `python3.11` as installed by no OS package, and a
+Bitnami image's `node` as compared with no advisory while the same report matched it. And
+a version read from a stream was cut where a piece of the stream ended inside its last
+number, `20.12.1` for `20.12.10`.
+
 **What the list is not.** It is not every runtime. Ruby, Java, Perl, .NET's own host, a
 runtime under another name, a statically renamed binary and any other program built from
 source (nginx, redis, busybox) are not looked for, and the note says "were found", never

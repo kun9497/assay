@@ -508,6 +508,15 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		if kind == "" {
 			return
 		}
+		// Branch review. Two places where "no OS package owns it" is not
+		// what this can say. An image with OS packages and no file list at
+		// all (distroless: dpkg's status.d) gives no evidence of who owns
+		// anything, and its packaged python3.11 was listed as unpackaged.
+		// And a runtime under opt/bitnami is the component Bitnami's own
+		// marker inventories and its records judge (D99).
+		if (len(osPkgs) > 0 && !owned.knowsFiles()) || strings.HasPrefix(p, "opt/bitnami/") {
+			return
+		}
 		// One an OS package installed is in the OS inventory, under the
 		// package's own name and version, and is judged there.
 		if _, ok := owned.lookup(p, diffID); ok {
@@ -915,7 +924,7 @@ func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 			// The Go reader stops where it can tell; the version may be
 			// anywhere in the file.
 			if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
-				return []byte(runtimeTag + scan.version), true
+				return []byte(runtimeTag + scan.result()), true
 			}
 		}
 		return nil, false
