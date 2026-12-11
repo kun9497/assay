@@ -376,9 +376,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			Level: summaryLevelOf(sum, cov),
 			Message: sarifText{Text: fmt.Sprintf(
 				"%d component(s) seen, %d evaluated, %d finding(s), %d not evaluated, "+
-					"%d unknown severity, %d with no fix available (%d will not be fixed)",
+					"%d unknown severity, %d with no fix available (%d will not be fixed%s)",
 				sum.Components, sum.Evaluated, sum.Findings, sum.NotEvaluated,
-				sum.UnknownSeverity, sum.Unfixable, sum.WontFix)},
+				sum.UnknownSeverity, sum.Unfixable, sum.WontFix, undeterminedClause(sum))},
 		}}, notes...),
 	}}
 
@@ -666,6 +666,8 @@ func findingMessage(f matcher.Finding, target string) string {
 			"mitigating or removing the package is the only remedy.")
 	case advisory.FixStateNotFixed:
 		b.WriteString(". Affected, with no fix published yet.")
+	case advisory.FixStateUndetermined:
+		b.WriteString(". The distribution has not determined whether the package is affected.")
 	default:
 		b.WriteString(". No source records a version that fixes this.")
 	}
@@ -728,6 +730,15 @@ func helpText(f matcher.Finding) string {
 	return b.String()
 }
 
+// undeterminedClause is the summary's D188 count, shown only when there is
+// one, as the table's summary line shows it.
+func undeterminedClause(sum Summary) string {
+	if sum.Undetermined == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d undetermined", sum.Undetermined)
+}
+
 func fixSentence(f matcher.Finding) string {
 	switch f.FixState() {
 	case advisory.FixStateFixed:
@@ -739,6 +750,8 @@ func fixSentence(f matcher.Finding) string {
 		return "the vendor has said this will not be fixed"
 	case advisory.FixStateNotFixed:
 		return "affected, with no fix published yet"
+	case advisory.FixStateUndetermined:
+		return "the distribution has not determined whether the package is affected"
 	default:
 		return "no source records a version that fixes this"
 	}

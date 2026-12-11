@@ -703,6 +703,12 @@ type stats struct {
 	UbuntuStampedNotFixed int // fix-less ranges stamped not-fixed from needed/needs-triage/pending/deferred
 	UbuntuFixless         int // fix-less Ubuntu ranges the tracker was asked about (D157's denominator)
 
+	// D188: Debian's tracker. Fix-less Debian ranges seen, those whose tuple
+	// the tracker names as not resolved, and those stamped undetermined.
+	DebianFixless             int
+	DebianTrackerNamed        int
+	DebianStampedUndetermined int
+
 	// EchoNotAffectedSentinel is D92's own count: Echo ranges whose sole
 	// Fixed event was the bare string "1" and were dropped at conversion
 	// (echoNotAffectedSentinel's own comment). A build that stops seeing

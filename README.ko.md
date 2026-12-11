@@ -134,7 +134,7 @@ assay scan "$IMAGE" --platform linux/amd64 --config none \
 | 다이제스트로 지정한 이미지 | 태그가 나중에 가리키게 될 이미지가 아니라 빌드가 푸시한 이미지를 읽습니다. |
 | `--platform linux/amd64` | 러너의 플랫폼이 아니라 배포할 플랫폼을 스캔합니다. |
 | `--config none` | 체크아웃의 `.assay.yaml`을 무시해 탐지 결과를 면제하지 못하게 합니다. |
-| `--fail-on high` | High·Critical 탐지가 있으면 `1`로 끝납니다. |
+| `--fail-on high` | High·Critical 탐지가 있으면 `1`로 끝납니다(Debian이 아직 판단하지 않은 것, 즉 `undetermined`는 보고하되 세지 않습니다: D188). |
 | `--fail-on-incomplete` | 평가하지 못한 것이 있으면 `2`로 끝납니다. |
 | `--output json > assay-report.json` | 보고서를 파일로 남깁니다. |
 

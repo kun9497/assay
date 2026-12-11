@@ -231,6 +231,10 @@ type Provider struct {
 	ubuntuTrackerEnabled bool
 	ubuntuTrackerURL     string
 	ubuntuSpoolDir       string
+	// debianTrackerEnabled and debianTrackerURL are D188's: off from New()
+	// for WithUbuntuTracker's reason, the URL a test-only override.
+	debianTrackerEnabled bool
+	debianTrackerURL     string
 }
 
 func New(ecosystems []string, baseURL string) *Provider {
@@ -292,6 +296,21 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		}
 	}
 
+	// D188: Debian's own tracker, for the one status OSV's export loses.
+	// Read once, before any archive, and only when Debian is fetched.
+	var debian *debianTracker
+	if slices.Contains(p.ecosystems, "Debian") {
+		if p.debianTrackerEnabled {
+			t, err := p.loadDebianTracker(ctx)
+			if err != nil {
+				return store.Provenance{}, fmt.Errorf("debian tracker: %w", err)
+			}
+			debian = t
+		} else {
+			fmt.Fprintln(p.progress, debianTrackerDisabledDisclosure)
+		}
+	}
+
 	// QA 2026-12-03 I2: one revision per id across every archive, the newest
 	// by `modified` -- revisions' own comment has why archive order decided
 	// it before.
@@ -306,7 +325,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 
 	for _, eco := range p.ecosystems {
 		u := fmt.Sprintf("%s/%s/all.zip", p.baseURL, url.PathEscape(eco))
-		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker)
+		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker, debian)
 		if err != nil {
 			return store.Provenance{}, fmt.Errorf("fetch %s: %w", eco, err)
 		}
@@ -410,6 +429,19 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	if line := revs.conflictLine(); line != "" {
 		fmt.Fprintln(p.progress, line)
 	}
+	if debian != nil {
+		fmt.Fprintf(p.progress, "osv: debian undetermined (D188): %d of %d fix-less Debian range(s) the tracker names stamped undetermined (%d fix-less in all)\n",
+			st.DebianStampedUndetermined, st.DebianTrackerNamed, st.DebianFixless)
+		// D157's rule for a tracker whose keys stopped meeting the
+		// archive's: a codename table gone stale, an id respelled. Judged
+		// on the tuples the tracker NAMES, not on the ones it calls
+		// undetermined, which may honestly be none.
+		if st.DebianFixless > 0 && st.DebianTrackerNamed == 0 {
+			return store.Provenance{}, fmt.Errorf("debian tracker: %d release entr(y/ies) loaded but none names any of %d "+
+				"fix-less Debian range(s); set DEBIAN_TRACKER_ENABLE=0 to build without Debian's undetermined states",
+				debian.tuples, st.DebianFixless)
+		}
+	}
 	if tracker != nil {
 		// D157: tuples that stamp nothing are the same loss as no tuples,
 		// one step later -- the tracker read, its keys no longer meeting
@@ -428,7 +460,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 // keys this archive actually covered. The third is not the same as `ecosystem`:
 // the Alpine archive is fetched as "Alpine" and covers Alpine:v3.2 through
 // Alpine:v3.24 (D20).
-func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker) (int, time.Time, map[string]struct{}, error) {
+func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker, debian *debianTracker) (int, time.Time, map[string]struct{}, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, time.Time{}, nil, err
@@ -497,6 +529,9 @@ func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(
 		if !ok {
 			continue
 		}
+		// D188, on the converted record and before it is emitted: nil for
+		// every build that is not fetching Debian with the tracker on.
+		stampDebianUndetermined(&a, debian, st)
 		if err := emit(a); err != nil {
 			return kept, asOf, covered, err
 		}

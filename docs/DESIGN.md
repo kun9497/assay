@@ -1180,6 +1180,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] A CVE Debian's tracker calls undetermined keeps that state (D188) — read from the
+      tracker at `db build`, a fifth `fixState`, reported and passed over by `--fail-on`;
+      408 ranges on Debian 12 to 14; schema 34
 - [x] The image scan reads installed gems, Composer packages and NuGet packages (D187) — from
       each ecosystem's own record of installation (a generated gemspec,
       `composer/installed.json`, a `deps.json`), OS-owned records left to the OS inventory;

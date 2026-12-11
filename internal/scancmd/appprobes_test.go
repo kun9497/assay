@@ -271,8 +271,8 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, _, ok := doc.scopeOf("Maven"); !ok || state != "not-read" {
 		t.Errorf("applicationScope Maven = %q (present %v), want not-read", state, ok)
 	}
-	if doc.SchemaVersion != 33 {
-		t.Errorf("schemaVersion = %d, want 33", doc.SchemaVersion)
+	if doc.SchemaVersion != 34 {
+		t.Errorf("schemaVersion = %d, want 34", doc.SchemaVersion)
 	}
 }
 

@@ -440,13 +440,30 @@ func (f Finding) FixState() advisory.FixState {
 		return advisory.FixStateFixed
 	}
 	out := advisory.FixStateUnknown
+	// D188. A finding is undetermined only when every record matched for
+	// the package says so. A matched record that states no reason is still
+	// a range that holds the installed version -- "affected, no fix known"
+	// is what a fix-less range from OSV means -- and one source's "not yet
+	// judged" does not unsay it (branch review: ranked above unknown,
+	// undetermined took a finding another record called affected out from
+	// under --fail-on). A rating that came from no range, an annotation
+	// such as NVD's, carries the empty state and says nothing either way;
+	// a record's rating always carries a word (fixStateOf).
+	undetermined, affected := false, false
 	for _, r := range f.Ratings {
 		switch r.FixState {
 		case advisory.FixStateWontFix:
 			return advisory.FixStateWontFix
 		case advisory.FixStateNotFixed:
 			out = advisory.FixStateNotFixed
+		case advisory.FixStateUndetermined:
+			undetermined = true
+		case advisory.FixStateUnknown:
+			affected = true
 		}
+	}
+	if out == advisory.FixStateUnknown && undetermined && !affected {
+		return advisory.FixStateUndetermined
 	}
 	return out
 }

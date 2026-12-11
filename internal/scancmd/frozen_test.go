@@ -108,8 +108,8 @@ func TestRun_D110_JSONCarriesFrozenSinceOnlyOnTheFrozenKey(t *testing.T) {
 	}
 	// frozenSince itself was additive and omitempty, the D108 crossMappedFrom
 	// precedent, and bumped nothing; 12 is D111's coverage[], which is not.
-	if doc.SchemaVersion != 33 {
-		t.Errorf("schemaVersion = %d, want 33", doc.SchemaVersion)
+	if doc.SchemaVersion != 34 {
+		t.Errorf("schemaVersion = %d, want 34", doc.SchemaVersion)
 	}
 	seen := map[string]bool{}
 	for _, f := range doc.Findings {

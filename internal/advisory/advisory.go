@@ -214,8 +214,15 @@ const (
 	// FixStateWontFix is affected and the vendor has said it will stay that
 	// way. Requires positive evidence — nothing derives it.
 	FixStateWontFix FixState = "wont-fix"
+	// FixStateUndetermined is a range the distribution has not judged
+	// (D188): Debian's tracker records the package and the CVE together and
+	// says it is not known whether the package is affected. It is not
+	// "affected, no fix yet" and not "not affected"; it is the absence of
+	// either statement, from a vendor that publishes both. Requires positive
+	// evidence, as wont-fix does -- the tracker's own word.
+	FixStateUndetermined FixState = "undetermined"
 	// FixStateFixed is never stored; it is what a range with a `fixed` event
-	// resolves to at query time. It exists so the four states a report can show
+	// resolves to at query time. It exists so the five states a report can show
 	// are all named in one place.
 	FixStateFixed FixState = "fixed"
 )

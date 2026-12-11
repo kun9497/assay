@@ -1458,7 +1458,7 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// cannot notice that the shape changed under it. Bumping this is meant to
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
-	if doc.SchemaVersion != 33 {
+	if doc.SchemaVersion != 34 {
 		t.Errorf("SchemaVersion = %d, want 32", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
@@ -4033,5 +4033,24 @@ func TestDBUpdateEOLSource_DisabledOrdinaryBuildSaysNone(t *testing.T) {
 	}
 	if s := errOut.String(); !strings.Contains(s, "carries none") || strings.Contains(s, "seed's") {
 		t.Errorf("ordinary-build disclosure = %q, want \"carries none\" and no seed wording", s)
+	}
+}
+
+// D188's wiring, on WithUbuntuTracker's pattern: DEBIAN_TRACKER_ENABLE
+// reaches the osv provider, on by default and off at 0.
+func TestDBUpdateProviders_DebianTrackerFollowsItsSwitch(t *testing.T) {
+	t.Setenv("DEBIAN_TRACKER_ENABLE", "")
+	if !osvProviderFrom(t, dbUpdateProviders(io.Discard)).DebianTrackerEnabled() {
+		t.Error("DebianTrackerEnabled() = false, want true: DEBIAN_TRACKER_ENABLE defaults on (D188)")
+	}
+	t.Setenv("DEBIAN_TRACKER_ENABLE", "0")
+	if osvProviderFrom(t, dbUpdateProviders(io.Discard)).DebianTrackerEnabled() {
+		t.Error("DebianTrackerEnabled() = true with DEBIAN_TRACKER_ENABLE=0")
+	}
+	// And the Ubuntu switch is not this one.
+	t.Setenv("DEBIAN_TRACKER_ENABLE", "")
+	t.Setenv("UBUNTU_TRACKER_ENABLE", "0")
+	if !osvProviderFrom(t, dbUpdateProviders(io.Discard)).DebianTrackerEnabled() {
+		t.Error("UBUNTU_TRACKER_ENABLE=0 turned Debian's tracker off")
 	}
 }

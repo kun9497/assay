@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 33 |
+| `report` | `assay scan --output json` | `schemaVersion` | 34 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -163,6 +163,11 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 34 (`fixState`로 분기하는 독자에게는 깨지는 변경): 다섯 번째 값 `undetermined`(D188)가
+  `findings[].fixState`와 `findings[].ratings[].fixState`에, 그리고 finding의 필드를 지니는
+  `suppressed[]`와 `notApplicable[]`에 생깁니다. 배포판이 패키지에 대해 기록해 두었지만 영향을
+  받는지는 말하지 않은 finding이며, 이것에는 `unfixable`이 true이고 `--fail-on <band>`를 건드리지
+  않습니다. `summary.undetermined`(추가)가 그 개수를 세며 0일 때도 있습니다.
 - 스키마 33 (추가): `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet` 레코드가
   늘어납니다(D187부터 이미지 스캔이 읽으며, `state`와 `reach`는 npm과 PyPI 레코드와 같고,
   `osOwned`는 앞의 둘에 있으며 레코드를 셉니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의

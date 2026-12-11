@@ -7,6 +7,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed (read before upgrading)
+
+- **A CVE Debian has not judged is reported as `undetermined` and no longer trips
+  `--fail-on <band>` (D188). JSON `schemaVersion` 34, breaking for a consumer that switches
+  on the four `fixState` words.** Debian's tracker marks a package and CVE `undetermined` when
+  it has not established whether the package is affected. OSV exports that exactly like
+  "affected, no fix", so these were reported as affected and gated: `pam` CVE-2025-8941 on
+  every Debian 12 image, 408 ranges across Debian 12, 13 and 14. `db build` now reads the
+  tracker and keeps the state.
+  - The finding is still reported, in every renderer, with `fixState` `undetermined`, the fix
+    column `undetermined` and a footnote. `summary.undetermined` counts them.
+  - `--fail-on <band>` passes them over and says so on stderr, when every record matched
+    for the package is undetermined: beside a record that calls the package affected, the
+    finding is affected. `--fail-on-unfixable`,
+    `--fail-on-unknown`, `--fail-on-kev` and `--fail-on-epss` are unchanged.
+  - A pipeline on `--fail-on high` stops failing where such a finding was the only one at the
+    band. To keep failing on them, add `--fail-on-unfixable`.
+  - `db build` fetches one more document (about 100 MB, 15 s) when it fetches Debian, and
+    fails if it cannot; `DEBIAN_TRACKER_ENABLE=0` builds without it. Scans fetch nothing.
+  - A released binary reads a database built this way and behaves as before: it reports
+    these as `unknown` (`none` in the table) and `--fail-on` counts them.
+  - In SARIF the result keeps its level; `--explain` marks the rating that says it.
+
 ### Added
 
 - **An image scan reads the Ruby gems, Composer packages and NuGet packages installed in the

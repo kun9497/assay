@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 33 |
+| `report` | `assay scan --output json` | `schemaVersion` | 34 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -183,6 +183,12 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 34 (breaking for a reader that switches on `fixState`): a fifth value,
+  `undetermined` (D188), on `findings[].fixState` and `findings[].ratings[].fixState`, and in
+  `suppressed[]` and `notApplicable[]`, which carry a finding's fields. It is a finding the
+  distribution has recorded against the package without saying whether it is affected;
+  `unfixable` is true for it, and it does not trip `--fail-on <band>`. `summary.undetermined`
+  (additive) counts them and is present at zero.
 - Schema 33 (additive): `inventoryScope.applicationScope` gains records for `RubyGems`,
   `Packagist` and `NuGet` (read by an image scan since D187; `state` and `reach` as on the npm
   and PyPI records, `osOwned` on the first two, counting records) and for `crates.io`, which is always `not-read`. An image

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/matcher"
 )
 
@@ -373,6 +374,11 @@ func ratingLine(r matcher.Rating) string {
 	}
 	line := fmt.Sprintf("  %-6s %-24s %-16s fixed %s",
 		r.Database, r.AdvisoryID, formatSeverity(r.Severity, r.Score), fixed)
+	if r.FixState == advisory.FixStateUndetermined {
+		// D188: the one state that changes what --fail-on does with the
+		// finding, said on the record that states it.
+		line += "  (undetermined: the distribution has not said whether the package is affected)"
+	}
 	if r.FromCVSSv2 {
 		// D156: the band rests on the older metric NVD never replaced.
 		line += "  (CVSS v2)"
