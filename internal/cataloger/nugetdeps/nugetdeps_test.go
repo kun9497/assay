@@ -12,6 +12,7 @@ func TestCatalog_OneIdTwice(t *testing.T) {
 		"Newtonsoft.Json/12.0.1":{"type":"package"},
 		"newtonsoft.json/12.0.1.0":{"type":"Package"},
 		"Newtonsoft.Json/13.0.1":{"type":"package"},
+		"Upper.Case/1.0.0":{"type":"Package"},
 		"runtimepack./1.0.0":{"type":"runtimepack"},
 		"/1.0.0":{"type":"package"},
 		"NoVersion/":{"type":"package"}}}`), "app/App.deps.json")
@@ -22,11 +23,11 @@ func TestCatalog_OneIdTwice(t *testing.T) {
 	for _, p := range pkgs {
 		got = append(got, p.Name+"@"+p.Version)
 	}
-	if strings.Join(got, " ") != "Newtonsoft.Json@12.0.1 Newtonsoft.Json@13.0.1" {
+	if strings.Join(got, " ") != "Newtonsoft.Json@12.0.1 Newtonsoft.Json@13.0.1 Upper.Case@1.0.0" {
 		t.Errorf("packages = %v", got)
 	}
-	if stats.Components != 5 || stats.Cataloged != 2 || stats.SkippedNoVersion != 3 {
-		t.Errorf("stats = %+v, want 5 components, 2 cataloged, 3 skipped", stats)
+	if stats.Components != 6 || stats.Cataloged != 3 || stats.SkippedNoVersion != 3 {
+		t.Errorf("stats = %+v, want 6 components, 3 cataloged, 3 skipped", stats)
 	}
 }
 

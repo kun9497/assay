@@ -77,7 +77,9 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &d); err != nil {
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", p, err)
 	}
-	target, placed := d.Targets[d.RuntimeTarget.Name]
+	// A runtime target the document does not hold is a nil map: nothing is
+	// listed in it, so every library is kept.
+	target := d.Targets[d.RuntimeTarget.Name]
 
 	keys := make([]string, 0, len(d.Libraries))
 	for k := range d.Libraries {
@@ -98,7 +100,7 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 		if typ != "package" && typ != "runtimepack" {
 			continue
 		}
-		if a, listed := target[k]; placed && listed && len(a.Runtime) == 0 && len(a.RuntimeTargets) == 0 && len(a.Native) == 0 {
+		if a, listed := target[k]; listed && len(a.Runtime) == 0 && len(a.RuntimeTargets) == 0 && len(a.Native) == 0 {
 			continue
 		}
 		i := strings.LastIndex(k, "/")

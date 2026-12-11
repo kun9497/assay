@@ -211,7 +211,8 @@ func TestRun_D187_InstalledPackagesReachTheGate(t *testing.T) {
 }
 
 // d187Inventory is what the probes catalog for the three ecosystems, each
-// as "ecosystem name@version @ path", and the counted skips.
+// as "ecosystem name@version @ path", a package with two locations as
+// "... @ path + path", and the counted skips.
 func d187Inventory(t *testing.T, layers ...[]probeLayerEntry) ([]string, int, *source.Image, map[string]string) {
 	t.Helper()
 	img := &source.Image{}
@@ -226,9 +227,11 @@ func d187Inventory(t *testing.T, layers ...[]probeLayerEntry) ([]string, int, *s
 	for _, p := range pkgs {
 		switch p.Ecosystem {
 		case "RubyGems", "Packagist", "NuGet":
+			var at []string
 			for _, l := range p.Locations {
-				out = append(out, p.Ecosystem+" "+p.Name+"@"+p.Version+" @ "+l.Path)
+				at = append(at, l.Path)
 			}
+			out = append(out, p.Ecosystem+" "+p.Name+"@"+p.Version+" @ "+strings.Join(at, " + "))
 		default:
 			t.Errorf("a %s package %s from %v: none of these fixtures holds one", p.Ecosystem, p.Name, p.Locations)
 		}
@@ -266,8 +269,7 @@ func TestProbes_D187_Gems(t *testing.T) {
 	})
 	wantInventory(t, got,
 		"RubyGems rack@2.2.3 @ "+home+"/specifications/rack-2.2.3.gemspec",
-		"RubyGems json@2.6.3 @ "+home+"/specifications/json-2.6.3.gemspec",
-		"RubyGems json@2.6.3 @ "+home+"/specifications/default/json-2.6.3.gemspec",
+		"RubyGems json@2.6.3 @ "+home+"/specifications/default/json-2.6.3.gemspec + "+home+"/specifications/json-2.6.3.gemspec",
 		"RubyGems uri@0.12.1 @ "+home+"/specifications/default/uri-0.12.1.gemspec",
 		"RubyGems rack@2.2.3 @ opt/app/vendor/bundle/ruby/3.2.0/specifications/rack-2.2.3.gemspec",
 	)
@@ -319,7 +321,7 @@ func TestProbes_D187_NuGet(t *testing.T) {
 		{name: d187Deps, body: []byte(depsJSON)},
 		// With an execute bit, directly in a bin directory, where the Go
 		// probe takes executables: still the manifest it is named as.
-		{name: "usr/bin/tool.deps.json", mode: 0o755, body: []byte(`{"libraries":{"Padded.Lib/1.0.0":{"type":"package"},"Bad.Key":{"type":"package"},"` +
+		{name: "usr/bin/tool.deps.json", mode: 0o755, body: []byte("\xef\xbb\xbf" + `{"libraries":{"Padded.Lib/1.0.0":{"type":"package"},"Bad.Key":{"type":"package"},"` +
 			strings.Repeat("x", 2048) + `/1.0.0":{"type":"project"}}}`)},
 		{name: "srv/unplaced/App.deps.json", body: []byte(unplaced)},
 		{name: "srv/broken/App.deps.json", body: []byte(`{"libraries": `)},
@@ -448,5 +450,23 @@ func TestProbes_D187_OnlyOSOwnedIsRead(t *testing.T) {
 	d := decodeProbe(t, out.String())
 	if state, _, _ := d.scopeOf("Packagist"); state != "read" || d.Summary.Components != 1 {
 		t.Errorf("Packagist = %q, components = %d; want read and the OS package alone", state, d.Summary.Components)
+	}
+}
+
+// A record over the per-file limit fails the scan, as an installed
+// package.json over it does: an error, never a shorter inventory (D112).
+func TestRun_D187_ARecordOverTheLimitFailsTheScan(t *testing.T) {
+	lowerLimit(t, &source.MaxFileBytes, 4<<10)
+	big := []byte(`{"packages":[{"name":"twig/twig","version":"v3.4.0","description":"` + strings.Repeat("x", 8<<10) + `"}]}`)
+	for name, entries := range map[string][]probeLayerEntry{
+		"a regular file": {{name: d187Composer, body: big}},
+		"a hardlink":     {{name: "root/store/big", body: big}, {name: d187Composer, link: "root/store/big", hard: true}},
+	} {
+		tarPath := filepath.Join(t.TempDir(), "image.tar")
+		writeLayeredProbeImage(t, tarPath, append(alpineLayer(), entries...))
+		var out, errOut bytes.Buffer
+		if code := Run(context.Background(), d187DB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 2 {
+			t.Errorf("%s: exit = %d, want 2\n%s", name, code, errOut.String())
+		}
 	}
 }

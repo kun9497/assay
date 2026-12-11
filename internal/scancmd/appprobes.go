@@ -738,7 +738,12 @@ func wideCandidate(name string, h *tar.Header) bool {
 	case tar.TypeLink:
 		return true
 	case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont:
-		if path.Base(name) != "package.json" {
+		// Python metadata over the per-file limit is declined, as the
+		// rooted match declines it. A package.json or one of D187's records
+		// is taken whatever its size, and over the limit its read fails the
+		// scan: declined, a record of installed packages was silently no
+		// inventory at all.
+		if pythoninstalled.IsMetadataAnywhere(name) {
 			return h.Size <= source.MaxFileBytes
 		}
 		return true
