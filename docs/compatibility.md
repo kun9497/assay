@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 32 |
+| `report` | `assay scan --output json` | `schemaVersion` | 33 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -183,6 +183,11 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 33 (additive): `inventoryScope.applicationScope` gains records for `RubyGems`,
+  `Packagist` and `NuGet` (read by an image scan since D187; `state`, `reach` and `osOwned` as
+  on the npm and PyPI records) and for `crates.io`, which is always `not-read`. An image
+  scan's `findings[]` can carry packages of those three ecosystems. No field is new; a reader
+  that lists the ecosystems it knows sees four it did not.
 
 ## The provenance sidecar, status.json and `db status`
 

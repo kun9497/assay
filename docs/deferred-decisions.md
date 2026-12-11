@@ -1923,6 +1923,11 @@ skip it, and reject a repeat rather than take the last.
 
 ### Application packages inside container images
 
+**Extended by D187 (2026-12-11).** Ruby gems, Composer packages and NuGet packages are read
+from each ecosystem's record of installation. None of the three had been named here or in
+the scope note, and the comparison of 2026-12-10 found 78 tuples on them. Rust crates are
+now named as not read. Java archives remain deferred as described below.
+
 **Partly resolved by D180 (2026-12-09).** An image scan now reads npm packages and Python
 distributions anywhere in the image, and the application's own `package.json`. The revisit
 trigger fired as written: application CVEs outside the probes, measured on `ghost:5` (112 of the

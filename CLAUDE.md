@@ -138,7 +138,11 @@ Chainguard or Wolfi record is held to its purl's architecture (D184; `amd64`/`ar
 as `x86_64`/`aarch64`); and a finding carries `AdvisedFix`, the fix that clears every record
 grouped into it, when that is higher than the displayed record's (D185, schema 32). Since D186
 a registry image's layer is downloaded once per scan and held, compressed, in an unnamed
-temporary file between passes (`internal/source/spool.go`; `Image.Close` releases it). Findings
+temporary file between passes (`internal/source/spool.go`; `Image.Close` releases it). Since D187 the image scan also
+reads installed Ruby gems (generated gemspecs in `specifications`), Composer packages
+(`composer/installed.json`) and NuGet packages (`*.deps.json`, runtime assets and the runtime
+pack), leaving OS-owned records to the OS inventory; crates.io is a `not-read` row (schema
+33). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

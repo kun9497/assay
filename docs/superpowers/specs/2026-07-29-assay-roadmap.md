@@ -11154,6 +11154,109 @@ bounds the time.
 
 ---
 
+### D187 — an image scan reads the gems, Composer packages and NuGet packages installed in the image
+
+**Decision (2026-12-11).** The image scan reads three more ecosystems, each from the record the
+ecosystem itself keeps of what it installed, in the whole-image pass that already runs (D180):
+
+| Ecosystem | The record | What is read from it |
+|---|---|---|
+| RubyGems | `<gem home>/specifications/<name>-<version>.gemspec`, and the same under `specifications/default` | the name and the version, where they are the string literals RubyGems generates |
+| Packagist | `composer/installed.json` in any vendor directory | every installed package, in Composer 2's object and Composer 1's array |
+| NuGet | any `<app>.deps.json` | the packages the runtime target deploys, and the runtime pack |
+
+Findings, the severity gate and the incomplete-check count can change with no flag changed.
+crates.io joins the scope record as `not-read`. Schema 33, additive: the scope record gains
+rows, and findings gain three ecosystems an image scan did not produce.
+
+**Why.** Found by the comparison with Trivy 0.74.0 and Grype 0.116.1 of 2026-12-10: on three
+of nineteen images, 78 tuples both peers reported sat on packages assay did not read and did
+not mention. The scope note said Java was not checked and nothing else, so a reader had no
+reason to doubt the rest, and `--fail-on-incomplete` exited 0. The advisories, the comparers
+and the lockfile readers for all three were already there (D68, D69); only the image had no
+rule for their files. Measured on this branch against the same database:
+
+| Image | Packages added | Findings added | Critical / high |
+|---|---|---|---|
+| `fluent/fluentd:v1.16.5-1.0` | 31 gems | 26 | 2 / 19 |
+| `phpmyadmin:5.2.1-fpm-alpine` | 56 Composer packages | 27 | 6 / 10 |
+| `kareadita/kavita:0.8.0` | 85 NuGet packages | 73 | 6 / 48 |
+
+The package lists are Trivy's on all three (31, 56, and its 87 less the two projects).
+
+**The rules, and what each was measured against.**
+
+1. *The record of installation, not the lockfile.* phpmyadmin's image also ships
+   `composer.lock`, whose 57 `packages-dev` entries were not installed: read in place of
+   `installed.json` it reports 57 packages and 2 findings for software that is not there. A
+   `Gemfile.lock` or a `packages.lock.json` inside an image is not read either, for the same
+   reason. A directory scan reads all three lockfiles as before.
+2. *A gem is read only where RubyGems records it.* A `.gemspec` directly in a directory named
+   `specifications`, or in its `default` child. Not a gem's own source gemspec
+   (`gems/<name>/<name>.gemspec`, which may compute its version) and not the index cache under
+   a home directory: neither says a gem is installed.
+3. *Nothing is evaluated.* A gemspec is Ruby source. The two assignments
+   `Gem::Specification#to_ruby` writes, `s.name = "x".freeze` and `s.version = "1.0"`, are read
+   as text; a version written any other way (a constant, a call, an interpolated string) is a
+   counted skip (D36), never a guess. All 101 of fluentd's specifications are in the generated
+   form.
+4. *A record an OS package installed is left to the OS inventory* (D180 rule 2, by the file
+   list of D162). Alpine's `ruby-libs` owns 69 of fluentd's 101 specifications and
+   `ruby-webrick` one more; the distribution judges those on its own revisions, and read as
+   gems they add 9 tuples on versions the distribution may have patched. The test is the
+   package's file list and never the path: on an image whose Ruby was built from source nothing
+   owns the gems in `specifications/default`, and they are read. `osOwned` counts what was
+   left.
+5. *A .NET library is a package when the application runs with it.* A `package` library is
+   kept when the runtime target gives it a `runtime`, `runtimeTargets` or `native` asset, and
+   when the target does not list it at all, so a manifest that cannot be placed is read in
+   full and never emptied. One the target lists with none of the three is a compile-time
+   reference whose files are not in the image: 202 of kavita's 285, and reading them adds 12
+   tuples for assemblies that were never deployed.
+6. *The runtime pack is the runtime.* A self-contained application carries .NET itself and
+   names it `runtimepack.Microsoft.NETCore.App.Runtime.<rid>`. It is cataloged under the
+   package's own id, the prefix removed, which is the id .NET's advisories are published
+   against. This is 48 of kavita's 73 findings; Trivy reports them and Grype, which keeps the
+   prefix and so matches nothing, does not. The runtime an image runs is the first thing a
+   reader of a .NET scan needs judged, and the version in the manifest is the one deployed.
+7. *A `project` library is no component.* It is the application or a project it references,
+   under a name of the author's choosing and usually the SDK's default version of 1.0.0.
+   Trivy reports it as a package; here it is neither a package nor a skip. A Composer package
+   installed from a path repository is treated the same way, as it is in a `composer.lock`
+   (QA 2026-12-02 E14); the image scan has no list to name it in, where a directory scan does.
+8. *One package per record and path* (D180 rule 1). Two applications with one dependency are
+   two packages. A gem recorded in a gem home's `specifications` and again in its `default`
+   at one version is one package with both locations.
+9. *A record that cannot be read is said.* One that is not the JSON it should be is one
+   counted skip. One over the per-file limit fails the scan, as an installed `package.json`
+   does (D112). A hardlinked record is read at its own name (D180 rule 3), and one that does
+   not resolve is listed unread and makes its ecosystem `partial`.
+
+**Found while building it.** The pass's wide match declined every manifest over the per-file
+limit that was not a `package.json`: the rule written for Python metadata in D180. Under it
+an `installed.json` over the limit was no inventory and no error. The first test of the limit
+exited 0. Python metadata is still declined as before; the three new records are not.
+
+**What is still not read, and says so.** Rust crates: both peers read them only from
+cargo-auditable data, which needs a binary's section table and so the file held whole or a
+second pass, and none of the 19 images measured carries any. The row is `not-read` with no
+count. Also not read, and not listed anywhere: gems Bundler installed from git or a path
+(they have no file in `specifications`), a vendor tree shipped without `installed.json`, a
+single-file .NET publish (its manifest is inside the executable) and a build with
+`GenerateDependencyFile` off.
+
+**Not measured.** One image per ecosystem, amd64 only. Not seen: a Composer 1 array in a real
+image, a native gem's specification, a Bundler `vendor/bundle` tree, a framework-dependent
+.NET application beside the shared runtime's own `deps.json`, an SDK image with many
+manifests, or a Debian image with distribution-packaged gems. Assay's 27 gem tuples against
+the peers' 26 was not reconciled tuple by tuple.
+
+**Weighed and not taken.** Reading every `libraries` entry of a `deps.json` (12 tuples for
+files that are not deployed). Reading the gems an OS package owns as gems, as Grype does (9
+tuples on fluentd that the distribution answers for). A disclosure-only step first, with a
+count of unread records per ecosystem: it would have added a field to the report that the
+readers made obsolete in the same release.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

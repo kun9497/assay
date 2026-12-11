@@ -7,6 +7,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **An image scan reads the Ruby gems, Composer packages and NuGet packages installed in the
+  image (D187). Findings, the severity gate and the incomplete-check count can change with no
+  flag changed.** Until now none of the three was read inside an image, and the scope note did
+  not say so. Measured: `fluent/fluentd:v1.16.5-1.0` gains 31 gems and 26 findings (2 critical,
+  19 high), `phpmyadmin:5.2.1-fpm-alpine` 56 Composer packages and 27 findings (6 critical,
+  10 high), `kareadita/kavita:0.8.0` 85 NuGet packages and 73 findings (6 critical, 48 high).
+  What is read:
+  - gems: each `<name>-<version>.gemspec` in a `specifications` directory or its `default`
+    child, where the name and version are the literals RubyGems generates. A version written
+    any other way is counted as not evaluated.
+  - Composer: `composer/installed.json` in any vendor directory, in both of Composer's shapes.
+    `composer.lock` inside an image is not read: it also lists the development packages a
+    production install left out.
+  - NuGet: any `<app>.deps.json`. A package is kept when the application runs with it; a
+    compile-time reference is not. A self-contained application's runtime pack is reported as
+    `Microsoft.NETCore.App.Runtime.<rid>`, the bundled .NET runtime itself.
+  - A record an OS package installed is left to the OS inventory and counted in `osOwned`, as
+    for npm and Python.
+  JSON `schemaVersion` 33, additive: `inventoryScope.applicationScope` gains `RubyGems`,
+  `Packagist` and `NuGet` records and a `crates.io` record that is always `not-read` (Rust
+  crates are not read), and findings from an image scan can carry those three ecosystems.
+
 ### Changed
 
 - **A registry image scans in a quarter of the time (D186). The report is unchanged.** A scan

@@ -218,9 +218,11 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   from binaries, directories, and thirteen lockfile formats — pnpm and yarn berry included.
   Inside a container image (D180): npm packages under any `node_modules` and the application's
   own `package.json`, Python distributions in any `python3*/site-packages` or `dist-packages`
-  (a virtual environment included), and Go binaries anywhere in the image. A manifest or binary
+  (a virtual environment included), and Go binaries anywhere in the image; and (D187) Ruby gems,
+  Composer packages and NuGet packages from each ecosystem's own record of what is installed
+  (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). A manifest or binary
   an OS package installed outside the usual locations is left to the OS inventory. Java
-  archives and packages reached only through a symbolic link are not read
+  archives, Rust crates and packages reached only through a symbolic link are not read
   (D70, [deferred](docs/deferred-decisions.md)); the scan counts the Java archives it saw, and
   every image scan says exactly what it read and did not on stderr, in SARIF and in the JSON's
   `inventoryScope` (D141).
