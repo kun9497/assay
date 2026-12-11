@@ -58,6 +58,12 @@ type document struct {
 		References []struct {
 			URL string `json:"url"`
 		} `json:"references"`
+		// AggregateSeverity is SUSE's rating for the document as a whole
+		// (D189), lower case as SUSE writes it: critical, important,
+		// moderate, low.
+		AggregateSeverity struct {
+			Text string `json:"text"`
+		} `json:"aggregate_severity"`
 	} `json:"document"`
 	ProductTree struct {
 		Branches []branch `json:"branches"`
@@ -108,6 +114,12 @@ type document struct {
 				VectorString string `json:"vectorString"`
 			} `json:"cvss_v4"`
 		} `json:"scores"`
+		// Threats carries SUSE's word for this vulnerability (category
+		// "impact"), the same word aggregate_severity gives the document.
+		Threats []struct {
+			Category string `json:"category"`
+			Details  string `json:"details"`
+		} `json:"threats"`
 	} `json:"vulnerabilities"`
 }
 
@@ -1108,6 +1120,21 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				sev = append(sev, advisory.Severity{Type: "CVSS_V3", Score: s.CVSSv3.VectorString})
 			}
 		}
+		// D189: SUSE's own rating word, which this provider never read.
+		// 14,683 of 52,000 SUSE records carried no severity at all, and a
+		// finding on one was unrated unless NVD had scored the CVE, whatever
+		// SUSE had said. The vulnerability's own word first, the document's
+		// where it states none.
+		word := d.Document.AggregateSeverity.Text
+		for _, th := range v.Threats {
+			if th.Category == "impact" && th.Details != "" {
+				word = th.Details
+				break
+			}
+		}
+		if w, ok := vendorWord(word); ok {
+			sev = append(sev, advisory.Severity{Type: "VENDOR_WORD", Score: w})
+		}
 	}
 	if len(order) == 0 {
 		return advisory.Advisory{}, false
@@ -1391,4 +1418,23 @@ func sortedKeys(m map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// vendorWord spells SUSE's rating the way severity.Of keys a vendor word.
+// SUSE writes lower case, and stored that way "critical" and "low" would be
+// read by the table kept for Canonical's priorities, which stands in for a
+// vector and never beside one, while "important" and "moderate" would be
+// read by nothing (D189). A word outside SUSE's four is not stored.
+func vendorWord(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "Critical", true
+	case "important":
+		return "Important", true
+	case "moderate":
+		return "Moderate", true
+	case "low":
+		return "Low", true
+	}
+	return "", false
 }

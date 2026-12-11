@@ -75,10 +75,13 @@ type document struct {
 			// against no data to test with would be the worse trade.
 			GroupIDs []string `json:"group_ids"`
 		} `json:"remediations"`
-		// Threats carries Red Hat's own word (category "impact").
+		// Threats carries Red Hat's own word (category "impact"), one entry
+		// per set of products it rates alike: ProductIDs are the same
+		// "platform:component" strings product_status uses.
 		Threats []struct {
-			Category string `json:"category"`
-			Details  string `json:"details"`
+			Category   string   `json:"category"`
+			Details    string   `json:"details"`
+			ProductIDs []string `json:"product_ids"`
 		} `json:"threats"`
 		Scores []struct {
 			CVSSv2 struct {
@@ -812,6 +815,10 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 	// existing. Filled from the remediation lists, which are a separate section
 	// of the document from product_status and join to it by product id.
 	remedy := map[productKey]map[string]bool{}
+	// words is Red Hat's severity word per stored key (D189), and
+	// recordWord the word of an impact threat that names no product.
+	words := map[productKey]string{}
+	recordWord := ""
 	// channel is the builds support channels shipped, see refixes.
 	channel := map[productKey]map[string]bool{}
 	order := []productKey{}
@@ -941,20 +948,63 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			}
 		}
 		// A document from before CVSS v3 carries a v2 vector, Red Hat's word,
-		// or both, and was stored unrated (QA 2026-11-20). The word enters
-		// only where no v3 or v4 vector is, since it would otherwise compete
-		// with the vector (D71); v2 is a fallback by itself (D156).
-		scored := false
+		// or both, and was stored unrated (QA 2026-11-20). v2 is a fallback
+		// by itself (D156).
 		for _, s := range v.Scores {
-			scored = scored || s.CVSSv3.VectorString != "" || s.CVSSv4.VectorString != ""
 			if s.CVSSv2.VectorString != "" {
 				sev = append(sev, advisory.Severity{Type: "CVSS_V2", Score: s.CVSSv2.VectorString})
 			}
 		}
+		// D189: the word is stored beside a vector, not only in place of
+		// one. Until now it entered only where no v3 or v4 vector was, "since
+		// it would otherwise compete with the vector" (D71) -- and competing
+		// is what a rating of Red Hat's is for: the word is Red Hat's
+		// severity rating, by its own classification page, and its CVSS
+		// score is not. Dropped, ca-certificates CVE-2026-114406 was Red
+		// Hat's Critical and this database's "REDHAT medium (6.8)". Stored,
+		// Red Hat's rating is the higher of its word and its vector, as
+		// Oracle's has been since D74, and what Red Hat published is kept
+		// (D13). A word outside Red Hat's four is not stored: the table
+		// that bands a word is shared by every vendor, and "Urgent" or
+		// "High" written here would be read as Fedora's or Amazon's.
+		//
+		// The word is per product (branch review). One document rates each
+		// set of products in its own impact threat: CVE-2018-12359 is
+		// Critical for firefox and Important for thunderbird, and the first
+		// threat's word given to the whole record made thunderbird Critical.
+		// Each word goes to the keys its product ids resolve to, and where
+		// two products of one key are rated differently the key takes the
+		// higher: it is true of a build the key covers.
 		for _, th := range v.Threats {
-			if !scored && th.Category == "impact" && th.Details != "" {
-				sev = append(sev, advisory.Severity{Type: "VENDOR_WORD", Score: th.Details})
-				break
+			if th.Category != "impact" {
+				continue
+			}
+			w, ok := vendorWord(th.Details)
+			if !ok {
+				continue
+			}
+			if len(th.ProductIDs) == 0 {
+				// No product named: the word is the record's. No document
+				// measured writes one (306 of 306 impact threats name
+				// products); kept so one that does is not unrated.
+				if wordRank(w) > wordRank(recordWord) {
+					recordWord = w
+				}
+				continue
+			}
+			for _, id := range th.ProductIDs {
+				// isFixed false, as for a remediation: the id names what
+				// the word is attached to, never a build to store. (An id
+				// that does not resolve yields no key the record stores, so
+				// skipping it changes no result and a mutation dropping the
+				// skip survives; it keeps a word off the empty key.)
+				k, _, why := resolveProduct(id, false, cpe, hummingbirdPkgs)
+				if why != skipNone {
+					continue
+				}
+				if wordRank(w) > wordRank(words[k]) {
+					words[k] = w
+				}
 			}
 		}
 		for _, s := range v.Scores {
@@ -990,6 +1040,27 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		Severity: dedupeSeverity(sev),
 		Aliases:  []string{cve},
 	}
+	// Where every key the record stores carries the same word, which is
+	// nearly every document, the word is the record's and is stored once.
+	// Otherwise each entry carries its own beside the record's vectors (an
+	// entry's own severity replaces the record's for a finding on it, QA
+	// 2026-12-03 C9), and an entry Red Hat stated no word for carries none.
+	uniform := recordWord
+	for i, k := range order {
+		w := words[k]
+		if w == "" {
+			w = recordWord
+		}
+		if i == 0 {
+			uniform = w
+		} else if w != uniform {
+			uniform = ""
+			break
+		}
+	}
+	if len(order) > 0 && uniform != "" {
+		adv.Severity = dedupeSeverity(append(adv.Severity, advisory.Severity{Type: "VENDOR_WORD", Score: uniform}))
+	}
 	for _, k := range order {
 		// ModuleStream carries D80's stream, or "" for an ordinary entry —
 		// productKey.stream is already in the shape Affected.ModuleStream
@@ -1023,11 +1094,35 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			})
 			st.Unfixable++
 		}
+		if uniform == "" {
+			w := words[k]
+			if w == "" {
+				w = recordWord
+			}
+			if w != "" {
+				a.Severity = dedupeSeverity(append(append([]advisory.Severity{}, adv.Severity...), advisory.Severity{Type: "VENDOR_WORD", Score: w}))
+			}
+		}
 		adv.Affected = append(adv.Affected, a)
 		st.Affected++
 	}
 	st.Advisories++
 	return adv, true
+}
+
+// wordRank orders Red Hat's four words, "" below them all.
+func wordRank(w string) int {
+	switch w {
+	case "Critical":
+		return 4
+	case "Important":
+		return 3
+	case "Moderate":
+		return 2
+	case "Low":
+		return 1
+	}
+	return 0
 }
 
 func dedupeSeverity(in []advisory.Severity) []advisory.Severity {
@@ -1062,4 +1157,21 @@ func sortedKeys(m map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// vendorWord spells Red Hat's severity word the way severity.Of keys it
+// (Critical, Important, Moderate, Low), whatever case a document used, and
+// reports false for any other word.
+func vendorWord(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "Critical", true
+	case "important":
+		return "Important", true
+	case "moderate":
+		return "Moderate", true
+	case "low":
+		return "Low", true
+	}
+	return "", false
 }

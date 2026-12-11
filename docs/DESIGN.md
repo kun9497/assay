@@ -49,7 +49,7 @@ silently miss things.
 Go **binaries** and **directories** are read too — `debug/buildinfo` for the former,
 `go.mod` for the latter, with the Go toolchain itself matched as the package `stdlib`.
 
-Findings carry a severity band derived from the stored CVSS vector, and `--fail-on`,
+Findings carry a severity band derived from the stored CVSS vector or the vendor's own severity word, and `--fail-on`,
 `--fail-on-unknown` and `--fail-on-incomplete` turn that into an exit code CI can gate on.
 `--output json` gives a stable machine-readable document and `--explain <id>` prints why a
 single finding matched.
@@ -335,7 +335,7 @@ left to be discovered:
 | unrated findings | fold into the ordering | `unknown`, outside it — `--fail-on-unknown` only |
 | partial coverage | no gate | `--fail-on-incomplete[=any\|target]`, exit 2 |
 | explain | `grype explain` subcommand | `--explain <id>` flag on `scan` |
-| severity source | NVD, always, via the CVE alias | stored CVSS vectors, plus NVD when enabled |
+| severity source | NVD, always, via the CVE alias | stored CVSS vectors and vendor severity words, plus NVD when enabled |
 
 The severity divergence used to be the one worth knowing about, and closing it is what slice
 ⑦ was for. Measured on this repository's own binary: assay and grype find **the same three
@@ -1180,6 +1180,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] Red Hat's and SUSE's severity word is that vendor's rating beside its vector (D189) —
+      stored whether or not a vector exists, SUSE's read for the first time; 19 findings rise
+      on the audited images, none falls
 - [x] A CVE Debian's tracker calls undetermined keeps that state (D188) — read from the
       tracker at `db build`, a fifth `fixState`, reported and passed over by `--fail-on`;
       408 ranges on Debian 12 to 14; schema 34
@@ -1581,7 +1584,8 @@ plus one of its own: 0% of its archive carries a CVSS vector, so every AlmaLinux
 the vendor's own word (Critical/Important/Moderate/Low) rather than a score, and its CVE
 linkage runs through `related` rather than `aliases` or `upstream` — both stored losslessly
 and read correctly (D72), but worth knowing when a verdict is unusually word-shaped compared
-to a Red Hat or Rocky one.
+to a Rocky one. A Red Hat or SUSE rating is the higher of the vendor's word and its vector
+since D189.
 
 An Amazon verdict now reads AL2 core plus its 73 extras topics — docker, ecs, kernel
 livepatches and the rest — fetched and matched the same way (D78). What stays disclosed

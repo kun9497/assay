@@ -3107,6 +3107,11 @@ enters the maximum beside a vector in the same record; another source's rating s
 it (D25). `negligible` is Low, because None would say it was rated harmless. Derived at query
 time, so no rebuild is needed.
 
+**Revised (2026-12-11), a word beside a vector.** Decision 2 spoke of a feed without CVSS. A
+feed with both now stores both for Red Hat and SUSE as it has for Oracle since D74: the word
+is that vendor's rating beside its vector, per product where the vendor rates per product
+(D189).
+
 ---
 
 ### D72 — AlmaLinux, spending the two D71 decisions it could not ship without
@@ -8131,6 +8136,7 @@ Seven more mutations were run on the review's fixes, and all were caught:
 
 **Revised (QA 2026-11-20).** Red Hat's reader stores `cvss_v2` and, where no v3 or v4 vector is, the
 `impact` threat as the vendor's word (D71). Documents from before v3 were stored unrated.
+Since D189 (2026-12-11) the word is stored beside a v3 or v4 vector too.
 
 ---
 
@@ -11366,6 +11372,85 @@ floor on the count, as it does for Ubuntu's fix states (D157): the count is smal
 honestly as Debian resolves entries. The tracker document's terms of use were not
 established; OSV already redistributes a conversion of the same file, and one status flag per
 range is what is added.
+
+### D189 — Red Hat's and SUSE's severity word is stored as that vendor's rating, beside its vector
+
+**Decision (2026-12-11, the owner's, after seeing how both peers handle it).** The Red Hat
+provider stores the vendor's word (Critical, Important, Moderate, Low) whether or not the
+document carries a CVSS vector, and the SUSE provider, which read no word at all, reads
+SUSE's. A vendor's rating in a finding is then the higher of its word and its vector, and the
+finding's severity is still the highest across sources (D25). This revises D71 decision 2,
+which spoke only of a feed without CVSS, and makes Red Hat and SUSE do what Oracle has done
+since D74. No report field changes; bands and exit codes can.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10, where assay rated 19 rpm
+tuples below both. In every one Red Hat's word was above Red Hat's own vector, and the
+provider dropped the word wherever a v3 or v4 vector existed, "since it would otherwise
+compete with the vector". Competing is what a rating does. Red Hat's classification states
+that the four-point scale is its severity rating and that CVSS alone does not set it; the
+word is what Red Hat published (D13), and D25 cannot take the highest of a rating that was
+thrown away. `ca-certificates` CVE-2026-114406 is Red Hat's Critical, Trivy's and Grype's
+Critical, and was "REDHAT medium (6.8)" here. Of 38,880 Red Hat records in the database only
+6,574 held the word. SUSE's word was never read, and 14,683 of 52,000 SUSE records carried no
+severity at all: a finding on one was unrated, which no `--fail-on` band counts (D17), unless
+NVD had scored the CVE. Both peers use the vendor's word for these packages.
+
+**Checked against live documents (2026-12-11).** `ca-certificates` CVE-2026-114406: medium
+6.8 to critical. `krb5` CVE-2026-112315: medium 5.3 to high. `java-17-openjdk`
+CVE-2024-21011: low 3.7 to medium. SUSE CVE-2025-6020: its vector with `important` beside
+it, high. From the groundwork's replay of the stored scans, not a rebuilt database: 19
+findings rise on the audited images (12 low to medium, 5 medium to high, 2 medium to
+critical) and none falls; of 13,690 Red Hat CVEs published in 2026 with a word, 69 rise; in a
+sample of 300 SUSE records 36 rise and 19 go from unrated to rated.
+
+**What is stored.** A `VENDOR_WORD` entry, spelled the way the shared table keys it, from the
+vulnerability's `threats` of category `impact`. Red Hat rates per product: each impact
+threat names the products it covers, and its word goes to the keys those products resolve
+to. Where every key a record stores has the same word, which is nearly every document, the
+word is stored once on the record; otherwise each entry carries its own beside the record's
+vectors, and an entry Red Hat stated no word for carries none. Two builds of one key rated
+differently give the key the higher word. SUSE's threat names no product and its word is the
+record's, taken from the document's `aggregate_severity` where the vulnerability states
+none. SUSE
+writes lower case; stored that way `critical` and `low` would be read by the table kept for
+Canonical's priorities, which stands in for a vector and never beside one, and `important`
+and `moderate` by nothing. A word outside the vendor's four is not stored: the table that
+bands a word is shared by every vendor, and `Urgent` or `High` under Red Hat's name would be
+read as Fedora's or Amazon's. Until now Red Hat's provider stored such a word as written
+where there was no vector; none is known to exist.
+
+**What does not change.** A vector above the word stays: Red Hat's own vector is above its
+word on 209 of the audited RHEL findings, and those and the 180 where only NVD is higher are
+D25's highest-across-sources, not this. A vector of 0.0 beside a word no longer makes the
+vendor's rating `none` (gnutls CVE-2026-67693 read "REDHAT none (0.0)" in the database of
+2026-12-09; Red Hat has since revised that document to Low with no vector). Ubuntu is unchanged: Canonical's priority still stands in for a vector only
+(D71 revised 2026-11-23), because Canonical says it schedules fixes and does not rate
+severity.
+
+**What a reader sees.** A band that rises, on the `REDHAT` or `SUSE` row of `ratings[]`,
+with the word's representative score (Critical 9.0, Important 7.0, Moderate 4.0, Low 0.1),
+which the vendor did not publish as a number. That is how a word-derived rating has always
+been printed for AlmaLinux, Oracle, Amazon and Azure Linux; it is wrong in the same way for
+all of them and is not fixed here. A SUSE finding that was unrated can now reach a band, so a
+pipeline on `--fail-on` can newly exit 1. The change arrives with the database, not the
+binary: a released binary reading a database built this way shows the same bands.
+
+**Found by the review of the branch, and fixed in it.** The first build gave the first
+impact threat's word to the whole record, on a check of 18 documents that each held one
+value. Red Hat's threats name products, and in a sample of 2,400 documents 34 state more
+than one word, 13 of them with a lower word first: CVE-2018-12359 is Critical for firefox
+and Important for thunderbird, and thunderbird was made Critical; CVE-2026-66046 is Low for
+the firefox and thunderbird that bundle expat and Important for expat, and expat was given
+Low. The word is now per product, as above. The review's sample of 807 SUSE documents found
+one impact threat per document, no product ids, and no disagreement with
+`aggregate_severity`. Also: D71 and D156 still stated the old rule with no note, and
+`docs/DESIGN.md` still said bands come from the CVSS vector and that only an AlmaLinux
+verdict is word-shaped.
+
+**Not measured.** No database was rebuilt and rescanned; the counts above are a replay, made
+before the word was per product. Entries that carry their own severity repeat the record's
+vectors, in the one or two documents in a hundred that rate products differently; the size
+that adds to the database was not measured. No SLES image was among the audited ones.
 
 ## 6. Benchmarking notes
 
