@@ -1113,7 +1113,7 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
-- [x] `--list-all-pkgs` (D194) — JSON 보고서가 비교한 모든 패키지를 나열함; 옵트인, JSON 전용,
+- [x] `--list-all-pkgs` (D194) — JSON 보고서가 스캔이 카탈로그한 모든 패키지를 나열함; 옵트인, JSON 전용,
       스키마 38
 - [x] 이미지 스캔이 Java 아카이브 안의 Maven 패키지를 읽음 (D193) — 레이어 스트림에서
       `pom.properties`로 앞에서 뒤로, 중첩된 아카이브 포함, 붙들지 않음; 신원이 없는 아카이브는

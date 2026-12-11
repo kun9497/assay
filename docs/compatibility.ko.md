@@ -164,7 +164,7 @@
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
 - 스키마 38 (추가): `packages[]`(D194)는 스캔을 `--list-all-pkgs`로 실행했을 때만 있으며, 매처에 넘긴
-  모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, 위치 순으로 정렬해 담습니다.
+  모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, purl, 그다음 레코드의 나머지 순으로 정렬해 담습니다.
   플래그를 주었는데 카탈로그된 것이 없으면 빈 배열로 있고, 플래그가 없으면 없습니다.
 - 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
   `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
