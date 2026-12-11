@@ -228,7 +228,7 @@ func d187Inventory(t *testing.T, layers ...[]probeLayerEntry) ([]string, int, *s
 	for i, es := range layers {
 		img.Layers = append(img.Layers, layerWithModes(t, "sha256:layer"+string(rune('a'+i)), es))
 	}
-	pkgs, stats, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	pkgs, stats, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

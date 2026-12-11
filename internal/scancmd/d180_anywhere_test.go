@@ -25,7 +25,7 @@ func d180Inventory(t *testing.T, layers ...[]probeLayerEntry) ([]string, int) {
 	for i, es := range layers {
 		img.Layers = append(img.Layers, layerWithModes(t, "sha256:layer"+string(rune('a'+i)), es))
 	}
-	pkgs, stats, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	pkgs, stats, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestProbes_D180_HardlinkedManifestsAreRead(t *testing.T) {
 	t.Run("a link whose target is not in the image is unread, not silent", func(t *testing.T) {
 		img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
 			{name: npmName, link: "root/store/gone", hard: true}})}}
-		pkgs, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+		pkgs, _, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -568,7 +568,7 @@ func TestProbes_D180_PackagesOutsideTheRootsCarryTheirLayer(t *testing.T) {
 			{name: "app/node_modules/linked/package.json", link: "root/store/9e", hard: true},
 			{name: "opt/venv/lib/python3.12/site-packages/pylinked-1.0.dist-info/METADATA", link: "root/cache/m", hard: true}}),
 	}}
-	pkgs, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	pkgs, _, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +590,7 @@ func TestProbes_D180_AnUnresolvedHardlinkMarksItsOwnEcosystem(t *testing.T) {
 	const py = "opt/venv/lib/python3.12/site-packages/gone-1.0.dist-info/METADATA"
 	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
 		{name: py, link: "root/cache/gone", hard: true}})}}
-	_, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	_, _, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,7 +625,7 @@ func TestProbes_D180_OversizePythonMetadataIsDeclinedOutsideTheRoots(t *testing.
 	// Declined is not unread: nothing is listed and the record stays read,
 	// as for the oversize regular file beside it.
 	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", entries)}}
-	_, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	_, _, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +651,7 @@ func TestProbes_D180_ArchivesByHardlinkAndInBinDirectories(t *testing.T) {
 		{name: "app/lib/a.jar", link: "root/m2/a.jar", hard: true},
 		{name: "usr/bin/tool.jar", body: bin, mode: 0o755},
 	})}}
-	pkgs, _, scope, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	pkgs, _, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +777,7 @@ func TestProbes_D180_TwoRootNamesForOneFileAreOnePackage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", tc.entries)}}
-			pkgs, stats, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+			pkgs, stats, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

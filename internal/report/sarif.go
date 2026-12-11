@@ -305,6 +305,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			if line := UnversionedGoLine(s); line != "" {
 				msg += " Also: " + line + "."
 			}
+			if line := UnpackagedRuntimesLine(s); line != "" {
+				msg += " Also: " + line + "."
+			}
 		}
 		locations := targetLocations("image")
 		results = append(results, sarifResult{

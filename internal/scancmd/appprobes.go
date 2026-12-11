@@ -99,7 +99,7 @@ func isELF(head []byte) bool {
 // owned is the file ownership the OS database already yielded (rpm, apk);
 // osPkgs the OS inventory, for the dpkg and pacman lists this pass reads
 // (D162). Both may be nil: the probes then locate without an owner.
-func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, error) {
+func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, []report.RuntimeRecord, error) {
 	var (
 		pkgs  []pkgmeta.Package
 		stats cyclonedx.Stats
@@ -129,7 +129,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// returned; wideCandidate adds the manifests outside them.
 	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, countedUnread, goDigest)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
+		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
 	// The link rules below were written for the three npm roots and stay
 	// theirs (D180 rule 3): they are handed exactly the links the rooted
@@ -164,7 +164,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// directories the fixed paths lead to: no wider search of the image.
 	extra, unreadRoots, err := readPhysicalRoots(ctx, img, files, links, owned.layerOf)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("application probes: %w", err)
+		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
 
 	if owned == nil {
@@ -279,7 +279,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		// scan, as it does everywhere.
 		got, declined, err := img.HardlinkedFiles(ctx, want, pythoninstalled.IsMetadataAnywhere)
 		if err != nil {
-			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
+			return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
 		}
 		names := make([]string, 0, len(want))
 		for name := range want {
@@ -385,7 +385,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	claimed := map[string]bool{}
 	unresolvedNpm, aliases, err := resolveNpmLinks(ctx, img, links, npmFiles, layerOf, owned.layerOf, extra, claimed)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, err
+		return nil, cyclonedx.Stats{}, nil, nil, err
 	}
 	// One install, one package (D180): a manifest a root's link led to is
 	// the package at the root's name. The same file, read by the wide match
@@ -500,6 +500,21 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// goUnversioned names the binaries no OS package owns whose main module
 	// states no version (D183), as "path (module)".
 	var goUnversioned []string
+	// runtimes is D191's list: interpreters no OS package installed, by
+	// path.
+	runtimes := map[string]report.RuntimeRecord{}
+	noteRuntime := func(p, diffID, version string) {
+		kind := runtimeKind(p)
+		if kind == "" {
+			return
+		}
+		// One an OS package installed is in the OS inventory, under the
+		// package's own name and version, and is judged there.
+		if _, ok := owned.lookup(p, diffID); ok {
+			return
+		}
+		runtimes[p] = report.RuntimeRecord{Name: kind, Version: version, Path: p}
+	}
 	for _, b := range bins {
 		var (
 			t        pkgmeta.Target
@@ -508,6 +523,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			mainName string
 		)
 		switch {
+		case bytes.HasPrefix(b.file.Data, []byte(runtimeTag)):
+			// D191, read as a stream: an ELF executable named as a runtime
+			// that is not a Go binary.
+			noteRuntime(b.path, b.file.DiffID, string(b.file.Data[len(runtimeTag):]))
+			continue
 		case bytes.HasPrefix(b.file.Data, []byte(goUnreadTag)), bytes.HasPrefix(b.file.Data, []byte(goInfoTag)):
 			// Read as a stream: outside the bin directories, or in one and
 			// over the per-file limit.
@@ -556,6 +576,14 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// program, a stripped runtime -- and so not a package: skipped
 			// without a count, the way a non-ELF executable was skipped at
 			// the sniff.
+			//
+			// D191: unless its name is a language runtime's. Held whole (a
+			// bin directory's own child), so its version is read from the
+			// bytes in hand; it is an ELF, the sniff admitted nothing else
+			// here, and it is no Go program that happens to be called node.
+			if kind := runtimeKind(b.path); kind != "" && !bytes.HasPrefix(b.file.Data, []byte(goInfoTag)) {
+				noteRuntime(b.path, b.file.DiffID, runtimeVersion(kind, b.file.Data))
+			}
 			continue
 		}
 		goFound = true
@@ -647,7 +675,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	}
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
-	return pkgs, stats, scope, nil
+	return pkgs, stats, scope, runtimeRecords(runtimes), nil
 }
 
 // probeCandidate is the one pass's match: a package.json anywhere under an
@@ -818,6 +846,10 @@ func presenceOnly(name string) bool {
 const (
 	goInfoTag   = "assay-go-buildinfo\x00"
 	goUnreadTag = "assay-go-unread\x00"
+	// runtimeTag marks an executable named as a language runtime (D191)
+	// that is an ELF and no Go binary; what follows is the version its
+	// bytes state, or nothing.
+	runtimeTag = "assay-runtime\x00"
 )
 
 // isBinDirChild reports whether name is a direct child of a bin directory.
@@ -865,12 +897,26 @@ func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 		return nil
 	}
 	return func(r io.Reader) ([]byte, bool) {
+		// D191: a file named as a runtime is watched as it is read, for the
+		// ELF magic and the version its bytes state.
+		var scan *runtimeScan
+		if kind := runtimeKind(name); kind != "" {
+			scan = &runtimeScan{kind: kind}
+			r = io.TeeReader(r, scan)
+		}
 		vers, mod, err := gobinary.ReadStream(r)
 		switch {
 		case err == nil:
 			return []byte(goInfoTag + vers + "\x00" + mod), true
 		case errors.Is(err, gobinary.ErrNotStreamable):
 			return []byte(goUnreadTag + err.Error()), true
+		}
+		if scan != nil {
+			// The Go reader stops where it can tell; the version may be
+			// anywhere in the file.
+			if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
+				return []byte(runtimeTag + scan.version), true
+			}
 		}
 		return nil, false
 	}
@@ -1789,6 +1835,9 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 		"for those (D70, D180)")
 	if line := report.UnversionedGoLine(s); line != "" {
 		// The paths and module names are the image's own text.
+		fmt.Fprintln(w, "note: "+report.Text(line))
+	}
+	if line := report.UnpackagedRuntimesLine(s); line != "" {
 		fmt.Fprintln(w, "note: "+report.Text(line))
 	}
 }

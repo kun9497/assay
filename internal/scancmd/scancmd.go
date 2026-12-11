@@ -2160,7 +2160,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	// Bitnami halves for D99's reason. An installed package.json the npm
 	// probe could not turn into a package is a component whose version is
 	// unknown (D36) and is counted with the damaged headers below.
-	appPkgs, appStats, appScope, err := catalogApplicationProbes(ctx, img, owned, pkgs)
+	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, pkgs)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
 	}
@@ -2223,6 +2223,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		Bitnami:             bitnamiScope,
 		ApplicationPackages: report.ScopePartial,
 		ApplicationScope:    appScope,
+		UnpackagedRuntimes:  appRuntimes,
 	}
 
 	// A record whose header could not be read is a package whose version we do

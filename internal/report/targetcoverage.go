@@ -108,6 +108,44 @@ type InventoryScopeRecord struct {
 	// is partial, so a consumer can tell "npm was probed at these roots and
 	// held nothing" from "Python was not looked at".
 	ApplicationScope []ApplicationScopeRecord `json:"applicationScope,omitempty"`
+	// UnpackagedRuntimes (schema 35, D191) lists the language runtimes the
+	// image holds that no OS package installed: Node.js, PHP and Python
+	// executables by name. They are in no inventory and were compared with
+	// no advisory. The list is what was recognised, never every runtime:
+	// one under another name is not in it.
+	UnpackagedRuntimes []RuntimeRecord `json:"unpackagedRuntimes,omitempty"`
+}
+
+// RuntimeRecord is one such runtime: which, the version its executable
+// states ("" when it states none this reads), and where it is.
+type RuntimeRecord struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	Path    string `json:"path"`
+}
+
+// UnpackagedRuntimesLine is the sentence for D191's list, or "" when it is
+// empty. Ten are named, as for the unversioned Go binaries.
+func UnpackagedRuntimesLine(s *InventoryScopeRecord) string {
+	if s == nil || len(s.UnpackagedRuntimes) == 0 {
+		return ""
+	}
+	shown := s.UnpackagedRuntimes
+	more := ""
+	if len(shown) > 10 {
+		more = fmt.Sprintf(" and %d more", len(shown)-10)
+		shown = shown[:10]
+	}
+	parts := make([]string, 0, len(shown))
+	for _, r := range shown {
+		name := r.Name
+		if r.Version != "" {
+			name += " " + r.Version
+		}
+		parts = append(parts, name+" ("+r.Path+")")
+	}
+	return fmt.Sprintf("%d language runtime(s) not installed by an OS package were found and compared with no advisory: %s%s",
+		len(s.UnpackagedRuntimes), strings.Join(parts, ", "), more)
 }
 
 // ApplicationScopeRecord is one ecosystem's share of an image's application

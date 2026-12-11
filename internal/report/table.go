@@ -493,6 +493,11 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	if line := unreadArchivesLine(cov.InventoryScope); line != "" {
 		fmt.Fprintln(w, line)
 	}
+	// D191, for the same reason: a runtime nothing judged is not a clean
+	// result. The path and version are the image's own text.
+	if line := UnpackagedRuntimesLine(cov.InventoryScope); line != "" {
+		fmt.Fprintln(w, "not checked: "+Text(line))
+	}
 
 	// Suppressed findings are shown, never dropped (matcher.Result.Suppressed's
 	// own reasoning): a distinct block naming each waived finding and the
