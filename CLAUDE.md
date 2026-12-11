@@ -159,7 +159,8 @@ the gate is still the highest across sources (D25). Since D193 the image scan re
 packages in Java archives from the layer stream (`jar.ReadStream`: forward over the local
 headers, held to the central directory, nested archives by `Parse`'s rules); an archive with
 no `pom.properties` is counted not evaluated, one that cannot be read forward is listed
-unread (schema 37). Findings
+unread (schema 37). Since D194 `--list-all-pkgs` adds `packages[]`, the inventory handed to
+the matcher, to the JSON report (opt-in, JSON only, schema 38). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

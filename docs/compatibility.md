@@ -183,6 +183,10 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 38 (additive): `packages[]` (D194), present only when the scan was run with
+  `--list-all-pkgs`: every package handed to the matcher, in the shape of a finding's
+  `package`, ordered by ecosystem, name, version and location. Present and empty when the
+  flag was given and nothing was cataloged; absent without the flag.
 - Schema 37 (a changed meaning): on the Maven record of
   `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was
   always `not-read`, `archives` is still the number of Java archives the image holds (those

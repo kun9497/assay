@@ -1181,6 +1181,8 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] `--list-all-pkgs` (D194) — the JSON report lists every package that was compared;
+      opt-in, JSON only, schema 38
 - [x] The image scan reads Maven packages inside Java archives (D193) — forward from the
       layer stream by `pom.properties`, nested archives included, never held; an archive with
       no identity counted not evaluated, one unreadable listed unread; schema 37
