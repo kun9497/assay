@@ -41,6 +41,13 @@
 
 ### Added
 
+- **OSV의 Alpine 피드에 없는 Alpine 수정(D190). 플래그를 바꾸지 않아도 Alpine 스캔에 finding이 늘 수
+  있습니다.** OSV는 Alpine의 보안 데이터베이스를 변환하며, CVE가 아직 NVD에 없을 때, 행의 두 번째 CVE일 때,
+  행의 버전이 OSV의 패턴에 맞지 않을 때 수정을 버립니다. `db build`는 이제 피드 옆에서 Alpine의 secdb를 읽고
+  빠진 것을 더합니다. 측정한 날 레코드 189개에 수정 쌍 631개이며, 그 가운데 195개가 Alpine 3.25에 있고
+  `libpng` CVE-2026-46675도 그중 하나입니다. 이것들은 `ALPINE-SECDB-<CVE>` 아래 저장되고 처음에는 대부분
+  등급이 없어서 `--fail-on-unknown`을 걸고 `--fail-on <band>`는 걸지 않습니다.
+  `ALPINE_SECDB_ENABLE=0`이면 그것 없이 빌드합니다. 변경은 데이터베이스와 함께 옵니다.
 - **이미지 스캔이 이미지에 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다(D187). 플래그를
   바꾸지 않아도 finding, 심각도 게이트, 불완전 검사 수가 달라질 수 있습니다.** 지금까지 셋 중 어느 것도
   이미지 안에서 읽지 않았고, 범위 노트도 그렇게 말하지 않았습니다. 측정 결과: `fluent/fluentd:v1.16.5-1.0`은
