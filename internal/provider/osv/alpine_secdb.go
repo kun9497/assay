@@ -136,6 +136,9 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 	}
 	var keys []string
 	for k := range covered {
+		// (covered is the Alpine archive's own keys, all of this shape, so
+		// the test changes nothing today and a mutation dropping it
+		// survives; it keeps a key of another shape from becoming a URL.)
 		if strings.HasPrefix(k, "Alpine:v") {
 			keys = append(keys, k)
 		}

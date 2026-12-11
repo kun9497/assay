@@ -279,3 +279,35 @@ func TestAlpineCoverage_Observe(t *testing.T) {
 	var none *alpineCoverage
 	none.observe([]byte(`{}`)) // nil-safe
 }
+
+// What a supplement record is: the archive's shape, so everything that
+// reads an ALPINE-CVE record reads this one. The CVE is in upstream, which
+// is what joins it to a rating and to another database's record.
+func TestFetch_D190_TheRecordIsShapedLikeTheArchives(t *testing.T) {
+	records, main321 := alpineFixture(10)
+	srv, _ := alpineServer(t, records, map[string]string{"/v3.21/main.json": secdbJSON(map[string]map[string][]string{
+		"aom": main321, "libpng": {"1.6.59-r0": {"CVE-2026-46675"}}})})
+	p := New([]string{"Alpine"}, srv.URL).WithAlpineSecDB(true)
+	p.alpineSecDBURL = srv.URL
+	var got *advisory.Advisory
+	if _, err := p.Fetch(context.Background(), func(a advisory.Advisory) error {
+		if a.ID == "ALPINE-SECDB-CVE-2026-46675" {
+			got = &a
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		t.Fatal("no supplement record")
+	}
+	if got.Database != "ALPINE" || len(got.Upstream) != 1 || got.Upstream[0] != "CVE-2026-46675" || len(got.Aliases) != 0 ||
+		got.Kind != advisory.KindVulnerability || !strings.Contains(got.Summary, "secdb") || !strings.Contains(got.Summary, "CVE-2026-46675") ||
+		got.Modified.Format("2006-01-02") != "2026-12-04" {
+		t.Errorf("record = %+v", *got)
+	}
+	if len(got.Affected) != 1 || len(got.Affected[0].Ranges) != 1 || got.Affected[0].Ranges[0].Type != advisory.RangeEcosystem ||
+		len(got.Affected[0].Ranges[0].Events) != 2 || got.Affected[0].Ranges[0].Events[0].Introduced != "0" || got.Affected[0].Ranges[0].Events[1].Fixed != "1.6.59-r0" {
+		t.Errorf("affected = %+v", got.Affected)
+	}
+}
