@@ -140,7 +140,7 @@ func TestProbes_D191_WhichFilesAreRuntimes(t *testing.T) {
 func TestRuntimeScan(t *testing.T) {
 	// The last number has two digits: cut between them, a piece ends on a
 	// version that is not the whole of it (branch review: 20.12.1).
-	data := append(append([]byte("\x7fELF"), bytes.Repeat([]byte{'a'}, 5000)...), []byte("node.js/v20.12.10 and later node.js/v99.0.0")...)
+	data := append(append([]byte("\x7fELF"), bytes.Repeat([]byte{'a'}, 5000)...), []byte("node.js/v20.12.10 and later node.js/v99.0.0, and then a good deal more of the file after both of them")...)
 	for _, chunk := range []int{1, 3, 7, 64, 100, 4096, len(data)} {
 		s := &runtimeScan{kind: "Node.js"}
 		for i := 0; i < len(data); i += chunk {
@@ -235,5 +235,16 @@ func TestRun_D191_NotListedWhereOwnershipIsUnknownOrBitnamis(t *testing.T) {
 	Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut)
 	if !strings.Contains(errOut.String(), "Node.js 20.12.1 (opt/app/bin/node)") {
 		t.Errorf("control: the unpackaged node was not listed:\n%s", errOut.String())
+	}
+}
+
+// A runtime's version is read by its own phrase: a PHP build that mentions
+// Node's, or the other way round, is not given the other's number.
+func TestRuntimeVersion_ByItsOwnPhrase(t *testing.T) {
+	data := []byte("node.js/v1.2.3 ... X-Powered-By: PHP/8.2.27 ...")
+	for kind, want := range map[string]string{"Node.js": "1.2.3", "PHP": "8.2.27", "Python": "", "Ruby": ""} {
+		if got := runtimeVersion(kind, data); got != want {
+			t.Errorf("%s: version %q, want %q", kind, got, want)
+		}
 	}
 }
