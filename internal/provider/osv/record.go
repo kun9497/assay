@@ -73,6 +73,8 @@ type rawEvent struct {
 type rawSeverity struct {
 	Type  string `json:"type"`
 	Score string `json:"score"`
+	// Source is not in OSV's schema; Ubuntu writes it on every entry (D192).
+	Source string `json:"source"`
 }
 
 // mainlineUbuntuKey is the only Ubuntu shape this build ingests: a long-term
@@ -375,7 +377,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 		out.Related = r.Related
 	}
 	for _, sev := range r.Severity {
-		out.Severity = append(out.Severity, advisory.Severity{Type: sev.Type, Score: sev.Score})
+		out.Severity = append(out.Severity, advisory.Severity{Type: sev.Type, Score: sev.Score, Source: sev.Source})
 	}
 	// OSV 1.5 moved severity onto each affected entry for a record that rates
 	// them separately, and Bitnami rates only there, so every Bitnami advisory
@@ -743,7 +745,7 @@ func entrySeverity(perEntry bool, raw []rawSeverity) []advisory.Severity {
 	for _, sev := range raw {
 		if !seen[sev] {
 			seen[sev] = true
-			out = append(out, advisory.Severity{Type: sev.Type, Score: sev.Score})
+			out = append(out, advisory.Severity{Type: sev.Type, Score: sev.Score, Source: sev.Source})
 		}
 	}
 	return out

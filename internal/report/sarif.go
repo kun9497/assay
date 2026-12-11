@@ -722,6 +722,13 @@ func helpText(f matcher.Finding) string {
 			}
 			fmt.Fprintf(&b, "  %s %s: %s, %s\n", r.Database, r.AdvisoryID, r.Severity, fixed)
 			// QA 2026-12-04 H5: who scored each of an NVD rating's vectors.
+			// D192: the same lines --explain prints, the unattributed NVD
+			// rating's included.
+			if len(r.Assessments) == 0 {
+				for _, line := range assessmentLines(r) {
+					b.WriteString(line + "\n")
+				}
+			}
 			for _, a := range r.Assessments {
 				fmt.Fprintf(&b, "    scored by %s (%s): %s\n", orDash(a.Scorer), orDash(a.Type), formatSeverity(a.Severity, a.Score))
 			}

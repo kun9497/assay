@@ -8,6 +8,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/matcher"
+	"github.com/kun9497/assay/internal/severity"
 )
 
 // Explain writes a human-readable account of every finding in res whose
@@ -383,6 +384,10 @@ func ratingLine(r matcher.Rating) string {
 		// D156: the band rests on the older metric NVD never replaced.
 		line += "  (CVSS v2)"
 	}
+	if r.Word != "" {
+		// D192: the number is the band's, not one the vendor published.
+		line += "  (the vendor's word, " + r.Word + "; the score stands for the band)"
+	}
 	if r.URL != "" {
 		line += "  " + r.URL
 	}
@@ -396,6 +401,12 @@ func ratingLine(r matcher.Rating) string {
 // under that line so it reads as the rating's breakdown, not as another
 // source.
 func assessmentLines(r matcher.Rating) []string {
+	if len(r.Assessments) == 0 && r.Database == "NVD" && !r.NoSeverityOpinion && r.Severity != severity.Unknown {
+		// D192. NVD distributes NIST's own score and other scorers' (a CNA,
+		// CISA's ADP). A rating stored before scorers were recorded cannot
+		// say which this is, and printed bare it read as NIST's.
+		return []string{"    scorer not recorded: NVD distributed this score; whether NIST or another scorer wrote it was not stored"}
+	}
 	out := make([]string, 0, len(r.Assessments))
 	for _, a := range r.Assessments {
 		out = append(out, fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",

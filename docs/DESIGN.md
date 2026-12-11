@@ -1180,6 +1180,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] A rating says whose score it shows (D192) — a record's own severity labels kept
+      (`Severity.Source`), `vendorWord` where a word set the band, "scorer not recorded" on an
+      unattributed NVD rating; no band moves; schema 36
 - [x] An image scan names the language runtimes no OS package installed (D191) — Node.js,
       PHP and Python executables by name, with the version the file states; listed, compared
       with no advisory; schema 35

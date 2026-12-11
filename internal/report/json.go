@@ -72,7 +72,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 35
+const schemaVersion = 36
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -402,7 +402,17 @@ type RatingRecord struct {
 	// omitempty, for the EPSS/KEV reason: only NVD's rows carry it, and a
 	// database built before the field yields none - absent means "not
 	// attributed", never "nobody scored this".
+	//
+	// Since schema 36 (D192) a matched record's rating carries them too,
+	// where the record itself says who wrote each entry: Ubuntu's records
+	// label a vector "NVD" or "CNA" and their own priority "SELF", as
+	// written. On such a row `type` is absent.
 	Assessments []AssessmentRecord `json:"assessments,omitempty"`
+	// VendorWord (schema 36, D192) is the vendor's severity word when that
+	// word, and no CVSS vector, set Severity. Score is then the number the
+	// band stands at (Critical 9.0, Important 7.0, Moderate 4.0, Low 0.1),
+	// which the vendor did not publish.
+	VendorWord string `json:"vendorWord,omitempty"`
 }
 
 // AssessmentRecord is one scorer's CVSS metric (schema 26). Severity and
@@ -622,6 +632,7 @@ func findingRecord(f matcher.Finding) FindingRecord {
 			KEVRansomware:  r.KEVRansomware,
 			CVSSv2:         r.FromCVSSv2,
 			Assessments:    assessmentRecords(r.Assessments),
+			VendorWord:     r.Word,
 		})
 	}
 	// Same reasoning as ratings above: an empty result encodes as

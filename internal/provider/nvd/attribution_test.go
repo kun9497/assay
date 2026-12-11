@@ -128,8 +128,8 @@ func TestScan_NVDRatingNamesEachScorer(t *testing.T) {
 		t.Fatalf("exit %d, want 0\n%s", rc, diag)
 	}
 	doc, r := nvdRating(t, out)
-	if doc.SchemaVersion != 35 {
-		t.Errorf("schemaVersion = %d, want 35", doc.SchemaVersion)
+	if doc.SchemaVersion != 36 {
+		t.Errorf("schemaVersion = %d, want 36", doc.SchemaVersion)
 	}
 	// The rating row and the finding are what schema 25 said: the highest
 	// across the vectors (D25), unchanged by attribution.

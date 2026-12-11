@@ -415,6 +415,41 @@ so a fix will show up as agree rising, not as a breach.
 
 ---
 
+### Severity: the highest across sources, against the vendor's own word
+
+**Open, recorded 2026-12-11 at the owner's direction.** A finding's band is the highest any
+source gives it (D25). Trivy and Grype take the distribution's own word for a distribution's
+package. The comparison of 2026-12-10 measured what that difference is.
+
+- On 4,207 tuples all three report, assay's band is above both peers on 1,130 (27%) and
+  below both on 43.
+- `ubi9-minimal`: 43 critical findings in assay, 1 in each peer. Red Hat's word for the 43
+  is moderate on 21, important on 12, low on 10.
+- What sets assay's band on the 1,130: NIST's own score on 416, CISA-ADP's alone on 275, the
+  CNA's alone on 162, Red Hat's own vector on 117, and on 153 another CVE of the same Ubuntu
+  notice (closed by D172's revision).
+- Of the 275 that CISA-ADP decides, 248 have no NIST score at all.
+
+**Why it is not changed.** D25 was decided on the opposite failure: one source's silence or
+low rating hiding another's high one, resolved by arrival order. Taking the vendor's word
+would lower 1,061 of the 1,130, 739 of them out of `--fail-on high` and 183 out of
+`--fail-on critical`. A vendor's word is about its build and its defaults (Debian's
+`unimportant`, Canonical's priority, which Canonical says schedules fixes and is not a
+severity), and CVE-2026-31789 would go from NIST's 9.8 to low. Excluding the scores NVD only
+distributes instead would send 464 findings to unrated, which no band gate counts (D17).
+
+**What has been done instead.** The vendor's word now enters the maximum where it had been
+dropped (D189), so assay is no longer below the vendor. Every rating says whose score it
+shows (D192), so a reader can see that a critical is CISA's and the distribution says low.
+
+**Revisit when** a user asks for a gate on the distribution's own rating; or when the
+difference is shown to cost more than it protects, for example a measured rate of findings
+gated at critical that the distribution, NIST and the CNA all rate lower. The options
+measured, for whoever takes it up: cap the band at the vendor's word for that vendor's
+packages (1,061 down); let NIST's score take precedence over a CNA's or ADP's inside the NVD
+rating (24 down); leave CISA-ADP out of the NVD rating (177 down, 181 to unrated); or keep
+the gate and add an opt-in flag for the first.
+
 ### Ecosystem coverage against grype — the gap, remeasured
 
 **Narrowed by D191 (2026-12-11).** A language runtime built from source (the `node`, `php` and

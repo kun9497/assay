@@ -68,8 +68,8 @@ func TestRun_D179_JSONCarriesTheAlpineScope(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &doc); err != nil {
 		t.Fatalf("JSON does not parse: %v", err)
 	}
-	if doc.SchemaVersion != 35 {
-		t.Errorf("schemaVersion = %d, want 35", doc.SchemaVersion)
+	if doc.SchemaVersion != 36 {
+		t.Errorf("schemaVersion = %d, want 36", doc.SchemaVersion)
 	}
 	if len(doc.AssessmentScope) != 1 {
 		t.Fatalf("assessmentScope = %+v, want one record", doc.AssessmentScope)

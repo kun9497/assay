@@ -255,6 +255,13 @@ type Event struct {
 type Severity struct {
 	Type  string `json:"type"`  // CVSS_V2 | CVSS_V3 | CVSS_V4
 	Score string `json:"score"` // the vector string
+	// Source is who the record says wrote this entry, where it says (D192).
+	// Ubuntu's OSV records label each one: "NVD" or "CNA" on a vector it
+	// copied, "SELF" on its own priority word. Dropped until now, every
+	// vector in a distribution's record was shown as that distribution's
+	// score: "UBUNTU critical (9.8)" for NVD's vector, beside Ubuntu's own
+	// "low". Kept as written (D13); nothing reads it to decide a band.
+	Source string `json:"source,omitempty"`
 }
 
 // Rating is one authority's assessment of one CVE, stored independently of

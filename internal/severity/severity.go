@@ -131,6 +131,45 @@ func Highest(vectors []string) (Band, float64) {
 	return band, score
 }
 
+// BandingWord is the vendor's word that set the band HighestDetail returns
+// for vectors, or "" when a CVSS vector set it (D192). A word bands through
+// a representative score -- Critical is 9.0 -- which the vendor never
+// published as a number; a renderer that prints the score owes the reader
+// the word it stands for. At equal scores the vector is the answer: it is
+// the number someone actually stated.
+func BandingWord(vectors []string) string {
+	best, bestScore, word := Unknown, 0.0, ""
+	for _, v := range vectors {
+		band, score, err := Of(v)
+		if err != nil {
+			continue
+		}
+		isWord := !strings.HasPrefix(v, "CVSS:")
+		if best == Unknown || score > bestScore || (score == bestScore && word != "" && !isWord) {
+			best, bestScore = band, score
+			word = ""
+			if isWord {
+				word = v
+			}
+		}
+	}
+	if best != Unknown {
+		return word
+	}
+	for _, v := range vectors {
+		if _, _, ok := scoreV2(v); ok {
+			return ""
+		}
+	}
+	// Canonical's priority, the last fallback: the highest of them.
+	for _, v := range vectors {
+		if p, ok := ubuntuPriorities[v]; ok && (word == "" || p.score > bestScore) {
+			bestScore, word = p.score, v
+		}
+	}
+	return word
+}
+
 // HighestDetail is Highest, and also says whether the answer came from a
 // CVSS v2 vector (D156).
 //

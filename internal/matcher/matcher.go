@@ -290,8 +290,15 @@ type Rating struct {
 	// Secondary arrive under one Database ("NVD"), and Severity/Score above
 	// are the highest across them, as before. Display only - nothing reads it
 	// to decide a band, so the verdict is exactly what it was without it.
-	// Empty for every OSV record and for a database built before the field.
+	// Empty for a database built before the field. Since D192 a matched
+	// record's rating carries them too, where the record says who wrote each
+	// of its entries (Ubuntu's does): the vectors it copied from NVD or the
+	// CNA, and its own word.
 	Assessments []Assessment
+	// Word is the vendor's severity word when that word, and no vector, set
+	// Severity (D192): Score is then the band's representative number, which
+	// the vendor did not publish.
+	Word string
 }
 
 // Assessment is one scorer's vector with the band derived from it at query
@@ -1334,6 +1341,9 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							Fixed:      ratingEv.Fixed,
 							FixState:   fixStateOf(ratingEv),
 						}
+						// D192: who wrote each entry, where the record says,
+						// and the word a word-derived score stands for.
+						r.Assessments, r.Word = recordAttribution(a.Severity, fromV2)
 						idx := -1
 						for _, g := range groupsOf(group, ids) {
 							if idx == -1 {
@@ -1960,6 +1970,39 @@ func memoHighest(memo map[string]sevScore, vectors []string) (severity.Band, flo
 	b, s, v2 := severity.HighestDetail(vectors)
 	memo[key] = sevScore{band: b, score: s, fromV2: v2}
 	return b, s, v2
+}
+
+// recordAttribution is D192's two display facts about a matched record's
+// rating, read from the record's own severity entries: who wrote each one,
+// when the record says so for any of them, and the vendor's word when a word
+// set the band. Neither decides anything.
+func recordAttribution(sev []advisory.Severity, fromV2 bool) ([]Assessment, string) {
+	labelled, worded := false, false
+	for _, s := range sev {
+		labelled = labelled || s.Source != ""
+		worded = worded || !strings.HasPrefix(s.Score, "CVSS:")
+	}
+	word := ""
+	if worded && !fromV2 {
+		vectors := make([]string, 0, len(sev))
+		for _, s := range sev {
+			vectors = append(vectors, s.Score)
+		}
+		word = severity.BandingWord(vectors)
+	}
+	if !labelled {
+		return nil, word
+	}
+	out := make([]Assessment, 0, len(sev))
+	for _, s := range sev {
+		band, score, _ := severity.HighestDetail([]string{s.Score})
+		a := Assessment{Scorer: s.Source, Vector: s.Score, Severity: band, Score: score}
+		if rest, ok := strings.CutPrefix(s.Score, "CVSS:"); ok {
+			a.Version, _, _ = strings.Cut(rest, "/")
+		}
+		out = append(out, a)
+	}
+	return out, word
 }
 
 func vectorsOf(a advisory.Advisory) []string {

@@ -152,7 +152,10 @@ the two. Since D190 `db build` reads Alpine's secdb (`ALPINE_SECDB_ENABLE`, on b
 and adds, under `ALPINE-SECDB-<CVE>` ids, the fixes OSV's Alpine archive has no record for.
 Since D191 an image scan lists the Node.js, PHP and Python executables no OS package owns
 (`inventoryScope.unpackagedRuntimes[]`, schema 35; `internal/scancmd/runtimes.go`): named,
-not matched. Findings
+not matched. Since D192 `advisory.Severity` keeps the `Source` a record gives an entry
+(Ubuntu's `NVD`/`CNA`/`SELF`), a matched record's rating carries `Assessments` and `Word`
+(`ratings[].vendorWord`, schema 36), and an NVD rating with no scorer says so; display only,
+the gate is still the highest across sources (D25). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

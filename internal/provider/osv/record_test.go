@@ -1,6 +1,7 @@
 package osv
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -749,5 +750,39 @@ func TestConvert_EchoNotAffectedSentinel(t *testing.T) {
 	}
 	if st.EchoNotAffectedSentinel != 0 {
 		t.Errorf("EchoNotAffectedSentinel = %d, want 0 -- a real fix must never increment the sentinel counter", st.EchoNotAffectedSentinel)
+	}
+}
+
+// D192: Ubuntu labels each severity entry with who wrote it, and the label
+// is kept, on the record and on an entry that rates itself.
+func TestConvert_D192_KeepsTheSeveritySource(t *testing.T) {
+	a, ok, err := Convert([]byte(`{"id":"UBUNTU-CVE-2026-31789","upstream":["CVE-2026-31789"],
+		"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"NVD"},
+			{"type":"Ubuntu","score":"low","source":"SELF"},
+			{"type":"CVSS_V3","score":"CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:L/A:H"}],
+		"affected":[{"package":{"name":"openssl","ecosystem":"Ubuntu:22.04:LTS"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"}]}]}]}`), "Ubuntu")
+	if err != nil || !ok {
+		t.Fatalf("Convert: %v %v", ok, err)
+	}
+	var got []string
+	for _, s := range a.Severity {
+		got = append(got, s.Type+"/"+s.Source)
+	}
+	if want := "CVSS_V3/NVD Ubuntu/SELF CVSS_V3/"; strings.Join(got, " ") != want {
+		t.Errorf("sources = %v, want %s", got, want)
+	}
+
+	// Rated per entry (no top-level severity): the label is the entry's.
+	b, ok, err := Convert([]byte(`{"id":"X-1","affected":[
+		{"package":{"name":"a","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"CNA"}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]},
+		{"package":{"name":"b","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H","source":"NVD"}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`), "npm")
+	if err != nil || !ok {
+		t.Fatalf("Convert: %v %v", ok, err)
+	}
+	for _, aff := range b.Affected {
+		want := map[string]string{"a": "CNA", "b": "NVD"}[aff.Name]
+		if len(aff.Severity) != 1 || aff.Severity[0].Source != want {
+			t.Errorf("%s: entry severity %+v, want source %s", aff.Name, aff.Severity, want)
+		}
 	}
 }
