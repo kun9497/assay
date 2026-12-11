@@ -11497,10 +11497,16 @@ Alpine fetch with it took 29 seconds.
    `2021-03-27-r5`. Stored, every scan of the package would carry an incomplete check for a
    bound nobody can evaluate.
 6. *secdb's "0" is not read.* It is "not affected", which is D179's second step.
+7. *One CVE fixed at two versions of a package is one range with both fixes,* in version
+   order, as OSV writes the same row (462 such triples in its archive), so a build at or past
+   the first fix is clear.
+8. *A token written as a CVE and not one is counted, not repaired*: `CVE-2017-17434-1`,
+   `CVE-2021-35940.patch`, `CVE_2019-2426`. 25 such tokens today, on 11 fix pairs the archive
+   lacks.
 
 **At the build.** On by default (`ALPINE_SECDB_ENABLE`), read only when Alpine is fetched,
 never by a scan (D14). A release's file that secdb does not publish is counted and passed
-over (the oldest releases have no community file). Anything else stops the build and names the
+over (v3.2 has no community file). Anything else stops the build and names the
 switch: a file that cannot be fetched or parsed, no file or no pair at all, and more than a
 fifth of secdb's pairs absent from the archive. The last is the join no longer meeting: the
 two are matched by release, package name and CVE, and were any of the three spelled
@@ -11512,6 +11518,17 @@ came from. Most are unrated at first, because NVD has no record of a reserved id
 under D17 they are reported, counted, and trip `--fail-on-unknown` and not `--fail-on <band>`.
 A pipeline on `--fail-on-unknown` scanning a current Alpine image can newly exit 1. The
 assessment-scope statement (D179) is unchanged and more nearly true.
+
+**Found by the review of the branch, and fixed in it.** The first build wrote one range
+from 0 for each fixed version, so a CVE fixed at two versions reported a build between them
+as affected where OSV's record of the same row clears it; none of the pairs added today has
+two, and the first one to would have. Tokens that begin as a CVE id and are not one were
+dropped without a count. Nothing held the CVE in the added record's `upstream`, which is
+what joins it to a rating. The fifth is measured over all releases together: one release's
+join failing alone stays under it, and adds that release's pairs a second time without the
+introduced bounds OSV has; the check is for a change of spelling across the feed, and a
+per-release one was weighed and not added, the newest release's honest share being the
+largest and the least predictable.
 
 **Not done.** The identifiers that are not CVEs. The rows with a version this does not read
 (82 pairs today), which are neither repaired nor reported per scan. secdb's Last-Modified is

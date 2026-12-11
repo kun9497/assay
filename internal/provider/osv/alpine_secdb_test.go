@@ -72,7 +72,13 @@ func alpineServer(t *testing.T, records map[string]string, secdb map[string]stri
 		case strings.HasPrefix(doc, "status "):
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
-			w.Header().Set("Last-Modified", "Fri, 04 Dec 2026 02:11:03 GMT")
+			// main is the newer file and is read first: the newest of
+			// the files is what the line reports, not the last one read.
+			lm := "Fri, 04 Dec 2026 02:11:03 GMT"
+			if strings.HasSuffix(r.URL.Path, "/community.json") {
+				lm = "Thu, 03 Dec 2026 02:11:03 GMT"
+			}
+			w.Header().Set("Last-Modified", lm)
 			w.Write([]byte(doc))
 		}
 	}))
@@ -122,7 +128,9 @@ func TestFetch_D190_AddsTheFixesOSVsAlpineFeedLacks(t *testing.T) {
 				// A CVE OSV's copy of NVD does not hold; the second
 				// identifier of a row; one with a trailing comma; and
 				// identifiers that are not CVEs.
-				"1.6.59-r0": {"CVE-2026-46675", "CVE-2026-0003 CVE-2026-0004 XSA-295", "CVE-2026-0005, GHSA-aaaa-bbbb-cccc"},
+				"1.6.59-r0": {"CVE-2026-46675", "CVE-2026-0003 CVE-2026-0004 XSA-295", "CVE-2026-0005, GHSA-aaaa-bbbb-cccc",
+					// Written as CVEs and not ones: counted, not read.
+					"CVE-2017-17434-1", "CVE-2021-35940.patch CVE_2019-2426"},
 				// secdb's "not affected".
 				"0": {"CVE-2026-0006"},
 			},
@@ -132,8 +140,10 @@ func TestFetch_D190_AddsTheFixesOSVsAlpineFeedLacks(t *testing.T) {
 			},
 		}),
 		"/v3.20/main.json": secdbJSON(map[string]map[string][]string{"curl": {"8.0.0-r0": {"CVE-2026-0001"}}}),
-		// v3.20 publishes no community file; v3.21's adds one pair.
-		"/v3.21/community.json": secdbJSON(map[string]map[string][]string{"croc": {"10.0.11-r0": {"CVE-2026-0008"}}}),
+		// v3.20 publishes no community file; v3.21's adds one pair, and
+		// repeats one of main's, which is one pair and not two.
+		"/v3.21/community.json": secdbJSON(map[string]map[string][]string{"croc": {"10.0.11-r0": {"CVE-2026-0008"}},
+			"libpng": {"1.6.59-r0": {"CVE-2026-46675"}}}),
 	}
 	srv, asked := alpineServer(t, records, secdb)
 	var progress strings.Builder
@@ -174,7 +184,8 @@ func TestFetch_D190_AddsTheFixesOSVsAlpineFeedLacks(t *testing.T) {
 	}
 	// 40 aom + 2 curl + 4 libpng + 1 varnish on v3.21 main, 1 on v3.20, 1 community.
 	const line = "osv: alpine secdb (D190): 3 file(s) read (1 not published), 49 fix pair(s), newest file 2026-12-04T02:11:03Z; " +
-		"7 absent from OSV's archive: 6 record(s) added, 1 pair(s) with a version this does not read\n"
+		"7 absent from OSV's archive: 6 record(s) added, 1 pair(s) with a version this does not read; " +
+		"3 identifier(s) written as a CVE and not one, not read\n"
 	if !strings.Contains(progress.String(), line) {
 		t.Errorf("progress lacks %q:\n%s", line, progress.String())
 	}
@@ -309,5 +320,53 @@ func TestFetch_D190_TheRecordIsShapedLikeTheArchives(t *testing.T) {
 	if len(got.Affected) != 1 || len(got.Affected[0].Ranges) != 1 || got.Affected[0].Ranges[0].Type != advisory.RangeEcosystem ||
 		len(got.Affected[0].Ranges[0].Events) != 2 || got.Affected[0].Ranges[0].Events[0].Introduced != "0" || got.Affected[0].Ranges[0].Events[1].Fixed != "1.6.59-r0" {
 		t.Errorf("affected = %+v", got.Affected)
+	}
+}
+
+// Branch review: one CVE fixed at two versions of one package is one range
+// carrying both fixes, as OSV writes the same secdb row, in version order.
+// Two ranges from 0 reported a build between the two as affected.
+func TestFetch_D190_TwoFixesOfOneCVEAreOneRange(t *testing.T) {
+	records, main321 := alpineFixture(20)
+	srv, _ := alpineServer(t, records, map[string]string{"/v3.21/main.json": secdbJSON(map[string]map[string][]string{
+		"aom": main321,
+		// 1.10 sorts before 1.9 as text and after it as a version.
+		"docker": {"1.10.0-r0": {"CVE-2026-9999"}, "1.9.0-r0": {"CVE-2026-9999"}},
+		"other":  {"2.0-r0": {"CVE-2026-9999"}},
+	})})
+	p := New([]string{"Alpine"}, srv.URL).WithAlpineSecDB(true)
+	p.alpineSecDBURL = srv.URL
+	var got []string
+	if _, err := p.Fetch(context.Background(), func(a advisory.Advisory) error {
+		if a.ID != "ALPINE-SECDB-CVE-2026-9999" {
+			return nil
+		}
+		for _, aff := range a.Affected {
+			for _, rng := range aff.Ranges {
+				var ev []string
+				for _, e := range rng.Events {
+					ev = append(ev, e.Introduced+e.Fixed)
+				}
+				got = append(got, aff.Name+" "+strings.Join(ev, " "))
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "docker 0 1.9.0-r0 1.10.0-r0|other 0 2.0-r0"; strings.Join(got, "|") != want {
+		t.Errorf("ranges = %v, want %s", got, want)
+	}
+}
+
+// The guard is "more than a fifth": exactly a fifth builds.
+func TestFetch_D190_ExactlyAFifthAbsentBuilds(t *testing.T) {
+	records, main321 := alpineFixture(8)
+	srv, _ := alpineServer(t, records, map[string]string{"/v3.21/main.json": secdbJSON(map[string]map[string][]string{
+		"aom": main321, "x": {"1.0-r0": {"CVE-2026-0001", "CVE-2026-0002"}}})})
+	p := New([]string{"Alpine"}, srv.URL).WithAlpineSecDB(true)
+	p.alpineSecDBURL = srv.URL
+	if _, _, err := alpineFetch(t, p); err != nil {
+		t.Errorf("two absent of ten: %v", err)
 	}
 }

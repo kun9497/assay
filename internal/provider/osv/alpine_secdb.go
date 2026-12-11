@@ -112,6 +112,7 @@ type alpineSecDBStats struct {
 	pairs          int // (release, package, CVE) fix pairs read
 	absent         int // of those, the ones the archive has no record for
 	rejected       int // of the absent, the ones whose version this does not read
+	malformed      int // tokens that begin as a CVE id and are not one
 	records        int // records emitted
 	asOf           time.Time
 }
@@ -165,8 +166,8 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 				return s, err
 			}
 			if resp.StatusCode == http.StatusNotFound {
-				// A release with no such repository in secdb (the oldest
-				// have no community file). Counted, not an error.
+				// A release with no such repository in secdb (v3.2 has no
+				// community file). Counted, not an error.
 				resp.Body.Close()
 				s.missing++
 				continue
@@ -196,6 +197,14 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 						for _, tok := range strings.Fields(row) {
 							id := strings.TrimRight(tok, ",")
 							if !alpineCVERe.MatchString(id) {
+								// `CVE-2017-17434-1`, `CVE-2021-35940.patch`,
+								// `CVE_2019-2426`: written as a CVE and not
+								// one. Not repaired, which would be this
+								// reader's guess at what was meant; counted,
+								// so it is not a silence (branch review).
+								if up := strings.ToUpper(id); strings.HasPrefix(up, "CVE-") || strings.HasPrefix(up, "CVE_") {
+									s.malformed++
+								}
 								continue
 							}
 							t := alpineTriple(key, pk.Pkg.Name, id) + "\x00" + fixed
@@ -245,6 +254,13 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 			if es[i].pkg != es[j].pkg {
 				return es[i].pkg < es[j].pkg
 			}
+			// By version, so a range's fixes are in order; every version
+			// here was read by the comparer above.
+			if cmp, ok := version.For(es[i].eco); ok {
+				if c, err := cmp.Compare(es[i].fixed, es[j].fixed); err == nil && c != 0 {
+					return c < 0
+				}
+			}
 			return es[i].fixed < es[j].fixed
 		})
 		type rawRange struct {
@@ -274,6 +290,16 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 			var a rawAffected
 			a.Package.Name, a.Package.Ecosystem = e.pkg, e.eco
 			a.Ranges = []rawRange{{Type: "ECOSYSTEM", Events: []map[string]string{{"introduced": "0"}, {"fixed": e.fixed}}}}
+			// One CVE fixed at two versions of one package is one range
+			// with both fixes, as OSV writes the same secdb row (462 such
+			// triples in its archive): a build at or past the first fix is
+			// clear. Two ranges from 0 said it was affected until the
+			// second (branch review). es is sorted, so the fixes of one
+			// package and release are adjacent.
+			if n := len(raw.Affected); n > 0 && raw.Affected[n-1].Package == a.Package {
+				raw.Affected[n-1].Ranges[0].Events = append(raw.Affected[n-1].Ranges[0].Events, map[string]string{"fixed": e.fixed})
+				continue
+			}
 			raw.Affected = append(raw.Affected, a)
 		}
 		data, err := json.Marshal(raw)
@@ -303,8 +329,9 @@ func (s alpineSecDBStats) String() string {
 		asOf = s.asOf.Format(time.RFC3339)
 	}
 	return fmt.Sprintf("alpine secdb (D190): %d file(s) read (%d not published), %d fix pair(s), newest file %s; "+
-		"%d absent from OSV's archive: %d record(s) added, %d pair(s) with a version this does not read",
-		s.files, s.missing, s.pairs, asOf, s.absent, s.records, s.rejected)
+		"%d absent from OSV's archive: %d record(s) added, %d pair(s) with a version this does not read; "+
+		"%d identifier(s) written as a CVE and not one, not read",
+		s.files, s.missing, s.pairs, asOf, s.absent, s.records, s.rejected, s.malformed)
 }
 
 // WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off
