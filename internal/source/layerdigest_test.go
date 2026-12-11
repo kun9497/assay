@@ -296,7 +296,7 @@ func TestFiles_TailAfterTheArchiveEndIsVerified(t *testing.T) {
 	}
 	for name, body := range map[string][]byte{"honest": tail, "forged": forgedTail} {
 		t.Run(name, func(t *testing.T) {
-			img, err := fromV1(fakeImage{layers: []fakeLayer{{diff: diff.String(), body: string(body)}}})
+			img, err := fromV1(fakeImage{layers: []fakeLayer{{diff: diff.String(), body: string(body)}}}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

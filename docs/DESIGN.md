@@ -1177,6 +1177,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] A registry layer is downloaded once per scan (D186) — held compressed in an unnamed
+      temporary file between the five or six passes, 2 GiB at most, streamed as before when it
+      cannot be; 68.7 s to 14.3 s on a 14-layer image, report identical
 - [x] A finding advises the fix that clears every grouped record (D185) — `advisedFix`, schema
       32; only ever raises a fix the finding already names
 - [x] A program whose own module has no version is counted and named (D183) — an unowned Go

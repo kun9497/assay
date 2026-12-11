@@ -11096,6 +11096,64 @@ stated end is advised the displayed record's fix alone.
 
 ---
 
+### D186 — a registry layer is downloaded once per scan and held in a temporary file between passes
+
+**Decision (2026-12-10).** The first pass that opens a registry image's layer writes the
+compressed blob to a temporary file, and every later pass reads that file. `oci-dir:` and
+`docker-archive:` targets are files already and are read as before. No flag, no output and no
+exit code changes; the report is byte-identical.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10, where assay was the
+slowest of the three on every registry image. An image scan makes five or six passes over
+every layer (os-release and the package databases, `status.d` or the dpkg journal, the exact
+paths, the Bitnami markers, the application probes), and each pass opened each layer with a
+new blob request: 84 requests for a 14-layer image, 65 of that scan's 68 seconds, with matching
+at 15 ms. The cost is per-request latency, not bytes: a 3 MB image took 45.9 s. Measured on
+this branch against its parent, one run each: distroless base-debian12 68.7 s to 14.3 s,
+verdaccio 5.30.3 58.2 s to 17.1 s, phpmyadmin 5.2.1-fpm-alpine 79.5 s to 19.5 s, the JSON
+report identical on all three. The same images saved locally already scanned in 0.6 to 3.7 s.
+
+**What is held, and how.** The blob as the registry sent it, never an entry of it: nothing is
+extracted, so the reason `walk.go` gives for not writing to disk (path traversal, symlink
+escape and archive bombs are extraction vulnerabilities) stands. The one download is held to
+the manifest's digest and size by the library, as each of the several was. Every pass still
+decompresses, reads to the end and is held to the layer's diff id (D123), so a file altered
+between passes fails the pass that reads it. The file has no name another process can open
+and is gone when it is closed or when the process ends, however it ends: unlinked at creation
+on Unix, opened unshared with delete-on-close on Windows. A killed scan leaves nothing in the
+temporary directory.
+
+**It can fall back and cannot fail a scan that would have run.** A temporary file that cannot
+be made or written (no temporary directory, a full disk) switches the spool off for the rest
+of the scan and the layers are streamed as before. One scan holds at most 2 GiB
+(`source.MaxSpoolBytes`); a layer that does not fit in what is left is streamed on every pass.
+An error from the registry is returned to the pass that met it and is not remembered.
+
+**Found by the review of the branch, and fixed in it.** The first build read the held file
+through the library's file-backed layer. That type hashes the whole blob and its whole
+expansion when it is built, under no context, and the passes then read the file under none
+either: a layer of 131 KB that expands to 4 GiB was decompressed in full before the walk's
+first check of `--timeout`, where the response body it replaced failed as soon as the context
+was done (D112). The blob is now decompressed here by its first bytes (gzip, zstd, or a tar
+already, as the library tells them apart), nothing is read before the walk reads, and every
+read of the held file checks the scan's context. The second measurement, on the fixed code:
+65.9 s to 14.2 s, 53.2 s to 16.4 s, 78.2 s to 18.7 s, reports identical.
+
+**Weighed and not taken.** Downloading layers in parallel (the prototype reached 7.8 s on the
+first image with four at once): a second concurrency in a path whose reads are documented as
+one goroutine's, for a smaller gain than the one taken. Folding the passes into one: the
+passes depend on each other's results (a symlink hop is a new pass), and the local paths show
+the passes themselves cost under four seconds. go-containerregistry's own filesystem cache:
+it leaves a partly written file behind on an early close and keeps the cache after the run.
+
+**Gives up, stated.** An image over 2 GiB compressed is only partly faster. The temporary
+directory needs free space up to the compressed size of the image, or the scan runs at the
+old speed without saying so. D112's sentence that a minimal image costs four passes is older
+than the passes D160 and D180 added; the count is unbounded as it says, and `--timeout`
+bounds the time.
+
+---
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

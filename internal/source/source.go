@@ -17,8 +17,10 @@ import "io"
 type Layer struct {
 	DiffID string
 	// Open returns the layer's uncompressed tar stream. It is a function rather
-	// than a reader because layers are read at most once each, in reverse
+	// than a reader because a scan opens each layer once per pass, in reverse
 	// order, and a registry layer should not be fetched until it is reached.
+	// Since D186 a registry layer is downloaded by the first Open and read
+	// from a temporary file by the rest.
 	Open func() (io.ReadCloser, error)
 }
 
@@ -61,4 +63,15 @@ type Image struct {
 	// unresolved is every path a Files call gave up on behind a link chain
 	// (audit 2026-10-22 P4), for Unresolved. On the Image for read's reason.
 	unresolved []Unresolved
+
+	// spool holds a registry image's compressed layers between passes
+	// (D186); nil for every other image.
+	spool *layerSpool
+}
+
+// Close releases what the scan of this image held: the temporary files a
+// registry image's layers were kept in (D186). Nothing may Open a layer
+// after it. Safe on an Image built by hand, and more than once.
+func (img *Image) Close() {
+	img.spool.close()
 }

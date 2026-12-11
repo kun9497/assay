@@ -34,7 +34,7 @@ func TestFiles_WhiteoutOrderDoesNotDependOnTheLayerMediaType(t *testing.T) {
 	}{{types.OCIUncompressedLayer, true}, {types.OCILayer, true}, {types.DockerUncompressedLayer, true}, {types.DockerLayer, true}} {
 		t.Run(string(tc.mt), func(t *testing.T) {
 			v, _, _ := d123Image(t, raw, raw, tc.mt)
-			img, err := fromV1(v)
+			img, err := fromV1(v, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -136,7 +136,9 @@ Grype: a USN is narrowed to the CVEs Canonical states for the scanned release
 (`Affected.NoticeCVEs`, D172 revised) so it folds and is not rated by another release's CVE; a
 Chainguard or Wolfi record is held to its purl's architecture (D184; `amd64`/`arm64` are read
 as `x86_64`/`aarch64`); and a finding carries `AdvisedFix`, the fix that clears every record
-grouped into it, when that is higher than the displayed record's (D185, schema 32). Findings
+grouped into it, when that is higher than the displayed record's (D185, schema 32). Since D186
+a registry image's layer is downloaded once per scan and held, compressed, in an unnamed
+temporary file between passes (`internal/source/spool.go`; `Image.Close` releases it). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

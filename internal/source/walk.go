@@ -133,8 +133,10 @@ func (img *Image) noteUnresolved(p, reason string) {
 // zero bytes, so a reader that treats it as a file reports "found it, here is
 // nothing" for a path it never resolved.
 //
-// Nothing is written to disk. A scan wants a couple of files out of each layer,
-// so the tar is streamed and the wanted entries copied out in passing. Path
+// Nothing is extracted to disk. A scan wants a couple of files out of each layer,
+// so the tar is streamed and the wanted entries copied out in passing. (Since
+// D186 a registry layer's compressed blob is held in a temporary file between
+// passes, spool.go; it is the blob as sent, never an entry of it.) Path
 // traversal, symlink escape, and archive bombs are extraction vulnerabilities;
 // not extracting removes the class rather than defending against it.
 //
@@ -945,7 +947,8 @@ func normaliseEntry(name string) string {
 // oci-dir layer holding one enormous entry delays an expired context by
 // however long that entry takes to decompress. A registry layer does not
 // have that gap: its blob is fetched on a request carrying the same context,
-// so the read itself fails once the context is done.
+// so the read itself fails once the context is done, and a pass over the
+// held copy of it (D186) checks the same context on every read.
 func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Header, r io.Reader) error) error {
 	rc, err := l.Open()
 	if err != nil {

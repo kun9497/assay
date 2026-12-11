@@ -9,6 +9,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **A registry image scans in a quarter of the time (D186). The report is unchanged.** A scan
+  makes five or six passes over every layer and downloaded every layer again on each: 84 blob
+  requests for a 14-layer image. A layer is now downloaded once and held, compressed, in a
+  temporary file for the rest of the scan. Measured: distroless base-debian12 68.7 s to
+  14.3 s, verdaccio 58.2 s to 17.1 s, phpmyadmin 79.5 s to 19.5 s, with byte-identical JSON.
+  The scan uses up to the image's compressed size in the temporary directory, 2 GiB at most;
+  the file cannot be opened by name and is gone when the scan ends or is killed. Without
+  room, or without a temporary directory, the scan runs as it did. `oci-dir:` and
+  `docker-archive:` scans are unchanged.
 - **An image scan reads npm and Python packages anywhere in the image (D180). Findings, the
   severity gate and the incomplete-check count can change with no flag changed.** Until now the
   image path read application packages only at fixed locations: three global `node_modules`
