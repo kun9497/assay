@@ -312,6 +312,7 @@ Where assay differs, the difference is documented rather than left to be discove
 | `ASSAY_REGISTRY_AUTH_{AUTHORITY,USERNAME,PASSWORD,TOKEN}` | grype's `GRYPE_REGISTRY_AUTH_*` single-entry form, same token/basic exclusivity. Two differences: an absent authority binds the credential to the scan target's registry, and a half-set credential is exit 2 rather than anonymous. grype's `INSECURE_*`, TLS client certificates and multi-entry list have no counterpart (D118). |
 | `--platform` | Same syntax and containerd normalisation as grype; an explicit platform that a single-platform image does not match is refused by both. Differences: without the flag, a mismatched single-platform image is scanned with a stderr warning (grype says nothing); the flag on a non-image target is exit 2; an OS-version suffix is refused; and the chosen platform and digests are recorded in the JSON `image` object (D119). |
 | `--vex` (D121) | grype applies a package-purl statement whatever image the document names, and matches binary names only. assay applies a statement that names an image only to that image (its top-level and subcomponent products alike), and applies a source statement marked `arch=src` / `arch=source` to every binary built from that source. Package purls are syft's spelling, so a syft-SBOM-based statement matches either way. |
+| `--list-all-pkgs` (D194) | No grype equivalent; grype's JSON always carries the matched artifacts and its SBOM output the rest. The name and meaning are Trivy's. Only with `--output json`, refused otherwise. |
 | `--provenance <path>` (D120) | No grype equivalent. grype puts its descriptor (with a timestamp and local paths) inside the report; assay keeps the report byte-deterministic and puts run time and exit code in the sidecar. |
 
 Add a row here whenever a shared name gains different semantics. A silently divergent flag
@@ -11749,6 +11750,42 @@ package nobody ships. An archive whose only `pom.properties` belong to libraries
 
 **In the differential.** Grype's `java-archive` type is inventoried from here on; its tuples
 on archives with no identity are a divergence to explain, not the unread gap D117 bounded.
+
+### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
+
+**Decision (2026-12-11).** `assay scan --output json --list-all-pkgs` adds a top-level
+`packages[]` to the report: every package the scan handed to the matcher, whether or not it
+has a finding. Off by default. Schema 38, additive. The flag's name is Trivy's for the same
+thing; it is open to change until the release that first carries it.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10. A report named a
+package only when it had a finding or was skipped; everything else was a count. Explaining a
+difference from another scanner (did assay not see the package, or see it and find
+nothing?) needed a second tool. Explainability is the first goal (D10), and the inventory is
+the half of the evidence the report did not carry.
+
+**What is listed.** The inventory as the matcher received it: each package's name, version,
+ecosystem, purl, source and locations, the same record a finding carries. A component that
+could not be cataloged (no version, no purl, an archive with no identity) is not a package
+and is not listed; `summary` counts it. A package the matcher could not compare is listed
+and is also in `skipped[]`. So `summary.components` is the length of `packages` plus what
+the catalogers skipped.
+
+**Order.** Ecosystem, name, version, purl, then the rest of the record (source and
+locations), so two entries tie only when they are the same record and no cataloger's
+emission order shows through: the report stays deterministic (D120). With the flag and nothing cataloged the array is present and empty; without the
+flag the key is absent.
+
+**Only the JSON.** The table and SARIF have nowhere to put the list, so the flag with any
+other output is refused (exit 2) rather than dropped without a word. With `--explain`, which
+is its own renderer, it is refused by that name.
+
+**Why opt-in.** About 0.4 to 0.5 KB a package (205 KB on a 504-package image), and for a
+private image the list is the layout of its application files, in a document that may be
+uploaded.
+
+**Not built.** A CycloneDX or SPDX writer. That is a second output contract (spec version,
+bom-ref, how a skipped component is stated) and would be a rendering of the same array.
 
 ## 6. Benchmarking notes
 

@@ -1459,7 +1459,7 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// cannot notice that the shape changed under it. Bumping this is meant to
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
-	if doc.SchemaVersion != 37 {
+	if doc.SchemaVersion != 38 {
 		t.Errorf("SchemaVersion = %d, want 32", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
@@ -4071,5 +4071,46 @@ func TestDBUpdateProviders_AlpineSecDBFollowsItsSwitch(t *testing.T) {
 	t.Setenv("DEBIAN_TRACKER_ENABLE", "0")
 	if !osvProviderFrom(t, dbUpdateProviders(io.Discard)).AlpineSecDBEnabled() {
 		t.Error("DEBIAN_TRACKER_ENABLE=0 turned Alpine's secdb off")
+	}
+}
+
+// D194: the flag reaches the scan. An SBOM with one package and no finding
+// lists that package, and only with the flag.
+func TestRun_ListAllPkgsFlag(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ASSAY_DB_DIR", dir)
+	w, err := store.Create(filepath.Join(dir, "vulnerability.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetMeta(store.Meta{Providers: map[string]store.Provenance{"osv": {Ecosystems: []string{"npm"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	sbom := filepath.Join(dir, "s.cdx.json")
+	if err := os.WriteFile(sbom, []byte(`{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"left-pad","version":"1.3.0","purl":"pkg:npm/left-pad@1.3.0"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"scan", sbom, "--output", "json"}, false},
+		{[]string{"scan", sbom, "--output", "json", "--list-all-pkgs"}, true},
+	} {
+		var out, errOut bytes.Buffer
+		if code := run(c.args, &out, &errOut); code != 0 {
+			t.Fatalf("%v: exit %d\n%s", c.args, code, errOut.String())
+		}
+		if got := strings.Contains(out.String(), `"packages": [`) && strings.Contains(out.String(), `"purl": "pkg:npm/left-pad@1.3.0"`); got != c.want {
+			t.Errorf("%v: packages listed = %v, want %v", c.args, got, c.want)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"scan", sbom, "--list-all-pkgs"}, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "--list-all-pkgs needs --output json") {
+		t.Errorf("with the table: exit %d, stderr %q", code, errOut.String())
+	}
+	if !strings.Contains(usage, "--list-all-pkgs") {
+		t.Error("--help does not name --list-all-pkgs")
 	}
 }

@@ -58,6 +58,9 @@ type Options struct {
 	// threshold, including None (D17) — a second check reaching the same
 	// answer would just be a second place for it to drift from AtOrAbove.
 	FailOn *severity.Band
+	// ListPackages is --list-all-pkgs (D194): the JSON report carries the
+	// inventory. Refused with any other output, which has nowhere to put it.
+	ListPackages bool
 	// FailOnUnknown makes a finding with an unrated severity (severity.Unknown)
 	// trip the scan on its own, exit 1. It has to be a separate flag rather
 	// than folded into FailOn precisely because AtOrAbove refuses to let
@@ -495,6 +498,18 @@ func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stder
 // runStages is Run's body; r is where it records provenance as it goes.
 func runStages(ctx context.Context, dbPath, target string, opts Options, stdout, stderr io.Writer, r *recorder) int {
 	prov := r.prov
+	// D194: the list is the JSON report's. Asked of the table or SARIF it
+	// would be dropped without a word, so it is refused before any work.
+	if opts.ListPackages && opts.Explain != "" {
+		// --explain is its own renderer and refuses --output: telling its
+		// user to add --output json would send them into that refusal.
+		fmt.Fprintln(stderr, "error: --list-all-pkgs cannot be combined with --explain")
+		return 2
+	}
+	if opts.ListPackages && opts.Output != "json" {
+		fmt.Fprintln(stderr, "error: --list-all-pkgs needs --output json")
+		return 2
+	}
 	var (
 		inventory pkgmeta.Target
 		cat       cyclonedx.Stats
@@ -858,6 +873,8 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		Keys:           report.CoverageOf(inventory, m, res.Skipped),
 		Distro:         report.DistroOf(inventory.Distro),
 		InventoryScope: scope,
+		ListPackages:   opts.ListPackages,
+		Packages:       inventory.Packages,
 		NothingRead:    nothingRead(kind, manifests),
 		Image:          image,
 		Provenance:     prov,

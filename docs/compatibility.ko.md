@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 37 |
+| `report` | `assay scan --output json` | `schemaVersion` | 38 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -163,6 +163,9 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 38 (추가): `packages[]`(D194)는 스캔을 `--list-all-pkgs`로 실행했을 때만 있으며, 매처에 넘긴
+  모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, purl, 그다음 레코드의 나머지 순으로 정렬해 담습니다.
+  플래그를 주었는데 카탈로그된 것이 없으면 빈 배열로 있고, 플래그가 없으면 없습니다.
 - 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
   `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
   수이며(D193 이후 읽은 것, OS 인벤토리에 맡긴 것, `unread[]`에 나열한 것), `unidentified`(새로 생김)는
