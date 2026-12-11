@@ -131,7 +131,12 @@ with no OS package database is scanned when anything else was read (`osPackages`
 `not-read` plus an `unread[]` entry when it names a distribution assay keys; nothing read at
 all is still exit 2), and a Go binary no OS package owns whose main module has no version is a
 counted skip listed under the Go record's `unversioned` (schema 31) -- reading that version
-from linker flags, as Trivy does, is not built. Findings
+from linker flags, as Trivy does, is not built. Since the 2026-12-10 comparison with Trivy and
+Grype: a USN is narrowed to the CVEs Canonical states for the scanned release
+(`Affected.NoticeCVEs`, D172 revised) so it folds and is not rated by another release's CVE; a
+Chainguard or Wolfi record is held to its purl's architecture (D184; `amd64`/`arm64` are read
+as `x86_64`/`aarch64`); and a finding carries `AdvisedFix`, the fix that clears every record
+grouped into it, when that is higher than the displayed record's (D185, schema 32). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

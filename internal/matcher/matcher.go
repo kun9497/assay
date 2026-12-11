@@ -20,6 +20,18 @@ import (
 type Finding struct {
 	Package  pkgmeta.Package
 	Advisory advisory.Advisory
+	// AdvisedFix is the version that clears every record grouped into this
+	// finding, set only when that is higher than the displayed record's own
+	// fix (Evidence.Fixed), and "" otherwise (D185). One finding can group
+	// two vulnerabilities fixed at different versions: path-to-regexp 0.1.7
+	// was one row "fixed 0.1.10" while the second CVE in it is fixed at
+	// 0.1.13, so the upgrade the report named left the finding in place.
+	// Evidence and Ratings are untouched: each record still says what it
+	// says, and this is the remediation for the row as a whole.
+	AdvisedFix string
+	// advice is each grouped record's own advice, kept only to compute
+	// AdvisedFix once the group is complete.
+	advice []fixAdvice
 	// Evidence is on the type, not in a log line, because explainability is
 	// goal #1 and anything left to logging effectively does not exist (D10).
 	Evidence version.Evidence
@@ -1275,6 +1287,14 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								ev.Reason, lookupName, compareVersion, p.Version)
 						}
 						seen[a.ID] = true
+						// D172 revised: a notice that states its CVEs per
+						// release is the notice for this release alone, in
+						// everything read from here on: the identifiers a
+						// fold looks for, the ratings joined by CVE, the
+						// report.
+						if aff.NoticeScoped {
+							a = scopedToNotice(a, aff.NoticeCVEs)
+						}
 						// QA 2026-12-03 C9: an entry rated on its own is
 						// rated for its package alone, and the finding --
 						// its band, its displayed record -- carries that
@@ -1322,10 +1342,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								self:               selfOf(a),
 								related:            relatedOf(a),
 								pkg:                pkgIndex,
+								advice:             []fixAdvice{{fixed: ev.Fixed, lastAffected: ev.LastAffected}},
 							})
 						} else {
 							f := &res.Findings[idx]
 							f.Ratings = append(f.Ratings, r)
+							f.advice = append(f.advice, fixAdvice{fixed: ev.Fixed, lastAffected: ev.LastAffected})
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
 							f.self = append(f.self, selfOf(a)...)
 							f.related = append(f.related[:len(f.related):len(f.related)], relatedOf(a)...)
@@ -1392,6 +1414,14 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						})
 					}
 				}
+			}
+		}
+		// D185: with the package's groups complete, the fix that clears each
+		// one. cmp is the package's own comparer; a group whose versions it
+		// cannot order keeps the displayed record's fix.
+		for _, idx := range groupIndexes(group) {
+			if f := &res.Findings[idx]; len(f.Ratings) > 0 {
+				f.AdvisedFix = raisedFix(cmp, f.Evidence.Fixed, f.advice)
 			}
 		}
 		// D181: a match set aside by platform is reported as not applicable
@@ -1649,6 +1679,7 @@ func groupsOf(group map[string]int, ids []string) []int {
 func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d, s := &findings[dst], &findings[src]
 	d.Ratings = append(d.Ratings, s.Ratings...)
+	d.advice = append(d.advice, s.advice...)
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
 	d.self = append(d.self, s.self...)
 	d.related = append(d.related[:len(d.related):len(d.related)], s.related...)

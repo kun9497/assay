@@ -208,7 +208,7 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		// earned it (D111), so both are printed after this switch.
 		noFix := map[advisory.FixState]bool{}
 		for _, f := range res.Findings {
-			fixed := f.Evidence.Fixed
+			fixed := f.FixToUpgradeTo()
 			if fixed == "" {
 				// D48. "-" and "none" are different facts and the column has
 				// to keep them apart. "-" means the record that set this

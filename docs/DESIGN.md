@@ -1171,6 +1171,14 @@ exited 0 while 24 findings went unmentioned.
       `scratch` or busybox was exit 2 ("no supported package database"); now scanned with
       `osPackages: none`, refused only when nothing at all was read; a known distribution without
       its database is `not-read` and listed unread
+- [x] A USN is the notice for the scanned release alone (D172 revised 2026-12-11) — the
+      per-release CVE list Canonical states (`cves_map`), plus CVEs the tracker still calls
+      affected; a jammy row no longer carries or is rated by another release's CVEs, and folds
+- [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
+      `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
+      honoured as written (it would drop 100,161 pairs)
+- [x] A finding advises the fix that clears every grouped record (D185) — `advisedFix`, schema
+      32; only ever raises a fix the finding already names
 - [x] A program whose own module has no version is counted and named (D183) — an unowned Go
       binary's `(devel)` main module is one `targetIncomplete` and is listed under `unversioned`
       (schema 31); an OS package's binary is unchanged

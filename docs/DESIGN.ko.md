@@ -1104,6 +1104,14 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       `scratch`나 busybox 위의 Go 바이너리는 exit 2였음("no supported package database");
       이제 `osPackages: none`으로 스캔하며, 아무것도 읽지 못했을 때만 거부함; 아는 배포판인데
       데이터베이스가 없으면 `not-read`이며 읽지 않은 것으로 나열됨
+- [x] USN은 스캔한 릴리스에 대해서만 공지임 (D172 개정 2026-12-11) — Canonical이 밝힌 릴리스별
+      CVE 목록(`cves_map`)과 tracker가 여전히 affected로 보는 CVE; jammy 행은 더는 다른 릴리스의
+      CVE를 지니거나 그것으로 등급이 매겨지지 않으며, 접힘
+- [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
+      `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
+      대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] finding은 묶인 모든 레코드를 해소하는 수정을 안내함 (D185) — `advisedFix`, 스키마 32;
+      finding이 이미 이름 짓는 수정을 올리기만 함
 - [x] 자기 모듈에 버전이 없는 프로그램을 세고 이름을 밝힘 (D183) — 소유자 없는 Go 바이너리의
       `(devel)` main 모듈은 `targetIncomplete` 하나이며 `unversioned` 아래에 나열됨(스키마 31);
       OS 패키지의 바이너리는 그대로임
