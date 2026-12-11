@@ -30,6 +30,14 @@
     `unknown`으로 보고하고, 표에서는 `none`이며, `--fail-on`이 셉니다.
   - SARIF에서 결과는 수준을 유지하며, `--explain`은 그 상태를 말하는 등급에 표시를 붙입니다.
 
+- **Red Hat과 SUSE 자신의 심각도 단어가 이제 등급에 반영됩니다(D189). finding의 등급이 오를 수 있고,
+  등급이 없던 SUSE finding이 등급에 이를 수 있으며, 바뀐 플래그는 없습니다.** Red Hat의 단어(Critical,
+  Important, Moderate, Low)는 문서에 CVSS 벡터도 있는 곳에서 버려졌고, SUSE의 단어는 읽은 적이
+  없었습니다. 이제 벤더의 등급은 그 단어와 벡터 중 높은 쪽이며, Oracle은 이미 그랬습니다.
+  Red Hat이 Critical로 매긴 `ca-certificates` CVE-2026-114406은 medium에서 critical이 되고, 비교한 이미지
+  19개에서 finding 19개가 오르며 내려가는 것은 없습니다. JSON 보고서는 바뀌지 않습니다. 변경은
+  데이터베이스와 함께 오며, 이것으로 만든 데이터베이스를 `assay db update`가 설치한 뒤에 적용됩니다.
+
 ### Added
 
 - **이미지 스캔이 이미지에 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다(D187). 플래그를
