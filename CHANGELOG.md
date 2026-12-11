@@ -43,7 +43,9 @@ All notable changes to this project are documented here. The format follows
   - An archive that cannot be read front to back (a launch script in front of it, a damaged
     one) is listed in `unread[]`.
   - `inventoryScope.applicationScope[]`: the Maven record is `read`, `none` or `partial`,
-    `archives` counts the archives read, and `unidentified` is new.
+    `archives` still counts every Java archive the image holds, and `unidentified` is new.
+  - An archive whose central directory and entries disagree (on a name, a size, a checksum,
+    or where the directory is) is listed in `unread[]` and not guessed at.
   - The archive is read from the layer stream and not held, so its size is not charged to
     the scan's limits.
 - **Red Hat's and SUSE's own severity word now counts toward the rating (D189). A finding's

@@ -185,9 +185,12 @@ it relied on:
   finding's fields.
 - Schema 37 (a changed meaning): on the Maven record of
   `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was
-  always `not-read`, `archives` is the number of Java archives the image holds, which are now
-  read (D193), and `unidentified` (new) is how many of them, nested ones included, carry no
-  `pom.properties`; each is one in `summary.notEvaluated` and `targetIncomplete`. `reach` and
+  always `not-read`, `archives` is still the number of Java archives the image holds (those
+  read since D193, those left to the OS inventory and those listed in `unread[]`), and
+  `unidentified` (new) is how many archives and entries gave no Maven identity: an archive
+  or nested archive with no `pom.properties`, a `pom.properties` with no version or that
+  could not be read, a nested archive past the depth or size limit; each is one in
+  `summary.notEvaluated` and `targetIncomplete`. `reach` and
   `osOwned` are present as on the other read ecosystems. An image scan's `findings[]` can
   carry Maven packages, located as `archive.jar!nested.jar`.
 - Schema 36 (additive): `findings[].ratings[].vendorWord` (D192), the vendor's severity word

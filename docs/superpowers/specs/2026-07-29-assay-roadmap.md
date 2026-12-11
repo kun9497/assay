@@ -11687,6 +11687,25 @@ means the walk did not read the archive. What is kept of an archive is its coord
 few kilobytes charged to the scan's budget; the archive is not charged. It costs no extra
 pass.
 
+**The directory is held to what was read, and the end record to the directory.** A JVM reads
+an entry by the directory's name, method and sizes; the walk read it by the local header's.
+So each directory record must name an entry at the place one began, once, with the name,
+method, sizes and checksum the walk read there, and the end record (the zip64 one when there
+is one) must state the start, length and count of the directory in front of it. Anything
+else is an unread archive. The independent review built each case as a clean, wrong
+inventory before this was held: an entry only the local header called a `pom.properties`
+(a package no JVM sees), one only the directory did (a library missing), a local size that
+stopped short of the `version=` line a JVM reads, and a record outside the directory the
+end record describes. A kept entry whose content does not have the size and checksum it
+states is counted, not read, as the whole-file reader counts it.
+
+**What one archive may make the walk remember is bounded**: 1,048,576 entries and 65,536
+`pom.properties` and nested archives; past either the archive is unread. A layer of bare
+local headers compresses a thousandfold, and was gigabytes of heap before the bound.
+
+**The archive's own packages carry its SHA-256**, as in a scan of the file, so a VEX
+statement scoped to one build's bytes reaches them.
+
 **An archive that cannot be read front to back is unread, never "no identity".** One that
 does not begin with a zip entry (a launch script in front of an executable jar), a stored
 entry whose size is written only after it, a directory naming an entry that is not where it
@@ -11700,10 +11719,11 @@ entry, which is not read at that name.
 counted not evaluated (D36), as in a `dir:` scan: it is there, and nothing in it was compared
 with an advisory. No identity is taken from a file name or a manifest (D70). An archive an OS
 package installed is left to the OS inventory and counted in `osOwned` (D180 rule 2). An
-executable directly in a bin directory whose name ends `.jar` is still the Go probe's.
+executable directly in a bin directory whose name ends `.jar` is still the Go probe's (D180);
+with no execute bit it is an archive like any other.
 
 **Measured.** The stream reader and the whole-file reader give the same packages and counts
-on all 451 jars of a local Maven repository, and none was unreadable. On
+on all 1,052 jars of a local Maven repository and Gradle cache, and none was unreadable. On
 `keycloak:24.0.2`: 381 archives, 228 Maven finding rows for 197 distinct (artifact, CVE)
 pairs (6 critical, 93 high), the 197 of the peers' 211 that the groundwork predicted; 38
 archives with no identity, counted not evaluated; one archive left to the OS inventory. The
@@ -11713,7 +11733,11 @@ scan took 46 seconds from a registry.
 exit 1. They also gain not-evaluated counts, so `--fail-on-incomplete` exits 2 on an image
 with one archive that has no Maven identity, which is most Java images (38 of keycloak's
 381). `=target` exits 2 as well: the archive is the target's. `inventoryScope` gains
-`unidentified` on the Maven record, whose `archives` now counts archives that were read.
+`unidentified` on the Maven record. `archives` is, as before, every Java archive the image
+holds: the ones read, the ones left to the OS inventory and the ones listed unread.
+`unidentified` counts what the summary counts: archives and nested archives with no
+`pom.properties`, a `pom.properties` that names no version or cannot be read, and a nested
+archive past the depth or size limit.
 
 **What is still missed, and is said.** The 14 keycloak tuples on archives with no
 `pom.properties` (Bouncy Castle 1.77, micrometer-core, the PostgreSQL driver), and the same
