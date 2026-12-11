@@ -18,13 +18,17 @@
   유지합니다.
   - finding은 여전히 모든 렌더러에서 보고되며, `fixState`는 `undetermined`, 수정 열은
     `undetermined`이고 각주가 붙습니다. `summary.undetermined`가 그 개수를 셉니다.
-  - `--fail-on <band>`는 이것들을 넘어가며 stderr에 그렇게 말합니다. `--fail-on-unfixable`,
-    `--fail-on-unknown`, `--fail-on-kev`, `--fail-on-epss`는 그대로입니다.
+  - `--fail-on <band>`는 패키지에 대해 매칭된 모든 레코드가 undetermined일 때 이것들을 넘어가며
+    stderr에 그렇게 말합니다. 패키지가 영향을 받는다고 말하는 레코드가 함께 있으면 그 finding은 영향을
+    받는 것입니다. `--fail-on-unfixable`, `--fail-on-unknown`, `--fail-on-kev`, `--fail-on-epss`는
+    그대로입니다.
   - `--fail-on high`를 쓰는 파이프라인은 그 등급의 유일한 finding이 이런 것이었던 곳에서 더 이상
     실패하지 않습니다. 계속 실패시키려면 `--fail-on-unfixable`을 더하십시오.
   - `db build`는 Debian을 가져올 때 문서 하나(약 100 MB, 15초)를 더 가져오며, 가져오지 못하면
     실패합니다. `DEBIAN_TRACKER_ENABLE=0`이면 그것 없이 빌드합니다. 스캔은 아무것도 가져오지 않습니다.
-  - 배포된 바이너리도 이렇게 만든 데이터베이스를 읽으며, 그 표는 이런 행의 수정 칸을 비워 둡니다.
+  - 배포된 바이너리도 이렇게 만든 데이터베이스를 읽으며 전과 똑같이 동작합니다. 이런 것들을
+    `unknown`으로 보고하고, 표에서는 `none`이며, `--fail-on`이 셉니다.
+  - SARIF에서 결과는 수준을 유지하며, `--explain`은 그 상태를 말하는 등급에 표시를 붙입니다.
 
 ### Added
 
