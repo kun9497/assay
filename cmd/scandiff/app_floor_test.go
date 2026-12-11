@@ -128,9 +128,9 @@ func TestRun_ApplicationPackagesFromAssaySpelling(t *testing.T) {
 func TestLoadTargets_ApplicationPackagesValidated(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"npm":118,"Go":1}`, ""},
-		{`{"go":1}`, `minApplicationPackages key "go" is not an ecosystem an image scan probes (npm, PyPI, Go, RubyGems, Packagist, NuGet)`},
+		{`{"go":1}`, `minApplicationPackages key "go" is not an ecosystem an image scan probes (npm, PyPI, Go, RubyGems, Packagist, NuGet, Maven)`},
 		{`{"gem":1}`, `minApplicationPackages key "gem" is not an ecosystem an image scan probes`},
-		{`{"Maven":3}`, `key "Maven" is not an ecosystem`},
+		{`{"Hex":3}`, `key "Hex" is not an ecosystem`},
 		{`{"npm":0}`, "minApplicationPackages.npm must be at least 1 (got 0)"},
 		{`{"Go":-1}`, "minApplicationPackages.Go must be at least 1 (got -1)"},
 	} {
@@ -153,7 +153,7 @@ func TestLoadTargets_ApplicationPackagesValidated(t *testing.T) {
 // D187: a floor can be held on the three ecosystems the image scan reads
 // since.
 func TestLoadTargets_D187EcosystemsCanHoldAFloor(t *testing.T) {
-	if err := validateApplicationPackages(map[string]int{"RubyGems": 31, "Packagist": 56, "NuGet": 85}); err != nil {
+	if err := validateApplicationPackages(map[string]int{"RubyGems": 31, "Packagist": 56, "NuGet": 85, "Maven": 197}); err != nil {
 		t.Errorf("validateApplicationPackages: %v", err)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -342,25 +341,21 @@ func TestRun_D180_OSOwnedManifestsOutsideTheRootsAreNotReported(t *testing.T) {
 	}
 }
 
-// Rules 5 and 7, through the scan: what is counted and not read shows in
-// every place a reader looks -- the JSON record, the stderr note and the
-// table on stdout -- and changes no counter and no exit code, under the
-// strict gate too.
-func TestRun_D180_ArchivesAndPlugAndPlayAreNamedNotRead(t *testing.T) {
+// Rule 7, through the scan: a Yarn Plug'n'Play loader is named as not read
+// in every place a reader looks -- the JSON record and the stderr note --
+// and changes no counter and no exit code, under the strict gate too. (Java
+// archives were the other half of this rule until D193 read them; their
+// tests are in d193_java_test.go.)
+func TestRun_D180_PlugAndPlayIsNamedNotRead(t *testing.T) {
 	tarPath := filepath.Join(t.TempDir(), "image.tar")
 	writeLayeredProbeImage(t, tarPath,
 		append(alpineLayer(),
-			probeLayerEntry{name: "app/lib/a.jar", body: []byte("PK")},
-			probeLayerEntry{name: "app/lib/b.WAR", body: []byte("PK")},
-			probeLayerEntry{name: "app/lib/gone.jar", body: []byte("PK")},
-			probeLayerEntry{name: "usr/lib/jvm/x/lib/c.ear", body: []byte("PK")},
 			probeLayerEntry{name: "app/lib/notes.jar.txt", body: []byte("x")},
-			probeLayerEntry{name: "srv/web/.pnp.cjs", body: []byte("x")}),
-		[]probeLayerEntry{{name: "app/lib/.wh.gone.jar"}})
+			probeLayerEntry{name: "srv/web/.pnp.cjs", body: []byte("x")}))
 
 	var out, errOut bytes.Buffer
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOnIncomplete: true}, &out, &errOut); code != 0 {
-		t.Fatalf("exit = %d, want 0: an unread archive is a statement of scope, not an incomplete check\nstderr: %s", code, errOut.String())
+		t.Fatalf("exit = %d, want 0: an unread loader is a statement of scope, not an incomplete check\nstderr: %s", code, errOut.String())
 	}
 	var doc struct {
 		Summary struct {
@@ -401,10 +396,9 @@ func TestRun_D180_ArchivesAndPlugAndPlayAreNamedNotRead(t *testing.T) {
 				t.Errorf("Go record = %+v, want reach image, osOwned 0 present, no archive count", a)
 			}
 		case "Maven":
-			// a.jar, b.WAR and c.ear; gone.jar is whited out, notes.jar.txt
-			// is not an archive.
-			if a.State != "not-read" || a.Archives == nil || *a.Archives != 3 {
-				t.Errorf("Maven record = %+v, want not-read with 3 archives", a)
+			// notes.jar.txt is not an archive.
+			if a.State != "none" || a.Archives == nil || *a.Archives != 0 {
+				t.Errorf("Maven record = %+v, want none with 0 archives", a)
 			}
 		}
 	}
@@ -413,42 +407,15 @@ func TestRun_D180_ArchivesAndPlugAndPlayAreNamedNotRead(t *testing.T) {
 			t.Errorf("no %s record", eco)
 		}
 	}
-	for _, want := range []string{
-		"Java packages (3 jar, war or ear file(s) in the image)",
-		"the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)",
-	} {
-		if !strings.Contains(errOut.String(), want) {
-			t.Errorf("stderr note lacks %q:\n%s", want, errOut.String())
-		}
-	}
-
-	// The table: the line is on stdout, where the summary's "0 not
-	// evaluated" is.
-	out.Reset()
-	errOut.Reset()
-	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{}, &out, &errOut); code != 0 {
-		t.Fatalf("table exit = %d\n%s", code, errOut.String())
-	}
-	const line = "not read: 3 Java archive(s) (jar, war, ear) in the image; scan an SBOM of the image or the archives themselves for those\n"
-	if !strings.Contains(out.String(), line) {
-		t.Errorf("stdout lacks the archive line:\n%s", out.String())
-	}
-
-	// And an image with none prints no such line.
-	plain := filepath.Join(t.TempDir(), "plain.tar")
-	writeLayeredProbeImage(t, plain, alpineLayer())
-	out.Reset()
-	if code := Run(context.Background(), probeDB(t), "docker-archive:"+plain, Options{}, &out, io.Discard); code != 0 {
-		t.Fatalf("plain exit = %d", code)
-	}
-	if strings.Contains(out.String(), "Java archive") {
-		t.Errorf("an image without archives printed the archive line:\n%s", out.String())
+	if want := "the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)"; !strings.Contains(errOut.String(), want) {
+		t.Errorf("stderr note lacks %q:\n%s", want, errOut.String())
 	}
 }
 
-// An archive is counted by name and never read: a jar far over the scan's
-// budget costs nothing.
-func TestRun_D180_ArchivesAreNotReadOrCharged(t *testing.T) {
+// An archive is read as a stream and never held: a file named as a jar and
+// far over the scan's budget costs nothing against it (D193). This one is
+// no zip, and is listed unread.
+func TestRun_D180_ArchivesAreNotHeldOrCharged(t *testing.T) {
 	lowerLimit(t, &source.MaxScanBytes, 64<<10)
 	lowerLimit(t, &source.MaxFileBytes, 16<<10)
 	tarPath := filepath.Join(t.TempDir(), "image.tar")

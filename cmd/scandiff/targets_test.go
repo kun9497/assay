@@ -225,6 +225,7 @@ func TestLoadTargets_MaxGrypeOnlyAppRefusals(t *testing.T) {
 		{"gem is inventoried (D187)", `{"gem": 1}`, `target "refuse-me": maxGrypeOnlyApp key "gem" is a type an image scan inventories`},
 		{"php-composer is inventoried (D187)", `{"php-composer": 1}`, `target "refuse-me": maxGrypeOnlyApp key "php-composer" is a type an image scan inventories`},
 		{"dotnet is inventoried (D187)", `{"dotnet": 1}`, `target "refuse-me": maxGrypeOnlyApp key "dotnet" is a type an image scan inventories`},
+		{"java-archive is inventoried (D193)", `{"java-archive": 1}`, `target "refuse-me": maxGrypeOnlyApp key "java-archive" is a type an image scan inventories`},
 		{"negative value", `{"dart-pub": -1}`, `target "refuse-me": maxGrypeOnlyApp.dart-pub is negative (-1)`},
 		{"empty key", `{"": 1}`, `target "refuse-me": maxGrypeOnlyApp has an empty type key`},
 	}

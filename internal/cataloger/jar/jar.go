@@ -123,12 +123,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		if _, err := f.Seek(0, io.SeekStart); err == nil {
 			h := sha256.New()
 			if _, err := io.Copy(h, f); err == nil {
-				sum := hex.EncodeToString(h.Sum(nil))
-				for i := range p.pkgs {
-					if len(p.pkgs[i].Locations) > 0 && p.pkgs[i].Locations[0].Path == path {
-						p.pkgs[i].Digests = map[string]string{"sha256": sum}
-					}
-				}
+				stampDigest(p.pkgs, path, hex.EncodeToString(h.Sum(nil)))
 			}
 		}
 	}
@@ -262,18 +257,25 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		return nil
 	}
 
+	return p.nestedFrom(data, f.Name, location, depth)
+}
+
+// nestedFrom reads a nested archive from its bytes, already bounded and
+// charged by whoever read them. Shared with the stream reader (D193), so a
+// nested jar is judged by one rule whichever way the outer one was read.
+func (p *parser) nestedFrom(data []byte, name, location string, depth int) error {
 	// The same wholeness check as the outer archive: a damaged nested jar
 	// whose own last entry is a stored jar would otherwise be read as that
 	// one, and its own identity lost without a count.
 	nested, err := source.OpenZip(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		// f.Name ends .jar or .war but is not actually a readable, whole zip.
+		// name ends .jar or .war but is not actually a readable, whole zip.
 		p.stats.Components++
 		p.stats.SkippedNoVersion++
 		return nil
 	}
 
-	return p.parseArchive(nested, location+jarLocationSeparator+f.Name, depth+1)
+	return p.parseArchive(nested, location+jarLocationSeparator+name, depth+1)
 }
 
 // addComponent reads one META-INF/maven/*/*/pom.properties entry and, if it
@@ -295,6 +297,14 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		return nil
 	}
 
+	p.componentFrom(data, location)
+	return nil
+}
+
+// componentFrom is addComponent after the read: the identity one
+// pom.properties' bytes state, or a counted skip. The caller has counted
+// the component. Shared with the stream reader (D193).
+func (p *parser) componentFrom(data []byte, location string) {
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -304,7 +314,7 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		// counts it the same. It is kept so the refusal does not rest on
 		// that.)
 		p.stats.SkippedNoVersion++
-		return nil
+		return
 	}
 	groupID := props["groupId"]
 	artifactID := props["artifactId"]
@@ -314,7 +324,7 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		// A pom.properties missing one is counted and skipped, not patched
 		// with a fabricated value.
 		p.stats.SkippedNoVersion++
-		return nil
+		return
 	}
 
 	p.stats.Cataloged++
@@ -326,7 +336,6 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		PURL:      "pkg:maven/" + groupID + "/" + artifactID + "@" + version,
 		Locations: []pkgmeta.Location{{Path: location}},
 	})
-	return nil
 }
 
 // readEntry reads f's full decompressed content, refusing anything larger

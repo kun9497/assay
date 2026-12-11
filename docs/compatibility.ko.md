@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 36 |
+| `report` | `assay scan --output json` | `schemaVersion` | 37 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -163,6 +163,13 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
+  `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
+  수이며(D193 이후 읽은 것, OS 인벤토리에 맡긴 것, `unread[]`에 나열한 것), `unidentified`(새로 생김)는
+  Maven 신원을 주지 못한 아카이브와 항목의 수입니다: `pom.properties`가 없는 아카이브나 중첩 아카이브,
+  버전이 없거나 읽을 수 없는 `pom.properties`, 깊이나 크기 한도를 넘은 중첩 아카이브이며, 각각은 `summary.notEvaluated`와 `targetIncomplete`에서 하나로
+  셉니다. `reach`와 `osOwned`는 읽는 다른 생태계처럼 있습니다. 이미지 스캔의 `findings[]`는
+  `archive.jar!nested.jar`처럼 위치가 적힌 Maven 패키지를 지닐 수 있습니다.
 - 스키마 36 (추가적 변경): `findings[].ratings[].vendorWord`(D192). 벡터가 아니라 벤더의 severity 단어가
   레이팅의 `severity`를 정했을 때 그 단어이며, 이때 `score`는 band가 서 있는 숫자로 벤더가 게시한 것이
   아닙니다. 그리고 NVD의 행만 지녔던 `ratings[].assessments[]`가 이제 레코드 자신이 각 항목을 누가

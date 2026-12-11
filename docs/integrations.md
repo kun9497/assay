@@ -64,12 +64,13 @@ their own gate rather than widening the first one.
 
 This gate covers the image's operating-system packages, plus the npm packages, Python
 distributions and Go binaries anywhere in the image (D180), and the Ruby gems, Composer packages
-and NuGet packages its records of installation name (D187). Java archives, Rust crates, packages
+and NuGet packages its records of installation name (D187), and the Maven packages a Java
+archive's `pom.properties` names (D193). Rust crates, a Java archive with no `pom.properties`, packages
 reached only through a symbolic link and a Yarn Plug'n'Play install are not inventoried by an image scan
 (D70, [deferred](deferred-decisions.md)), so a pass here says nothing about them — for those,
 gate the application's own lockfile or source directory (`assay scan dir:.`), its built binary
-or jar, or an SBOM of the image. The table prints how many Java archives the image holds when
-it holds any. Every image
+or jar, or an SBOM of the image. The table says how many Java archives carry no Maven
+identity when any does; each is counted not evaluated. Every image
 scan says this itself (D141): a `note:` line on stderr naming the paths it read and what it did
 not, and an `assay/inventory-scope` note in SARIF, so the code-scanning tab never shows an
 empty image scan without it.

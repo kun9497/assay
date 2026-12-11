@@ -172,18 +172,24 @@ func UnpackagedRuntimesLine(s *InventoryScopeRecord) string {
 // OSOwned is how many manifests the probe found and left to the OS
 // inventory because an OS package installed them; present, zero included,
 // on every record whose probe applies that rule. Archives is how many Java
-// archives (jar, war, ear) the image holds, on the Maven record: they are
-// counted by name and not read. Unreadable lists the Yarn Plug'n'Play
+// archives the image holds, on the Maven record, by any name one goes by:
+// the ones read, and with them the ones left to the OS inventory and the
+// ones listed unread (D193). Unreadable lists the Yarn Plug'n'Play
 // loaders (.pnp.cjs) in the image, on the npm record: the packages such an
 // install holds sit in zip files under no node_modules, and are not read.
 type ApplicationScopeRecord struct {
-	Ecosystem  string   `json:"ecosystem"`
-	State      string   `json:"state"`
-	Reach      string   `json:"reach,omitempty"`
-	Roots      []string `json:"roots,omitempty"`
-	OSOwned    *int     `json:"osOwned,omitempty"`
-	Archives   *int     `json:"archives,omitempty"`
-	Unreadable []string `json:"unreadable,omitempty"`
+	Ecosystem string   `json:"ecosystem"`
+	State     string   `json:"state"`
+	Reach     string   `json:"reach,omitempty"`
+	Roots     []string `json:"roots,omitempty"`
+	OSOwned   *int     `json:"osOwned,omitempty"`
+	Archives  *int     `json:"archives,omitempty"`
+	// Unidentified (schema 37, D193) is, on the Maven record, how many Java
+	// archives, nested ones included, carry no pom.properties this could
+	// take an identity from. Each is one counted skip in the summary: the
+	// archive is there and nothing in it was compared with an advisory.
+	Unidentified *int     `json:"unidentified,omitempty"`
+	Unreadable   []string `json:"unreadable,omitempty"`
 	// Unversioned (schema 31, D183) names, on the Go record, the binaries
 	// no OS package owns whose main module states no version, as
 	// "path (module)": the program itself was compared with no advisory,
@@ -268,6 +274,12 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 			case a.Reach == ReachImage && a.Ecosystem == "Go":
 				// D180 stage 2: every executable in the image is looked at.
 				what += " anywhere in the image"
+			case a.Reach == ReachImage && a.Ecosystem == "Maven":
+				// D193: by the pom.properties inside each archive.
+				what += " named by the pom.properties of any Java archive in the image"
+				if a.Unidentified != nil && *a.Unidentified > 0 {
+					what += fmt.Sprintf(" (%d archive(s) or entries with no Maven identity are not evaluated)", *a.Unidentified)
+				}
 			case a.Reach == ReachImage && a.Ecosystem == "RubyGems":
 				// D187: by the record of installation each ecosystem keeps,
 				// wherever in the image it is.
@@ -311,9 +323,11 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				// QA 2026-11-10: a candidate there was a link that did not
 				// resolve; it is listed unread, and the half must not read
 				// as complete (or, with nothing else found, as empty).
-				if a.Ecosystem == "Go" {
+				if a.Ecosystem == "Go" || a.Ecosystem == "Maven" {
 					// A Go binary whose build info the stream reader could
-					// not finish; no link is involved.
+					// not finish, or (D193) a Java archive that could not be
+					// read forward or is a hardlink entry; no link failed to
+					// resolve.
 					what += " (some could not be read, listed unread)"
 				} else {
 					what += " (some behind links that did not resolve, listed unread)"
@@ -321,11 +335,7 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 			}
 			reads = append(reads, what)
 		case ScopeNotRead:
-			what := scopeProse(a.Ecosystem)
-			if a.Archives != nil && *a.Archives > 0 {
-				what += fmt.Sprintf(" (%d jar, war or ear file(s) in the image)", *a.Archives)
-			}
-			misses = append(misses, what)
+			misses = append(misses, scopeProse(a.Ecosystem))
 		}
 	}
 	return joinAnd(reads), joinAnd(misses)
@@ -338,9 +348,9 @@ func unreadArchivesLine(s *InventoryScopeRecord) string {
 		return ""
 	}
 	for _, a := range s.ApplicationScope {
-		if a.Archives != nil && *a.Archives > 0 {
-			return fmt.Sprintf("not read: %d Java archive(s) (jar, war, ear) in the image; "+
-				"scan an SBOM of the image or the archives themselves for those", *a.Archives)
+		if a.Unidentified != nil && *a.Unidentified > 0 {
+			return fmt.Sprintf("not evaluated: %d Java archive(s) or entries in the image carry no Maven identity "+
+				"(pom.properties), and were compared with no advisory", *a.Unidentified)
 		}
 	}
 	return ""

@@ -76,9 +76,11 @@ Commands:
                   these application packages: the npm packages, Python
                   distributions and Go binaries anywhere in it (D180),
                   and the Ruby gems, Composer packages and NuGet packages
-                  its own records of installation name (D187); Java
-                  archives, Rust crates and packages reached only through
-                  a symbolic link are not read, and the scan's stderr
+                  its own records of installation name (D187), and the
+                  Maven packages a Java archive's pom.properties names
+                  (D193); Rust crates, a Java archive with no
+                  pom.properties and packages reached only through a
+                  symbolic link are not read, and the scan's stderr
                   names what was (D70). What a
                   bare path names is decided by its content; prefix it with
                   sbom:, file:, or dir: to say which it is when that would

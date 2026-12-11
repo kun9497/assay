@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 36 |
+| `report` | `assay scan --output json` | `schemaVersion` | 37 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -183,6 +183,16 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 37 (a changed meaning): on the Maven record of
+  `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was
+  always `not-read`, `archives` is still the number of Java archives the image holds (those
+  read since D193, those left to the OS inventory and those listed in `unread[]`), and
+  `unidentified` (new) is how many archives and entries gave no Maven identity: an archive
+  or nested archive with no `pom.properties`, a `pom.properties` with no version or that
+  could not be read, a nested archive past the depth or size limit; each is one in
+  `summary.notEvaluated` and `targetIncomplete`. `reach` and
+  `osOwned` are present as on the other read ecosystems. An image scan's `findings[]` can
+  carry Maven packages, located as `archive.jar!nested.jar`.
 - Schema 36 (additive): `findings[].ratings[].vendorWord` (D192), the vendor's severity word
   when that word, and no CVSS vector, set the rating's `severity`; `score` is then the number
   the band stands at, which the vendor did not publish. And `ratings[].assessments[]`, which
