@@ -165,6 +165,8 @@ func TestReadStream_AgreesWithParse_Review(t *testing.T) {
 		t.Errorf("zip64 sizes and offsets: %+v, want the one package", got)
 	}
 	// The local field's sizes are read in their order: uncompressed first.
+	// (A body that deflates well, so the two sizes differ.)
+	wide.body = append(wide.body, bytes.Repeat([]byte("# padding\n"), 60)...)
 	wide.swapped = true
 	if got := ReadStream(bytes.NewReader(rawZip(t, filler, wide)), "app.jar"); got.Unreadable == "" {
 		t.Errorf("zip64 sizes in the wrong order: %+v, want unreadable", got)

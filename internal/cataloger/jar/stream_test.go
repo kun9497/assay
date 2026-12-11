@@ -69,15 +69,6 @@ func rawZip(t *testing.T, entries ...rawEntry) []byte {
 		if e.descriptor {
 			flags, hcrc, hc, hu = flagDescriptor, 0, 0, 0
 		}
-		le32(&out, sigLocal)
-		le16(&out, 20)
-		le16(&out, flags)
-		le16(&out, method)
-		le16(&out, 0)
-		le16(&out, 0)
-		le32(&out, hcrc)
-		le32(&out, hc)
-		le32(&out, hu)
 		var lextra, cextra bytes.Buffer
 		if e.zip64 {
 			hc, hu = 0xffffffff, 0xffffffff
@@ -96,6 +87,15 @@ func rawZip(t *testing.T, entries ...rawEntry) []byte {
 			le64(&cextra, uint64(len(data)))
 			le64(&cextra, uint64(offset))
 		}
+		le32(&out, sigLocal)
+		le16(&out, 20)
+		le16(&out, flags)
+		le16(&out, method)
+		le16(&out, 0)
+		le16(&out, 0)
+		le32(&out, hcrc)
+		le32(&out, hc)
+		le32(&out, hu)
 		le16(&out, uint16(len(e.name)))
 		le16(&out, uint16(lextra.Len()))
 		out.WriteString(e.name)
