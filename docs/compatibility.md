@@ -183,6 +183,10 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
+  Python interpreters an image holds that no OS package installed, each with `name`, `path`
+  and, where the executable states one, `version`. They were compared with no advisory.
+  Absent when none was recognised, which does not say the image has no such runtime.
 - Schema 34 (breaking for a reader that switches on `fixState`): a fifth value,
   `undetermined` (D188), on `findings[].fixState` and `findings[].ratings[].fixState`, and in
   `suppressed[]` and `notApplicable[]`, which carry a finding's fields. It is a finding the

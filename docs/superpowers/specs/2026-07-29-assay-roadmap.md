@@ -11537,6 +11537,57 @@ printed and not folded into the Alpine keys' data-as-of, which stays the OSV arc
 added like the rest, as both peers report them, and stay unrated. Nothing was reported to
 OSV.
 
+### D191 — an image scan names the language runtimes no OS package installed
+
+**Decision (2026-12-11, the owner's: disclose only, for now).** An image scan lists the
+Node.js, PHP and Python interpreters it finds that no OS package owns, with the version the
+executable states where it states one. They are compared with no advisory. The list is in
+the stderr note, the table, the SARIF inventory-scope result and
+`inventoryScope.unpackagedRuntimes[]` (schema 35). No finding, counter or exit code changes.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10. The official `node`,
+`php` and `python` images build the interpreter from upstream source into `/usr/local`. No
+package database lists it, so the OS inventory does not have it, and it is no application
+package either: nothing in a report said it exists. `verdaccio:5.30.3` runs Node.js 20.12.1,
+an end-of-life line; the scan showed 504 components, 504 evaluated, and a scope note naming
+Java alone. That is the silence D141 exists to end. Trivy says nothing of these either.
+Grype reports them by matching a CPE against NVD: 174 rows for node 20.12.1, php 8.2.27 and
+python 3.10.14 across the audited images, of which the vendors' own records confirm 122 and
+refute none.
+
+**Why it does not match them.** There is no advisory source in the database that is about
+an upstream interpreter build. NVD's CPE ranges are what D27 declined, for reasons measured
+again here on the other half of Grype's rows: of 374 CPE matches on binaries an OS package
+does own, 214 are in neither assay's nor Trivy's report (204 on two Ubuntu 20.04 images),
+which is the backport false positive D27 named. The database's Bitnami records for `node`,
+`python` and `php` would produce 253 findings on four images, but they are statements about
+Bitnami's builds (D99). The vendors' own feeds are three formats with gaps of their own.
+Each of those is a decision about what assay asserts; saying that the runtime is there and
+unjudged asserts only what was seen.
+
+**What is recognised.** An ELF executable with an execute bit whose file name is `node` or
+`nodejs`; `php`, `php-fpm` or `php-cgi`, with or without a version suffix; `python3` or
+`python3.N`; that is not a Go binary; and that no OS package's file list names (D162). One
+an OS package installed is in the OS inventory under the package's own version and is judged
+there. The version is read from the executable's own bytes where the interpreter embeds it
+in a fixed phrase (`node.js/v20.12.1`, `X-Powered-By: PHP/8.2.27`); CPython has no such
+phrase in its executable and is listed by its name. It costs no extra pass: an executable in
+a bin directory is already held, and one elsewhere is already read as a stream for its Go
+build info.
+
+**What the list is not.** It is not every runtime. Ruby, Java, Perl, .NET's own host, a
+runtime under another name, a statically renamed binary and any other program built from
+source (nginx, redis, busybox) are not looked for, and the note says "were found", never
+"the image holds". The JSON list is absent when nothing was recognised, which is not a
+statement that the image has no such runtime.
+
+**Checked on real images.** `verdaccio:5.30.3`: Node.js 20.12.1 at `usr/local/bin/node`.
+`phpmyadmin:5.2.1-fpm-alpine`: PHP 8.2.27 at `usr/local/bin/php` and `usr/local/sbin/php-fpm`.
+
+**Not done, and where it is recorded.** Judging these runtimes at all. The revisit is a
+source that speaks about the upstream build: `docs/deferred-decisions.md`, "Ecosystem
+coverage against grype".
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.
