@@ -4054,3 +4054,21 @@ func TestDBUpdateProviders_DebianTrackerFollowsItsSwitch(t *testing.T) {
 		t.Error("UBUNTU_TRACKER_ENABLE=0 turned Debian's tracker off")
 	}
 }
+
+// D190's wiring: ALPINE_SECDB_ENABLE reaches the osv provider, on by default
+// and off at 0, and is not the Debian switch.
+func TestDBUpdateProviders_AlpineSecDBFollowsItsSwitch(t *testing.T) {
+	t.Setenv("ALPINE_SECDB_ENABLE", "")
+	if !osvProviderFrom(t, dbUpdateProviders(io.Discard)).AlpineSecDBEnabled() {
+		t.Error("AlpineSecDBEnabled() = false, want true: ALPINE_SECDB_ENABLE defaults on (D190)")
+	}
+	t.Setenv("ALPINE_SECDB_ENABLE", "0")
+	if osvProviderFrom(t, dbUpdateProviders(io.Discard)).AlpineSecDBEnabled() {
+		t.Error("AlpineSecDBEnabled() = true with ALPINE_SECDB_ENABLE=0")
+	}
+	t.Setenv("ALPINE_SECDB_ENABLE", "")
+	t.Setenv("DEBIAN_TRACKER_ENABLE", "0")
+	if !osvProviderFrom(t, dbUpdateProviders(io.Discard)).AlpineSecDBEnabled() {
+		t.Error("DEBIAN_TRACKER_ENABLE=0 turned Alpine's secdb off")
+	}
+}

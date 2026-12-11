@@ -398,6 +398,11 @@ Environment (db build only):
                         it such a CVE is reported as affected, as OSV exports it. The tracker
                         is one document of about 100 MB; a fetch that fails stops the build
                         naming this flag.
+  ALPINE_SECDB_ENABLE=0
+                        Skip Alpine's own security database, read beside OSV's Alpine feed
+                        for the fixes that feed does not carry (a CVE not yet in NVD, a
+                        second CVE in one secdb row). ON BY DEFAULT (D190). About 3.5 MB; a
+                        fetch that fails stops the build naming this flag.
   EPSS_ENABLE=0         Skip FIRST.org's EPSS exploit-probability feed. ON BY
                         DEFAULT (D86), unlike NVD's opt-in: the feed is one
                         file, ~2.5 MB compressed, fetched and parsed in
@@ -1003,7 +1008,9 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 	ps := []provider.Provider{osv.New(osv.Ecosystems, "").WithProgress(stderr).
 		WithUbuntuTracker(envFlag(stderr, "UBUNTU_TRACKER_ENABLE", true)).
 		// D188, on by default for the same reason.
-		WithDebianTracker(envFlag(stderr, "DEBIAN_TRACKER_ENABLE", true))}
+		WithDebianTracker(envFlag(stderr, "DEBIAN_TRACKER_ENABLE", true)).
+		// D190, the same.
+		WithAlpineSecDB(envFlag(stderr, "ALPINE_SECDB_ENABLE", true))}
 	if envFlag(stderr, "REDHAT_ENABLE", true) {
 		// Progress goes to stderr for nvd's reason: this provider discards the
 		// large majority of what it reads, and a run that printed nothing

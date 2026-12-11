@@ -1,0 +1,320 @@
+package osv
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/version"
+)
+
+// D190: Alpine's own security database, read beside OSV's Alpine archive.
+//
+// OSV builds its Alpine records from secdb and loses a fix row whenever the
+// row's first identifier is not in OSV's copy of NVD (a reserved or
+// unpublished CVE, or one published in the last day or two), whenever the CVE
+// is the second identifier of a row, and whenever the row's version fails
+// its pattern. Measured 2026-12-10: 9 of 7,903 fix pairs on Alpine 3.19, 51
+// of 9,255 on 3.21, 234 of 11,380 on 3.25. Trivy and Grype read secdb
+// themselves and report these. libpng CVE-2026-46675, fixed in 1.6.59-r0 and
+// public since September, was the one the comparison of 2026-12-10 met.
+//
+// The supplement adds a (release, package, CVE) only where the archive holds
+// no record for it at all, under an id of its own, so it never replaces what
+// OSV says: OSV's record, when it exists, may carry an introduced bound secdb
+// does not have.
+
+// DefaultAlpineSecDBURL is where Alpine publishes secdb: one directory per
+// release, one JSON file per repository.
+const DefaultAlpineSecDBURL = "https://secdb.alpinelinux.org"
+
+// alpineSecDBRepos are the repositories secdb publishes for a release, and
+// the ones OSV's converter reads.
+var alpineSecDBRepos = []string{"main", "community"}
+
+// alpineSecDBPrefix is the supplement's id namespace. Never ALPINE-CVE-,
+// which is OSV's: the store keeps one record per id.
+const alpineSecDBPrefix = "ALPINE-SECDB-"
+
+var alpineCVERe = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]+$`)
+
+// alpineCoverage is what the Alpine archive holds: every (release key,
+// package, CVE) any record in it names, withdrawn records included. A
+// withdrawn record is OSV saying the entry should not stand, and the
+// supplement does not put it back.
+type alpineCoverage struct {
+	triples map[string]bool
+}
+
+func newAlpineCoverage() *alpineCoverage {
+	return &alpineCoverage{triples: map[string]bool{}}
+}
+
+func alpineTriple(ecosystem, pkg, cve string) string {
+	return ecosystem + "\x00" + pkg + "\x00" + cve
+}
+
+// observe notes the triples one raw archive record names. Nil-safe. A record
+// that does not parse is left to convert, which reports it.
+func (c *alpineCoverage) observe(data []byte) {
+	if c == nil {
+		return
+	}
+	var r struct {
+		ID       string   `json:"id"`
+		Aliases  []string `json:"aliases"`
+		Upstream []string `json:"upstream"`
+		Related  []string `json:"related"`
+		Affected []struct {
+			Package struct {
+				Name      string `json:"name"`
+				Ecosystem string `json:"ecosystem"`
+			} `json:"package"`
+		} `json:"affected"`
+	}
+	if json.Unmarshal(data, &r) != nil {
+		return
+	}
+	ids := append(append(append([]string{strings.TrimPrefix(r.ID, "ALPINE-")}, r.Aliases...), r.Upstream...), r.Related...)
+	for _, a := range r.Affected {
+		if !strings.HasPrefix(a.Package.Ecosystem, "Alpine:") {
+			continue
+		}
+		for _, id := range ids {
+			if alpineCVERe.MatchString(id) {
+				c.triples[alpineTriple(a.Package.Ecosystem, a.Package.Name, id)] = true
+			}
+		}
+	}
+}
+
+// alpineSecDBFile is the part of one secdb file this reads: per package, the
+// fixed version and the identifiers that version fixes. An entry is a string
+// of one or more identifiers separated by spaces.
+type alpineSecDBFile struct {
+	Packages []struct {
+		Pkg struct {
+			Name     string              `json:"name"`
+			Secfixes map[string][]string `json:"secfixes"`
+		} `json:"pkg"`
+	} `json:"packages"`
+}
+
+// alpineSecDBStats is what the supplement prints.
+type alpineSecDBStats struct {
+	files, missing int // files read, and files a release does not publish
+	pairs          int // (release, package, CVE) fix pairs read
+	absent         int // of those, the ones the archive has no record for
+	rejected       int // of the absent, the ones whose version this does not read
+	records        int // records emitted
+	asOf           time.Time
+}
+
+// supplementAlpine reads secdb for every release key the archive covered and
+// emits a record for each CVE with a fix pair the archive lacks.
+//
+// Every identifier of a row is read, not the first alone, and a trailing
+// comma is not part of one. Only CVE identifiers are taken: an XSA or a
+// GHSA written beside a CVE names the same fix, and one written alone has
+// nothing to join a rating or a VEX statement on. The pseudo-version "0",
+// secdb's "not affected", is D179's second step and is not read here.
+//
+// A fixed version the apk comparer cannot read is counted and not stored
+// (D9): stored, every scan of the package would carry an incomplete check
+// for a bound nobody can evaluate.
+func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, covered map[string]struct{}, emit func(advisory.Advisory) error, st *stats) (alpineSecDBStats, error) {
+	var s alpineSecDBStats
+	base := p.alpineSecDBURL
+	if base == "" {
+		base = DefaultAlpineSecDBURL
+	}
+	var keys []string
+	for k := range covered {
+		if strings.HasPrefix(k, "Alpine:v") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+
+	type entry struct{ eco, pkg, fixed string }
+	byCVE := map[string][]entry{}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		cmp, ok := version.For(key)
+		if !ok {
+			return s, fmt.Errorf("no comparer for %s", key)
+		}
+		release := strings.TrimPrefix(key, "Alpine:")
+		for _, repo := range alpineSecDBRepos {
+			u := fmt.Sprintf("%s/%s/%s.json", base, release, repo)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+			if err != nil {
+				return s, err
+			}
+			resp, err := p.client.Do(req)
+			if err != nil {
+				return s, err
+			}
+			if resp.StatusCode == http.StatusNotFound {
+				// A release with no such repository in secdb (the oldest
+				// have no community file). Counted, not an error.
+				resp.Body.Close()
+				s.missing++
+				continue
+			}
+			if resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				return s, fmt.Errorf("GET %s: %s", u, resp.Status)
+			}
+			var f alpineSecDBFile
+			err = json.NewDecoder(resp.Body).Decode(&f)
+			resp.Body.Close()
+			if err != nil {
+				return s, fmt.Errorf("%s: %w", u, err)
+			}
+			s.files++
+			if lm := resp.Header.Get("Last-Modified"); lm != "" {
+				if when, err := http.ParseTime(lm); err == nil && when.After(s.asOf) {
+					s.asOf = when.UTC()
+				}
+			}
+			for _, pk := range f.Packages {
+				for fixed, rows := range pk.Pkg.Secfixes {
+					if fixed == "0" || pk.Pkg.Name == "" {
+						continue
+					}
+					for _, row := range rows {
+						for _, tok := range strings.Fields(row) {
+							id := strings.TrimRight(tok, ",")
+							if !alpineCVERe.MatchString(id) {
+								continue
+							}
+							t := alpineTriple(key, pk.Pkg.Name, id) + "\x00" + fixed
+							if seen[t] {
+								continue
+							}
+							seen[t] = true
+							s.pairs++
+							if cov.triples[alpineTriple(key, pk.Pkg.Name, id)] {
+								continue
+							}
+							s.absent++
+							if _, err := cmp.Compare(fixed, fixed); err != nil {
+								s.rejected++
+								continue
+							}
+							byCVE[id] = append(byCVE[id], entry{key, pk.Pkg.Name, fixed})
+						}
+					}
+				}
+			}
+		}
+	}
+	if s.files == 0 || s.pairs == 0 {
+		return s, fmt.Errorf("%s: %d file(s) read and %d fix pair(s) in them -- secdb's layout or format has changed", base, s.files, s.pairs)
+	}
+	// The join is by release, package name and CVE. Were any of the three
+	// spelled differently from the archive's, every pair would look absent
+	// and the supplement would duplicate the whole feed under its own ids.
+	// A few percent are absent on the newest release; a fifth is a join that
+	// no longer meets.
+	if s.absent*5 > s.pairs {
+		return s, fmt.Errorf("%d of %d secdb fix pair(s) have no record in OSV's Alpine archive -- the two no longer name releases, packages or CVEs alike", s.absent, s.pairs)
+	}
+
+	cves := make([]string, 0, len(byCVE))
+	for cve := range byCVE {
+		cves = append(cves, cve)
+	}
+	sort.Strings(cves)
+	for _, cve := range cves {
+		es := byCVE[cve]
+		sort.Slice(es, func(i, j int) bool {
+			if es[i].eco != es[j].eco {
+				return es[i].eco < es[j].eco
+			}
+			if es[i].pkg != es[j].pkg {
+				return es[i].pkg < es[j].pkg
+			}
+			return es[i].fixed < es[j].fixed
+		})
+		type rawRange struct {
+			Type   string              `json:"type"`
+			Events []map[string]string `json:"events"`
+		}
+		type rawAffected struct {
+			Package struct {
+				Name      string `json:"name"`
+				Ecosystem string `json:"ecosystem"`
+			} `json:"package"`
+			Ranges []rawRange `json:"ranges"`
+		}
+		raw := struct {
+			ID       string        `json:"id"`
+			Modified time.Time     `json:"modified"`
+			Summary  string        `json:"summary"`
+			Upstream []string      `json:"upstream"`
+			Affected []rawAffected `json:"affected"`
+		}{
+			ID:       alpineSecDBPrefix + cve,
+			Modified: s.asOf,
+			Summary:  "Alpine's secdb records a fix for " + cve + " that OSV's Alpine feed does not carry",
+			Upstream: []string{cve},
+		}
+		for _, e := range es {
+			var a rawAffected
+			a.Package.Name, a.Package.Ecosystem = e.pkg, e.eco
+			a.Ranges = []rawRange{{Type: "ECOSYSTEM", Events: []map[string]string{{"introduced": "0"}, {"fixed": e.fixed}}}}
+			raw.Affected = append(raw.Affected, a)
+		}
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return s, err
+		}
+		// Through convert, so a supplement record is read by the rules an
+		// archive record is: the same bound repair, the same identifiers.
+		adv, ok, err := convert(data, "Alpine", st, nil)
+		if err != nil {
+			return s, fmt.Errorf("convert %s: %w", raw.ID, err)
+		}
+		if !ok {
+			continue
+		}
+		if err := emit(adv); err != nil {
+			return s, err
+		}
+		s.records++
+	}
+	return s, nil
+}
+
+func (s alpineSecDBStats) String() string {
+	asOf := "unknown"
+	if !s.asOf.IsZero() {
+		asOf = s.asOf.Format(time.RFC3339)
+	}
+	return fmt.Sprintf("alpine secdb (D190): %d file(s) read (%d not published), %d fix pair(s), newest file %s; "+
+		"%d absent from OSV's archive: %d record(s) added, %d pair(s) with a version this does not read",
+		s.files, s.missing, s.pairs, asOf, s.absent, s.records, s.rejected)
+}
+
+// WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off
+// from New(), on in production through ALPINE_SECDB_ENABLE, for the reason
+// WithUbuntuTracker gives.
+func (p *Provider) WithAlpineSecDB(enabled bool) *Provider {
+	p.alpineSecDBEnabled = enabled
+	return p
+}
+
+// AlpineSecDBEnabled reports whether D190's supplement is on, for the wiring
+// test in cmd/assay.
+func (p *Provider) AlpineSecDBEnabled() bool { return p.alpineSecDBEnabled }
+
+const alpineSecDBDisabledDisclosure = "osv: ALPINE_SECDB_ENABLE=0 -- an Alpine fix that OSV's feed does not " +
+	"carry (a CVE not yet in NVD, a second CVE in one secdb row) will not be in this database; Alpine's secdb was not consulted"
