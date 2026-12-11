@@ -1022,7 +1022,8 @@ func TestUsage_NamesWhatAScanReads(t *testing.T) {
 		"Go binary", "jar", "pnpm", "requirements.txt", "Cargo.lock", "application packages", "(D70)",
 		"npm packages, Python distributions and Go binaries anywhere in it (D180)",
 		"Ruby gems, Composer packages and NuGet packages its own records of installation name (D187)",
-		"Java archives, Rust crates and packages reached only through a symbolic link are not read, and the scan's stderr names what was (D70)",
+		"the Maven packages a Java archive's pom.properties names (D193)",
+		"Rust crates, a Java archive with no pom.properties and packages reached only through a symbolic link are not read, and the scan's stderr names what was (D70)",
 		"Default: linux on this binary's architecture."} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("usage does not say %q", want)

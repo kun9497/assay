@@ -33,8 +33,8 @@ and an application's own `package.json` become npm packages, metadata in any
 `python3*/site-packages` becomes PyPI packages, and any executable carrying Go build info becomes
 Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
 Composer packages and NuGet packages are read from each ecosystem's own record of installation
-(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Java archives are counted and not
-read, Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
+(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Since D193 Java archives are read
+by their `pom.properties`, from the layer stream. Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
 container images" in [`docs/deferred-decisions.md`](deferred-decisions.md) — holds the rest).
 The same files are read whole when the target is a directory, a jar or a binary. The cost that
 motivated D160 was measured on the 2026-09-27 weekly run: all 22 tuples grype reported on
@@ -84,7 +84,8 @@ affect (the first three below); the rest hold for every scan and are stated only
 - **Application packages inside an image** (D70, revised by D160 and D180). An image scan checks
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
   distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
-  NuGet packages its records of installation name (D187). Java archives and Rust crates are not read; the
+  NuGet packages its records of installation name (D187), and the Maven packages a Java archive's
+  `pom.properties` names (D193). Rust crates, and a Java archive with no `pom.properties`, are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
   the rest. `dir:` scans go the other way — they prune `node_modules` (D26), because a checkout's
@@ -1180,6 +1181,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] The image scan reads Maven packages inside Java archives (D193) — forward from the
+      layer stream by `pom.properties`, nested archives included, never held; an archive with
+      no identity counted not evaluated, one unreadable listed unread; schema 37
 - [x] A rating says whose score it shows (D192) — a record's own severity labels kept
       (`Severity.Source`), `vendorWord` where a word set the band, "scorer not recorded" on an
       unattributed NVD rating; no band moves; schema 36
@@ -1209,9 +1213,9 @@ exited 0 while 24 findings went unmentioned.
       (schema 31); an OS package's binary is unchanged
 - [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
       an inference whose precision is not measured
-- [ ] Java archives inside an image (D180, stage 2) — decide how an archive without
-      `pom.properties` is named, after measuring how often a guess is right; archives are counted
-      and named not read until then
+- [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
+      manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
+      right on 47 of 50 and Grype on 24; counted not evaluated until then
 - [x] An image-scoped VEX statement names exactly the image it names (D121, QA 2026-12-02/03) —
       an image product's `arch`/`os`/`platform` qualifiers are held to the platform the scan
       selected, so an index digest no longer waives every platform it lists; a digest in either

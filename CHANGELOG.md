@@ -30,6 +30,22 @@ All notable changes to this project are documented here. The format follows
     these as `unknown` (`none` in the table) and `--fail-on` counts them.
   - In SARIF the result keeps its level; `--explain` marks the rating that says it.
 
+- **An image scan reads the Maven packages inside Java archives (D193). Java images gain
+  findings and not-evaluated counts; `--fail-on` can newly exit 1 and `--fail-on-incomplete`
+  2. JSON `schemaVersion` 37.** Until now an image's jars were counted and not read.
+  - Every `.jar`, `.war`, `.ear` (and the other names a Java archive goes by) in the image
+    is read by its `pom.properties`, nested archives included, as a scan of the jar itself
+    reads it. On `keycloak:24.0.2`: 228 Maven findings (6 critical, 93 high) where there
+    were none.
+  - An archive with no `pom.properties` is counted as not evaluated, as in a `dir:` scan: 38
+    of keycloak's 381. `--fail-on-incomplete` and `=target` exit 2 on such an image. No
+    identity is guessed from a file name.
+  - An archive that cannot be read front to back (a launch script in front of it, a damaged
+    one) is listed in `unread[]`.
+  - `inventoryScope.applicationScope[]`: the Maven record is `read`, `none` or `partial`,
+    `archives` counts the archives read, and `unidentified` is new.
+  - The archive is read from the layer stream and not held, so its size is not charged to
+    the scan's limits.
 - **Red Hat's and SUSE's own severity word now counts toward the rating (D189). A finding's
   band can rise, and a SUSE finding that was unrated can reach a band, with no flag changed.**
   Red Hat's word (Critical, Important, Moderate, Low) was dropped wherever the document also

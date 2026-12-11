@@ -121,7 +121,7 @@ one probe pass over the whole image (`source.FilesProbedAnywhere`), hardlinked m
 symlinks followed only under the three npm roots, OS-owned manifests outside the roots left to the
 OS inventory, schema 29; in its second stage Go binaries anywhere, their build info read from the
 layer stream by `gobinary.ReadStream` so no file is held and the per-file limit does not hide a
-large binary), and Java archives (counted, not read) are what is left of D180's stage 2. Since
+large binary); Java archives were what was left of D180's stage 2 until D193 read them. Since
 D181 a Go record the Go vulnerability database limits to a platform (`imports[].goos`/`goarch`,
 kept on `Affected.GoPlatforms`) is held against the `GOOS`/`GOARCH` a binary's build info states
 (`Package.GoOS`/`GoArch`); a match on another platform is returned in `Result.NotApplicable`
@@ -155,7 +155,11 @@ Since D191 an image scan lists the Node.js, PHP and Python executables no OS pac
 not matched. Since D192 `advisory.Severity` keeps the `Source` a record gives an entry
 (Ubuntu's `NVD`/`CNA`/`SELF`), a matched record's rating carries `Assessments` and `Word`
 (`ratings[].vendorWord`, schema 36), and an NVD rating with no scorer says so; display only,
-the gate is still the highest across sources (D25). Findings
+the gate is still the highest across sources (D25). Since D193 the image scan reads the Maven
+packages in Java archives from the layer stream (`jar.ReadStream`: forward over the local
+headers, held to the central directory, nested archives by `Parse`'s rules); an archive with
+no `pom.properties` is counted not evaluated, one that cannot be read forward is listed
+unread (schema 37). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

@@ -1970,6 +1970,12 @@ skip it, and reject a repeat rather than take the last.
 
 ### Application packages inside container images
 
+**Java archives read by D193 (2026-12-11).** An image's jars are read by their
+`pom.properties`, from the layer stream, without being held, which answers the D112 objection
+recorded below. What stays deferred is naming an archive that has none: 80 of 408 tuples on
+three images, counted not evaluated. The measurement the old text waits on is in D193:
+against Maven Central, Trivy named 47 of 50 such archives correctly and Grype 24.
+
 **Extended by D187 (2026-12-11).** Ruby gems, Composer packages and NuGet packages are read
 from each ecosystem's record of installation. None of the three had been named here or in
 the scope note, and the comparison of 2026-12-10 found 78 tuples on them. Rust crates are

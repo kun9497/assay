@@ -11661,6 +11661,71 @@ operator's step on the publishing workflow and has not been run.
 wherever it appears, and only Ubuntu's records were looked at. The database's growth from
 the kept labels.
 
+### D193 — an image scan reads the Maven packages inside Java archives, from the layer stream
+
+**Decision (2026-12-11, the owner's: read them, and count an archive with no identity as not
+evaluated).** An image scan reads every Java archive in the image (`.jar`, `.war`, `.ear` and
+the seven other names one goes by) and catalogs the Maven packages its `pom.properties`
+entries name, nested archives included, exactly as a scan of the archive itself does (D70).
+An archive with no `pom.properties` is one component not evaluated. This closes D180's stage
+2. Schema 37.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10: 211 tuples both peers
+reported on `keycloak:24.0.2`, every one on a package inside a jar, where assay reported the
+archive count and said Java was not read. A jar had been left unread for D112's reason: the
+existing reader needs the file whole, and an image's jars charged to the scan's budget would
+fail the scan, its OS verdict included, on an image with two gigabytes of them.
+
+**How it is read without being held.** A zip is written front to back: each entry behind a
+local header that says what it is, and the central directory, which is what a JVM reads,
+after the last one. `jar.ReadStream` walks the local headers as the layer streams by, keeps
+each `pom.properties`, reads each nested archive (held one at a time; a Spring Boot jar's
+libraries are a few megabytes each) by the whole-file reader's own rules, and then holds what
+it kept to the central directory: an entry the directory does not list is not in the archive
+a JVM sees and contributes nothing, and a directory that lists an entry the walk did not meet
+means the walk did not read the archive. What is kept of an archive is its coordinates, a
+few kilobytes charged to the scan's budget; the archive is not charged. It costs no extra
+pass.
+
+**An archive that cannot be read front to back is unread, never "no identity".** One that
+does not begin with a zip entry (a launch script in front of an executable jar), a stored
+entry whose size is written only after it, a directory naming an entry that is not where it
+says, bytes after the end record, or a stream that ends early. Cut at any byte, an archive
+yields no inventory. Such an archive is listed in `unread[]` with the reason, the Maven
+record is `partial`, and `--fail-on-incomplete` exits 2. So is an archive that is a hardlink
+entry, which is not read at that name.
+
+**What counts.** A `pom.properties` with all three keys is a package, located as
+`path/to/app.jar!BOOT-INF/lib/x.jar`. An archive with none, outer or nested, is one component
+counted not evaluated (D36), as in a `dir:` scan: it is there, and nothing in it was compared
+with an advisory. No identity is taken from a file name or a manifest (D70). An archive an OS
+package installed is left to the OS inventory and counted in `osOwned` (D180 rule 2). An
+executable directly in a bin directory whose name ends `.jar` is still the Go probe's.
+
+**Measured.** The stream reader and the whole-file reader give the same packages and counts
+on all 451 jars of a local Maven repository, and none was unreadable. On
+`keycloak:24.0.2`: 381 archives, 228 Maven finding rows for 197 distinct (artifact, CVE)
+pairs (6 critical, 93 high), the 197 of the peers' 211 that the groundwork predicted; 38
+archives with no identity, counted not evaluated; one archive left to the OS inventory. The
+scan took 46 seconds from a registry.
+
+**What changes for a reader.** Java images gain findings, so `--fail-on <band>` can newly
+exit 1. They also gain not-evaluated counts, so `--fail-on-incomplete` exits 2 on an image
+with one archive that has no Maven identity, which is most Java images (38 of keycloak's
+381). `=target` exits 2 as well: the archive is the target's. `inventoryScope` gains
+`unidentified` on the Maven record, whose `archives` now counts archives that were read.
+
+**What is still missed, and is said.** The 14 keycloak tuples on archives with no
+`pom.properties` (Bouncy Castle 1.77, micrometer-core, the PostgreSQL driver), and the same
+class elsewhere: 80 of 408 tuples across three images. Both peers name such an archive from
+its manifest and file name, and Trivy from a hash database; scored against Maven Central,
+Trivy named 47 of 50 correctly and Grype 24. Naming them stays deferred: a wrong group is a
+package nobody ships. An archive whose only `pom.properties` belong to libraries it bundles
+(`keycloak.jar`) reads as identified while its own code is not.
+
+**In the differential.** Grype's `java-archive` type is inventoried from here on; its tuples
+on archives with no identity are a divergence to explain, not the unread gap D117 bounded.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.
