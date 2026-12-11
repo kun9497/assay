@@ -164,8 +164,8 @@
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
 - 스키마 33 (추가): `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet` 레코드가
-  늘어납니다(D187부터 이미지 스캔이 읽으며, `state`, `reach`, `osOwned`는 npm과 PyPI 레코드와
-  같습니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의
+  늘어납니다(D187부터 이미지 스캔이 읽으며, `state`와 `reach`는 npm과 PyPI 레코드와 같고,
+  `osOwned`는 앞의 둘에 있으며 레코드를 셉니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의
   `findings[]`는 이 세 생태계의 패키지를 지닐 수 있습니다. 새 필드는 없습니다. 아는 생태계를
   나열하는 리더는 모르던 넷을 보게 됩니다.
 

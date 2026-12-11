@@ -24,8 +24,10 @@
   - NuGet: 모든 `<app>.deps.json`. 패키지는 애플리케이션이 그것으로 실행될 때 남기고, 컴파일 시점
     참조는 남기지 않습니다. 자체 포함 애플리케이션의 런타임 팩은 번들된 .NET 런타임 자체인
     `Microsoft.NETCore.App.Runtime.<rid>`로 보고합니다.
-  - OS 패키지가 설치한 레코드는 OS 인벤토리에 맡기고 `osOwned`로 셉니다. npm과 Python의 경우와
-    같습니다.
+  - OS 패키지가 설치한 gem specification이나 `installed.json`은 OS 인벤토리에 맡기고 `osOwned`로
+    셉니다. npm과 Python의 경우와 같습니다. `deps.json`은 누가 소유하든 읽으며, 패키지가 소유자를
+    이름으로 말합니다. 패키지 관리자가 설치하는 .NET은 흔히 Microsoft 자신의 패키지이고, 어떤 배포판
+    권고도 그것을 다루지 않기 때문입니다.
   JSON `schemaVersion` 33, 추가: `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet`
   레코드와 항상 `not-read`인 `crates.io` 레코드가 늘고(Rust crate는 읽지 않습니다), 이미지 스캔의
   finding이 이 세 생태계를 지닐 수 있습니다.
