@@ -235,6 +235,9 @@ type Provider struct {
 	// for WithUbuntuTracker's reason, the URL a test-only override.
 	debianTrackerEnabled bool
 	debianTrackerURL     string
+	// alpineSecDBEnabled and alpineSecDBURL are D190's, on the same terms.
+	alpineSecDBEnabled bool
+	alpineSecDBURL     string
 }
 
 func New(ecosystems []string, baseURL string) *Provider {
@@ -325,9 +328,27 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 
 	for _, eco := range p.ecosystems {
 		u := fmt.Sprintf("%s/%s/all.zip", p.baseURL, url.PathEscape(eco))
-		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker, debian)
+		// D190: what the Alpine archive holds is noted as it is read, so
+		// secdb can add only what it lacks.
+		var alpine *alpineCoverage
+		if eco == "Alpine" {
+			if p.alpineSecDBEnabled {
+				alpine = newAlpineCoverage()
+			} else {
+				fmt.Fprintln(p.progress, alpineSecDBDisabledDisclosure)
+			}
+		}
+		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker, debian, alpine)
 		if err != nil {
 			return store.Provenance{}, fmt.Errorf("fetch %s: %w", eco, err)
+		}
+		if alpine != nil && n > 0 {
+			s, err := p.supplementAlpine(ctx, alpine, covered, emitNewest, &st)
+			if err != nil {
+				return store.Provenance{}, fmt.Errorf("alpine secdb: %w; set ALPINE_SECDB_ENABLE=0 to build without it", err)
+			}
+			fmt.Fprintln(p.progress, "osv: "+s.String())
+			n += s.records
 		}
 		// There is no discovery step left to fail instead (release discovery
 		// was removed once the per-release archives turned out to be a frozen
@@ -460,7 +481,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 // keys this archive actually covered. The third is not the same as `ecosystem`:
 // the Alpine archive is fetched as "Alpine" and covers Alpine:v3.2 through
 // Alpine:v3.24 (D20).
-func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker, debian *debianTracker) (int, time.Time, map[string]struct{}, error) {
+func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker, debian *debianTracker, alpine *alpineCoverage) (int, time.Time, map[string]struct{}, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, time.Time{}, nil, err
@@ -522,6 +543,7 @@ func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(
 		if err != nil {
 			return kept, asOf, covered, fmt.Errorf("read %s: %w", f.Name, err)
 		}
+		alpine.observe(data)
 		a, ok, err := convert(data, ecosystem, st, tracker)
 		if err != nil {
 			return kept, asOf, covered, fmt.Errorf("convert %s: %w", f.Name, err)

@@ -10649,6 +10649,11 @@ not generalised; Alpaquita (D95) was not measured.
 Individual CVEs and versions are regression inputs only; no build or matcher carries a CVE or
 version exception.
 
+**Revised (2026-12-11).** "Carried through secdb into OSV Alpine" took the carry to be
+lossless. OSV's conversion drops fix rows secdb has, 713 pairs on the day it was measured,
+and Trivy, reading secdb itself, has those. `db build` now reads secdb for them (D190). The
+gap this decision is about, a CVE with no recorded fix, is unchanged, and Trivy shares it.
+
 **What other scanners do.** Trivy reads secdb alone: the same gap, not disclosed. Grype adds NVD
 CPE matching for apk; across the 17 NVD rows in the three images none overlapped a `secfix` on the
 same branch, origin and CVE and none was printed twice, and busybox 1.36.1-r20 was correctly not
@@ -11451,6 +11456,86 @@ verdict is word-shaped.
 before the word was per product. Entries that carry their own severity repeat the record's
 vectors, in the one or two documents in a hundred that rate products differently; the size
 that adds to the database was not measured. No SLES image was among the audited ones.
+
+### D190 — `db build` reads Alpine's secdb for the fixes OSV's Alpine feed does not carry
+
+**Decision (2026-12-11, the owner's, after seeing how both peers handle it).** When `db build`
+fetches OSV's Alpine archive it also reads Alpine's own security database, secdb, for every
+release the archive covers, and adds a record for each (release, package, CVE) fix that secdb
+states and the archive has no record for. The added record has its own id,
+`ALPINE-SECDB-<CVE>`, and is otherwise the shape of OSV's: the CVE in `upstream`, a range from
+0 to the fixed version. No report field changes; an Alpine scan can gain findings.
+
+**Why.** D179 took OSV's Alpine feed to be secdb carried over intact. It is a conversion, and
+it drops a fix row when the row's first identifier is not in OSV's copy of NVD (a reserved or
+unpublished CVE, or one published in the last day or two), when the CVE is the second
+identifier of a row, and when the row's version fails the converter's pattern. Trivy reads
+secdb directly and Grype reads it beside NVD, so both report these. The comparison of
+2026-12-10 met one: `libpng` CVE-2026-46675 on `phpmyadmin:5.2.1-fpm-alpine`, fixed in
+1.6.59-r0 and public since September, with no record in OSV. Measured against the live
+archive and secdb on 2026-12-11: 122,538 fix pairs in 47 files; 713 have no record in the
+archive; 631 of them are added, in 189 records, and 82 are not, their version being one the
+apk comparer does not read. By release the added pairs run from 8 on Alpine 3.19 to 42 on
+3.21 and 195 on 3.25: the gap is the newest releases' and grows with them. secdb is 3.5 MB in all; the
+Alpine fetch with it took 29 seconds.
+
+**The rules.**
+
+1. *Only what the archive lacks.* A triple the archive has any record for, withdrawn records
+   included, is left to the archive. OSV's record may carry an introduced bound secdb does not
+   have (1,363 of 9,204 pairs on 3.21), and a withdrawn record is OSV saying the entry should
+   not stand. When OSV later publishes the record, the next build no longer adds the
+   supplement's.
+2. *An id of its own.* Never `ALPINE-CVE-`: the store keeps one record per id, and a thinner
+   record under OSV's id could replace a fuller one.
+3. *Every CVE of a row.* A row is one or more identifiers separated by spaces; each CVE in it
+   is read, and a trailing comma is not part of one.
+4. *CVE identifiers only.* An XSA or a GHSA written beside a CVE names the same fix; one
+   written alone (197 first tokens on 3.25) has nothing to join a rating or a VEX statement
+   on, and is not read.
+5. *A version the comparer cannot read is counted, not stored* (D9): `7.6.4.-r0`,
+   `2021-03-27-r5`. Stored, every scan of the package would carry an incomplete check for a
+   bound nobody can evaluate.
+6. *secdb's "0" is not read.* It is "not affected", which is D179's second step.
+7. *One CVE fixed at two versions of a package is one range with both fixes,* in version
+   order, as OSV writes the same row (462 such triples in its archive), so a build at or past
+   the first fix is clear.
+8. *A token written as a CVE and not one is counted, not repaired*: `CVE-2017-17434-1`,
+   `CVE-2021-35940.patch`, `CVE_2019-2426`. 25 such tokens today, on 11 fix pairs the archive
+   lacks.
+
+**At the build.** On by default (`ALPINE_SECDB_ENABLE`), read only when Alpine is fetched,
+never by a scan (D14). A release's file that secdb does not publish is counted and passed
+over (v3.2 has no community file). Anything else stops the build and names the
+switch: a file that cannot be fetched or parsed, no file or no pair at all, and more than a
+fifth of secdb's pairs absent from the archive. The last is the join no longer meeting: the
+two are matched by release, package name and CVE, and were any of the three spelled
+differently every pair would look absent and the whole feed would be stored twice. Today
+0.6% are absent.
+
+**What a reader sees.** A finding under an `ALPINE-SECDB-` id, whose summary says where it
+came from. Most are unrated at first, because NVD has no record of a reserved id either:
+under D17 they are reported, counted, and trip `--fail-on-unknown` and not `--fail-on <band>`.
+A pipeline on `--fail-on-unknown` scanning a current Alpine image can newly exit 1. The
+assessment-scope statement (D179) is unchanged and more nearly true.
+
+**Found by the review of the branch, and fixed in it.** The first build wrote one range
+from 0 for each fixed version, so a CVE fixed at two versions reported a build between them
+as affected where OSV's record of the same row clears it; none of the pairs added today has
+two, and the first one to would have. Tokens that begin as a CVE id and are not one were
+dropped without a count. Nothing held the CVE in the added record's `upstream`, which is
+what joins it to a rating. The fifth is measured over all releases together: one release's
+join failing alone stays under it, and adds that release's pairs a second time without the
+introduced bounds OSV has; the check is for a change of spelling across the feed, and a
+per-release one was weighed and not added, the newest release's honest share being the
+largest and the least predictable.
+
+**Not done.** The identifiers that are not CVEs. The rows with a version this does not read
+(82 pairs today), which are neither repaired nor reported per scan. secdb's Last-Modified is
+printed and not folded into the Alpine keys' data-as-of, which stays the OSV archive's. About
+25 old identifiers in secdb have no public record anywhere and look like typos; they are
+added like the rest, as both peers report them, and stay unrated. Nothing was reported to
+OSV.
 
 ## 6. Benchmarking notes
 

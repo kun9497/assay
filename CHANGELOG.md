@@ -42,6 +42,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Alpine fixes that OSV's Alpine feed does not carry (D190). An Alpine scan can gain
+  findings with no flag changed.** OSV converts Alpine's security database and drops a fix
+  when its CVE is not yet in NVD, when it is the second CVE of a row, or when the row's
+  version fails OSV's pattern. `db build` now reads Alpine's secdb beside the feed and adds
+  what is missing: 631 fix pairs in 189 records on the day measured, 195 of them on Alpine
+  3.25, among them `libpng` CVE-2026-46675. They are stored under `ALPINE-SECDB-<CVE>` and
+  are mostly unrated at first, so they trip `--fail-on-unknown` and not `--fail-on <band>`.
+  `ALPINE_SECDB_ENABLE=0` builds without it. The change comes with the database.
 - **An image scan reads the Ruby gems, Composer packages and NuGet packages installed in the
   image (D187). Findings, the severity gate and the incomplete-check count can change with no
   flag changed.** Until now none of the three was read inside an image, and the scope note did

@@ -1180,6 +1180,9 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
       honoured as written (it would drop 100,161 pairs)
+- [x] Alpine's secdb is read for the fixes OSV's Alpine feed lacks (D190) — only triples
+      the archive has no record for, under `ALPINE-SECDB-` ids; 631 pairs added on the day
+      measured
 - [x] Red Hat's and SUSE's severity word is that vendor's rating beside its vector (D189) —
       stored whether or not a vector exists, SUSE's read for the first time; 19 findings rise
       on the audited images, none falls
