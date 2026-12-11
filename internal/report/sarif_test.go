@@ -358,6 +358,7 @@ func TestSARIF_FixStateReachesTheDocument(t *testing.T) {
 		{"wont-fix", advisory.FixStateWontFix, "", "wont-fix", "will not be fixed"},
 		{"not-fixed", advisory.FixStateNotFixed, "", "not-fixed", "no fix published yet"},
 		{"unknown", advisory.FixStateUnknown, "", "unknown", "No source records a version"},
+		{"undetermined", advisory.FixStateUndetermined, "", "undetermined", "The distribution has not determined whether the package is affected."},
 		{"fixed", advisory.FixStateFixed, "2.0", "fixed", "Fixed in 2.0"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -1780,6 +1780,41 @@ func TestFinding_FixState_Precedence(t *testing.T) {
 			},
 			want: advisory.FixStateNotFixed,
 		},
+		// D188: undetermined sits between a source that says affected and
+		// one that says nothing, in either order.
+		{
+			name: "undetermined outranks unknown",
+			ratings: []Rating{
+				{Database: "NVD", FixState: advisory.FixStateUnknown},
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+				{Database: "GHSA", FixState: advisory.FixStateUnknown},
+			},
+			want: advisory.FixStateUndetermined,
+		},
+		{
+			name: "not-fixed outranks undetermined, listed after it",
+			ratings: []Rating{
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+				{Database: "OSV", FixState: advisory.FixStateNotFixed},
+			},
+			want: advisory.FixStateNotFixed,
+		},
+		{
+			name: "not-fixed outranks undetermined, listed before it",
+			ratings: []Rating{
+				{Database: "OSV", FixState: advisory.FixStateNotFixed},
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+			},
+			want: advisory.FixStateNotFixed,
+		},
+		{
+			name: "wont-fix outranks undetermined",
+			ratings: []Rating{
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+				{Database: "REDHAT", FixState: advisory.FixStateWontFix},
+			},
+			want: advisory.FixStateWontFix,
+		},
 		{
 			name: "unknown and unknown stays unknown",
 			ratings: []Rating{
