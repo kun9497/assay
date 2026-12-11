@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/cataloger/apkdb"
 	"github.com/kun9497/assay/internal/cataloger/bitnamidb"
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
@@ -1062,6 +1063,13 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 				sum.NotEvaluated, sum.IncompleteChecks, flag)
 		}
 	}
+	if n := undeterminedAtOrAbove(opts, res.Findings); n > 0 {
+		// Said where the exit code is decided: a reader who sees a high
+		// finding and exit 0 is owed the reason.
+		fmt.Fprintf(stderr, "note: %d finding(s) at or above --fail-on %s did not count toward the exit code: "+
+			"the distribution has not determined whether the package is affected (fixState undetermined, D188)\n",
+			n, *opts.FailOn)
+	}
 	return verdict(opts, sum, res.Findings, eolStatus)
 }
 
@@ -1368,11 +1376,34 @@ func verdict(opts Options, sum report.Summary, findings []matcher.Finding, eol r
 		// No separate "unless f.Severity is Unknown" guard: AtOrAbove already
 		// returns false whenever the finding's band is Unknown, against any
 		// threshold including None (D17). See the Options.FailOn doc comment.
-		if opts.FailOn != nil && f.Severity.AtOrAbove(*opts.FailOn) {
+		//
+		// D188: a finding in the state Debian's tracker calls undetermined
+		// is reported and does not trip the band. The distribution has not
+		// said the package is affected; its band is the CVE's, not a
+		// judgement of this package. The gates a caller names for a fact
+		// about the CVE or the finding itself (--fail-on-unfixable,
+		// --fail-on-unknown, --fail-on-kev, --fail-on-epss) read it as
+		// before.
+		if opts.FailOn != nil && f.Severity.AtOrAbove(*opts.FailOn) && f.FixState() != advisory.FixStateUndetermined {
 			return 1
 		}
 	}
 	return 0
+}
+
+// undeterminedAtOrAbove counts the findings verdict passed over for D188:
+// at or above --fail-on, and undetermined.
+func undeterminedAtOrAbove(opts Options, findings []matcher.Finding) int {
+	if opts.FailOn == nil {
+		return 0
+	}
+	n := 0
+	for _, f := range findings {
+		if f.Severity.AtOrAbove(*opts.FailOn) && f.FixState() == advisory.FixStateUndetermined {
+			n++
+		}
+	}
+	return n
 }
 
 // timedOut reports whether err ended the scan because the deadline --timeout

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 33,
+  "schemaVersion": 34,
   "findings": [
     {
       "package": {
@@ -201,6 +201,7 @@
     "unknownSeverity": 1,
     "unfixable": 1,
     "wontFix": 0,
+    "undetermined": 0,
     "knownExploited": 0,
     "frozenKeys": 1
   },

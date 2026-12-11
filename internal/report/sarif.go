@@ -666,6 +666,8 @@ func findingMessage(f matcher.Finding, target string) string {
 			"mitigating or removing the package is the only remedy.")
 	case advisory.FixStateNotFixed:
 		b.WriteString(". Affected, with no fix published yet.")
+	case advisory.FixStateUndetermined:
+		b.WriteString(". The distribution has not determined whether the package is affected.")
 	default:
 		b.WriteString(". No source records a version that fixes this.")
 	}
@@ -739,6 +741,8 @@ func fixSentence(f matcher.Finding) string {
 		return "the vendor has said this will not be fixed"
 	case advisory.FixStateNotFixed:
 		return "affected, with no fix published yet"
+	case advisory.FixStateUndetermined:
+		return "the distribution has not determined whether the package is affected"
 	default:
 		return "no source records a version that fixes this"
 	}

@@ -446,6 +446,13 @@ func (f Finding) FixState() advisory.FixState {
 			return advisory.FixStateWontFix
 		case advisory.FixStateNotFixed:
 			out = advisory.FixStateNotFixed
+		case advisory.FixStateUndetermined:
+			// D188. Below a record that says affected: one source's "not
+			// yet judged" does not unsay another's "affected, no fix".
+			// Above unknown, which is a source saying nothing at all.
+			if out == advisory.FixStateUnknown {
+				out = advisory.FixStateUndetermined
+			}
 		}
 	}
 	return out

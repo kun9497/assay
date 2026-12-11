@@ -81,6 +81,11 @@ type Summary struct {
 	// on a target with no RHEL packages. It runs 3-12% of Unfixable on the RHEL
 	// images measured: 11 of 416 on ubi9:9.3, 59 of 505 on ubi8:8.9.
 	WontFix int `json:"wontFix"`
+	// Undetermined is the subset of Unfixable in the state Debian's tracker
+	// calls undetermined (D188, schema 34): the distribution has recorded
+	// the package against the CVE and not said whether it is affected. Such
+	// a finding is reported and does not trip `--fail-on <band>`.
+	Undetermined int `json:"undetermined"`
 	// KnownExploited is the number of findings CISA's Known Exploited
 	// Vulnerabilities catalog lists (D86) — a fact independent of severity
 	// band and independent of Unfixable/WontFix above, so it overlaps both
@@ -433,6 +438,11 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// rather than getting one of its own -- this goes a step further because,
 	// unlike WontFix, it is usually true on every finding-free line as well.
 	noFixParen := fmt.Sprintf("%d will not be fixed", sum.WontFix)
+	if sum.Undetermined > 0 {
+		// D188, shown only when there is one, as known-exploited is: only a
+		// Debian target can have any.
+		noFixParen += fmt.Sprintf(", %d undetermined", sum.Undetermined)
+	}
 	if sum.KnownExploited > 0 {
 		noFixParen += fmt.Sprintf(", %d known-exploited", sum.KnownExploited)
 	}
@@ -672,7 +682,7 @@ func Summarize(res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread,
 
 	// Counted unconditionally (D17): a threshold that hides how much it could
 	// not judge is not a threshold.
-	var unknownSeverity, unfixable, wontFix, knownExploited int
+	var unknownSeverity, unfixable, wontFix, undetermined, knownExploited int
 	for _, f := range res.Findings {
 		if f.Severity == severity.Unknown {
 			unknownSeverity++
@@ -684,8 +694,11 @@ func Summarize(res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread,
 			unfixable++
 			// D52, counted alongside for the same reason: the gate reads this
 			// number, so a renderer must not be the one deciding what it means.
-			if f.FixState() == advisory.FixStateWontFix {
+			switch f.FixState() {
+			case advisory.FixStateWontFix:
 				wontFix++
+			case advisory.FixStateUndetermined:
+				undetermined++
 			}
 		}
 		// D86, same reasoning: the table's marker, the JSON and
@@ -709,6 +722,7 @@ func Summarize(res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread,
 		UnknownSeverity:  unknownSeverity,
 		Unfixable:        unfixable,
 		WontFix:          wontFix,
+		Undetermined:     undetermined,
 		KnownExploited:   knownExploited,
 		FrozenKeys:       cov.frozenCount(),
 	}
@@ -738,6 +752,8 @@ var noFixCells = map[advisory.FixState]string{
 	advisory.FixStateUnknown:  "none",
 	advisory.FixStateNotFixed: "no fix yet",
 	advisory.FixStateWontFix:  "won't fix",
+	// D188.
+	advisory.FixStateUndetermined: "undetermined",
 }
 
 var noFixFootnotes = map[advisory.FixState]string{
@@ -747,11 +763,13 @@ var noFixFootnotes = map[advisory.FixState]string{
 		"watch the advisory",
 	advisory.FixStateWontFix: "the vendor has said this will not be fixed; " +
 		"mitigating or removing the package is the only remedy",
+	advisory.FixStateUndetermined: "the distribution has not determined whether the package is affected; " +
+		"reported, and not counted by --fail-on",
 }
 
 // noFixOrder fixes the footnote order, worst first.
 var noFixOrder = []advisory.FixState{
-	advisory.FixStateWontFix, advisory.FixStateNotFixed, advisory.FixStateUnknown,
+	advisory.FixStateWontFix, advisory.FixStateNotFixed, advisory.FixStateUndetermined, advisory.FixStateUnknown,
 }
 
 const disagreementMarker = "*"

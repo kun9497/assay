@@ -388,6 +388,13 @@ Environment (db build only):
                         this flag as the off switch, rather than silently building without
                         Ubuntu fix-state data. Set this to 0 for a local build that does not scan
                         Ubuntu, or has no git installed.
+  DEBIAN_TRACKER_ENABLE=0
+                        Skip Debian's security tracker, the only source that says a CVE is
+                        UNDETERMINED for a Debian package -- recorded against it, with no
+                        statement yet on whether it is affected. ON BY DEFAULT (D188). Without
+                        it such a CVE is reported as affected, as OSV exports it. The tracker
+                        is one document of about 100 MB; a fetch that fails stops the build
+                        naming this flag.
   EPSS_ENABLE=0         Skip FIRST.org's EPSS exploit-probability feed. ON BY
                         DEFAULT (D86), unlike NVD's opt-in: the feed is one
                         file, ~2.5 MB compressed, fetched and parsed in
@@ -991,7 +998,9 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 	// default (false) — see that method's own doc comment for why the
 	// PACKAGE default has to stay off while PRODUCTION's does not.
 	ps := []provider.Provider{osv.New(osv.Ecosystems, "").WithProgress(stderr).
-		WithUbuntuTracker(envFlag(stderr, "UBUNTU_TRACKER_ENABLE", true))}
+		WithUbuntuTracker(envFlag(stderr, "UBUNTU_TRACKER_ENABLE", true)).
+		// D188, on by default for the same reason.
+		WithDebianTracker(envFlag(stderr, "DEBIAN_TRACKER_ENABLE", true))}
 	if envFlag(stderr, "REDHAT_ENABLE", true) {
 		// Progress goes to stderr for nvd's reason: this provider discards the
 		// large majority of what it reads, and a run that printed nothing
