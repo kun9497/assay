@@ -1555,10 +1555,10 @@ func TestConvert_ReadsV2AndRedHatsWord(t *testing.T) {
 		{"[" + v2 + "]", threat, "CVSS_V2 VENDOR_WORD=Important"},
 		{"[]", threat, "VENDOR_WORD=Important"},
 		// D189: the word is stored beside a v3 vector too.
-		{"[" + v3 + "]", threat, "VENDOR_WORD=Important CVSS_V3"},
-		{"[" + v2 + "," + v3 + "]", threat, "CVSS_V2 VENDOR_WORD=Important CVSS_V3"},
+		{"[" + v3 + "]", threat, "CVSS_V3 VENDOR_WORD=Important"},
+		{"[" + v2 + "," + v3 + "]", threat, "CVSS_V2 CVSS_V3 VENDOR_WORD=Important"},
 		// Spelled the way severity.Of keys it, whatever the document's case.
-		{"[" + v3 + "]", `[{"category":"impact","details":" important "}]`, "VENDOR_WORD=Important CVSS_V3"},
+		{"[" + v3 + "]", `[{"category":"impact","details":" important "}]`, "CVSS_V3 VENDOR_WORD=Important"},
 		{"[]", `[{"category":"impact","details":"CRITICAL"}]`, "VENDOR_WORD=Critical"},
 		{"[]", `[{"category":"impact","details":"moderate"}]`, "VENDOR_WORD=Moderate"},
 		{"[]", `[{"category":"impact","details":"LOW"}]`, "VENDOR_WORD=Low"},
@@ -1566,9 +1566,12 @@ func TestConvert_ReadsV2AndRedHatsWord(t *testing.T) {
 		// word for critical, and the table that bands a word is shared.
 		{"[" + v3 + "]", `[{"category":"impact","details":"Urgent"}]`, "CVSS_V3"},
 		{"[]", `[{"category":"impact","details":"High"}]`, ""},
-		// Only the impact threat is the rating; the first one of them.
+		// Only an impact threat is the rating. Of several that name no
+		// product, the highest; a word this does not know beside one it
+		// does is passed over, not a reason to store nothing.
 		{"[" + v3 + "]", `[{"category":"exploit_status","details":"Critical"}]`, "CVSS_V3"},
-		{"[" + v3 + "]", `[{"category":"impact","details":""},{"category":"impact","details":"Low"},{"category":"impact","details":"Critical"}]`, "VENDOR_WORD=Low CVSS_V3"},
+		{"[" + v3 + "]", `[{"category":"impact","details":""},{"category":"impact","details":"Low"},{"category":"impact","details":"Critical"},{"category":"impact","details":"Moderate"}]`, "CVSS_V3 VENDOR_WORD=Critical"},
+		{"[" + v3 + "]", `[{"category":"impact","details":"Urgent"},{"category":"impact","details":"Low"}]`, "CVSS_V3 VENDOR_WORD=Low"},
 	} {
 		d := buildDoc(t, "CVE-2015-1", map[string]string{"BaseOS-9": "cpe:/o:redhat:enterprise_linux:9::baseos"}, []string{"BaseOS-9:openssh-0:8.7p1-38.el9_4.1.x86_64"}, nil)
 		d.Vulnerabilities[0].Scores = nil // buildDoc's own v3 vector
@@ -1629,5 +1632,108 @@ func TestConvert_D189_RedHatsRatingIsTheHigherOfItsWordAndItsVector(t *testing.T
 		if band != tc.want || score != tc.wantScore {
 			t.Errorf("%s: %v bands to %s (%.1f), want %s (%.1f)", tc.name, vectors, band, score, tc.want, tc.wantScore)
 		}
+	}
+}
+
+// Branch review of D189: Red Hat rates each set of products in its own
+// impact threat. CVE-2018-12359 is Critical for firefox and Important for
+// thunderbird; the first threat's word given to the whole record made a
+// thunderbird finding Critical.
+func TestConvert_D189_TheWordIsPerProduct(t *testing.T) {
+	const (
+		firefox     = "BaseOS-9:firefox-0:60.1.0-4.el9.x86_64"
+		thunderbird = "BaseOS-9:thunderbird-0:52.9.1-1.el9.x86_64"
+		unrated     = "BaseOS-9:openssh-0:8.7p1-38.el9.x86_64"
+		twice       = "BaseOS-9:nss-0:3.36.0-1.el9.x86_64"
+		twiceArch   = "BaseOS-9:nss-0:3.36.0-1.el9.aarch64"
+		vector      = "CVSS:3.0/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H" // 8.8
+	)
+	build := func(threats string) advisory.Advisory {
+		d := buildDoc(t, "CVE-2018-12359", map[string]string{"BaseOS-9": "cpe:/o:redhat:enterprise_linux:9::baseos"},
+			[]string{firefox, thunderbird, unrated, twice, twiceArch}, nil)
+		d.Vulnerabilities[0].Scores = nil
+		if err := json.Unmarshal([]byte(`[{"cvss_v3":{"vectorString":"`+vector+`"}}]`), &d.Vulnerabilities[0].Scores); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(threats), &d.Vulnerabilities[0].Threats); err != nil {
+			t.Fatal(err)
+		}
+		var st stats
+		adv, ok := convert(d, &st)
+		if !ok {
+			t.Fatal("the document was dropped")
+		}
+		return adv
+	}
+	// What a finding on each package is banded from: the entry's own
+	// severity where it has one, else the record's (the matcher's rule).
+	bandOf := func(adv advisory.Advisory, pkg string) (string, severity.Band) {
+		for _, a := range adv.Affected {
+			if a.Name != pkg {
+				continue
+			}
+			sev := a.Severity
+			if len(sev) == 0 {
+				sev = adv.Severity
+			}
+			var parts, vectors []string
+			for _, s := range sev {
+				vectors = append(vectors, s.Score)
+				if s.Type == "VENDOR_WORD" {
+					parts = append(parts, s.Score)
+				} else {
+					parts = append(parts, s.Type)
+				}
+			}
+			band, _ := severity.Highest(vectors)
+			return strings.Join(parts, " "), band
+		}
+		t.Fatalf("no entry for %s", pkg)
+		return "", severity.Unknown
+	}
+
+	adv := build(`[
+		{"category":"impact","details":"Critical","product_ids":["` + firefox + `"]},
+		{"category":"impact","details":"Important","product_ids":["` + thunderbird + `"]},
+		{"category":"impact","details":"Low","product_ids":["` + twice + `"]},
+		{"category":"impact","details":"Moderate","product_ids":["` + twiceArch + `","BaseOS-9","not-a-platform:x-0:1-1.el9.x86_64"]}]`)
+	for pkg, want := range map[string]struct {
+		sev  string
+		band severity.Band
+	}{
+		"firefox":     {"CVSS_V3 Critical", severity.Critical},
+		"thunderbird": {"CVSS_V3 Important", severity.High}, // 8.8 and Important: high, as before D189
+		"openssh":     {"CVSS_V3", severity.High},           // no word stated: the vector alone
+		"nss":         {"CVSS_V3 Moderate", severity.High},  // two builds of one key, the higher word
+	} {
+		if sev, band := bandOf(adv, pkg); sev != want.sev || band != want.band {
+			t.Errorf("%s: severity [%s] bands %s, want [%s] %s", pkg, sev, band, want.sev, want.band)
+		}
+	}
+	for _, s := range adv.Severity {
+		if s.Type == "VENDOR_WORD" {
+			t.Errorf("the record carries the word %q: it is no single product's", s.Score)
+		}
+	}
+
+	// One word for every stored key is stored once, on the record.
+	adv = build(`[{"category":"impact","details":"Important","product_ids":["` + firefox + `","` + thunderbird + `","` + unrated + `","` + twice + `","` + twiceArch + `"]}]`)
+	if len(adv.Severity) != 2 || adv.Severity[1] != (advisory.Severity{Type: "VENDOR_WORD", Score: "Important"}) {
+		t.Errorf("record severity = %+v, want the vector and Important", adv.Severity)
+	}
+	for _, a := range adv.Affected {
+		if len(a.Severity) != 0 {
+			t.Errorf("%s carries its own severity %+v where the record's serves", a.Name, a.Severity)
+		}
+	}
+
+	// A word that names no product is the record's, and a product's own
+	// word stands beside it.
+	adv = build(`[{"category":"impact","details":"Low"},{"category":"impact","details":"Critical","product_ids":["` + firefox + `"]}]`)
+	if sev, _ := bandOf(adv, "firefox"); sev != "CVSS_V3 Critical" {
+		t.Errorf("firefox: [%s], want its own word", sev)
+	}
+	if sev, _ := bandOf(adv, "openssh"); sev != "CVSS_V3 Low" {
+		t.Errorf("openssh: [%s], want the record's word", sev)
 	}
 }
