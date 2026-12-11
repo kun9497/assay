@@ -268,6 +268,26 @@ func TestProbes_D193_Archives(t *testing.T) {
 	}
 }
 
+// One archive that could not be read is enough to make the record partial:
+// with nothing else found it must not read as an image with no Java.
+func TestProbes_D193_OneUnreadableArchiveIsPartial(t *testing.T) {
+	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:one", []probeLayerEntry{
+		{name: "app/script.jar", body: []byte("#!/bin/sh")},
+	})}}
+	_, _, scope, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range scope {
+		if s.Ecosystem == "Maven" && s.State != "partial" {
+			t.Errorf("Maven state = %q, want partial", s.State)
+		}
+	}
+	if len(img.Unresolved()) != 1 {
+		t.Errorf("unread = %+v, want the one archive", img.Unresolved())
+	}
+}
+
 // An archive an OS package installed is left to the OS inventory (rule 2),
 // and jars that together are larger than the scan's budget, each larger
 // than the per-file limit, are read without being held or charged.

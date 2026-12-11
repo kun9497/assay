@@ -337,9 +337,11 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		var data []byte
 		var readErr error
 		if wanted {
+			// An encrypted entry needs no rule of its own: its bytes do not
+			// have the checksum the header states for its content, and it
+			// is counted as archive/zip, which reads it the same way, has
+			// Parse count it.
 			switch {
-			case flags&flagEncrypted != 0:
-				readErr = fmt.Errorf("%s is encrypted", name)
 			case method == methodStored:
 				data, _, readErr = p.readBounded(lr, name, path)
 			case method == methodDeflate:
@@ -353,6 +355,10 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		if err := take(data, readErr); err != nil {
 			return kept{}, false, 0, err
 		}
+		// lr.N is what names the entry in the reason. Without it a stream
+		// that ends here is still unreadable, at the next record's
+		// signature (mutation: an equivalent in the verdict, not in what the
+		// reader is told).
 		if _, err := io.Copy(io.Discard, lr); err != nil || lr.N != 0 {
 			return kept{}, false, 0, unreadable("it ends inside entry %s (truncated)", name)
 		}
@@ -423,8 +429,11 @@ func (p *parser) readBounded(r io.Reader, name, location string) ([]byte, int64,
 // data was csize bytes and inflated to usize, and returns the checksum it
 // states: an optional signature, the checksum, and the two sizes as 32-bit
 // or, for zip64, 64-bit numbers. Which of the two it is, is told by which
-// one states the sizes that were read; where both would (an empty entry),
-// by whether a record's signature follows the shorter.
+// one states the sizes that were read. Both can only where the entry is
+// empty and the descriptor wide: read narrow, a wide one's first eight bytes
+// are the compressed size and the zero above it, but for a narrow one to
+// read wide the eight bytes after it would have to be zero, and a record's
+// signature stands there.
 func skipDescriptor(cr *countReader, csize, usize int64) (uint32, error) {
 	head, err := cr.r.Peek(4)
 	if err != nil {
@@ -442,8 +451,7 @@ func skipDescriptor(cr *countReader, csize, usize int64) (uint32, error) {
 		int64(binary.LittleEndian.Uint32(sizes)) == csize && int64(binary.LittleEndian.Uint32(sizes[4:])) == usize
 	wide := len(sizes) >= 16 && int64(binary.LittleEndian.Uint64(sizes)) == csize && int64(binary.LittleEndian.Uint64(sizes[8:])) == usize
 	if narrow && wide {
-		wide = !(sizes[8] == 'P' && sizes[9] == 'K')
-		narrow = !wide
+		narrow = false
 	}
 	switch {
 	case narrow:

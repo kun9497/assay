@@ -152,6 +152,25 @@ func TestReadStream_AgreesWithParse_Review(t *testing.T) {
 	both(t, "an empty entry, narrow descriptor", rawZip(t, emptyNarrow, pom("org.example", "app", "1.0")))
 	both(t, "an empty entry, narrow descriptor, last", rawZip(t, pom("org.example", "app", "1.0"), emptyNarrow))
 
+	// A descriptor that does not state the sizes that were read is said so,
+	// not left for the next record to trip on.
+	lying := rawZip(t, rawEntry{name: "a/A.class", body: []byte("class class class"), descriptor: true}, pom("org.example", "app", "1.0"))
+	d := bytes.Index(lying, sigBytes(sigDescriptor))
+	lying[d+12] ^= 1
+	if got := ReadStream(bytes.NewReader(lying), "app.jar"); got.Unreadable != "entry a/A.class: its data descriptor does not state the sizes that were read" {
+		t.Errorf("a descriptor with another size: unreadable = %q", got.Unreadable)
+	}
+	// An encrypted entry is counted, as Parse counts it.
+	locked := rawZip(t, func() rawEntry { e := pom("org.example", "app", "1.0"); e.stored = true; return e }())
+	locked[6] |= flagEncrypted
+	locked[bytes.Index(locked, sigBytes(sigCentral))+8] |= flagEncrypted
+	for i := bytes.Index(locked, []byte("groupId")); locked[i] != 'P'; i++ {
+		locked[i] ^= 0x5a
+	}
+	if got := both(t, "an encrypted pom.properties", locked); len(got.Packages) != 0 || got.Stats.SkippedNoVersion != 1 {
+		t.Errorf("an encrypted pom.properties: %+v, want no package and one skip", got)
+	}
+
 	// Sizes and an offset written the zip64 way, on an entry that is kept
 	// and one that is not, the kept one second so its offset is not zero.
 	wide := pom("org.example", "app", "1.0")
