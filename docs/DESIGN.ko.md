@@ -1113,6 +1113,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] Debian의 추적기가 undetermined라 부르는 CVE는 그 상태를 유지함 (D188) — `db build`에서 추적기를
+      읽어, 다섯 번째 `fixState`로 보고하되 `--fail-on`은 넘어감; Debian 12~14의 범위 408개; 스키마 34
 - [x] 이미지 스캔이 설치된 gem, Composer 패키지, NuGet 패키지를 읽음 (D187) — 각 생태계가 설치를
       적어 두는 기록(생성된 gemspec, `composer/installed.json`, `deps.json`)에서; OS가 소유한
       레코드는 OS 인벤토리에 맡김; crates.io는 읽지 않음으로 밝힘; 스키마 33
