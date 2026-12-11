@@ -1990,6 +1990,9 @@ func recordAttribution(sev []advisory.Severity, fromV2 bool, sevMemo map[string]
 		worded = worded || !strings.HasPrefix(s.Score, "CVSS:")
 	}
 	word := ""
+	// (BandingWord says "" for a band a v2 vector set, so the fromV2 test
+	// changes no answer and a mutation dropping it survives; it saves the
+	// lookup.)
 	if worded && !fromV2 {
 		vectors := make([]string, 0, len(sev))
 		for _, s := range sev {
