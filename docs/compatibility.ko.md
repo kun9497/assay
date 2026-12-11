@@ -164,9 +164,10 @@
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
 - 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
-  `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 이미지에 있는 Java 아카이브의
-  수이며 이제 그것들을 읽습니다(D193). `unidentified`(새로 생김)는 그 가운데, 중첩된 것까지 포함해,
-  `pom.properties`가 없는 것의 수이며, 각각은 `summary.notEvaluated`와 `targetIncomplete`에서 하나로
+  `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
+  수이며(D193 이후 읽은 것, OS 인벤토리에 맡긴 것, `unread[]`에 나열한 것), `unidentified`(새로 생김)는
+  Maven 신원을 주지 못한 아카이브와 항목의 수입니다: `pom.properties`가 없는 아카이브나 중첩 아카이브,
+  버전이 없거나 읽을 수 없는 `pom.properties`, 깊이나 크기 한도를 넘은 중첩 아카이브이며, 각각은 `summary.notEvaluated`와 `targetIncomplete`에서 하나로
   셉니다. `reach`와 `osOwned`는 읽는 다른 생태계처럼 있습니다. 이미지 스캔의 `findings[]`는
   `archive.jar!nested.jar`처럼 위치가 적힌 Maven 패키지를 지닐 수 있습니다.
 - 스키마 36 (추가적 변경): `findings[].ratings[].vendorWord`(D192). 벡터가 아니라 벤더의 severity 단어가

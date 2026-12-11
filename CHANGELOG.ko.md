@@ -40,8 +40,10 @@
     중 38개입니다. 이런 이미지에서 `--fail-on-incomplete`와 `=target`은 exit 2입니다. 파일 이름에서
     신원을 추측하지 않습니다.
   - 앞에서 뒤로 읽을 수 없는 아카이브(앞에 실행 스크립트가 붙은 것, 손상된 것)는 `unread[]`에 오릅니다.
-  - `inventoryScope.applicationScope[]`: Maven 레코드는 `read`, `none`, `partial`이고, `archives`는 읽은
-    아카이브를 세며, `unidentified`가 새로 생겼습니다.
+  - `inventoryScope.applicationScope[]`: Maven 레코드는 `read`, `none`, `partial`이고, `archives`는 전과 같이
+    이미지에 있는 Java 아카이브 전부를 세며, `unidentified`가 새로 생겼습니다.
+  - 중앙 디렉터리와 항목이 서로 어긋나는 아카이브(이름, 크기, 체크섬, 또는 디렉터리의 위치)는 `unread[]`에
+    오르며, 추측으로 읽지 않습니다.
   - 아카이브는 레이어 스트림에서 읽고 붙들지 않으므로, 그 크기는 스캔의 한도에 물리지 않습니다.
 - **Red Hat과 SUSE 자신의 심각도 단어가 이제 등급에 반영됩니다(D189). finding의 등급이 오를 수 있고,
   등급이 없던 SUSE finding이 등급에 이를 수 있으며, 바뀐 플래그는 없습니다.** Red Hat의 단어(Critical,
