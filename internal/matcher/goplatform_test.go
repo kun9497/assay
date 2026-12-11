@@ -411,3 +411,15 @@ func TestMatch_GoPlatform_TheRatingSetAsideSaysWhoseScoreItShows(t *testing.T) {
 		t.Errorf("finding rating = %+v", res.Findings)
 	}
 }
+
+// A labelled entry that is a CVSS v2 vector is a score, not a word: it has
+// no "CVSS:" prefix, and neither has a word.
+func TestRecordAttribution_AV2VectorIsNotAWord(t *testing.T) {
+	as, word := recordAttribution([]advisory.Severity{
+		{Type: "CVSS_V2", Score: "AV:N/AC:L/Au:N/C:P/I:P/A:P", Source: "NVD"},
+		{Type: "Ubuntu", Score: "low", Source: "SELF"},
+	}, true, map[string]sevScore{}, map[string]string{})
+	if word != "" || len(as) != 2 || as[0].Word || as[0].Score != 7.5 || !as[1].Word || as[1].Score != 0 {
+		t.Errorf("assessments = %+v, word %q; want the v2 vector scored 7.5 and the priority a word", as, word)
+	}
+}

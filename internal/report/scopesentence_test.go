@@ -3,6 +3,9 @@ package report
 import (
 	"strings"
 	"testing"
+
+	"github.com/kun9497/assay/internal/matcher"
+	"github.com/kun9497/assay/internal/severity"
 )
 
 // ApplicationScopeSentence's arms the one production record never exercises:
@@ -94,5 +97,32 @@ func TestUnpackagedRuntimesLine(t *testing.T) {
 	got := UnpackagedRuntimesLine(&InventoryScopeRecord{UnpackagedRuntimes: many})
 	if !strings.HasPrefix(got, "12 language runtime(s)") || !strings.HasSuffix(got, "PHP (opt/j/php) and 2 more") || strings.Contains(got, "opt/k/php") {
 		t.Errorf("twelve runtimes: %q", got)
+	}
+}
+
+// D192: which ratings are said to have no recorded scorer. Only one NVD
+// distributed and scored: not an unrated NVD row, not a source that gives
+// no severity opinion, not another database's, not one whose scorers are
+// known.
+func TestAssessmentLines_ScorerNotRecorded(t *testing.T) {
+	for name, tc := range map[string]struct {
+		r    matcher.Rating
+		want int
+	}{
+		"an NVD rating stored bare":  {matcher.Rating{Database: "NVD", Severity: severity.Critical, Score: 9.8}, 1},
+		"an NVD row with no band":    {matcher.Rating{Database: "NVD", Severity: severity.Unknown}, 0},
+		"an NVD row with no opinion": {matcher.Rating{Database: "NVD", Severity: severity.Critical, NoSeverityOpinion: true}, 0},
+		"another database":           {matcher.Rating{Database: "GHSA", Severity: severity.Critical, Score: 9.8}, 0},
+		"an NVD rating with its scorer": {matcher.Rating{Database: "NVD", Severity: severity.Critical, Score: 9.8,
+			Assessments: []matcher.Assessment{{Scorer: "nvd@nist.gov", Type: "Primary", Version: "3.1", Severity: severity.Critical, Score: 9.8}}}, 1},
+	} {
+		lines := assessmentLines(tc.r)
+		if len(lines) != tc.want {
+			t.Errorf("%s: %d line(s) %v, want %d", name, len(lines), lines, tc.want)
+		}
+		said := len(lines) == 1 && strings.Contains(lines[0], "scorer not recorded")
+		if want := name == "an NVD rating stored bare"; said != want {
+			t.Errorf("%s: says the scorer is not recorded = %v, want %v (%v)", name, said, want, lines)
+		}
 	}
 }
