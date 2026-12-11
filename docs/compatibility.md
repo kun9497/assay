@@ -188,7 +188,9 @@ it relied on:
   the band stands at, which the vendor did not publish. And `ratings[].assessments[]`, which
   only NVD's rows carried, now appears on a matched record's rating too where the record
   itself says who wrote each entry (Ubuntu's: `scorer` is `NVD`, `CNA` or `SELF`, as written,
-  and `type` is absent). Both are in `suppressed[]` as well.
+  and empty for an entry the record does not label; `type` is empty). For the record's own
+  word (Canonical's priority) `vector` is the word and `score` is 0: a word names a band and
+  is no score. Both fields are in `suppressed[]` and `notApplicable[]` as well.
 - Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
   Python interpreters an image holds that no OS package installed, each with `name`, `path`
   and, where the executable states one, `version`. They were compared with no advisory.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -30,6 +31,7 @@ func d192DB(t *testing.T) string {
 		{ID: "UBUNTU-CVE-2026-31789", Database: "UBUNTU", Kind: advisory.KindVulnerability, Aliases: []string{"CVE-2026-31789"},
 			Severity: []advisory.Severity{
 				{Type: "CVSS_V3", Score: vecCritical, Source: "NVD"},
+				{Type: "CVSS_V3", Score: vecMedium},
 				{Type: "Ubuntu", Score: "low", Source: "SELF"}},
 			Affected: []advisory.Affected{{Ecosystem: "Go", Name: "example.com/labelled", Ranges: fixless}}},
 		// A vendor's word above its own vector.
@@ -78,6 +80,7 @@ func TestRun_D192_ARatingSaysWhoseScoreItShows(t *testing.T) {
 				VendorWord  string  `json:"vendorWord"`
 				Assessments []struct {
 					Scorer, Type, Version, Vector, Severity string
+					Score                                   float64
 				} `json:"assessments"`
 			} `json:"ratings"`
 		} `json:"findings"`
@@ -92,13 +95,15 @@ func TestRun_D192_ARatingSaysWhoseScoreItShows(t *testing.T) {
 		for _, r := range f.Ratings {
 			var as []string
 			for _, a := range r.Assessments {
-				as = append(as, a.Scorer+"/"+a.Type+"/"+a.Version+"/"+a.Severity)
+				as = append(as, fmt.Sprintf("%s/%s/%s/%s/%.1f", a.Scorer, a.Type, a.Version, a.Severity, a.Score))
 			}
 			got := r.Database + " " + r.Severity + " word=" + r.VendorWord + " " + strings.Join(as, ",")
 			want, ok := map[string]string{
 				// The record's own labels, as written; the band is still
 				// the highest of its entries (D25).
-				"example.com/labelled UBUNTU": "UBUNTU critical word= NVD//3.1/critical,SELF///low",
+				// The word is a band with no score; the entry the record
+				// left unlabelled has no scorer.
+				"example.com/labelled UBUNTU": "UBUNTU critical word= NVD//3.1/critical/9.8,//3.1/medium/6.5,SELF///low/0.0",
 				// A rating stored before scorers were: nothing to attribute.
 				"example.com/labelled NVD":  "NVD critical word= ",
 				"example.com/worded REDHAT": "REDHAT critical word=Critical ",
@@ -122,7 +127,9 @@ func TestRun_D192_ARatingSaysWhoseScoreItShows(t *testing.T) {
 	ubuntu := explain("UBUNTU-CVE-2026-31789")
 	for _, want := range []string{
 		"    scored by NVD (-, CVSS 3.1): critical (9.8)\n",
-		"    scored by SELF (-, CVSS -): low (0.1)\n",
+		"    scored by a scorer the record does not name (-, CVSS 3.1): medium (6.5)\n",
+		// Canonical's priority is a word: stated, not scored, no number.
+		"    stated by SELF: low\n",
 		// The NVD rating beside it was stored with no scorer.
 		"    scorer not recorded: NVD distributed this score; whether NIST or another scorer wrote it was not stored\n",
 	} {
@@ -152,7 +159,8 @@ func TestRun_D192_SARIFSaysTheScorerIsNotRecorded(t *testing.T) {
 	for _, want := range []string{
 		"scorer not recorded: NVD distributed this score; whether NIST or another scorer wrote it was not stored",
 		"scored by NVD (-): critical (9.8)",
-		"scored by SELF (-): low (0.1)",
+		"scored by a scorer the record does not name (-): medium (6.5)",
+		"stated by SELF: low",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("SARIF lacks %q", want)
@@ -160,7 +168,40 @@ func TestRun_D192_SARIFSaysTheScorerIsNotRecorded(t *testing.T) {
 	}
 	// Once for each place the one finding's sources are rendered, and never
 	// for the GHSA finding, which has one source and no NVD rating.
-	if n, m := strings.Count(s, "scorer not recorded"), strings.Count(s, "scored by SELF (-)"); n != m {
+	if n, m := strings.Count(s, "scorer not recorded"), strings.Count(s, "stated by SELF: low"); n != m {
 		t.Errorf("%d lines say the scorer is not recorded against %d renderings of the finding that has the NVD rating", n, m)
+	}
+}
+
+// D192 review: a finding with ONE rating whose record names its scorers
+// shows them in SARIF too. The Sources block was printed only for two or
+// more ratings, so a labelled record alone showed no label.
+func TestRun_D192_SARIFNamesTheScorersOfALoneRating(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vulnerability.db")
+	w, err := store.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Put(advisory.Advisory{ID: "UBUNTU-CVE-2026-0001", Database: "UBUNTU", Kind: advisory.KindVulnerability,
+		Severity: []advisory.Severity{{Type: "CVSS_V3", Score: vecCritical, Source: "CNA"}, {Type: "Ubuntu", Score: "medium", Source: "SELF"}},
+		Affected: []advisory.Affected{{Ecosystem: "Go", Name: "example.com/alone",
+			Ranges: []advisory.Range{{Type: advisory.RangeSemver, Events: []advisory.Event{{Introduced: "0"}}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetMeta(store.Meta{Providers: map[string]store.Provenance{"osv": {Ecosystems: []string{"Go"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	Run(context.Background(), path, buildMatrixSBOM(t, []matrixPkg{{name: "alone", purlType: "golang"}}), Options{Output: "sarif"}, &out, &errOut)
+	for _, want := range []string{"scored by CNA (-): critical (9.8)", "stated by SELF: medium"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("SARIF lacks %q for a finding with one rating", want)
+		}
+	}
+	if strings.Contains(out.String(), "scorer not recorded") {
+		t.Error("a record's rating was called an unattributed NVD rating")
 	}
 }

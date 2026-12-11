@@ -42,15 +42,15 @@ func TestBandingWord(t *testing.T) {
 			}
 		}
 	}
-	// At an equal score the vector is the answer, either way round.
-	const v90 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:H/I:H/A:N"
-	if _, score, _ := Of(v90); score == 9.0 {
-		for _, in := range [][]string{{v90, "Critical"}, {"Critical", v90}} {
-			if got := BandingWord(in); got != "" {
-				t.Errorf("BandingWord(%v) = %q, want the vector at a tie", in, got)
-			}
+	// At an equal score the vector is the answer, either way round: a real
+	// 7.0 beside "Important", whose band stands at 7.0.
+	const v70 = "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H"
+	if _, score, _ := Of(v70); score != 7.0 {
+		t.Fatalf("fixture: %s scores %.1f, not 7.0; the tie would not be exercised", v70, score)
+	}
+	for _, in := range [][]string{{v70, "Important"}, {"Important", v70}} {
+		if got := BandingWord(in); got != "" {
+			t.Errorf("BandingWord(%v) = %q, want the vector at a tie", in, got)
 		}
-	} else {
-		t.Logf("fixture: %s scores %.1f, not 9.0; the tie is not exercised", v90, score)
 	}
 }

@@ -713,7 +713,9 @@ func helpText(f matcher.Finding) string {
 	// Spelled out rather than left as an empty "Fix Version:", which is what
 	// grype's SARIF prints for every unfixed finding.
 	fmt.Fprintf(&b, "Fix: %s\n", fixSentence(f))
-	if len(f.Ratings) > 1 {
+	// One rating with its own scorers to name is a breakdown too (D192
+	// review: a labelled Ubuntu record alone showed no label at all).
+	if len(f.Ratings) > 1 || (len(f.Ratings) == 1 && len(f.Ratings[0].Assessments) > 0) {
 		b.WriteString("Sources:\n")
 		for _, r := range f.Ratings {
 			fixed := r.Fixed
@@ -730,7 +732,7 @@ func helpText(f matcher.Finding) string {
 				}
 			}
 			for _, a := range r.Assessments {
-				fmt.Fprintf(&b, "    scored by %s (%s): %s\n", orDash(a.Scorer), orDash(a.Type), formatSeverity(a.Severity, a.Score))
+				b.WriteString(assessmentLine(a, false) + "\n")
 			}
 		}
 	}

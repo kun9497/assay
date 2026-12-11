@@ -409,10 +409,28 @@ func assessmentLines(r matcher.Rating) []string {
 	}
 	out := make([]string, 0, len(r.Assessments))
 	for _, a := range r.Assessments {
-		out = append(out, fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",
-			orDash(a.Scorer), orDash(a.Type), orDash(a.Version), formatSeverity(a.Severity, a.Score)))
+		out = append(out, assessmentLine(a, true))
 	}
 	return out
+}
+
+// assessmentLine is one scorer's line under a rating, for --explain (with
+// the CVSS version) and SARIF (without). A record's own word is stated, not
+// scored, and has no number; an entry the record did not label is said to
+// be unlabelled, not "scored by -" (D192 review).
+func assessmentLine(a matcher.Assessment, withVersion bool) string {
+	scorer := a.Scorer
+	if scorer == "" {
+		scorer = "a scorer the record does not name"
+	}
+	if a.Word {
+		return fmt.Sprintf("    stated by %s: %s", scorer, a.Vector)
+	}
+	if withVersion {
+		return fmt.Sprintf("    scored by %s (%s, CVSS %s): %s",
+			scorer, orDash(a.Type), orDash(a.Version), formatSeverity(a.Severity, a.Score))
+	}
+	return fmt.Sprintf("    scored by %s (%s): %s", scorer, orDash(a.Type), formatSeverity(a.Severity, a.Score))
 }
 
 func orDash(s string) string {

@@ -11612,7 +11612,10 @@ No band, count or exit code changes. Schema 36, additive.
    score: "UBUNTU critical (9.8)" for CVE-2026-31789, where the 9.8 is NVD's and Ubuntu's own
    word is low. It is stored now (`advisory.Severity.Source`, D13) and shown under the rating
    as the NVD scorers are: `ratings[].assessments[]` in JSON, a "scored by" line in
-   `--explain` and SARIF. The label is the record's, as written.
+   `--explain` and SARIF. The label is the record's, as written; an entry the record does
+   not label is said to be unlabelled (Ubuntu leaves some so: the 9.8 on its record for
+   CVE-2025-9230 is CISA's and carries no label). The record's own word is "stated", with no
+   number beside it.
 2. *A score that stands for a word says so.* A vendor's severity word bands through a
    representative number (Critical 9.0, Important 7.0, Moderate 4.0, Low 0.1), and the report
    printed that number as the vendor's score: "REDHAT critical (9.0)" for a document whose
@@ -11639,6 +11642,16 @@ counts in the record that copied it, and a Secondary score NVD distributes still
 NVD's rating. Whether the distribution's own word should bound the band for its packages is
 recorded as an open question, with the measurement, in `docs/deferred-decisions.md`
 ("Severity: the highest across sources, against the vendor's own word").
+
+**Found by the review of the branch, and fixed in it.** The label was part of what made two
+severity entries the same, so two packages carrying one vector under two labels stopped being
+rated alike and the record lost the rating they share: the one place the change was not
+display only. Canonical's priority was printed as "scored by SELF ... low (0.1)", the very
+number-for-a-word this decision removes elsewhere. SARIF showed a record's labels only when a
+finding had a second rating. A rating in `notApplicable[]` carried neither field. Deriving
+the word for each matched record outside the per-scan memo cost what the memo had saved on a
+large Ubuntu scan. The compatibility page said `type` is absent where it is empty, and the
+deferred entry's counts left seven tuples out and mixed two populations.
 
 **Owed.** A reconciliation build (`NVD_SINCE_DAYS=120`, as D136's) would give most stored NVD
 ratings their scorers; until one runs, the third correction is what a reader sees. It is an

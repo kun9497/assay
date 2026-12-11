@@ -786,3 +786,36 @@ func TestConvert_D192_KeepsTheSeveritySource(t *testing.T) {
 		}
 	}
 }
+
+// D192 review: the label is shown and decides nothing. Two packages that
+// carry one vector under two labels are still rated alike, so the record
+// keeps the rating they share; keyed with the label, they stopped being
+// uniform and the record fell back to its database_specific word.
+func TestConvert_D192_ALabelDoesNotChangeWhatARecordIsRatedBy(t *testing.T) {
+	const vec = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+	rec := func(srcA, srcB string) string {
+		lab := func(s string) string {
+			if s == "" {
+				return ""
+			}
+			return `,"source":"` + s + `"`
+		}
+		return `{"id":"GHSA-aaaa-bbbb-cccc","database_specific":{"severity":"LOW"},"affected":[
+			{"package":{"name":"a","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcA) + `}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]},
+			{"package":{"name":"b","ecosystem":"npm"},"severity":[{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcB) + `},{"type":"CVSS_V3","score":"` + vec + `"` + lab(srcA) + `}],"ranges":[{"type":"SEMVER","events":[{"introduced":"0"}]}]}]}`
+	}
+	for _, labels := range [][2]string{{"", ""}, {"CNA", "NVD"}, {"NVD", ""}} {
+		a, ok, err := Convert([]byte(rec(labels[0], labels[1])), "npm")
+		if err != nil || !ok {
+			t.Fatalf("%v: Convert: %v %v", labels, ok, err)
+		}
+		if len(a.Severity) != 1 || a.Severity[0].Type != "CVSS_V3" || a.Severity[0].Score != vec {
+			t.Errorf("labels %v: record severity %+v, want the one vector both packages carry", labels, a.Severity)
+		}
+		for _, aff := range a.Affected {
+			if len(aff.Severity) > 1 {
+				t.Errorf("labels %v: %s keeps one vector %d times", labels, aff.Name, len(aff.Severity))
+			}
+		}
+	}
+}

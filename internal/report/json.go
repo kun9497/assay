@@ -406,7 +406,9 @@ type RatingRecord struct {
 	// Since schema 36 (D192) a matched record's rating carries them too,
 	// where the record itself says who wrote each entry: Ubuntu's records
 	// label a vector "NVD" or "CNA" and their own priority "SELF", as
-	// written. On such a row `type` is absent.
+	// written; an entry the record does not label has an empty `scorer`.
+	// On such a row `type` is empty, and for the record's own word
+	// `vector` is the word and `score` is 0: a word bands, it is no score.
 	Assessments []AssessmentRecord `json:"assessments,omitempty"`
 	// VendorWord (schema 36, D192) is the vendor's severity word when that
 	// word, and no CVSS vector, set Severity. Score is then the number the
