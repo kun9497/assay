@@ -46,7 +46,7 @@ BCI 15.6의 33개는 모두 하나의 바이너리에 컴파일된 Go 표준 라
 Go **바이너리**와 **디렉터리**도 읽습니다. 앞은 `debug/buildinfo`로, 뒤는 `go.mod`로 읽으며,
 Go 툴체인 자체는 `stdlib` 패키지로 매칭합니다.
 
-finding은 저장된 CVSS 벡터에서 뽑은 심각도 밴드를 갖고, `--fail-on`, `--fail-on-unknown`,
+finding은 저장된 CVSS 벡터 또는 벤더 자신의 심각도 단어에서 뽑은 심각도 밴드를 갖고, `--fail-on`, `--fail-on-unknown`,
 `--fail-on-incomplete`가 그것을 CI가 게이팅할 수 있는 종료 코드로 바꿉니다. `--output json`은
 안정된 기계 판독 문서를, `--explain <id>`는 특정 finding이 왜 매칭됐는지를 출력합니다.
 
@@ -315,7 +315,7 @@ assay scan alpine:3.19 --explain CVE-2025-46394
 | 미평가 finding | 순서 안에 접어 넣음 | 순서 밖의 `unknown` — `--fail-on-unknown`으로만 |
 | 부분 커버리지 | 게이트 없음 | `--fail-on-incomplete[=any\|target]`, 종료 코드 2 |
 | explain | `grype explain` 서브커맨드 | `scan`의 `--explain <id>` 플래그 |
-| 심각도 출처 | 항상 CVE alias를 통해 NVD | 저장된 CVSS 벡터 + (활성화 시) NVD |
+| 심각도 출처 | 항상 CVE alias를 통해 NVD | 저장된 CVSS 벡터와 벤더 심각도 단어 + (활성화 시) NVD |
 
 알아둘 만한 것은 심각도 차이였고, 그것을 메우는 것이 슬라이스 ⑦의 목적이었습니다. 이 저장소의
 바이너리로 실측했습니다. assay와 grype는 **같은 finding 세 건**을 찾습니다 — 패키지도, 권고 ID도,
@@ -1491,8 +1491,8 @@ Rocky의 판정은 Rocky가 발행한 것에 한해 깨끗하다는 뜻입니다
 단서도 하나 더 얹습니다: 그 아카이브는 CVSS 벡터를 하나도(0%) 담고 있지 않아서 모든
 AlmaLinux 심각도는 점수가 아니라 벤더 자신의 단어(Critical/Important/Moderate/Low)이고, CVE
 연결은 `aliases`나 `upstream`이 아니라 `related`를 통해 이루어집니다 — 둘 다 무손실로
-저장되고 올바르게 읽히지만(D72), Red Hat이나 Rocky 판정과 비교해 유난히 단어 위주로 보일 때
-알아 두면 좋습니다.
+저장되고 올바르게 읽히지만(D72), Rocky 판정과 비교해 유난히 단어 위주로 보일 때
+알아 두면 좋습니다. Red Hat이나 SUSE의 등급은 D189 이후 벤더의 단어와 벡터 중 높은 쪽입니다.
 
 이제 Amazon의 판정은 AL2 core에 extras topic 73개 — docker, ecs, 커널 livepatch를
 비롯한 나머지 — 를 더해 같은 방식으로 가져오고 매칭한 것을 반영합니다(D78). 대신 공개된
