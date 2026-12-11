@@ -11280,6 +11280,77 @@ tuples on fluentd that the distribution answers for). A disclosure-only step fir
 count of unread records per ecosystem: it would have added a field to the report that the
 readers made obsolete in the same release.
 
+### D188 — a CVE Debian's tracker calls undetermined is reported in that state and does not trip `--fail-on`
+
+**Decision (2026-12-11, the owner's, after seeing how both peers handle it).** `db build`
+reads Debian's security tracker beside OSV's Debian archive. A fix-less Debian range whose
+package, CVE and release the tracker records as `undetermined` is stored with a fifth fix
+state, `undetermined`. A finding in that state is reported like any other, in every renderer,
+and does not trip `--fail-on <band>`. Schema 34.
+
+**Why.** Found by the comparison with Trivy and Grype of 2026-12-10. Debian's tracker has
+three statuses for a source package, a CVE and a release: resolved, open, and undetermined,
+which it uses when a package is plainly involved and nobody has yet established whether it is
+affected. OSV's Debian export writes undetermined exactly as it writes open (a range from 0
+with no fix) and carries no field that tells the two apart, and assay read Debian from OSV
+alone. So a CVE Debian had not judged was reported as affected, took NVD's band, and failed
+`--fail-on high`: `pam` CVE-2025-8941, undetermined since August 2025, on every Debian 12
+image. Measured against the live tracker and archive on 2026-12-11: 408 ranges (135 on Debian
+12, 140 on 13, 133 on 14), 41 of the Debian 12 ones high or critical.
+
+**What the peers do, and why this does not.** Trivy and Grype both drop an undetermined entry
+when they build their databases. Dropping is the one choice that can hide a real
+vulnerability: the status is the triage window for a fresh CVE (124 of 141 on Debian 12 are
+from 2026) and it can last (the `pam` entry, sixteen months). Reporting it as affected is
+what was wrong. So the row stays, says what Debian says, and leaves the exit code alone.
+
+**The gate.** Only `--fail-on <band>` passes such a finding over, because the band is the
+CVE's and not a judgement of this package. When it does, stderr says how many were passed
+over and why. The gates a caller names for a fact about the finding or the CVE read it as
+before: `--fail-on-unfixable` (no source offers a fix, which is true),
+`--fail-on-unknown`, `--fail-on-kev`, `--fail-on-epss`. There is no flag that puts these back
+under `--fail-on`; `--fail-on-unfixable` is the gate that still sees them.
+
+**Precedence.** Across the records grouped into one finding: `wont-fix`, then `not-fixed`,
+then `undetermined`, then `unknown`. One source's "not yet judged" does not unsay another's
+"affected, no fix", and it says more than a source that says nothing. A record naming
+several CVEs is undetermined only when every one the tracker knows for the package and
+release is.
+
+**At the build.** The tracker is one JSON document of about 100 MB, read as a stream one
+source package at a time; the whole sub-fetch took 15 s. It is fetched only when Debian is,
+once per build, and never by a scan (D14). It is on by default (`DEBIAN_TRACKER_ENABLE`), as
+Canonical's tracker is (D85). A tracker that cannot be fetched, does not parse, holds no
+entry for a release this build keys, or names none of the build's fix-less Debian ranges
+stops the build and names the switch (D157's rule: built without it, 408 rows would read
+affected again, and the night's database would differ from the last for no reason a reader
+could see). The last check is on the ranges the tracker *names*, 25,813 of 25,847, not on
+those it calls undetermined, which may honestly be none. A tuple the tracker does not name is
+left as OSV wrote it: the two snapshots are fetched minutes apart, and a miss must fail
+toward reporting.
+
+**What changes for a reader.** Findings, counts and `unfixable` are unchanged. The fix
+column, `fixState` and the SARIF message say undetermined for those rows; the summary gains
+`undetermined`. A pipeline on `--fail-on high` stops failing where an undetermined finding
+was the only one at the band (11 source packages on Debian 12 today). Debian 11 is unchanged:
+its key is frozen (D110) and the tracker no longer lists it.
+
+**Compatibility.** Schema 34 is breaking for a consumer that switches on the four `fixState`
+words. The store schema is unchanged (the state is a string on the range), so a released
+binary reads a database built with it: its JSON prints the word as stored, and its table,
+which has no label for it, prints an empty fix cell for those rows.
+
+**Not done.** The tracker's `no-dsa`, `ignored` and `postponed` sub-states and its urgency
+(`unimportant`, `end-of-life`) are in the same document and are not read: each would be its
+own promise. Ubuntu's `needs-triage` stays `not-fixed` (D85), so the two distributions'
+untriaged entries are labelled differently; Canonical's word names a package it has decided
+to triage, Debian's a package it has not judged. The tracker's Last-Modified is printed and
+not folded into the Debian keys' data-as-of, which stays the OSV archive's. `db push` holds no
+floor on the count, as it does for Ubuntu's fix states (D157): the count is small and falls
+honestly as Debian resolves entries. The tracker document's terms of use were not
+established; OSV already redistributes a conversion of the same file, and one status flag per
+range is what is added.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

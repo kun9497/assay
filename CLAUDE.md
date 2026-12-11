@@ -141,8 +141,11 @@ a registry image's layer is downloaded once per scan and held, compressed, in an
 temporary file between passes (`internal/source/spool.go`; `Image.Close` releases it). Since D187 the image scan also
 reads installed Ruby gems (generated gemspecs in `specifications`), Composer packages
 (`composer/installed.json`) and NuGet packages (`*.deps.json`, runtime assets and the runtime
-pack), leaving OS-owned records to the OS inventory; crates.io is a `not-read` row (schema
-33). Findings
+pack), leaving OS-owned gem and Composer records to the OS inventory; crates.io is a
+`not-read` row (schema 33). Since D188 `db build` reads Debian's security tracker
+(`DEBIAN_TRACKER_ENABLE`, on by default) and a range it calls undetermined is stored as
+`FixStateUndetermined`: reported, counted in `summary.undetermined`, and passed over by
+`--fail-on <band>` alone (schema 34). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless
