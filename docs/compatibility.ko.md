@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 32 |
+| `report` | `assay scan --output json` | `schemaVersion` | 33 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -163,6 +163,11 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 33 (추가): `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet` 레코드가
+  늘어납니다(D187부터 이미지 스캔이 읽으며, `state`, `reach`, `osOwned`는 npm과 PyPI 레코드와
+  같습니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의
+  `findings[]`는 이 세 생태계의 패키지를 지닐 수 있습니다. 새 필드는 없습니다. 아는 생태계를
+  나열하는 리더는 모르던 넷을 보게 됩니다.
 
 ## provenance sidecar, status.json, `db status`
 

@@ -578,8 +578,8 @@ func TestRun_D109_JSONCarriesUnreadAndItsCount(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 				t.Fatalf("stdout is not one JSON document: %v\n%s", err, out.String())
 			}
-			if doc.SchemaVersion != 32 {
-				t.Errorf("schemaVersion = %d, want 32", doc.SchemaVersion)
+			if doc.SchemaVersion != 33 {
+				t.Errorf("schemaVersion = %d, want 33", doc.SchemaVersion)
 			}
 			if len(doc.Unread) != 1 || doc.Unread[0].Path != path {
 				t.Fatalf("unread = %+v, want exactly one entry for %q", doc.Unread, path)

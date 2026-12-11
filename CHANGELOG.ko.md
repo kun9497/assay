@@ -7,6 +7,29 @@
 
 ## [Unreleased]
 
+### Added
+
+- **이미지 스캔이 이미지에 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다(D187). 플래그를
+  바꾸지 않아도 finding, 심각도 게이트, 불완전 검사 수가 달라질 수 있습니다.** 지금까지 셋 중 어느 것도
+  이미지 안에서 읽지 않았고, 범위 노트도 그렇게 말하지 않았습니다. 측정 결과: `fluent/fluentd:v1.16.5-1.0`은
+  gem 31개와 finding 26건(critical 2, high 19), `phpmyadmin:5.2.1-fpm-alpine`은 Composer 패키지 56개와
+  finding 27건(critical 6, high 10), `kareadita/kavita:0.8.0`은 NuGet 패키지 85개와 finding 73건(critical 6,
+  high 48)이 늘어납니다. 읽는 것:
+  - gem: `specifications` 디렉터리 또는 그 `default` 하위 디렉터리의 `<name>-<version>.gemspec`마다이며,
+    이름과 버전은 RubyGems가 생성하는 리터럴이어야 합니다. 다른 방식으로 쓰인 버전은 평가하지 않은
+    것으로 셉니다.
+  - Composer: 어떤 vendor 디렉터리든 `composer/installed.json`이며, Composer의 두 형태를 모두
+    읽습니다. 이미지 안의 `composer.lock`은 읽지 않습니다. 프로덕션 설치가 뺀 개발 패키지까지
+    나열하기 때문입니다.
+  - NuGet: 모든 `<app>.deps.json`. 패키지는 애플리케이션이 그것으로 실행될 때 남기고, 컴파일 시점
+    참조는 남기지 않습니다. 자체 포함 애플리케이션의 런타임 팩은 번들된 .NET 런타임 자체인
+    `Microsoft.NETCore.App.Runtime.<rid>`로 보고합니다.
+  - OS 패키지가 설치한 레코드는 OS 인벤토리에 맡기고 `osOwned`로 셉니다. npm과 Python의 경우와
+    같습니다.
+  JSON `schemaVersion` 33, 추가: `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet`
+  레코드와 항상 `not-read`인 `crates.io` 레코드가 늘고(Rust crate는 읽지 않습니다), 이미지 스캔의
+  finding이 이 세 생태계를 지닐 수 있습니다.
+
 ### Changed
 
 - **레지스트리 이미지가 4분의 1의 시간에 스캔됩니다(D186). 보고서는 바뀌지 않습니다.** 스캔은 모든
