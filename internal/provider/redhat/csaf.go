@@ -994,7 +994,10 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			}
 			for _, id := range th.ProductIDs {
 				// isFixed false, as for a remediation: the id names what
-				// the word is attached to, never a build to store.
+				// the word is attached to, never a build to store. (An id
+				// that does not resolve yields no key the record stores, so
+				// skipping it changes no result and a mutation dropping the
+				// skip survives; it keeps a word off the empty key.)
 				k, _, why := resolveProduct(id, false, cpe, hummingbirdPkgs)
 				if why != skipNone {
 					continue

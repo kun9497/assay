@@ -1572,6 +1572,13 @@ func TestConvert_ReadsV2AndRedHatsWord(t *testing.T) {
 		{"[" + v3 + "]", `[{"category":"exploit_status","details":"Critical"}]`, "CVSS_V3"},
 		{"[" + v3 + "]", `[{"category":"impact","details":""},{"category":"impact","details":"Low"},{"category":"impact","details":"Critical"},{"category":"impact","details":"Moderate"}]`, "CVSS_V3 VENDOR_WORD=Critical"},
 		{"[" + v3 + "]", `[{"category":"impact","details":"Urgent"},{"category":"impact","details":"Low"}]`, "CVSS_V3 VENDOR_WORD=Low"},
+		// The four in their order, each pair both ways round.
+		{"[]", `[{"category":"impact","details":"Moderate"},{"category":"impact","details":"Important"}]`, "VENDOR_WORD=Important"},
+		{"[]", `[{"category":"impact","details":"Important"},{"category":"impact","details":"Moderate"}]`, "VENDOR_WORD=Important"},
+		{"[]", `[{"category":"impact","details":"Low"},{"category":"impact","details":"Moderate"}]`, "VENDOR_WORD=Moderate"},
+		{"[]", `[{"category":"impact","details":"Moderate"},{"category":"impact","details":"Low"}]`, "VENDOR_WORD=Moderate"},
+		{"[]", `[{"category":"impact","details":"Important"},{"category":"impact","details":"Critical"}]`, "VENDOR_WORD=Critical"},
+		{"[]", `[{"category":"impact","details":"Critical"},{"category":"impact","details":"Important"}]`, "VENDOR_WORD=Critical"},
 	} {
 		d := buildDoc(t, "CVE-2015-1", map[string]string{"BaseOS-9": "cpe:/o:redhat:enterprise_linux:9::baseos"}, []string{"BaseOS-9:openssh-0:8.7p1-38.el9_4.1.x86_64"}, nil)
 		d.Vulnerabilities[0].Scores = nil // buildDoc's own v3 vector
@@ -1695,8 +1702,8 @@ func TestConvert_D189_TheWordIsPerProduct(t *testing.T) {
 	adv := build(`[
 		{"category":"impact","details":"Critical","product_ids":["` + firefox + `"]},
 		{"category":"impact","details":"Important","product_ids":["` + thunderbird + `"]},
-		{"category":"impact","details":"Low","product_ids":["` + twice + `"]},
-		{"category":"impact","details":"Moderate","product_ids":["` + twiceArch + `","BaseOS-9","not-a-platform:x-0:1-1.el9.x86_64"]}]`)
+		{"category":"impact","details":"Moderate","product_ids":["` + twice + `","BaseOS-9","not-a-platform:x-0:1-1.el9.x86_64"]},
+		{"category":"impact","details":"Low","product_ids":["` + twiceArch + `"]}]`)
 	for pkg, want := range map[string]struct {
 		sev  string
 		band severity.Band
@@ -1704,7 +1711,7 @@ func TestConvert_D189_TheWordIsPerProduct(t *testing.T) {
 		"firefox":     {"CVSS_V3 Critical", severity.Critical},
 		"thunderbird": {"CVSS_V3 Important", severity.High}, // 8.8 and Important: high, as before D189
 		"openssh":     {"CVSS_V3", severity.High},           // no word stated: the vector alone
-		"nss":         {"CVSS_V3 Moderate", severity.High},  // two builds of one key, the higher word
+		"nss":         {"CVSS_V3 Moderate", severity.High},  // two builds of one key, the higher word, listed first
 	} {
 		if sev, band := bandOf(adv, pkg); sev != want.sev || band != want.band {
 			t.Errorf("%s: severity [%s] bands %s, want [%s] %s", pkg, sev, band, want.sev, want.band)
