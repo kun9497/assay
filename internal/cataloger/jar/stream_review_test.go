@@ -171,6 +171,15 @@ func TestReadStream_AgreesWithParse_Review(t *testing.T) {
 		t.Errorf("an encrypted pom.properties: %+v, want no package and one skip", got)
 	}
 
+	// A stored pom.properties that states, in both places, a size short of
+	// its bytes, with the checksum of all of them: counted, not read.
+	sized := rawZip(t, func() rawEntry { e := pom("org.example", "app", "1.0"); e.stored = true; return e }())
+	binary.LittleEndian.PutUint32(sized[22:], 5)
+	binary.LittleEndian.PutUint32(sized[bytes.Index(sized, sigBytes(sigCentral))+24:], 5)
+	if got := both(t, "a pom.properties with another size", sized); len(got.Packages) != 0 || got.Stats.SkippedNoVersion != 1 {
+		t.Errorf("a pom.properties with another size: %+v, want no package and one skip", got)
+	}
+
 	// Sizes and an offset written the zip64 way, on an entry that is kept
 	// and one that is not, the kept one second so its offset is not zero.
 	wide := pom("org.example", "app", "1.0")
