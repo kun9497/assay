@@ -41,6 +41,17 @@
 
 ### Added
 
+- **레이팅은 누구의 점수를 보여 주는지 말합니다(D192). band, 카운트, 종료 코드는 바뀌지 않습니다.**
+  보고서가 잘못 귀속한 세 가지를 바로잡습니다.
+  - 다른 이의 벡터를 지닌 배포판 레코드는 그렇다고 말합니다. Ubuntu는 severity 항목마다 라벨을 붙입니다
+    (`NVD`, `CNA`, 자체 priority는 `SELF`). 그 라벨이 버려져서 NVD의 9.8이 Ubuntu 자신의 "low" 옆에
+    "UBUNTU critical (9.8)"로 보였습니다. 라벨은 이제 `ratings[].assessments[]`와 `--explain`, SARIF의
+    레이팅 아래에 있습니다.
+  - 벤더의 단어를 대신하는 점수는 그렇다고 말합니다. `ratings[].vendorWord`와 `--explain`의 설명입니다.
+    "REDHAT critical (9.0)"은 Red Hat이 게시한 숫자가 아니라 band의 숫자였습니다.
+  - scorer가 기록되기 전에 저장된 NVD 레이팅은 `--explain`과 SARIF에서 "scorer not recorded"라고
+    말합니다. 전에는 NIST 자신의 것으로 읽혔습니다.
+  JSON `schemaVersion` 36, 추가적 변경입니다. 이 가운데 첫째는 데이터베이스와 함께 옵니다.
 - **이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댑니다(D191). finding, 카운트,
   종료 코드는 바뀌지 않습니다.** 공식 `node`, `php`, `python` 이미지는 인터프리터를 소스에서
   `/usr/local`로 빌드합니다. 어떤 패키지 데이터베이스에도 없고, 지금까지 보고서의 어디에도 그것이 있다는
