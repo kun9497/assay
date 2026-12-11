@@ -184,8 +184,8 @@ it relied on:
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
 - Schema 33 (additive): `inventoryScope.applicationScope` gains records for `RubyGems`,
-  `Packagist` and `NuGet` (read by an image scan since D187; `state`, `reach` and `osOwned` as
-  on the npm and PyPI records) and for `crates.io`, which is always `not-read`. An image
+  `Packagist` and `NuGet` (read by an image scan since D187; `state` and `reach` as on the npm
+  and PyPI records, `osOwned` on the first two, counting records) and for `crates.io`, which is always `not-read`. An image
   scan's `findings[]` can carry packages of those three ecosystems. No field is new; a reader
   that lists the ecosystems it knows sees four it did not.
 

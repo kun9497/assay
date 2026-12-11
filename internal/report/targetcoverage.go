@@ -252,7 +252,13 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				}
 				what += prep + joinAnd(a.Roots)
 			}
-			if a.OSOwned != nil && *a.OSOwned > 0 {
+			switch {
+			case a.OSOwned == nil || *a.OSOwned == 0:
+			case a.Ecosystem == "Packagist":
+				// The count is of records, and one installed.json holds
+				// any number of packages (D187 review).
+				what += fmt.Sprintf(" (%d installed.json file(s) installed by OS packages are left to the OS inventory)", *a.OSOwned)
+			default:
 				what += fmt.Sprintf(" (%d installed by OS packages are left to the OS inventory)", *a.OSOwned)
 			}
 			// What a probe of fixed roots leaves, and what an npm probe

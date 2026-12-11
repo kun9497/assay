@@ -25,8 +25,10 @@ All notable changes to this project are documented here. The format follows
   - NuGet: any `<app>.deps.json`. A package is kept when the application runs with it; a
     compile-time reference is not. A self-contained application's runtime pack is reported as
     `Microsoft.NETCore.App.Runtime.<rid>`, the bundled .NET runtime itself.
-  - A record an OS package installed is left to the OS inventory and counted in `osOwned`, as
-    for npm and Python.
+  - A gem specification or an `installed.json` an OS package installed is left to the OS
+    inventory and counted in `osOwned`, as for npm and Python. A `deps.json` is read whoever
+    owns it, and its packages name the owner: the .NET a package manager installs is often
+    Microsoft's own package, which no distribution advisory covers.
   JSON `schemaVersion` 33, additive: `inventoryScope.applicationScope` gains `RubyGems`,
   `Packagist` and `NuGet` records and a `crates.io` record that is always `not-read` (Rust
   crates are not read), and findings from an image scan can carry those three ecosystems.

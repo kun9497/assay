@@ -53,9 +53,13 @@ func gemHome(name string) string {
 // `s.version = "1.31.0"`. The receiver is whatever the block names it; the
 // value is a double-quoted literal with no interpolation and no escape,
 // frozen or not (RubyGems before 2.7 did not freeze).
+//
+// RubyGems up to 1.3 wrote a string as `%q{rails}`, which is as literal: no
+// interpolation and, with no brace or backslash inside, nothing to unescape
+// (D187 review: every gem of such an image had been a counted skip).
 var (
-	nameLine    = regexp.MustCompile(`^\s*\w+\.name\s*=\s*"([^"\\#]+)"(\.freeze)?\s*$`)
-	versionLine = regexp.MustCompile(`^\s*\w+\.version\s*=\s*"([^"\\#]+)"(\.freeze)?\s*$`)
+	nameLine    = regexp.MustCompile(`^\s*\w+\.name\s*=\s*(?:"([^"\\#]+)"|%q\{([^{}\\]+)\})(\.freeze)?\s*$`)
+	versionLine = regexp.MustCompile(`^\s*\w+\.version\s*=\s*(?:"([^"\\#]+)"|%q\{([^{}\\]+)\})(\.freeze)?\s*$`)
 )
 
 // literals returns the name and the version a specification assigns as
@@ -70,13 +74,13 @@ func literals(b []byte) (name, version string) {
 		line := strings.TrimRight(sc.Text(), "\r")
 		if name == "" {
 			if m := nameLine.FindStringSubmatch(line); m != nil {
-				name = m[1]
+				name = m[1] + m[2]
 				continue
 			}
 		}
 		if version == "" {
 			if m := versionLine.FindStringSubmatch(line); m != nil {
-				version = m[1]
+				version = m[1] + m[2]
 			}
 		}
 		if name != "" && version != "" {

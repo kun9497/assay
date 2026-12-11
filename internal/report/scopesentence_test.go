@@ -24,11 +24,11 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 		{"unknown ecosystem keeps its key", []ApplicationScopeRecord{{Ecosystem: "Hex", State: ScopeNotRead}}, "", "Hex packages"},
 		{"D187's names", []ApplicationScopeRecord{
 			{Ecosystem: "RubyGems", State: ScopeRead, Reach: ReachImage, OSOwned: intp(69)},
-			{Ecosystem: "Packagist", State: ScopeNone, Reach: ReachImage},
+			{Ecosystem: "Packagist", State: ScopeRead, Reach: ReachImage, OSOwned: intp(2)},
 			{Ecosystem: "NuGet", State: ScopePartial, Reach: ReachImage},
 			{Ecosystem: "crates.io", State: ScopeNotRead}},
 			"Ruby gems by their installed specifications anywhere in the image (69 installed by OS packages are left to the OS inventory), " +
-				"Composer packages in any vendor directory's composer/installed.json and " +
+				"Composer packages in any vendor directory's composer/installed.json (2 installed.json file(s) installed by OS packages are left to the OS inventory) and " +
 				"NuGet packages named by any .deps.json in the image (some behind links that did not resolve, listed unread)",
 			"Rust crates"},
 		// D180: reach, and the three counts the record carries.

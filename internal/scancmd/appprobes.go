@@ -146,7 +146,10 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		exactNames[e] = true
 	}
 	for name, l := range links {
-		if !exactNames[name] && !underAny(name, npminstalled.Roots) {
+		// D187 review: one of D187's records that is a hardlink under an npm
+		// root is nothing the npm rules read either. Left with them it was
+		// read by nobody and listed by nobody.
+		if !exactNames[name] && (!underAny(name, npminstalled.Roots) || (l.Hard && installedManifest(name) != "")) {
 			wideLinks[name] = l
 			delete(links, name)
 		}
@@ -257,7 +260,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			} else {
 				javaArchives++
 			}
-		case underMovedRoot(name):
+		case underMovedRoot(name) && installedManifest(name) == "":
+			// (D187's records are not the root rules' to read, there or
+			// anywhere: D187 review.)
 			// A moved root's physical directory is the root's: the root
 			// rules read a link there and report it at the root's name.
 			// (Reading it here as well changes no result -- the root's
@@ -347,6 +352,20 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	for p := range manifests {
 		kind := installedManifest(p)
 		manifestsFound[kind] = true
+		if kind == "NuGet" {
+			// Not a deps.json (D187 review). The rule exists because a
+			// distribution patches what it packages without changing the
+			// upstream version, and judges that on its own revisions. A
+			// .NET package is not such a thing: a distribution that ships
+			// .NET ships upstream's versions, Debian ships none, and the
+			// package that owns a deps.json is as often Microsoft's own
+			// repository's, or a vendor's application, which no
+			// distribution's advisories name. Left to the OS inventory
+			// those were judged by nobody. Read, the package names its
+			// owner (D162), and on a distribution that does publish for
+			// its .NET both findings appear.
+			continue
+		}
 		if _, ok := owned.lookup(p, layerOf[p]); ok {
 			delete(manifests, p)
 			manifestsOSOwned[kind]++
@@ -610,8 +629,13 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		if unresolvedManifests[kind] > 0 {
 			state = report.ScopePartial
 		}
-		n := manifestsOSOwned[kind]
-		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: kind, State: state, Reach: report.ReachImage, OSOwned: &n})
+		rec := report.ApplicationScopeRecord{Ecosystem: kind, State: state, Reach: report.ReachImage}
+		if kind != "NuGet" {
+			// Present, zero included, where the rule is applied.
+			n := manifestsOSOwned[kind]
+			rec.OSOwned = &n
+		}
+		scope = append(scope, rec)
 	}
 
 	for _, eco := range applicationEcosystemsNotRead {

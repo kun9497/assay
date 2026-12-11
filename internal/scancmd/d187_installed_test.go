@@ -115,6 +115,8 @@ func TestRun_D187_InstalledPackagesReachTheGate(t *testing.T) {
 	tarPath := filepath.Join(t.TempDir(), "image.tar")
 	writeLayeredProbeImage(t, tarPath, alpineLayer(), []probeLayerEntry{
 		{name: d187Gem, body: gemSpec("rack", "2.2.3")},
+		{name: "usr/lib/ruby/gems/3.2.0/specifications/json-2.6.3.gemspec", body: gemSpec("json", "2.6.3")},
+		{name: "usr/lib/ruby/gems/3.2.0/specifications/default/json-2.6.3.gemspec", body: gemSpec("json", "2.6.3")},
 		{name: d187Composer, body: []byte(composerInstalled)},
 		{name: d187Deps, body: []byte(depsJSON)},
 	})
@@ -170,15 +172,22 @@ func TestRun_D187_InstalledPackagesReachTheGate(t *testing.T) {
 	if len(layers) != 1 || layers[""] {
 		t.Errorf("layers = %v, want the one layer the records are in", layers)
 	}
-	// busybox; rack; twig and the branch; the runtime pack, Deployed.Lib,
-	// Native.Only, Rid.Only and Not.Listed.
-	if doc.Summary.Components != 9 || doc.Summary.NotEvaluated != 1 {
-		t.Errorf("summary = %+v, want 9 components and the one branch not evaluated", doc.Summary)
+	// busybox; rack and json (once, though two files record it); twig and
+	// the branch; the runtime pack, Deployed.Lib, Native.Only, Rid.Only and
+	// Not.Listed.
+	if doc.Summary.Components != 10 || doc.Summary.NotEvaluated != 1 {
+		t.Errorf("summary = %+v, want 10 components and the one branch not evaluated", doc.Summary)
 	}
 	states := map[string]string{}
 	for _, a := range doc.InventoryScope.ApplicationScope {
 		states[a.Ecosystem] = a.State + "/" + a.Reach
-		if a.State == "read" && (a.OSOwned == nil || *a.OSOwned != 0) {
+		switch {
+		case a.Ecosystem == "NuGet":
+			// The OS-owned rule is not applied to a deps.json.
+			if a.OSOwned != nil {
+				t.Errorf("NuGet: osOwned = %d, want it absent", *a.OSOwned)
+			}
+		case a.State == "read" && (a.OSOwned == nil || *a.OSOwned != 0):
 			t.Errorf("%s: osOwned = %v, want 0 present", a.Ecosystem, a.OSOwned)
 		}
 	}
@@ -468,5 +477,78 @@ func TestRun_D187_ARecordOverTheLimitFailsTheScan(t *testing.T) {
 		if code := Run(context.Background(), d187DB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut); code != 2 {
 			t.Errorf("%s: exit = %d, want 2\n%s", name, code, errOut.String())
 		}
+	}
+}
+
+// D187 review: a record that is a hardlink under an npm root, or under the
+// directory an npm root was moved to, was left to the npm link rules, which
+// read package.json files and nothing else: read by nobody, listed by
+// nobody.
+func TestProbes_D187_HardlinkedRecordsUnderTheNpmRoots(t *testing.T) {
+	got, _, img, states := d187Inventory(t, []probeLayerEntry{
+		{name: "root/store/c", body: []byte(`{"libraries":{"Linked.Net/3.0.0":{"type":"package"}}}`)},
+		{name: "root/store/g", body: gemSpec("linked", "1.2.3")},
+		{name: "usr/lib/node_modules/tool/Tool.deps.json", link: "root/store/c", hard: true},
+		{name: "usr/lib/node_modules/tool/vendor/specifications/linked-1.2.3.gemspec", link: "root/store/g", hard: true},
+		{name: "usr/lib/node_modules/tool/Gone.deps.json", link: "root/store/missing", hard: true},
+		{name: "opt/new-global/node_modules/x/App.deps.json", link: "root/store/c", hard: true},
+		{name: "usr/local/lib", link: "/opt/new-global"},
+	})
+	wantInventory(t, got,
+		"NuGet Linked.Net@3.0.0 @ usr/lib/node_modules/tool/Tool.deps.json",
+		"RubyGems linked@1.2.3 @ usr/lib/node_modules/tool/vendor/specifications/linked-1.2.3.gemspec",
+		"NuGet Linked.Net@3.0.0 @ opt/new-global/node_modules/x/App.deps.json",
+	)
+	if states["NuGet"] != "partial" {
+		t.Errorf("NuGet = %q, want partial for the hardlink that does not resolve", states["NuGet"])
+	}
+	// The moved root itself holds no npm package in this fixture, which the
+	// npm rules say for themselves.
+	un := img.Unresolved()
+	if len(un) != 2 || un[0].Path != "usr/lib/node_modules/tool/Gone.deps.json" || un[1].Path != "usr/local/lib/node_modules" {
+		t.Errorf("unread = %+v, want the hardlink that does not resolve (and the empty moved root)", un)
+	}
+}
+
+// D187 review: a deps.json an OS package installed is read all the same.
+// The runtime Microsoft's own repository installs on Debian is owned by a
+// package no distribution advisory names; left to the OS inventory it was
+// judged by nobody. The package names its owner.
+func TestRun_D187_AnOSOwnedDepsJSONIsRead(t *testing.T) {
+	const dir = "usr/share/dotnet/shared/Microsoft.NETCore.App/8.0.4"
+	const apkDB = "P:dotnet-runtime-8.0\nV:8.0.4-r0\nA:x86_64\no:dotnet-runtime-8.0\n" +
+		"F:" + dir + "\nR:Microsoft.NETCore.App.deps.json\n\n"
+	const shared = `{"runtimeTarget":{"name":".NETCoreApp,Version=v8.0/linux-x64"},
+		"targets":{".NETCoreApp,Version=v8.0/linux-x64":{"Microsoft.NETCore.App.Runtime.linux-x64/8.0.4":{"runtime":{"System.dll":{}}}}},
+		"libraries":{"Microsoft.NETCore.App.Runtime.linux-x64/8.0.4":{"type":"package"}}}`
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseAlpine319)},
+		{name: apkDBPath, body: []byte(apkDB)},
+		{name: dir + "/Microsoft.NETCore.App.deps.json", body: []byte(shared)},
+	})
+	var out, errOut bytes.Buffer
+	high := severity.High
+	if code := Run(context.Background(), d187DB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOn: &high}, &out, &errOut); code != 1 {
+		t.Fatalf("exit = %d, want 1: the runtime's advisory is above the gate\n%s", code, errOut.String())
+	}
+	var doc struct {
+		Findings []struct {
+			Package struct {
+				Name      string
+				Locations []struct {
+					Path    string
+					OwnedBy *struct{ Name string } `json:"ownedBy"`
+				}
+			} `json:"package"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Findings) != 1 || doc.Findings[0].Package.Name != "Microsoft.NETCore.App.Runtime.linux-x64" ||
+		len(doc.Findings[0].Package.Locations) != 1 || doc.Findings[0].Package.Locations[0].OwnedBy == nil ||
+		doc.Findings[0].Package.Locations[0].OwnedBy.Name != "dotnet-runtime-8.0" {
+		t.Errorf("findings = %+v, want the runtime, located at its deps.json and naming the OS package that owns it", doc.Findings)
 	}
 }

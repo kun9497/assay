@@ -11200,13 +11200,20 @@ The package lists are Trivy's on all three (31, 56, and its 87 less the two proj
    as text; a version written any other way (a constant, a call, an interpolated string) is a
    counted skip (D36), never a guess. All 101 of fluentd's specifications are in the generated
    form.
-4. *A record an OS package installed is left to the OS inventory* (D180 rule 2, by the file
-   list of D162). Alpine's `ruby-libs` owns 69 of fluentd's 101 specifications and
+4. *A gem specification or an `installed.json` an OS package installed is left to the OS
+   inventory* (D180 rule 2, by the file list of D162). Alpine's `ruby-libs` owns 69 of fluentd's 101 specifications and
    `ruby-webrick` one more; the distribution judges those on its own revisions, and read as
    gems they add 9 tuples on versions the distribution may have patched. The test is the
    package's file list and never the path: on an image whose Ruby was built from source nothing
-   owns the gems in `specifications/default`, and they are read. `osOwned` counts what was
-   left.
+   owns the gems in `specifications/default`, and they are read. `osOwned` counts the records
+   left, and one `installed.json` holds any number of packages. **A `deps.json` is read whoever
+   owns it** (branch review): the rule exists because a distribution patches what it packages
+   under the upstream version, and a distribution that ships .NET ships upstream's versions.
+   Debian ships none, so a `deps.json` a package owns there came from Microsoft's repository
+   or a vendor's, which no distribution advisory names; left to the OS inventory it was judged
+   by nobody. The package names its owner (`locations[].ownedBy`), and on a distribution that
+   publishes advisories for its own .NET both findings appear. The NuGet record carries no
+   `osOwned`.
 5. *A .NET library is a package when the application runs with it.* A `package` library is
    kept when the runtime target gives it a `runtime`, `runtimeTargets` or `native` asset, and
    when the target does not list it at all, so a manifest that cannot be placed is read in
@@ -11237,13 +11244,29 @@ limit that was not a `package.json`: the rule written for Python metadata in D18
 an `installed.json` over the limit was no inventory and no error. The first test of the limit
 exited 0. Python metadata is still declined as before; the three new records are not.
 
+**Found by the review of the branch, and fixed in it.** A record that is a hardlink under one
+of the three npm roots, or under the directory a root was moved to, was left to the npm link
+rules, which read `package.json` files only: read by nobody, listed by nobody. A
+specification written by RubyGems 1.3 or older names the gem as `%q{rails}`, as literal as
+the quoted form, and every gem of such an image was a counted skip. The OS-owned rule and
+`deps.json`, above. `assay --help`, `docs/DESIGN.md` and `docs/integrations.md` still listed
+npm, Python and Go alone. The differential's application-package floor (D167) refused the
+three new ecosystems as keys.
+
 **What is still not read, and says so.** Rust crates: both peers read them only from
 cargo-auditable data, which needs a binary's section table and so the file held whole or a
 second pass, and none of the 19 images measured carries any. The row is `not-read` with no
 count. Also not read, and not listed anywhere: gems Bundler installed from git or a path
 (they have no file in `specifications`), a vendor tree shipped without `installed.json`, a
-single-file .NET publish (its manifest is inside the executable) and a build with
-`GenerateDependencyFile` off.
+single-file .NET publish (its manifest is inside the executable), a build with
+`GenerateDependencyFile` off, and a record that is a symbolic link: outside the npm roots no
+symbolic link is followed (D180 rule 3), and such a record is neither read nor listed.
+
+**In the differential.** Grype's `gem`, `php-composer` and `dotnet` types are inventoried
+types from here on, so a tuple only Grype reports on one is a divergence to explain and not
+the unread gap D117 bounds. Grype also names .NET packages from the assemblies themselves,
+which this does not read; a tuple of that kind now lands with the divergences too. No weekly
+target holds any of the three today.
 
 **Not measured.** One image per ecosystem, amd64 only. Not seen: a Composer 1 array in a real
 image, a native gem's specification, a Bundler `vendor/bundle` tree, a framework-dependent
