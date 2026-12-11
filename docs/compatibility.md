@@ -185,7 +185,7 @@ it relied on:
   finding's fields.
 - Schema 38 (additive): `packages[]` (D194), present only when the scan was run with
   `--list-all-pkgs`: every package handed to the matcher, in the shape of a finding's
-  `package`, ordered by ecosystem, name, version and location. Present and empty when the
+  `package`, ordered by ecosystem, name, version, purl and then the rest of the record. Present and empty when the
   flag was given and nothing was cataloged; absent without the flag.
 - Schema 37 (a changed meaning): on the Maven record of
   `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was

@@ -11751,7 +11751,7 @@ package nobody ships. An archive whose only `pom.properties` belong to libraries
 **In the differential.** Grype's `java-archive` type is inventoried from here on; its tuples
 on archives with no identity are a divergence to explain, not the unread gap D117 bounded.
 
-### D194 — `--list-all-pkgs`: the JSON report can list the packages that were compared
+### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
 
 **Decision (2026-12-11).** `assay scan --output json --list-all-pkgs` adds a top-level
 `packages[]` to the report: every package the scan handed to the matcher, whether or not it
@@ -11771,12 +11771,14 @@ and is not listed; `summary` counts it. A package the matcher could not compare 
 and is also in `skipped[]`. So `summary.components` is the length of `packages` plus what
 the catalogers skipped.
 
-**Order.** Ecosystem, name, version, first location, purl: the report stays deterministic
-(D120). With the flag and nothing cataloged the array is present and empty; without the
+**Order.** Ecosystem, name, version, purl, then the rest of the record (source and
+locations), so two entries tie only when they are the same record and no cataloger's
+emission order shows through: the report stays deterministic (D120). With the flag and nothing cataloged the array is present and empty; without the
 flag the key is absent.
 
 **Only the JSON.** The table and SARIF have nowhere to put the list, so the flag with any
-other output is refused (exit 2) rather than dropped without a word.
+other output is refused (exit 2) rather than dropped without a word. With `--explain`, which
+is its own renderer, it is refused by that name.
 
 **Why opt-in.** About 0.4 to 0.5 KB a package (205 KB on a 504-package image), and for a
 private image the list is the layout of its application files, in a document that may be

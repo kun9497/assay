@@ -10,7 +10,7 @@ import (
 )
 
 // D194: --list-all-pkgs makes the JSON report list every package the scan
-// compared with the database, a finding or not.
+// cataloged, a finding or not.
 
 type listedPackage struct {
 	Name      string `json:"name"`
@@ -83,9 +83,11 @@ func TestRun_D194_ListAllPackages(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("packages =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
 	}
-	// The archive with no identity is a count, not a package: the list is
-	// what was compared, and the summary says what was not.
-	if doc.Summary.Components != len(*doc.Packages)+doc.Summary.NotEvaluated || doc.Summary.NotEvaluated != 1 {
+	// The archive with no identity is a count, not a package: components
+	// is the list plus what the catalogers skipped, here that one archive.
+	// (Not "plus notEvaluated" in general: a package the matcher could not
+	// compare is listed and not evaluated both.)
+	if doc.Summary.Components != len(*doc.Packages)+1 || doc.Summary.NotEvaluated != 1 {
 		t.Errorf("summary %+v beside %d listed packages", doc.Summary, len(*doc.Packages))
 	}
 	// Nothing else in the report moves.
@@ -115,6 +117,10 @@ func TestRun_D194_ListAllPackages(t *testing.T) {
 
 	// The list is the JSON report's: asked of another format it is refused,
 	// not dropped without a word.
+	if out, errOut, code := scan(Options{Explain: "CVE-2021-44228", ListPackages: true}); code != 2 || out != "" ||
+		!strings.Contains(errOut, "error: --list-all-pkgs cannot be combined with --explain\n") || strings.Contains(errOut, "--output json") {
+		t.Errorf("--explain: exit %d, stdout %d bytes, stderr %q", code, len(out), errOut)
+	}
 	for _, format := range []string{"", "table", "sarif"} {
 		out, errOut, code := scan(Options{Output: format, ListPackages: true})
 		if code != 2 || out != "" || !strings.Contains(errOut, "error: --list-all-pkgs needs --output json\n") {

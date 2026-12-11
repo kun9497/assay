@@ -60,10 +60,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
-- **`scan --list-all-pkgs`: the JSON report can list every package that was compared
+- **`scan --list-all-pkgs`: the JSON report can list every package the scan cataloged
   (D194). JSON `schemaVersion` 38, additive.** With `--output json`, the report gains
   `packages[]`: each package the scan handed to the matcher, a finding or not, with its
-  version, purl, source and locations. Off by default (about 0.5 KB a package, and it names
+  version, purl, source and locations (one the matcher could not compare is listed, and is
+  in `skipped[]` too). Off by default (about 0.5 KB a package, and it names
   the target's files); refused with the table or SARIF. A component that could not be
   cataloged is not listed, and is counted in `summary` as before.
 - **A rating says whose score it shows (D192). No band, count or exit code changes.** Three

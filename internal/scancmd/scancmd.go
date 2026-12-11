@@ -500,6 +500,12 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	prov := r.prov
 	// D194: the list is the JSON report's. Asked of the table or SARIF it
 	// would be dropped without a word, so it is refused before any work.
+	if opts.ListPackages && opts.Explain != "" {
+		// --explain is its own renderer and refuses --output: telling its
+		// user to add --output json would send them into that refusal.
+		fmt.Fprintln(stderr, "error: --list-all-pkgs cannot be combined with --explain")
+		return 2
+	}
 	if opts.ListPackages && opts.Output != "json" {
 		fmt.Fprintln(stderr, "error: --list-all-pkgs needs --output json")
 		return 2

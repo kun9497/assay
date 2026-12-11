@@ -158,8 +158,8 @@ Scan flags (any order, before or after the target):
                         that is not the platform asked for is refused (exit 2)
                         with this flag, and scanned with a warning without it.
   --list-all-pkgs       With --output json: add "packages", every package the
-                        scan compared with the database, to the report, a
-                        finding or not (D194). Off by default: the list is
+                        scan cataloged, to the report, a finding or not
+                        (D194). Off by default: the list is
                         about 0.5 KB a package and names the target's files.
   --output <format>     table (default), json, or sarif
                         sarif is SARIF 2.1.0 for GitHub code scanning. What the

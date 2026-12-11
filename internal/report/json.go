@@ -695,8 +695,10 @@ func findingRecord(f matcher.Finding) FindingRecord {
 }
 
 // packageList is the inventory as records, in an order that depends on
-// nothing but the inventory (D120): ecosystem, name, version, then where
-// the package was found.
+// nothing but the records themselves (D120): ecosystem, name, version, purl,
+// then everything else a record says, so two records tie only when they are
+// the same record and no cataloger's emission order shows through (D194
+// review: matcher.locationKey's reasoning, for the same reason).
 func listIf(cov Coverage) *[]PackageRecord {
 	if !cov.ListPackages {
 		return nil
@@ -709,14 +711,24 @@ func packageList(pkgs []pkgmeta.Package) *[]PackageRecord {
 	for _, p := range pkgs {
 		out = append(out, packageRecord(p))
 	}
-	where := func(r PackageRecord) string {
-		if len(r.Locations) == 0 {
-			return ""
-		}
-		return r.Locations[0].Path
+	// rest is every field the first four keys leave out, in one string. A
+	// record marshals the same way every time, and what matters here is
+	// that equal strings mean equal records, not what the order between
+	// two such strings means.
+	rest := make([]string, len(out))
+	for i, r := range out {
+		b, _ := json.Marshal(struct {
+			Source    *SourceRecord
+			Locations []LocationRecord
+		}{r.Source, r.Locations})
+		rest[i] = string(b)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		a, b := out[order[i]], out[order[j]]
 		switch {
 		case a.Ecosystem != b.Ecosystem:
 			return a.Ecosystem < b.Ecosystem
@@ -724,12 +736,16 @@ func packageList(pkgs []pkgmeta.Package) *[]PackageRecord {
 			return a.Name < b.Name
 		case a.Version != b.Version:
 			return a.Version < b.Version
-		case where(a) != where(b):
-			return where(a) < where(b)
+		case a.PURL != b.PURL:
+			return a.PURL < b.PURL
 		}
-		return a.PURL < b.PURL
+		return rest[order[i]] < rest[order[j]]
 	})
-	return &out
+	sorted := make([]PackageRecord, len(out))
+	for i, at := range order {
+		sorted[i] = out[at]
+	}
+	return &sorted
 }
 
 func packageRecord(p pkgmeta.Package) PackageRecord {
