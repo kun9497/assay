@@ -412,6 +412,10 @@ type Coverage struct {
 	// same reason Image is: a fact about the scan that every renderer reads
 	// from one place. The JSON and SARIF render it; the table does not.
 	Provenance *Provenance
+	// ListPackages asks the JSON for the inventory itself (D194), and
+	// Packages is that inventory: what was handed to the matcher.
+	ListPackages bool
+	Packages     []pkgmeta.Package
 }
 
 // CoverageOf builds one record per ecosystem key in t's inventory, sorted by

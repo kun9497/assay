@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
@@ -72,7 +73,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 37
+const schemaVersion = 38
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -136,6 +137,13 @@ type Document struct {
 	// (D111). Omitted for every other target kind, which has no OS database or
 	// /opt/bitnami to have read or not.
 	InventoryScope *InventoryScopeRecord `json:"inventoryScope,omitempty"`
+	// Packages (schema 38, D194) is every package the scan compared with
+	// the database, present only when --list-all-pkgs asked for it: a
+	// pointer, so a scan that asked and cataloged nothing says [] and one
+	// that did not ask says nothing. A component that could not be
+	// cataloged is not here; summary counts it and skipped[] names what the
+	// matcher could not compare.
+	Packages *[]PackageRecord `json:"packages,omitempty"`
 	// AssessmentScope says, per distribution whose data has a known limit,
 	// what its packages are assessed against (D179). Omitted when the
 	// inventory holds no key of such a distribution. A statement about the
@@ -573,6 +581,7 @@ func JSON(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan
 		Coverage:       cov.records(),
 		Distro:         cov.Distro,
 		InventoryScope: cov.InventoryScope,
+		Packages:       listIf(cov),
 		Image:          cov.Image,
 		Provenance:     cov.Provenance,
 	}
@@ -683,6 +692,44 @@ func findingRecord(f matcher.Finding) FindingRecord {
 		FixState:   f.FixState().String(),
 		Enrichment: enrichment,
 	}
+}
+
+// packageList is the inventory as records, in an order that depends on
+// nothing but the inventory (D120): ecosystem, name, version, then where
+// the package was found.
+func listIf(cov Coverage) *[]PackageRecord {
+	if !cov.ListPackages {
+		return nil
+	}
+	return packageList(cov.Packages)
+}
+
+func packageList(pkgs []pkgmeta.Package) *[]PackageRecord {
+	out := make([]PackageRecord, 0, len(pkgs))
+	for _, p := range pkgs {
+		out = append(out, packageRecord(p))
+	}
+	where := func(r PackageRecord) string {
+		if len(r.Locations) == 0 {
+			return ""
+		}
+		return r.Locations[0].Path
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		switch {
+		case a.Ecosystem != b.Ecosystem:
+			return a.Ecosystem < b.Ecosystem
+		case a.Name != b.Name:
+			return a.Name < b.Name
+		case a.Version != b.Version:
+			return a.Version < b.Version
+		case where(a) != where(b):
+			return where(a) < where(b)
+		}
+		return a.PURL < b.PURL
+	})
+	return &out
 }
 
 func packageRecord(p pkgmeta.Package) PackageRecord {
