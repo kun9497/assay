@@ -152,6 +152,24 @@ func TestReadStream_AgreesWithParse_Review(t *testing.T) {
 	both(t, "an empty entry, narrow descriptor", rawZip(t, emptyNarrow, pom("org.example", "app", "1.0")))
 	both(t, "an empty entry, narrow descriptor, last", rawZip(t, pom("org.example", "app", "1.0"), emptyNarrow))
 
+	// Sizes and an offset written the zip64 way, on an entry that is kept
+	// and one that is not, the kept one second so its offset is not zero.
+	wide := pom("org.example", "app", "1.0")
+	wide.zip64 = true
+	filler := rawEntry{name: "a/A.class", body: bytes.Repeat([]byte("class "), 40), zip64: true}
+	// Not held to Parse: source.OpenZip looks for the first entry at the
+	// directory's narrow offset, and a writer puts an offset in the zip64
+	// field only past 4 GiB, which is past what Parse opens at all.
+	if got := ReadStream(bytes.NewReader(rawZip(t, filler, wide)), "app.jar"); got.Unreadable != "" || len(got.Packages) != 1 ||
+		got.Packages[0].PURL != "pkg:maven/org.example/app@1.0" || got.Stats.Cataloged != 1 {
+		t.Errorf("zip64 sizes and offsets: %+v, want the one package", got)
+	}
+	// The local field's sizes are read in their order: uncompressed first.
+	wide.swapped = true
+	if got := ReadStream(bytes.NewReader(rawZip(t, filler, wide)), "app.jar"); got.Unreadable == "" {
+		t.Errorf("zip64 sizes in the wrong order: %+v, want unreadable", got)
+	}
+
 	// A pom.properties whose checksum is not its content's: archive/zip
 	// refuses it at its last byte, and it is counted, not read.
 	bad := pom("org.example", "app", "1.0")

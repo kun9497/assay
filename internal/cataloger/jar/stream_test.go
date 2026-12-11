@@ -30,6 +30,11 @@ type rawEntry struct {
 	unlisted bool
 	// badCRC states a checksum, in both places, that is not the body's.
 	badCRC bool
+	// zip64 writes the sizes, and in the directory the offset, as the
+	// placeholder 0xffffffff with the values in a zip64 extra field, as a
+	// writer does for an entry past 4 GiB. swapped writes the local field's
+	// two sizes in the wrong order.
+	zip64, swapped bool
 }
 
 func le16(b *bytes.Buffer, v uint16) { binary.Write(b, binary.LittleEndian, v) }
@@ -73,9 +78,28 @@ func rawZip(t *testing.T, entries ...rawEntry) []byte {
 		le32(&out, hcrc)
 		le32(&out, hc)
 		le32(&out, hu)
+		var lextra, cextra bytes.Buffer
+		if e.zip64 {
+			hc, hu = 0xffffffff, 0xffffffff
+			le16(&lextra, 1)
+			le16(&lextra, 16)
+			if e.swapped {
+				le64(&lextra, uint64(len(data)))
+				le64(&lextra, uint64(len(e.body)))
+			} else {
+				le64(&lextra, uint64(len(e.body)))
+				le64(&lextra, uint64(len(data)))
+			}
+			le16(&cextra, 1)
+			le16(&cextra, 24)
+			le64(&cextra, uint64(len(e.body)))
+			le64(&cextra, uint64(len(data)))
+			le64(&cextra, uint64(offset))
+		}
 		le16(&out, uint16(len(e.name)))
-		le16(&out, 0)
+		le16(&out, uint16(lextra.Len()))
 		out.WriteString(e.name)
+		out.Write(lextra.Bytes())
 		out.Write(data)
 		if e.descriptor {
 			if !e.noSig {
@@ -102,16 +126,26 @@ func rawZip(t *testing.T, entries ...rawEntry) []byte {
 		le16(&central, 0)
 		le16(&central, 0)
 		le32(&central, crc)
-		le32(&central, uint32(len(data)))
-		le32(&central, uint32(len(e.body)))
+		if e.zip64 {
+			le32(&central, 0xffffffff)
+			le32(&central, 0xffffffff)
+		} else {
+			le32(&central, uint32(len(data)))
+			le32(&central, uint32(len(e.body)))
+		}
 		le16(&central, uint16(len(e.name)))
-		le16(&central, 0)
+		le16(&central, uint16(cextra.Len()))
 		le16(&central, 0)
 		le16(&central, 0)
 		le16(&central, 0)
 		le32(&central, 0)
-		le32(&central, offset)
+		if e.zip64 {
+			le32(&central, 0xffffffff)
+		} else {
+			le32(&central, offset)
+		}
 		central.WriteString(e.name)
+		central.Write(cextra.Bytes())
 	}
 	cdOffset := uint32(out.Len())
 	out.Write(central.Bytes())

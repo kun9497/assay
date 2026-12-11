@@ -910,7 +910,7 @@ func presenceOnly(name string) bool {
 // for its presence and never read.
 func isPnpLoader(name string) bool { return path.Base(name) == pnpLoader }
 
-// jarTag marks what jarDigest kept of a Java archive: the stream reader's
+// jarTag marks what probeDigest kept of a Java archive: the stream reader's
 // result, as JSON.
 const jarTag = "assay-jar\x00"
 

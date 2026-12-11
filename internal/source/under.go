@@ -171,9 +171,8 @@ const sniffBytes = 4
 //
 // nameOnly, when given, names the matched regular files that are wanted for
 // their presence alone: returned with their layer and no Data, never read
-// and so never charged to the scan's budget. A jar is counted this way
-// (D180): that it is in the image is a fact worth stating, and reading it
-// is a different decision.
+// and so never charged to the scan's budget. A Yarn Plug'n'Play loader is
+// taken this way (D180); a jar was too, until D193 read it through digest.
 //
 // digest, when given, names the matched regular files that are read as a
 // stream and kept as what the caller makes of them, not as their bytes (see

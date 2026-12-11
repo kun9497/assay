@@ -181,6 +181,11 @@ func TestRun_D193_JavaArchivesInAnImageAreRead(t *testing.T) {
 	if code := Run(context.Background(), d193DB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOnIncomplete: true}, &out, &errOut); code != 2 {
 		t.Errorf("strict exit = %d, want 2 for the archive with no identity", code)
 	}
+	// =target too: the archive is the target's own, for its owner to name.
+	out.Reset()
+	if code := Run(context.Background(), d193DB(t), "docker-archive:"+tarPath, Options{Output: "json", FailOnIncompleteTarget: true}, &out, &errOut); code != 2 {
+		t.Errorf("=target exit = %d, want 2 for the archive with no identity", code)
+	}
 	// And the table says what the count is about.
 	out.Reset()
 	Run(context.Background(), d193DB(t), "docker-archive:"+tarPath, Options{}, &out, &errOut)
