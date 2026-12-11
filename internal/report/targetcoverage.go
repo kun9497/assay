@@ -177,13 +177,18 @@ func UnpackagedRuntimesLine(s *InventoryScopeRecord) string {
 // loaders (.pnp.cjs) in the image, on the npm record: the packages such an
 // install holds sit in zip files under no node_modules, and are not read.
 type ApplicationScopeRecord struct {
-	Ecosystem  string   `json:"ecosystem"`
-	State      string   `json:"state"`
-	Reach      string   `json:"reach,omitempty"`
-	Roots      []string `json:"roots,omitempty"`
-	OSOwned    *int     `json:"osOwned,omitempty"`
-	Archives   *int     `json:"archives,omitempty"`
-	Unreadable []string `json:"unreadable,omitempty"`
+	Ecosystem string   `json:"ecosystem"`
+	State     string   `json:"state"`
+	Reach     string   `json:"reach,omitempty"`
+	Roots     []string `json:"roots,omitempty"`
+	OSOwned   *int     `json:"osOwned,omitempty"`
+	Archives  *int     `json:"archives,omitempty"`
+	// Unidentified (schema 37, D193) is, on the Maven record, how many Java
+	// archives, nested ones included, carry no pom.properties this could
+	// take an identity from. Each is one counted skip in the summary: the
+	// archive is there and nothing in it was compared with an advisory.
+	Unidentified *int     `json:"unidentified,omitempty"`
+	Unreadable   []string `json:"unreadable,omitempty"`
 	// Unversioned (schema 31, D183) names, on the Go record, the binaries
 	// no OS package owns whose main module states no version, as
 	// "path (module)": the program itself was compared with no advisory,
@@ -268,6 +273,12 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 			case a.Reach == ReachImage && a.Ecosystem == "Go":
 				// D180 stage 2: every executable in the image is looked at.
 				what += " anywhere in the image"
+			case a.Reach == ReachImage && a.Ecosystem == "Maven":
+				// D193: by the pom.properties inside each archive.
+				what += " named by the pom.properties of any Java archive in the image"
+				if a.Unidentified != nil && *a.Unidentified > 0 {
+					what += fmt.Sprintf(" (%d archive(s) or entries with no Maven identity are not evaluated)", *a.Unidentified)
+				}
 			case a.Reach == ReachImage && a.Ecosystem == "RubyGems":
 				// D187: by the record of installation each ecosystem keeps,
 				// wherever in the image it is.
@@ -338,9 +349,9 @@ func unreadArchivesLine(s *InventoryScopeRecord) string {
 		return ""
 	}
 	for _, a := range s.ApplicationScope {
-		if a.Archives != nil && *a.Archives > 0 {
-			return fmt.Sprintf("not read: %d Java archive(s) (jar, war, ear) in the image; "+
-				"scan an SBOM of the image or the archives themselves for those", *a.Archives)
+		if a.Unidentified != nil && *a.Unidentified > 0 {
+			return fmt.Sprintf("not evaluated: %d Java archive(s) or entries in the image carry no Maven identity "+
+				"(pom.properties), and were compared with no advisory", *a.Unidentified)
 		}
 	}
 	return ""

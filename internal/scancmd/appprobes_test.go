@@ -268,11 +268,15 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, roots, ok := doc.scopeOf("PyPI"); !ok || state != "none" || len(roots) != 0 {
 		t.Errorf("applicationScope PyPI = %q %v (present %v), want none and no roots", state, roots, ok)
 	}
-	if state, _, ok := doc.scopeOf("Maven"); !ok || state != "not-read" {
-		t.Errorf("applicationScope Maven = %q (present %v), want not-read", state, ok)
+	// D193: Java archives are read; this image holds none.
+	if state, _, ok := doc.scopeOf("Maven"); !ok || state != "none" {
+		t.Errorf("applicationScope Maven = %q (present %v), want none", state, ok)
 	}
-	if doc.SchemaVersion != 36 {
-		t.Errorf("schemaVersion = %d, want 36", doc.SchemaVersion)
+	if state, _, ok := doc.scopeOf("crates.io"); !ok || state != "not-read" {
+		t.Errorf("applicationScope crates.io = %q (present %v), want not-read", state, ok)
+	}
+	if doc.SchemaVersion != 37 {
+		t.Errorf("schemaVersion = %d, want 37", doc.SchemaVersion)
 	}
 }
 
@@ -362,7 +366,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 		t.Fatalf("Run = %d\nstderr: %s", code, errOut.String())
 	}
 	for _, want := range []string{
-		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory, Go binaries anywhere in the image, Ruby gems by their installed specifications anywhere in the image, Composer packages in any vendor directory's composer/installed.json and NuGet packages named by any .deps.json in the image; Java packages and Rust crates were not checked\n",
+		"note: an image scan reads OS packages (and Bitnami markers) plus npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules), Python packages in any python3 site-packages or dist-packages directory, Go binaries anywhere in the image, Ruby gems by their installed specifications anywhere in the image, Composer packages in any vendor directory's composer/installed.json, NuGet packages named by any .deps.json in the image and Java packages named by the pom.properties of any Java archive in the image; Rust crates were not checked\n",
 		"(D70, D180)",
 	} {
 		if !strings.Contains(errOut.String(), want) {
@@ -373,7 +377,7 @@ func TestRun_D160_DisclosureNamesWhatWasReadAndWhatWasNot(t *testing.T) {
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tarPath, Options{Output: "sarif"}, &sarif, io.Discard); code != 0 {
 		t.Fatalf("Run(sarif) = %d", code)
 	}
-	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "and NuGet packages named by any .deps.json in the image; Java packages and Rust crates were not checked.") {
+	if s := sarif.String(); !strings.Contains(s, "and these application packages: npm packages anywhere in the image (symbolic links followed only under usr/lib/node_modules") || !strings.Contains(s, "and Java packages named by the pom.properties of any Java archive in the image; Rust crates were not checked.") {
 		t.Errorf("SARIF inventory-scope result does not carry the probed scope:\n%s", s)
 	}
 }

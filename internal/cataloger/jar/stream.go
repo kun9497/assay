@@ -132,8 +132,11 @@ func (p *parser) walk(cr *countReader, path string) ([]kept, error) {
 		at := cr.n
 		sig, err := readU32(cr)
 		if err != nil {
-			if at == 0 {
+			if at == 0 && err == io.EOF {
 				return nil, unreadable("it is empty")
+			}
+			if at == 0 {
+				return nil, unreadable("it is too short to be a zip archive")
 			}
 			return nil, unreadable("it ends before its central directory (truncated)")
 		}

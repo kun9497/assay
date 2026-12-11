@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"github.com/kun9497/assay/internal/cataloger/dpkgdb"
 	"github.com/kun9497/assay/internal/cataloger/geminstalled"
 	"github.com/kun9497/assay/internal/cataloger/gobinary"
+	"github.com/kun9497/assay/internal/cataloger/jar"
 	"github.com/kun9497/assay/internal/cataloger/npminstalled"
 	"github.com/kun9497/assay/internal/cataloger/nugetdeps"
 	"github.com/kun9497/assay/internal/cataloger/pythoninstalled"
@@ -58,7 +60,10 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 // joins the list in their place: a Rust binary's crates are readable only
 // from cargo-auditable data, which needs the file's section table and so
 // the file held whole, and no image measured carries any.
-var applicationEcosystemsNotRead = []string{"Maven", "crates.io"}
+//
+// Maven left it in D193: a Java archive is read from the layer stream by
+// its pom.properties.
+var applicationEcosystemsNotRead = []string{"crates.io"}
 
 // installedManifest names the ecosystem whose record of installed packages
 // name is, by the shape of the path alone (D187): an installed gem's
@@ -127,7 +132,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D180: the same pass looks at the rest of the image too. What it
 	// returns for the roots and the exact names is what the rooted pass
 	// returned; wideCandidate adds the manifests outside them.
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, countedUnread, goDigest)
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, probeDigest)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -209,6 +214,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// What is counted and not read (D180 rules 5 and 7): Java archives, and
 	// the loader a Yarn Plug'n'Play install leaves instead of node_modules.
 	javaArchives := 0
+	// jars is what the stream reader made of each archive (D193), by path.
+	jars := map[string]jar.StreamResult{}
+	// linkedJars are the archives that are hardlink entries: seen, and not
+	// read at that name.
+	var linkedJars []string
 	var plugAndPlay []string
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
@@ -218,6 +228,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				plugAndPlay = append(plugAndPlay, p)
 			} else {
 				javaArchives++
+				var res jar.StreamResult
+				if rest, ok := bytes.CutPrefix(f.Data, []byte(jarTag)); !ok || json.Unmarshal(rest, &res) != nil {
+					res = jar.StreamResult{Unreadable: "its reading was not recorded"}
+				}
+				jars[p] = res
+				layerOf[p] = f.DiffID
 			}
 		case isOwnershipList(p):
 			owned.addList(p, f, osPkgs)
@@ -259,6 +275,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				plugAndPlay = append(plugAndPlay, name)
 			} else {
 				javaArchives++
+				linkedJars = append(linkedJars, name)
+				layerOf[name] = l.DiffID
 			}
 		case underMovedRoot(name) && installedManifest(name) == "":
 			// (D187's records are not the root rules' to read, there or
@@ -675,12 +693,51 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		scope = append(scope, rec)
 	}
 
-	for _, eco := range applicationEcosystemsNotRead {
-		rec := report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead}
-		if eco == "Maven" {
-			rec.Archives = &javaArchives
+	// D193: the Maven packages each archive's pom.properties name, the
+	// archives with none counted as not evaluated (D36), as a dir: scan of
+	// the same jar counts them. An archive an OS package installed is left
+	// to the OS inventory (rule 2). One that could not be read front to
+	// back, or is a hardlink entry, is listed unread: its packages are not
+	// in this inventory, and the strict gate says so.
+	mavenOSOwned, mavenUnread, mavenUnidentified := 0, 0, 0
+	for _, p := range sortedNames(jars) {
+		res := jars[p]
+		if _, ok := owned.lookup(p, layerOf[p]); ok {
+			mavenOSOwned++
+			continue
 		}
-		scope = append(scope, rec)
+		if res.Unreadable != "" {
+			mavenUnread++
+			img.NoteUnresolved(p, "Java archive could not be read: "+res.Unreadable)
+			continue
+		}
+		for i := range res.Packages {
+			for j := range res.Packages[i].Locations {
+				res.Packages[i].Locations[j].LayerDigest = layerOf[p]
+			}
+		}
+		pkgs = append(pkgs, res.Packages...)
+		addStats(&stats, res.Stats)
+		mavenUnidentified += res.Stats.SkippedNoVersion
+	}
+	sort.Strings(linkedJars)
+	for _, p := range linkedJars {
+		if _, ok := owned.lookup(p, layerOf[p]); ok {
+			mavenOSOwned++
+			continue
+		}
+		mavenUnread++
+		img.NoteUnresolved(p, "Java archive is a hardlink entry and was not read at this name")
+	}
+	mavenState := scopeState(javaArchives > 0)
+	if mavenUnread > 0 {
+		mavenState = report.ScopePartial
+	}
+	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Maven", State: mavenState, Reach: report.ReachImage,
+		OSOwned: &mavenOSOwned, Archives: &javaArchives, Unidentified: &mavenUnidentified})
+
+	for _, eco := range applicationEcosystemsNotRead {
+		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead})
 	}
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
@@ -834,18 +891,35 @@ func countedUnread(name string) bool {
 	return true
 }
 
-// presenceOnly names what the pass reports for being there and never reads
-// (D180): a Java archive by its suffix, and a Plug'n'Play loader.
+// presenceOnly names what the pass takes by its name alone (D180): a
+// Plug'n'Play loader, reported for being there, and a Java archive, by any
+// of the suffixes one goes by. Since D193 the archive is read, as a stream.
 func presenceOnly(name string) bool {
-	base := path.Base(name)
-	if base == pnpLoader {
-		return true
+	return path.Base(name) == pnpLoader || source.IsJavaArchiveName(name)
+}
+
+// isPnpLoader is the pass's name-only rule: the one thing still reported
+// for its presence and never read.
+func isPnpLoader(name string) bool { return path.Base(name) == pnpLoader }
+
+// jarTag marks what jarDigest kept of a Java archive: the stream reader's
+// result, as JSON.
+const jarTag = "assay-jar\x00"
+
+// probeDigest is the pass's stream reader: a Java archive is read for its
+// Maven identities (D193), an executable for its Go build info (D180 stage
+// 2). Neither is held.
+func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+	if countedUnread(name) && path.Base(name) != pnpLoader {
+		return func(r io.Reader) ([]byte, bool) {
+			b, err := json.Marshal(jar.ReadStream(r, name))
+			if err != nil {
+				return nil, false
+			}
+			return append([]byte(jarTag), b...), true
+		}
 	}
-	switch strings.ToLower(path.Ext(base)) {
-	case ".jar", ".war", ".ear":
-		return true
-	}
-	return false
+	return goDigest(name, h)
 }
 
 // The marks goDigest leaves on what it kept: build info it read (the

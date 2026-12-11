@@ -191,7 +191,7 @@ func TestRun_D187_InstalledPackagesReachTheGate(t *testing.T) {
 			t.Errorf("%s: osOwned = %v, want 0 present", a.Ecosystem, a.OSOwned)
 		}
 	}
-	for eco, want := range map[string]string{"RubyGems": "read/image", "Packagist": "read/image", "NuGet": "read/image", "Maven": "not-read/", "crates.io": "not-read/"} {
+	for eco, want := range map[string]string{"RubyGems": "read/image", "Packagist": "read/image", "NuGet": "read/image", "Maven": "none/image", "crates.io": "not-read/"} {
 		if states[eco] != want {
 			t.Errorf("%s record = %q, want %q", eco, states[eco], want)
 		}

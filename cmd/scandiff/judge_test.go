@@ -224,10 +224,10 @@ func TestJudgeGrypeOnlyApp(t *testing.T) {
 		{"a zero count for an unnamed type holds", map[string]int{"python": 0}, nil},
 		{"empty type is named untyped", map[string]int{"": 2},
 			[]breach{{"tgt", "maxGrypeOnlyApp.(untyped)", "<=0", 2, true, false}}},
-		{"sorted by type, held ones skipped", map[string]int{"python": 1, "npm": 3, "java-archive": 2, "go-module": 5},
+		{"sorted by type, held ones skipped", map[string]int{"python": 1, "npm": 3, "conan": 2, "go-module": 5},
 			[]breach{
+				{"tgt", "maxGrypeOnlyApp.conan", "<=0", 2, true, false},
 				{"tgt", "maxGrypeOnlyApp.go-module", "<=0", 5, true, false},
-				{"tgt", "maxGrypeOnlyApp.java-archive", "<=0", 2, true, false},
 				{"tgt", "maxGrypeOnlyApp.python", "<=0", 1, true, false},
 			}},
 	}
