@@ -11311,21 +11311,24 @@ before: `--fail-on-unfixable` (no source offers a fix, which is true),
 `--fail-on-unknown`, `--fail-on-kev`, `--fail-on-epss`. There is no flag that puts these back
 under `--fail-on`; `--fail-on-unfixable` is the gate that still sees them.
 
-**Precedence.** Across the records grouped into one finding: `wont-fix`, then `not-fixed`,
-then `undetermined`, then `unknown`. One source's "not yet judged" does not unsay another's
-"affected, no fix", and it says more than a source that says nothing. A record naming
-several CVEs is undetermined only when every one the tracker knows for the package and
-release is.
+**Precedence.** A finding is undetermined only when every record matched for the package
+says so. `wont-fix` and `not-fixed` outrank it, and so does a matched record that states no
+reason: a fix-less range that holds the installed version is "affected, no fix known", and
+one source's "not yet judged" does not unsay it. A rating that came from no range (NVD's, an
+EPSS score) says nothing either way. A record naming several CVEs is undetermined only when
+every one the tracker knows for the package and release is.
 
 **At the build.** The tracker is one JSON document of about 100 MB, read as a stream one
 source package at a time; the whole sub-fetch took 15 s. It is fetched only when Debian is,
 once per build, and never by a scan (D14). It is on by default (`DEBIAN_TRACKER_ENABLE`), as
 Canonical's tracker is (D85). A tracker that cannot be fetched, does not parse, holds no
-entry for a release this build keys, or names none of the build's fix-less Debian ranges
+entry for any release this build keys, or names none of the build's fix-less Debian ranges
 stops the build and names the switch (D157's rule: built without it, 408 rows would read
 affected again, and the night's database would differ from the last for no reason a reader
 could see). The last check is on the ranges the tracker *names*, 25,813 of 25,847, not on
-those it calls undetermined, which may honestly be none. A tuple the tracker does not name is
+those it calls undetermined, which may honestly be none. Both checks are on the document as a
+whole: one release's entries gone while another's remain passes them, and that release's
+rows read affected again, the direction that reports. A tuple the tracker does not name is
 left as OSV wrote it: the two snapshots are fetched minutes apart, and a miss must fail
 toward reporting.
 
@@ -11337,8 +11340,21 @@ its key is frozen (D110) and the tracker no longer lists it.
 
 **Compatibility.** Schema 34 is breaking for a consumer that switches on the four `fixState`
 words. The store schema is unchanged (the state is a string on the range), so a released
-binary reads a database built with it: its JSON prints the word as stored, and its table,
-which has no label for it, prints an empty fix cell for those rows.
+binary reads a database built with it, and behaves as it did before: it does not know the
+word, so the finding's `fixState` is `unknown`, the table's cell is `none`, and `--fail-on`
+counts it. Only `ratings[].fixState` shows the word as stored.
+
+**Found by the review of the branch, and fixed in it.** The first build ranked undetermined
+above `unknown`, on the reading that unknown is a source saying nothing. For a matched
+record it is not: every fix-less OSV range is stored that way, and a finding grouped from an
+undetermined record and a record that calls the package affected was passed over by
+`--fail-on`. The stderr note said such findings "did not count toward the exit code", which
+is false when `--fail-on-unfixable` counts the same one; it now says they are not counted by
+`--fail-on`. `--explain` and the SARIF run summary did not show the state; the `--fail-on`
+help and the README still said every finding at the band exits 1; and the compatibility
+paragraph above claimed an empty cell that an old binary does not print. In SARIF the result
+keeps its level (an undetermined critical is still `error`): the level is the CVE's band,
+and only the exit code passes it over.
 
 **Not done.** The tracker's `no-dsa`, `ignored` and `postponed` sub-states and its urgency
 (`unimportant`, `end-of-life`) are in the same document and are not read: each would be its

@@ -1066,7 +1066,10 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	if n := undeterminedAtOrAbove(opts, res.Findings); n > 0 {
 		// Said where the exit code is decided: a reader who sees a high
 		// finding and exit 0 is owed the reason.
-		fmt.Fprintf(stderr, "note: %d finding(s) at or above --fail-on %s did not count toward the exit code: "+
+		// "Not counted by --fail-on", never "did not count toward the exit
+		// code": another gate the caller named may count the same finding
+		// (branch review).
+		fmt.Fprintf(stderr, "note: %d finding(s) at or above --fail-on %s are not counted by it: "+
 			"the distribution has not determined whether the package is affected (fixState undetermined, D188)\n",
 			n, *opts.FailOn)
 	}

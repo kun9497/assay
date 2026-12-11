@@ -140,7 +140,7 @@ What this adds to the two commands above, each of it optional:
 | An image named by digest | The scan reads the image your build pushed, not whatever a tag points at later. |
 | `--platform linux/amd64` | Scan the platform you deploy, not the runner's. |
 | `--config none` | Ignore a checkout's `.assay.yaml`, so it cannot waive findings. |
-| `--fail-on high` | Exit `1` on a High or Critical finding. |
+| `--fail-on high` | Exit `1` on a High or Critical finding (one Debian has not judged, `undetermined`, is reported and not counted: D188). |
 | `--fail-on-incomplete` | Exit `2` when something could not be evaluated. |
 | `--output json > assay-report.json` | Keep the report as a file. |
 

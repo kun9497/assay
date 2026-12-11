@@ -1783,11 +1783,39 @@ func TestFinding_FixState_Precedence(t *testing.T) {
 		// D188: undetermined sits between a source that says affected and
 		// one that says nothing, in either order.
 		{
-			name: "undetermined outranks unknown",
+			// An annotation's rating came from no range and carries the
+			// empty state: it says nothing either way.
+			name: "undetermined beside annotations",
 			ratings: []Rating{
-				{Database: "NVD", FixState: advisory.FixStateUnknown},
+				{Database: "NVD"},
 				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
-				{Database: "GHSA", FixState: advisory.FixStateUnknown},
+				{Database: "EPSS"},
+			},
+			want: advisory.FixStateUndetermined,
+		},
+		{
+			// Branch review. A matched record that states no reason is a
+			// range holding the installed version: affected, no fix known.
+			name: "a matched record with no stated reason outranks undetermined, listed after it",
+			ratings: []Rating{
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+				{Database: "OSV", FixState: advisory.FixStateUnknown},
+			},
+			want: advisory.FixStateUnknown,
+		},
+		{
+			name: "a matched record with no stated reason outranks undetermined, listed before it",
+			ratings: []Rating{
+				{Database: "OSV", FixState: advisory.FixStateUnknown},
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+			},
+			want: advisory.FixStateUnknown,
+		},
+		{
+			name: "two undetermined records",
+			ratings: []Rating{
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
+				{Database: "DEBIAN", FixState: advisory.FixStateUndetermined},
 			},
 			want: advisory.FixStateUndetermined,
 		},

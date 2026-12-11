@@ -97,7 +97,10 @@ Commands:
 
 Scan flags (any order, before or after the target):
   --fail-on <band>      Exit 1 if a finding is at or above <band>
-                        (none, low, medium, high, critical)
+                        (none, low, medium, high, critical). A finding the
+                        distribution has not judged (fix state "undetermined",
+                        from Debian's tracker) is reported and not counted
+                        here; --fail-on-unfixable counts it (D188).
   --fail-on-unknown     Exit 1 if a finding's severity could not be rated
   --fail-on-unfixable[=any|wont-fix]
                         Exit 1 if a finding has no fix available from any

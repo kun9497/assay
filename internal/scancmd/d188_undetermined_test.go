@@ -30,7 +30,7 @@ func d188Fixture(t *testing.T, withAffected bool) (db, sbom string) {
 
 func TestRun_D188_UndeterminedDoesNotTripTheBand(t *testing.T) {
 	high, critical := severity.High, severity.Critical
-	const note = "did not count toward the exit code: the distribution has not determined whether the package is affected (fixState undetermined, D188)"
+	const note = "are not counted by it: the distribution has not determined whether the package is affected (fixState undetermined, D188)"
 	for _, tc := range []struct {
 		name         string
 		withAffected bool
@@ -55,7 +55,7 @@ func TestRun_D188_UndeterminedDoesNotTripTheBand(t *testing.T) {
 			t.Errorf("%s: exit = %d, want %d\n%s", tc.name, got, tc.want, errOut.String())
 		}
 		switch {
-		case tc.wantNote == "" && strings.Contains(errOut.String(), "did not count toward the exit code"):
+		case tc.wantNote == "" && strings.Contains(errOut.String(), "are not counted by it"):
 			t.Errorf("%s: a note was printed with nothing passed over:\n%s", tc.name, errOut.String())
 		case tc.wantNote != "" && !strings.Contains(errOut.String(), tc.wantNote):
 			t.Errorf("%s: stderr lacks %q:\n%s", tc.name, tc.wantNote, errOut.String())
@@ -130,5 +130,65 @@ func TestRun_D188_UndeterminedIsShownEverywhere(t *testing.T) {
 	Run(context.Background(), db, sbom, Options{}, &out, &errOut)
 	if strings.Contains(out.String(), "undetermined") {
 		t.Errorf("a scan with no undetermined finding mentions it:\n%s", out.String())
+	}
+}
+
+// Branch review: an undetermined record grouped with a record that calls
+// the same package affected is an affected finding. Ranked above the
+// record that states no reason, undetermined took it out from under the
+// band.
+func TestRun_D188_ARecordThatSaysAffectedOutranksUndetermined(t *testing.T) {
+	db := buildMatrixDB(t, []matrixAdv{
+		{id: "DEBIAN-CVE-2025-8941", pkg: "undet", vectors: []string{vecCritical}, aliases: []string{"CVE-2025-8941"},
+			unfixable: true, fixState: advisory.FixStateUndetermined},
+		{id: "OSV-2025-1", pkg: "undet", vectors: []string{vecCritical}, aliases: []string{"CVE-2025-8941"}, unfixable: true},
+	})
+	sbom := buildMatrixSBOM(t, []matrixPkg{{name: "undet", purlType: "golang"}})
+	high := severity.High
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), db, sbom, Options{Output: "json", FailOn: &high}, &out, &errOut); code != 1 {
+		t.Fatalf("exit = %d, want 1: another record calls the package affected\n%s", code, errOut.String())
+	}
+	var doc struct {
+		Summary struct {
+			Findings     int `json:"findings"`
+			Undetermined int `json:"undetermined"`
+		} `json:"summary"`
+		Findings []struct {
+			FixState string `json:"fixState"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Summary.Findings != 1 || doc.Summary.Undetermined != 0 || doc.Findings[0].FixState != "unknown" {
+		t.Errorf("summary %+v, fixState %q; want the one finding, not undetermined", doc.Summary, doc.Findings[0].FixState)
+	}
+	if strings.Contains(errOut.String(), "are not counted by it") {
+		t.Errorf("a note says a finding was passed over:\n%s", errOut.String())
+	}
+}
+
+// --explain shows the state on the rating that states it, and the SARIF
+// run summary counts it.
+func TestRun_D188_ExplainAndSARIFSummary(t *testing.T) {
+	db, sbom := d188Fixture(t, true)
+	var out, errOut bytes.Buffer
+	Run(context.Background(), db, sbom, Options{Explain: "DEBIAN-CVE-2025-8941"}, &out, &errOut)
+	if !strings.Contains(out.String(), "fixed -  (undetermined: the distribution has not said whether the package is affected)") {
+		t.Errorf("--explain does not mark the rating:\n%s", out.String())
+	}
+	out.Reset()
+	Run(context.Background(), db, sbom, Options{Explain: "DEBIAN-CVE-2025-6020"}, &out, &errOut)
+	if strings.Contains(out.String(), "undetermined") {
+		t.Errorf("--explain marks a rating that is not undetermined:\n%s", out.String())
+	}
+	out.Reset()
+	Run(context.Background(), db, sbom, Options{Output: "sarif"}, &out, &errOut)
+	if !strings.Contains(out.String(), "2 with no fix available (0 will not be fixed, 1 undetermined)") {
+		t.Errorf("the SARIF run summary lacks the count:\n%.2000s", out.String())
+	}
+	if !strings.Contains(out.String(), "Fix: the distribution has not determined whether the package is affected") {
+		t.Errorf("the SARIF rule help lacks the fix sentence")
 	}
 }
