@@ -219,6 +219,26 @@ func TestReadStream_AgreesWithParse_Review(t *testing.T) {
 		t.Errorf("a locator pointing elsewhere: unreadable = %q", got.Unreadable)
 	}
 
+	// The order of the records is part of what the end record describes:
+	// a zip64 end record with no locator, two of them, and a directory
+	// record after one are each refused by name.
+	end := bytes.LastIndex(many, sigBytes(sigEnd))
+	dirAt := bytes.Index(many, sigBytes(sigCentral))
+	record := many[dirAt : dirAt+46+int(binary.LittleEndian.Uint16(many[dirAt+28:]))+int(binary.LittleEndian.Uint16(many[dirAt+30:]))+int(binary.LittleEndian.Uint16(many[dirAt+32:]))]
+	for _, c := range []struct {
+		name string
+		data [][]byte
+		want string
+	}{
+		{"no locator", [][]byte{many[:loc], many[end:]}, "its zip64 end record has no locator"},
+		{"two zip64 end records", [][]byte{many[:loc], many[at:]}, "it has two zip64 end records"},
+		{"a record after the zip64 end record", [][]byte{many[:end], record, many[end:]}, "a central directory record follows its zip64 end record"},
+	} {
+		if got := ReadStream(bytes.NewReader(bytes.Join(c.data, nil)), "app.jar"); got.Unreadable != c.want {
+			t.Errorf("%s: unreadable = %q, want %q", c.name, got.Unreadable, c.want)
+		}
+	}
+
 	// A nested archive over the per-file cap, its sizes after its data:
 	// one skip, as Parse counts it, and the archive's own identity kept.
 	inner := rawZip(t, rawEntry{name: "a/B.class", body: bytes.Repeat([]byte("class "), 2000), stored: true})
