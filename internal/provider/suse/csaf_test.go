@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/severity"
 )
 
 // Every product name, package id and purl below was taken from the live
@@ -1914,5 +1915,76 @@ func TestConvert_AnLTSSRemediationDoesNotReachTheMainlineEntry(t *testing.T) {
 	a := affectedByName(adv)["SLES:15.SP5/foo"]
 	if len(a.Ranges) != 1 || a.Ranges[0].FixState == advisory.FixStateWontFix {
 		t.Errorf("ranges %+v, want the mainline entry without the LTSS reason", a.Ranges)
+	}
+}
+
+// D189: SUSE's rating word is read. It had never been: a SUSE record with
+// no vector was stored with no severity at all, and a finding on it was
+// unrated unless NVD had scored the CVE.
+func TestConvert_D189_ReadsSUSEsRatingWord(t *testing.T) {
+	const vec = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H" // buildDoc's own, 8.1
+	for _, tc := range []struct {
+		name, aggregate, threats string
+		scores                   bool
+		want                     string
+		wantBand                 severity.Band
+	}{
+		{"the vulnerability's word, beside the vector", "", `[{"category":"impact","details":"critical"}]`, true, "CVSS_V3 VENDOR_WORD=Critical", severity.Critical},
+		{"a word below the vector changes no band", "", `[{"category":"impact","details":"moderate"}]`, true, "CVSS_V3 VENDOR_WORD=Moderate", severity.High},
+		{"no vector at all", "", `[{"category":"impact","details":"important"}]`, false, "VENDOR_WORD=Important", severity.High},
+		{"the document's word where the vulnerability states none", "moderate", `[]`, false, "VENDOR_WORD=Moderate", severity.Medium},
+		{"the vulnerability's word over the document's", "low", `[{"category":"impact","details":"important"}]`, false, "VENDOR_WORD=Important", severity.High},
+		{"another threat category is not the rating", "low", `[{"category":"exploit_status","details":"critical"}]`, false, "VENDOR_WORD=Low", severity.Low},
+		{"case and space", " Important ", `[]`, false, "VENDOR_WORD=Important", severity.High},
+		{"a word outside the four is not stored", "urgent", `[]`, false, "", severity.Unknown},
+		{"an unknown word on the vulnerability does not fall back", "low", `[{"category":"impact","details":"n/a"}]`, false, "", severity.Unknown},
+		{"nothing stated", "", `[]`, false, "", severity.Unknown},
+	} {
+		d := buildDoc(t, "CVE-2024-0001",
+			[]string{"SUSE Linux Enterprise Server 15 SP6"},
+			map[string]string{"curl-8.0.0-1.1": "pkg:rpm/suse/curl@8.0.0-1.1?upstream=curl-8.0.0-1.1.src.rpm"},
+			[]string{"SUSE Linux Enterprise Server 15 SP6:curl-8.0.0-1.1"}, nil, nil)
+		d.Document.AggregateSeverity.Text = tc.aggregate
+		if !tc.scores {
+			d.Vulnerabilities[0].Scores = nil
+		}
+		if err := json.Unmarshal([]byte(tc.threats), &d.Vulnerabilities[0].Threats); err != nil {
+			t.Fatal(err)
+		}
+		var st stats
+		adv, ok := convert(d, &st)
+		if !ok {
+			t.Fatalf("%s: the document was dropped", tc.name)
+		}
+		var got, vectors []string
+		for _, s := range adv.Severity {
+			vectors = append(vectors, s.Score)
+			if s.Type == "VENDOR_WORD" {
+				got = append(got, s.Type+"="+s.Score)
+			} else {
+				got = append(got, s.Type)
+			}
+		}
+		if strings.Join(got, " ") != tc.want {
+			t.Errorf("%s: severity %v, want %s", tc.name, got, tc.want)
+		}
+		if band, _ := severity.Highest(vectors); band != tc.wantBand {
+			t.Errorf("%s: bands to %s, want %s", tc.name, band, tc.wantBand)
+		}
+		_ = vec
+	}
+}
+
+// The aggregate_severity and threats fields are read from the document's
+// own JSON, not only from a struct a test filled in.
+func TestDocument_D189_DecodesSUSEsSeverityFields(t *testing.T) {
+	var d document
+	if err := json.Unmarshal([]byte(`{"document":{"aggregate_severity":{"namespace":"https://www.suse.com/support/security/rating/","text":"important"}},
+		"vulnerabilities":[{"cve":"CVE-2025-6020","threats":[{"category":"impact","date":"2025-06-17T00:00:00Z","details":"important"}]}]}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Document.AggregateSeverity.Text != "important" || len(d.Vulnerabilities) != 1 || len(d.Vulnerabilities[0].Threats) != 1 ||
+		d.Vulnerabilities[0].Threats[0].Category != "impact" || d.Vulnerabilities[0].Threats[0].Details != "important" {
+		t.Errorf("decoded %+v", d)
 	}
 }

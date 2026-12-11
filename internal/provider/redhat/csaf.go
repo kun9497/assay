@@ -941,19 +941,30 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			}
 		}
 		// A document from before CVSS v3 carries a v2 vector, Red Hat's word,
-		// or both, and was stored unrated (QA 2026-11-20). The word enters
-		// only where no v3 or v4 vector is, since it would otherwise compete
-		// with the vector (D71); v2 is a fallback by itself (D156).
-		scored := false
+		// or both, and was stored unrated (QA 2026-11-20). v2 is a fallback
+		// by itself (D156).
 		for _, s := range v.Scores {
-			scored = scored || s.CVSSv3.VectorString != "" || s.CVSSv4.VectorString != ""
 			if s.CVSSv2.VectorString != "" {
 				sev = append(sev, advisory.Severity{Type: "CVSS_V2", Score: s.CVSSv2.VectorString})
 			}
 		}
+		// D189: the word is stored beside a vector, not only in place of
+		// one. Until now it entered only where no v3 or v4 vector was, "since
+		// it would otherwise compete with the vector" (D71) -- and competing
+		// is what a rating of Red Hat's is for: the word is Red Hat's
+		// severity rating, by its own classification page, and its CVSS
+		// score is not. Dropped, ca-certificates CVE-2026-114406 was Red
+		// Hat's Critical and this database's "REDHAT medium (6.8)". Stored,
+		// Red Hat's rating is the higher of its word and its vector, as
+		// Oracle's has been since D74, and what Red Hat published is kept
+		// (D13). A word outside Red Hat's four is not stored: the table
+		// that bands a word is shared by every vendor, and "Urgent" or
+		// "High" written here would be read as Fedora's or Amazon's.
 		for _, th := range v.Threats {
-			if !scored && th.Category == "impact" && th.Details != "" {
-				sev = append(sev, advisory.Severity{Type: "VENDOR_WORD", Score: th.Details})
+			if th.Category == "impact" && th.Details != "" {
+				if w, ok := vendorWord(th.Details); ok {
+					sev = append(sev, advisory.Severity{Type: "VENDOR_WORD", Score: w})
+				}
 				break
 			}
 		}
@@ -1062,4 +1073,21 @@ func sortedKeys(m map[string]bool) []string {
 		}
 	}
 	return out
+}
+
+// vendorWord spells Red Hat's severity word the way severity.Of keys it
+// (Critical, Important, Moderate, Low), whatever case a document used, and
+// reports false for any other word.
+func vendorWord(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "critical":
+		return "Critical", true
+	case "important":
+		return "Important", true
+	case "moderate":
+		return "Moderate", true
+	case "low":
+		return "Low", true
+	}
+	return "", false
 }

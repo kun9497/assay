@@ -7,6 +7,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/severity"
 	"github.com/kun9497/assay/internal/version"
 )
 
@@ -1553,7 +1554,21 @@ func TestConvert_ReadsV2AndRedHatsWord(t *testing.T) {
 		{"[" + v2 + "]", "[]", "CVSS_V2"},
 		{"[" + v2 + "]", threat, "CVSS_V2 VENDOR_WORD=Important"},
 		{"[]", threat, "VENDOR_WORD=Important"},
-		{"[" + v3 + "]", threat, "CVSS_V3"},
+		// D189: the word is stored beside a v3 vector too.
+		{"[" + v3 + "]", threat, "VENDOR_WORD=Important CVSS_V3"},
+		{"[" + v2 + "," + v3 + "]", threat, "CVSS_V2 VENDOR_WORD=Important CVSS_V3"},
+		// Spelled the way severity.Of keys it, whatever the document's case.
+		{"[" + v3 + "]", `[{"category":"impact","details":" important "}]`, "VENDOR_WORD=Important CVSS_V3"},
+		{"[]", `[{"category":"impact","details":"CRITICAL"}]`, "VENDOR_WORD=Critical"},
+		{"[]", `[{"category":"impact","details":"moderate"}]`, "VENDOR_WORD=Moderate"},
+		{"[]", `[{"category":"impact","details":"LOW"}]`, "VENDOR_WORD=Low"},
+		// A word outside Red Hat's four is not stored: "Urgent" is Fedora's
+		// word for critical, and the table that bands a word is shared.
+		{"[" + v3 + "]", `[{"category":"impact","details":"Urgent"}]`, "CVSS_V3"},
+		{"[]", `[{"category":"impact","details":"High"}]`, ""},
+		// Only the impact threat is the rating; the first one of them.
+		{"[" + v3 + "]", `[{"category":"exploit_status","details":"Critical"}]`, "CVSS_V3"},
+		{"[" + v3 + "]", `[{"category":"impact","details":""},{"category":"impact","details":"Low"},{"category":"impact","details":"Critical"}]`, "VENDOR_WORD=Low CVSS_V3"},
 	} {
 		d := buildDoc(t, "CVE-2015-1", map[string]string{"BaseOS-9": "cpe:/o:redhat:enterprise_linux:9::baseos"}, []string{"BaseOS-9:openssh-0:8.7p1-38.el9_4.1.x86_64"}, nil)
 		d.Vulnerabilities[0].Scores = nil // buildDoc's own v3 vector
@@ -1575,6 +1590,44 @@ func TestConvert_ReadsV2AndRedHatsWord(t *testing.T) {
 		}
 		if strings.Join(got, " ") != tc.want {
 			t.Errorf("%s %s: severity %v, want %s", tc.scores, tc.threats, got, tc.want)
+		}
+	}
+}
+
+// D189, the caller's view: what Red Hat's record bands to once its word is
+// beside its vector. The band is the higher of the two, the way a finding's
+// REDHAT rating is computed from the stored severities.
+func TestConvert_D189_RedHatsRatingIsTheHigherOfItsWordAndItsVector(t *testing.T) {
+	for _, tc := range []struct {
+		name, vector, word string
+		want               severity.Band
+		wantScore          float64
+	}{
+		// ca-certificates CVE-2026-114406: Red Hat's Critical, its vector 6.8.
+		{"the word above the vector", "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N", "Critical", severity.Critical, 9.0},
+		// The common direction: a vector above the word stays.
+		{"the vector above the word", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "Moderate", severity.Critical, 9.8},
+		// gnutls CVE-2026-67693: a vector of 0.0 said "none" where Red Hat said Moderate.
+		{"a zero vector", "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", "Moderate", severity.Medium, 4.0},
+		{"another vendor's word", "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:H/A:N", "Urgent", severity.Medium, 6.8},
+	} {
+		d := buildDoc(t, "CVE-2026-1", map[string]string{"BaseOS-9": "cpe:/o:redhat:enterprise_linux:9::baseos"}, []string{"BaseOS-9:openssh-0:8.7p1-38.el9_4.1.x86_64"}, nil)
+		d.Vulnerabilities[0].Scores = nil
+		if err := json.Unmarshal([]byte(`[{"cvss_v3":{"vectorString":"`+tc.vector+`"}}]`), &d.Vulnerabilities[0].Scores); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(`[{"category":"impact","details":"`+tc.word+`"}]`), &d.Vulnerabilities[0].Threats); err != nil {
+			t.Fatal(err)
+		}
+		var st stats
+		adv, _ := convert(d, &st)
+		var vectors []string
+		for _, s := range adv.Severity {
+			vectors = append(vectors, s.Score)
+		}
+		band, score := severity.Highest(vectors)
+		if band != tc.want || score != tc.wantScore {
+			t.Errorf("%s: %v bands to %s (%.1f), want %s (%.1f)", tc.name, vectors, band, score, tc.want, tc.wantScore)
 		}
 	}
 }
