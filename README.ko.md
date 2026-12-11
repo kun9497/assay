@@ -211,9 +211,10 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
   그리고 이미지 어디에 있든 Go 바이너리를 읽습니다. 여기에 더해(D187) 각 생태계가 설치된 것을
   스스로 적어 두는 기록에서 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다
   (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). 일반적인 위치 밖에서
-  OS 패키지가 설치한 매니페스트나 바이너리는 OS 인벤토리에 맡깁니다. Java 아카이브, Rust crate,
-  심볼릭 링크로만 닿는 패키지는 읽지 않습니다(D70, [미룸](docs/deferred-decisions.md)). 스캔은 본 Java 아카이브의
-  수를 세어 알려 주고, 모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를 stderr, SARIF, JSON 의
+  OS 패키지가 설치한 매니페스트나 바이너리는 OS 인벤토리에 맡깁니다. Java 아카이브는
+  `pom.properties`로 읽으며 중첩된 것도 읽습니다(D193). 그것이 없는 아카이브는 평가하지 않은 것으로 셉니다.
+  Rust crate와 심볼릭 링크로만 닿는 패키지는 읽지 않으며([미룸](docs/deferred-decisions.md)),
+  모든 이미지 스캔은 무엇을 읽고 읽지 않았는지를 stderr, SARIF, JSON 의
   `inventoryScope` 에 정확히 밝힙니다(D141).
 - **업스트림이 게시를 멈춘 릴리스는 표시된 채 남습니다** — 업스트림이 더 이상 서비스하지 않는 키는
   동결됩니다(D110): 마지막 권고가 유지되고, 그 키의 모든 finding에 `frozenSince`가 붙으며, 그 뒤

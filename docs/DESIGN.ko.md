@@ -32,7 +32,7 @@ Fedora의 Bodhi; SUSE의 CSAF VEX; Photon, Arch, Azure Linux 자체 피드까지
 되며, Go 빌드 정보를 가진 모든 실행 파일은 Go 패키지가 되어 Bitnami 자체의 `/opt/bitnami`
 마커(D99)와 나란히 놓입니다. D187부터는 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 각 생태계가
 설치를 기록하는 곳(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`)에서 읽습니다.
-Java 아카이브는 세기만 하고, Rust crate는 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
+D193부터 Java 아카이브는 레이어 스트림에서 `pom.properties`로 읽습니다. Rust crate는 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
 [`docs/deferred-decisions.ko.md`](deferred-decisions.ko.md)의 "컨테이너 이미지 안의 애플리케이션
 패키지" 항목이 나머지를 쥐고 있습니다). 대상이 디렉터리·jar·바이너리일 때는 같은 파일들을 통째로
 읽습니다. D160의 동기가 된 대가는 2026-09-27 주간 실행에서 측정됐습니다: grype가 `ubi8/nodejs-18`에서
@@ -79,8 +79,8 @@ this result cannot be trusted").
 
 - **이미지 안의 애플리케이션 패키지**(D70, D160과 D180으로 개정). 이미지 스캔은 운영체제 패키지,
   Bitnami의 `/opt/bitnami` 마커, 그리고 이미지 어디에 있든 npm 패키지, Python 배포본, Go 바이너리를
-  검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도 검사합니다(D187).
-  Java 아카이브와 Rust crate는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
+  검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도, Java 아카이브의 `pom.properties`가 이름 붙이는 Maven 패키지도 검사합니다(D187, D193).
+  Rust crate와 `pom.properties`가 없는 Java 아카이브는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
   노트와 SARIF 결과가 그것을 반복합니다. 나머지는 애플리케이션의 lockfile, 디렉터리, 바이너리, 또는
   이미지의 SBOM을 스캔하십시오. `dir:` 스캔은 반대로 갑니다 — `node_modules`를 잘라냅니다(D26). 체크아웃의
   설치 트리는 선언된 의존성이 아니기 때문이고, 이미지에는 선호할 lockfile이 없으므로 프로브는 설치된 것을
@@ -1113,6 +1113,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] 이미지 스캔이 Java 아카이브 안의 Maven 패키지를 읽음 (D193) — 레이어 스트림에서
+      `pom.properties`로 앞에서 뒤로, 중첩된 아카이브 포함, 붙들지 않음; 신원이 없는 아카이브는
+      평가하지 않은 것으로 세고, 읽을 수 없는 것은 읽지 않음으로 올림; 스키마 37
 - [x] 레이팅은 누구의 점수를 보여 주는지 말함 (D192) — 레코드 자신의 severity 라벨 보존
       (`Severity.Source`), 단어가 band를 정한 곳에는 `vendorWord`, 귀속되지 않은 NVD 레이팅에는 "scorer not
       recorded"; band는 움직이지 않음; 스키마 36
@@ -1138,9 +1141,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       OS 패키지의 바이너리는 그대로임
 - [ ] 링커 플래그에서 Go main 모듈의 버전 읽기 (D183, 보류) — Trivy는 읽음;
       정밀도를 측정하지 않은 추론임
-- [ ] 이미지 안의 Java 아카이브 (D180, 2단계) — `pom.properties`가 없는 아카이브를 어떻게
-      이름 지을지, 추측이 얼마나 자주 맞는지 측정한 뒤 결정; 그때까지 아카이브는 세어 읽지 않았다고
-      밝힘
+- [ ] `pom.properties`가 없는 Java 아카이브 (D193) — 피어들처럼 매니페스트, 파일 이름, 해시로
+      이름 지을지 결정; Maven Central에 대해 채점하면 Trivy는 50개 중 47개, Grype는 24개를 맞힘;
+      그때까지 평가하지 않은 것으로 센다
 - [x] 이미지 범위 VEX 문장은 지목한 이미지에만 적용됨 (D121, QA 2026-12-02/03) — 이미지
       제품의 `arch`/`os`/`platform` 한정자를 스캔이 선택한 플랫폼과 대조하므로 인덱스
       다이제스트가 목록의 모든 플랫폼을 면제하지 않음; `@id`와 `identifiers.purl` 중 어느

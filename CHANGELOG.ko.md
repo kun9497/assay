@@ -30,6 +30,19 @@
     `unknown`으로 보고하고, 표에서는 `none`이며, `--fail-on`이 셉니다.
   - SARIF에서 결과는 수준을 유지하며, `--explain`은 그 상태를 말하는 등급에 표시를 붙입니다.
 
+- **이미지 스캔이 Java 아카이브 안의 Maven 패키지를 읽습니다(D193). Java 이미지는 finding과 평가하지 않은
+  개수가 늘며, `--fail-on`이 새로 exit 1이, `--fail-on-incomplete`가 2가 될 수 있습니다. JSON
+  `schemaVersion` 37.** 지금까지 이미지의 jar는 세기만 하고 읽지 않았습니다.
+  - 이미지 안의 모든 `.jar`, `.war`, `.ear`(와 Java 아카이브가 쓰이는 다른 이름)를, 중첩된 아카이브까지
+    포함해, jar 자체를 스캔할 때와 같이 `pom.properties`로 읽습니다. `keycloak:24.0.2`에서는 없던 Maven
+    finding이 228개(critical 6개, high 93개) 생깁니다.
+  - `pom.properties`가 없는 아카이브는 `dir:` 스캔에서처럼 평가하지 않은 것으로 셉니다. keycloak의 381개
+    중 38개입니다. 이런 이미지에서 `--fail-on-incomplete`와 `=target`은 exit 2입니다. 파일 이름에서
+    신원을 추측하지 않습니다.
+  - 앞에서 뒤로 읽을 수 없는 아카이브(앞에 실행 스크립트가 붙은 것, 손상된 것)는 `unread[]`에 오릅니다.
+  - `inventoryScope.applicationScope[]`: Maven 레코드는 `read`, `none`, `partial`이고, `archives`는 읽은
+    아카이브를 세며, `unidentified`가 새로 생겼습니다.
+  - 아카이브는 레이어 스트림에서 읽고 붙들지 않으므로, 그 크기는 스캔의 한도에 물리지 않습니다.
 - **Red Hat과 SUSE 자신의 심각도 단어가 이제 등급에 반영됩니다(D189). finding의 등급이 오를 수 있고,
   등급이 없던 SUSE finding이 등급에 이를 수 있으며, 바뀐 플래그는 없습니다.** Red Hat의 단어(Critical,
   Important, Moderate, Low)는 문서에 CVSS 벡터도 있는 곳에서 버려졌고, SUSE의 단어는 읽은 적이
