@@ -264,3 +264,25 @@ func TestStampDebianUndetermined_SeveralIDs(t *testing.T) {
 		t.Errorf("without a tracker the range was stamped %q", got)
 	}
 }
+
+// The counts are of Debian's ranges alone. The stamp is handed every record
+// of every archive a build fetches, and the check that stops a build whose
+// tracker names nothing reads these numbers.
+func TestStampDebianUndetermined_CountsOnlyDebian(t *testing.T) {
+	tr, err := parseDebianTracker(strings.NewReader(debianTrackerDoc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixless := []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}}}}
+	a := advisory.Advisory{ID: "DEBIAN-CVE-2025-8941", Affected: []advisory.Affected{
+		{Ecosystem: "Debian:12", Name: "pam", Ranges: append([]advisory.Range{}, fixless...)},
+		{Ecosystem: "Ubuntu:22.04:LTS", Name: "pam", Ranges: append([]advisory.Range{}, fixless...)},
+		{Ecosystem: "npm", Name: "pam", Ranges: append([]advisory.Range{}, fixless...)},
+	}}
+	var st stats
+	stampDebianUndetermined(&a, tr, &st)
+	if st.DebianFixless != 1 || st.DebianTrackerNamed != 1 || st.DebianStampedUndetermined != 1 {
+		t.Errorf("stats = %d fix-less, %d named, %d stamped; want 1, 1, 1 for the one Debian range",
+			st.DebianFixless, st.DebianTrackerNamed, st.DebianStampedUndetermined)
+	}
+}

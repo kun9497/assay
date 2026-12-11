@@ -192,3 +192,21 @@ func TestRun_D188_ExplainAndSARIFSummary(t *testing.T) {
 		t.Errorf("the SARIF rule help lacks the fix sentence")
 	}
 }
+
+// The note counts what the band would have counted: an undetermined
+// finding below --fail-on was never the band's, and is not mentioned.
+func TestRun_D188_TheNoteCountsOnlyWhatIsAtTheBand(t *testing.T) {
+	db := buildMatrixDB(t, []matrixAdv{
+		{id: "DEBIAN-CVE-2026-0001", pkg: "low", vectors: []string{vecMedium}, unfixable: true, fixState: advisory.FixStateUndetermined},
+		{id: "DEBIAN-CVE-2026-0002", pkg: "top", vectors: []string{vecCritical}, unfixable: true, fixState: advisory.FixStateUndetermined},
+	})
+	sbom := buildMatrixSBOM(t, []matrixPkg{{name: "low", purlType: "golang"}, {name: "top", purlType: "golang"}})
+	high := severity.High
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), db, sbom, Options{FailOn: &high}, &out, &errOut); code != 0 {
+		t.Fatalf("exit = %d, want 0\n%s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "note: 1 finding(s) at or above --fail-on high are not counted by it") {
+		t.Errorf("stderr does not count the one finding at the band:\n%s", errOut.String())
+	}
+}
