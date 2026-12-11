@@ -150,7 +150,9 @@ severity word beside a CVSS vector and the SUSE provider reads SUSE's (`VENDOR_W
 vendor's own four words; Red Hat's per product), so that vendor's rating is the higher of
 the two. Since D190 `db build` reads Alpine's secdb (`ALPINE_SECDB_ENABLE`, on by default)
 and adds, under `ALPINE-SECDB-<CVE>` ids, the fixes OSV's Alpine archive has no record for.
-Findings
+Since D191 an image scan lists the Node.js, PHP and Python executables no OS package owns
+(`inventoryScope.unpackagedRuntimes[]`, schema 35; `internal/scancmd/runtimes.go`): named,
+not matched. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

@@ -42,6 +42,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **An image scan names the language runtimes no OS package installed (D191). No finding,
+  count or exit code changes.** The official `node`, `php` and `python` images build the
+  interpreter from source into `/usr/local`; it is in no package database, and until now
+  nothing in a report said it was there. The scan now lists Node.js, PHP and Python
+  executables that no OS package owns, with the version the file states, on stderr, in the
+  table, in SARIF and in `inventoryScope.unpackagedRuntimes[]`: `verdaccio:5.30.3` shows
+  Node.js 20.12.1. They are compared with no advisory, and the list is what was recognised,
+  not every runtime in the image. JSON `schemaVersion` 35, additive.
 - **Alpine fixes that OSV's Alpine feed does not carry (D190). An Alpine scan can gain
   findings with no flag changed.** OSV converts Alpine's security database and drops a fix
   when its CVE is not yet in NVD, when it is the second CVE of a row, or when the row's

@@ -417,6 +417,15 @@ so a fix will show up as agree rising, not as a breach.
 
 ### Ecosystem coverage against grype — the gap, remeasured
 
+**Narrowed by D191 (2026-12-11).** A language runtime built from source (the `node`, `php` and
+`python` images' interpreters) is now named in every image scan, and still judged by nothing.
+The 2026-12-10 comparison measured both halves of Grype's CPE matching: on runtimes no OS
+package owns, the vendors' records confirm 122 of 174 rows and refute none; on binaries an OS
+package does own, 214 of 374 rows are backports reported as vulnerable. So the false-positive
+class named below is the second half, not the first. Revisit trigger for matching the first:
+a source that speaks about the upstream build, or a decision to use the database's Bitnami
+records or NVD's ranges for files no OS package owns.
+
 grype ships **26 providers**; assay had **4** when this entry was written (2026-08-13) and
 has **10** since D97 (OSV, Red Hat CSAF, Amazon ALAS, Oracle ELSA
 OVAL, Fedora Bodhi, SUSE CSAF, Photon, Arch AVG, NVD ratings, KISA enrichment). grype's list for reference:

@@ -28,7 +28,7 @@ func goInventory(t *testing.T, owned func(*source.Image) *fileOwners, layers ...
 	if owned != nil {
 		o = owned(img)
 	}
-	pkgs, _, scope, err := catalogApplicationProbes(context.Background(), img, o, nil)
+	pkgs, _, scope, _, err := catalogApplicationProbes(context.Background(), img, o, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 34 |
+| `report` | `assay scan --output json` | `schemaVersion` | 35 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -163,6 +163,10 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 35 (추가적 변경): `inventoryScope.unpackagedRuntimes[]`(D191). OS 패키지가 설치하지 않은 채
+  이미지에 있는 Node.js, PHP, Python 인터프리터이며, 각각 `name`, `path`, 실행 파일이 밝히는 경우
+  `version`을 가집니다. 어떤 advisory와도 비교하지 않았습니다. 알아본 것이 없으면 없으며, 이는 이미지에
+  그런 런타임이 없다는 말이 아닙니다.
 - 스키마 34 (`fixState`로 분기하는 독자에게는 깨지는 변경): 다섯 번째 값 `undetermined`(D188)가
   `findings[].fixState`와 `findings[].ratings[].fixState`에, 그리고 finding의 필드를 지니는
   `suppressed[]`와 `notApplicable[]`에 생깁니다. 배포판이 패키지에 대해 기록해 두었지만 영향을

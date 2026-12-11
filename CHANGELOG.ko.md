@@ -41,6 +41,13 @@
 
 ### Added
 
+- **이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댑니다(D191). finding, 카운트,
+  종료 코드는 바뀌지 않습니다.** 공식 `node`, `php`, `python` 이미지는 인터프리터를 소스에서
+  `/usr/local`로 빌드합니다. 어떤 패키지 데이터베이스에도 없고, 지금까지 보고서의 어디에도 그것이 있다는
+  말이 없었습니다. 스캔은 이제 어떤 OS 패키지도 소유하지 않은 Node.js, PHP, Python 실행 파일을 파일이
+  밝히는 버전과 함께 stderr, 표, SARIF, `inventoryScope.unpackagedRuntimes[]`에 나열합니다.
+  `verdaccio:5.30.3`은 Node.js 20.12.1을 보여 줍니다. 어떤 advisory와도 비교하지 않으며, 목록은 알아본
+  것이지 이미지의 모든 런타임이 아닙니다. JSON `schemaVersion` 35, 추가적 변경입니다.
 - **OSV의 Alpine 피드에 없는 Alpine 수정(D190). 플래그를 바꾸지 않아도 Alpine 스캔에 finding이 늘 수
   있습니다.** OSV는 Alpine의 보안 데이터베이스를 변환하며, CVE가 아직 NVD에 없을 때, 행의 두 번째 CVE일 때,
   행의 버전이 OSV의 패턴에 맞지 않을 때 수정을 버립니다. `db build`는 이제 피드 옆에서 Alpine의 secdb를 읽고

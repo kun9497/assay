@@ -91,7 +91,7 @@ func TestProbes_D180_ExecutableManifestsAreStillManifests(t *testing.T) {
 		{name: "opt/venv/lib/python3.11/site-packages/requests-2.31.0.dist-info/METADATA", body: py, mode: 0o755},
 		{name: "usr/lib/node_modules/npm/package.json", body: append([]byte(`{"name":"npm","version":"10.0.0"}`), pad...), mode: 0o755},
 	})}}
-	pkgs, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
+	pkgs, _, _, _, err := catalogApplicationProbes(context.Background(), img, newFileOwners(img), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

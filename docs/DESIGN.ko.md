@@ -1113,6 +1113,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] 이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댐 (D191) — Node.js, PHP, Python
+      실행 파일을 이름으로, 파일이 밝히는 버전과 함께; 나열만 하고 어떤 advisory와도 비교하지 않음;
+      스키마 35
 - [x] Alpine의 secdb를 읽어 OSV의 Alpine 피드에 없는 수정을 채움 (D190) — 아카이브에 레코드가 없는
       쌍만, `ALPINE-SECDB-` id 아래; 측정한 날 쌍 631개를 더함
 - [x] Red Hat과 SUSE의 심각도 단어는 그 벤더의 등급으로 벡터 옆에 저장됨 (D189) — 벡터가 있든 없든
