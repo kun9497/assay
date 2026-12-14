@@ -11808,6 +11808,23 @@ and each was a silent miss with exit 0 under `--fail-on high --fail-on-incomplet
   test; the test is now the other way round, one predicate naming what the root rules read
   (a symlink, or a hardlinked `package.json`), so a kind added later cannot fall in.
 
+Two more from the same review, in the Python probe (R1, R2):
+
+- *A free-threaded interpreter's directory was not a site directory.* Both path rules spelled
+  the interpreter directory as `python3` or `python3.N`, and CPython's free-threaded build
+  installs into `python3.13t` (PEP 703). aiohttp under `python3.13/site-packages` was 17
+  findings and under `python3.13t/site-packages` none, PyPI state `none`, exit 0. The
+  directory is one shared rule now, with the `t`; the runtime listing (D191) names
+  `python3.13t` and the other ABI-flagged executables too. PyPy's `pypy3.N` tree is still
+  not read: that is a scope D180 rule 3 does not have, and it is not added here.
+- *One install was two packages when its metadata was linked.* A distribution with a
+  dist-info and an egg-info in one site directory is one package. A hardlinked `METADATA`
+  in a standard site directory was cataloged with the anywhere set, apart from that
+  directory's regular files, so the pair became two packages with two sets of findings
+  (requests 2.25.0: four findings, eight with a hardlink). It is sorted by the same name
+  rule as a regular file now. The same distribution in another environment is still another
+  package, linked or not (D180 rule 1, which means install location where it says path).
+
 A hardlinked archive is still not read at that name: it is listed unread and the strict gate
 fails, as D193 says, now under an npm root too. Not changed: a hardlink at a runtime's name
 is not listed by D191's runtime record when the regular file has another name.
