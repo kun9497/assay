@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -189,9 +190,16 @@ func bothIn(t *testing.T, name, dir string, data []byte) (StreamResult, string) 
 		t.Fatal(err)
 	}
 	got := ReadStream(bytes.NewReader(data), path)
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, unid, err := ParseNamed(path)
 	if err != nil {
 		t.Fatalf("%s: Parse: %v", name, err)
+	}
+	// D196: both readers name the same units, one per counted skip.
+	if len(unid) != stats.SkippedNoVersion || len(got.Unidentified) != got.Stats.SkippedNoVersion {
+		t.Errorf("%s: %d and %d named for %d and %d counted skips", name, len(unid), len(got.Unidentified), stats.SkippedNoVersion, got.Stats.SkippedNoVersion)
+	}
+	if a, b := unidKeys(got.Unidentified, path), unidKeys(unid, path); !reflect.DeepEqual(a, b) {
+		t.Errorf("%s: the stream names %v, Parse names %v", name, a, b)
 	}
 	if got.Unreadable != "" {
 		t.Fatalf("%s: the stream reader says unreadable (%s) where Parse read %d package(s)", name, got.Unreadable, len(pkgs))
@@ -200,6 +208,51 @@ func bothIn(t *testing.T, name, dir string, data []byte) (StreamResult, string) 
 		t.Errorf("%s: stream\n  %+v\n  %+v\nParse\n  %+v\n  %+v", name, got.Packages, got.Stats, pkgs, stats)
 	}
 	return got, path
+}
+
+// unidKeys is what was named, as "entry: reason", sorted; each must be
+// under the archive at path.
+func unidKeys(us []Unidentified, path string) []string {
+	out := []string{}
+	for _, u := range us {
+		if u.Path != path {
+			out = append(out, "WRONG PATH "+u.Path)
+		}
+		out = append(out, u.Entry+": "+u.Reason)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// D196: what each shape that is counted and not named is recorded as.
+func TestUnidentified_EachCountedSkipIsNamed(t *testing.T) {
+	inner := rawZip(t, pom("org.inner", "lib", "1.0"), class("a/B.class", 50))
+	nameless := rawZip(t, class("a/B.class", 10))
+	deep := rawZip(t, rawEntry{name: "lib/inner.jar", body: inner, stored: true}, pom("org.mid", "mid", "2.0"))
+	deeper := rawZip(t, rawEntry{name: "lib/deep.jar", body: deep, stored: true}, pom("org.x", "deeper", "1"))
+	deepest := rawZip(t, rawEntry{name: "lib/deeper.jar", body: deeper, stored: true}, pom("org.x", "deepest", "1"))
+	tooDeep := rawZip(t, rawEntry{name: "lib/deepest.jar", body: deepest, stored: true}, pom("org.x", "top", "1"))
+	bad := func() rawEntry { e := pom("org.example", "bad", "1"); e.badCRC = true; return e }()
+	for name, tc := range map[string]struct {
+		data []byte
+		want []string
+	}{
+		"identified":                         {rawZip(t, pom("org.example", "app", "1.2.3")), []string{}},
+		"no pom.properties":                  {nameless, []string{": no-pom-properties"}},
+		"no entry at all":                    {rawZip(t), []string{": no-pom-properties"}},
+		"a nameless nested":                  {rawZip(t, rawEntry{name: "BOOT-INF/lib/plain.jar", body: nameless, stored: true}, pom("org.example", "boot", "3.0")), []string{"BOOT-INF/lib/plain.jar: no-pom-properties"}},
+		"nested, outer too":                  {rawZip(t, rawEntry{name: "lib/plain.jar", body: nameless, stored: true}), []string{": no-pom-properties", "lib/plain.jar: no-pom-properties"}},
+		"a nested that is no zip":            {rawZip(t, rawEntry{name: "lib/broken.jar", body: []byte("not a zip"), stored: true}, pom("org.example", "app", "1.0")), []string{"lib/broken.jar: nested-archive-unreadable"}},
+		"past the depth":                     {tooDeep, []string{"lib/deepest.jar!lib/deeper.jar!lib/deep.jar!lib/inner.jar: nested-archive-too-deep"}},
+		"a key missing":                      {rawZip(t, rawEntry{name: "META-INF/maven/g/a/pom.properties", body: []byte("groupId=g\nartifactId=a\n")}), []string{"META-INF/maven/g/a/pom.properties: pom-properties-incomplete"}},
+		"the JVM refuses it":                 {rawZip(t, rawEntry{name: "META-INF/maven/g/a/pom.properties", body: []byte("groupId=g\nartifactId=a\nversion=1" + string(rune(92)) + "u12\n")}), []string{"META-INF/maven/g/a/pom.properties: pom-properties-invalid"}},
+		"a checksum that is not the entry's": {rawZip(t, bad, class("z/Z.class", 3)), []string{"META-INF/maven/org.example/bad/pom.properties: pom-properties-unreadable"}},
+	} {
+		got, path := bothIn(t, name, t.TempDir(), tc.data)
+		if keys := unidKeys(got.Unidentified, path); !reflect.DeepEqual(keys, tc.want) {
+			t.Errorf("%s: named %v, want %v", name, keys, tc.want)
+		}
+	}
 }
 
 // The two readers agree on every shape a jar takes.
