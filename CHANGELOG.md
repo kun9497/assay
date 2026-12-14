@@ -316,6 +316,14 @@ All notable changes to this project are documented here. The format follows
   been stored under the configured key at exit 0. Records that name no release are counted on
   each provider's summary line (N-DB-3, N-DB-4, N-DB-5).
 
+- A directory or jar scan no longer reports a Java archive's unidentified list from one read
+  and its count or hash from another (D196 revised). Each manifest is read once, and a jar that
+  changes while it is read is listed in `unread[]` (exit 2) instead of being reported
+  inconsistently: with a 24 MiB jar replaced mid-scan, 3 of 28 timed runs had named an
+  unidentified unit with none counted not evaluated, exit 0 under `--fail-on-incomplete`.
+  `target.manifests[].sha256` and a jar target's `target.sha256` are now the hash of the bytes
+  that were parsed. No JSON field changed.
+
 ### Security
 
 - `golang.org/x/net` 0.56.0 → 0.57.0 and `golang.org/x/text` 0.38.0 → 0.40.0, for GO-2026-5026
