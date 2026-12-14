@@ -100,3 +100,55 @@ func TestRenderers_D185_NameTheFixThatClearsTheFinding(t *testing.T) {
 		t.Errorf("explain prints an upgrade line with nothing raised:\n%s", ex.String())
 	}
 }
+
+// D197 in every renderer: a fix that is not known to end the finding is
+// shown as the record's own statement and said to be unverified; no
+// renderer says "Fixed in" or "upgrade to" without the caveat.
+func TestRenderers_D197_SayAFixIsNotVerified(t *testing.T) {
+	res := groupedFinding("")
+	res.Findings[0].FixUnverified = true
+
+	var js bytes.Buffer
+	if _, err := JSON(&js, res, onePkg, nil, EOLStatus{}, Coverage{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"fixUnverified": true`) {
+		t.Errorf("JSON lacks fixUnverified:\n%s", js.String())
+	}
+
+	var table bytes.Buffer
+	if _, err := Table(&table, res, onePkg, nil, EOLStatus{}, Coverage{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1 finding(s) name a fix that another record of the same vulnerability still reports at that version: upgrading to it may not clear them"; !strings.Contains(table.String(), want) {
+		t.Errorf("table lacks %q:\n%s", want, table.String())
+	}
+
+	var sarif bytes.Buffer
+	if _, err := SARIF(&sarif, res, onePkg, nil, "app", "app", "test", EOLStatus{}, Coverage{}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sarif.String(), "Fixed in 0.1.10.") ||
+		!strings.Contains(sarif.String(), "GHSA-9wv6-86v2-598j names 0.1.10 as the fix; another record of the same vulnerability still reports that version.") ||
+		!strings.Contains(sarif.String(), "upgrade to 0.1.10 (another record of the same vulnerability still reports that version)") {
+		t.Errorf("SARIF states the fix without the caveat:\n%s", sarif.String())
+	}
+
+	var ex bytes.Buffer
+	if n, err := Explain(&ex, res, "GHSA-9wv6-86v2-598j"); err != nil || n != 1 {
+		t.Fatalf("explain n=%d err=%v", n, err)
+	}
+	if want := "upgrade:  no version is known to clear this finding; at 0.1.10 another record of the same vulnerability, or another range of this one, still reports it"; !strings.Contains(ex.String(), want) {
+		t.Errorf("explain lacks %q:\n%s", want, ex.String())
+	}
+
+	// Verified, every renderer is as it was and the key is absent.
+	clean := groupedFinding("")
+	js.Reset()
+	table.Reset()
+	JSON(&js, clean, onePkg, nil, EOLStatus{}, Coverage{})
+	Table(&table, clean, onePkg, nil, EOLStatus{}, Coverage{}, false)
+	if strings.Contains(js.String(), "fixUnverified") || strings.Contains(table.String(), "name a fix that another record") {
+		t.Errorf("a verified fix is marked:\n%s\n%s", js.String(), table.String())
+	}
+}

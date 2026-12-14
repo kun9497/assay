@@ -490,6 +490,12 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// stderr; a log that keeps only stdout had no line for it. Printed when
 	// the image holds one, never colored, and no counter or exit code
 	// reads it.
+	// D197: a fix the table shows that is not known to end its finding.
+	// One line with the count, never colored; --explain says which record.
+	if n := countFixUnverified(res.Findings); n > 0 {
+		fmt.Fprintf(w, "%d finding(s) name a fix that another record of the same vulnerability still reports at that version: "+
+			"upgrading to it may not clear them (`--explain <id>` shows the record; JSON `fixUnverified`)\n", n)
+	}
 	if line := unreadArchivesLine(cov.InventoryScope); line != "" {
 		fmt.Fprintln(w, line)
 	}
@@ -975,4 +981,15 @@ func suppressionSource(s matcher.Suppressed) string {
 		return "unspecified source"
 	}
 	return s.Source
+}
+
+// countFixUnverified is how many findings carry matcher.Finding.FixUnverified.
+func countFixUnverified(fs []matcher.Finding) int {
+	n := 0
+	for _, f := range fs {
+		if f.FixUnverified {
+			n++
+		}
+	}
+	return n
 }

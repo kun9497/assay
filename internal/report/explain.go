@@ -273,6 +273,14 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 			"upgrade:  %s clears every record grouped into this finding; the range above is %s's alone",
 			f.AdvisedFix, f.Advisory.ID))
 	}
+	if f.FixUnverified {
+		// D197: the fix above is one record's statement, and another record
+		// of this vulnerability, or another window of the same one, still
+		// holds that version.
+		lines = append(lines, fmt.Sprintf(
+			"upgrade:  no version is known to clear this finding; at %s another record of the same vulnerability, or another range of this one, still reports it",
+			ev.Fixed))
+	}
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"
