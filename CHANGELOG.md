@@ -316,6 +316,28 @@ All notable changes to this project are documented here. The format follows
   been stored under the configured key at exit 0. Records that name no release are counted on
   each provider's summary line (N-DB-3, N-DB-4, N-DB-5).
 
+- **`db push` no longer publishes a database that lost an Alpine secdb file, or almost all of
+  its EPSS or KEV ratings, and `db build` refuses a malformed secdb file (D190 revised).**
+  Replaying the 2026-12-14 data with v3.25's community file replaced by `"packages":[null]`, or
+  answering 404, built without an error with 142 supplement records instead of 192, and the
+  publish guard let it through: the lost rows were under 2% of Alpine:v3.25's advisories. EPSS
+  426,203 to 1 and KEV 1,826 to 1 passed too.
+  - `db build` fails, naming the file and `ALPINE_SECDB_ENABLE=0`, when a secdb file's
+    `packages` list holds a null, an empty object, a `pkg` with no name or no `secfixes`, or a
+    version with no identifier, or when one of its objects repeats a key.
+  - Each file read and the number of packages it names is recorded in the database metadata
+    (`providers.osv.secdb_files`) and in the artifact annotation `dev.assay.secdb-files`.
+    `db push` refuses a candidate that did not read a file the published build read, or that
+    names more than 5% fewer packages in it (any fall to zero), unless `--force` is given.
+    Packages are counted rather than fix pairs because Alpine trims one large package's history
+    on its own, which takes 6-9% of a file's pairs. An Alpine key the candidate carries frozen
+    (D110) is held like any other, so a release the OSV archive stops covering is refused once
+    until `--force`.
+  - `db push` refuses an EPSS or KEV count more than 5% below the published one.
+  - `db build` does not compare its files with its seed's, so a lost file stops the publish and
+    not the build. The JSON scan report, `db status --output json` and `schemaVersion` are
+    unchanged.
+
 - A directory or jar scan no longer reports a Java archive's unidentified list from one read
   and its count or hash from another (D196 revised). Each manifest is read once, and a jar that
   changes while it is read is listed in `unread[]` (exit 2) instead of being reported

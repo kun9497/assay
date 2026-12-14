@@ -348,6 +348,8 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 				return store.Provenance{}, fmt.Errorf("alpine secdb: %w; set ALPINE_SECDB_ENABLE=0 to build without it", err)
 			}
 			fmt.Fprintln(p.progress, "osv: "+s.String())
+			fmt.Fprintln(p.progress, "osv: "+s.recordLine())
+			prov.SecDBFiles = s.perFile
 			n += s.records
 		}
 		// There is no discovery step left to fail instead (release discovery

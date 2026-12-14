@@ -453,6 +453,8 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		why = ubuntuFixStateRegression(cur, incoming)
 	case eolReleaseRegression(cur, incoming) != "":
 		why = eolReleaseRegression(cur, incoming)
+	case secdbFileRegression(cur, incoming) != "":
+		why = secdbFileRegression(cur, incoming)
 	case ratingsUntilRegression(cur, incoming) != "":
 		why = ratingsUntilRegression(cur, incoming)
 	case cur.RatingCount == 0:
@@ -558,6 +560,57 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 	return fmt.Sprintf("the published artifact holds end-of-life rows this one lacks: %s", strings.Join(lost, ", "))
 }
 
+// secdbFileRegression refuses a candidate that lost an Alpine secdb file the
+// published artifact's build read (D190, revised 2026-12-14): one the
+// candidate's build did not read at all -- a 404, or ALPINE_SECDB_ENABLE=0 --
+// or one that names fewer packages by more than store.CountFell allows. The
+// supplement is a few hundred records beside an Alpine key's ten thousand
+// (Alpine:v3.25: 198 of 10,049 on the 2026-12-14 artifact), so losing all of
+// it is inside advisoryRegression's 20% and passed every other guard; the
+// per-file record is what moves when it goes. The build does not compare
+// its files with its seed's: a build that failed there would leave the
+// operator ALPINE_SECDB_ENABLE=0, every supplement record gone for a night,
+// as the only remedy, where this refusal has `--force` for an upstream
+// change that is real (D157's division: the build fails on what it cannot
+// read, the push refuses a loss). A
+// published artifact without the record (nil) has nothing to compare. A
+// file the candidate read and the published one did not is not a loss.
+//
+// Packages, not fix pairs, are counted: secdb trims the history of one
+// large package on its own (dotnet11-runtime, 11 versions to 1, in the week
+// to 2026-12-14), and trimming qt6-qtwebengine, xen or firefox-esr that way
+// takes 6-9% of a file's pairs, past the tolerance on healthy data; the
+// packages a file names do not move on a trim and fall to none on every
+// loss this exists for.
+//
+// A key the candidate carries frozen (D110) is not excused. A key frozen at
+// entry level is still served and its secdb files still asked for, so an
+// exemption by key let a lost file through; a release the archive stops
+// covering is refused here once, until --force publishes it without that
+// release's files.
+// A published manifest without the annotation is not unpacked for it, as the
+// others are: every database that holds the record was pushed by a binary
+// that writes the annotation, so a layer under a manifest without it holds
+// no record either.
+func secdbFileRegression(cur, incoming dbartifact.Meta) string {
+	var lost []string
+	for _, file := range sortedKeys(cur.SecDBFiles) {
+		before := cur.SecDBFiles[file]
+		after, ok := incoming.SecDBFiles[file]
+		switch {
+		case !ok:
+			lost = append(lost, fmt.Sprintf("%s %d -> not read", file, before))
+		case store.CountFell(before, after):
+			lost = append(lost, fmt.Sprintf("%s %d -> %d", file, before, after))
+		}
+	}
+	if len(lost) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Alpine secdb files the published artifact's build read name fewer packages here, beyond a 5%% tolerance, "+
+		"or were not read (ALPINE_SECDB_ENABLE=0, or a file secdb stopped serving): %s", strings.Join(lost, ", "))
+}
+
 // ratingsUntilRegression refuses a candidate whose rating window, for any
 // source the published artifact recorded an end for, stops earlier than the
 // published one did (QA 2026-12-02 B8). RatingsSince guards the start; a
@@ -638,6 +691,15 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 			withdrawals[name] = p.Withdrawn
 		}
 	}
+	var secdbFiles map[string]int
+	for _, name := range sortedKeys(m.Providers) {
+		for file, n := range m.Providers[name].SecDBFiles {
+			if secdbFiles == nil {
+				secdbFiles = map[string]int{}
+			}
+			secdbFiles[file] = n
+		}
+	}
 	renamed, err := renamedKeys(m.Providers)
 	if err != nil {
 		return dbartifact.Meta{}, err
@@ -655,6 +717,7 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		UbuntuFixStates:   fixStates,
 		RatingsUntil:      ratingsUntil(m),
 		EOLReleases:       eolReleases(m.EOL),
+		SecDBFiles:        secdbFiles,
 	}, nil
 }
 
@@ -782,7 +845,14 @@ func ratingCountRegression(cur, incoming dbartifact.Meta) string {
 			continue
 		}
 		if perishableRatingSources[name] && present {
-			// Current snapshots may legitimately shrink.
+			// Current snapshots may legitimately shrink -- CISA withdraws a
+			// KEV entry, a rejected CVE leaves EPSS -- but not to almost
+			// nothing (N-DB-2: EPSS and KEV of one row each passed). Held
+			// to store.CountFell: across the 12 published artifacts kept
+			// locally, 2026-10-29 to 2026-12-14, neither count fell once.
+			if store.CountFell(before, after) {
+				return fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s, more than a 5%% fall in a snapshot that has grown at every measured publish", before, after, name)
+			}
 			continue
 		}
 		// D136: a drop is excused exactly as far as the build withdrew

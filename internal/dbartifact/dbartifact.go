@@ -99,6 +99,14 @@ const (
 	// silently turn --fail-on-eol into a warning (QA 2026-12-02 G4). A JSON
 	// array, always written, "[]" for a database built without the catalog.
 	AnnotationEOLReleases = "dev.assay.eol-releases"
+	// AnnotationSecDBFiles is, per Alpine secdb file the build read
+	// ("v3.25/community"), the distinct packages it named
+	// (store.Provenance.SecDBFiles, D190 revised 2026-12-14): the record the
+	// publish guard holds a candidate's files to, so a supplement that lost
+	// a file is seen from the manifest. A JSON object of file to package
+	// count, always written, "{}" for a database built with
+	// ALPINE_SECDB_ENABLE=0 or before the record existed.
+	AnnotationSecDBFiles = "dev.assay.secdb-files"
 )
 
 // Meta is what a puller can learn before committing to the download.
@@ -156,6 +164,11 @@ type Meta struct {
 	// row for, sorted. Empty for a database built without it; nil only on an
 	// artifact published before the annotation existed.
 	EOLReleases []string
+	// SecDBFiles is every provider's Provenance.SecDBFiles, merged: each
+	// Alpine secdb file the build read and the distinct packages it named.
+	// Empty for a database that recorded none; nil only on an artifact
+	// published before the annotation existed.
+	SecDBFiles map[string]int
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
@@ -258,6 +271,14 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 		return nil, err
 	}
 	anns[AnnotationEOLReleases] = string(data)
+	files := m.SecDBFiles
+	if files == nil {
+		files = map[string]int{}
+	}
+	if data, err = json.Marshal(files); err != nil {
+		return nil, err
+	}
+	anns[AnnotationSecDBFiles] = string(data)
 	annotated := mutate.Annotations(img, anns)
 	out, ok := annotated.(v1.Image)
 	if !ok {
@@ -354,6 +375,16 @@ func MetaOf(img v1.Image) (Meta, error) {
 	if raw, ok := mf.Annotations[AnnotationEOLReleases]; ok {
 		if err := json.Unmarshal([]byte(raw), &m.EOLReleases); err != nil || m.EOLReleases == nil {
 			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationEOLReleases)
+		}
+	}
+	if raw, ok := mf.Annotations[AnnotationSecDBFiles]; ok {
+		if err := json.Unmarshal([]byte(raw), &m.SecDBFiles); err != nil || m.SecDBFiles == nil {
+			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationSecDBFiles)
+		}
+		for _, n := range m.SecDBFiles {
+			if n < 0 {
+				return Meta{}, fmt.Errorf("invalid secdb package count %d", n)
+			}
 		}
 	}
 	if raw, ok := mf.Annotations[AnnotationAdvisories]; ok {

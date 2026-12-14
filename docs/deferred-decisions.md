@@ -2655,6 +2655,23 @@ did not, and adopting it would revise D27.
 
 ---
 
+### A secdb file lost in a `db build` that is not pushed
+
+`db build` records each Alpine secdb file it read (D190, revised 2026-12-14) and compares nothing
+with that record; `db push` refuses a candidate that lost a file. A database that is built and
+used without `db push`, such as a mirror operator's own build, can lack a release's supplement
+after a secdb file stops being served, and the build says only that the file was not published.
+
+**Why deferred.** A build-time comparison with the seed was built and removed the same day. A
+build that failed on it had one remedy, `ALPINE_SECDB_ENABLE=0`, which drops every supplement
+record; the push guard has `--force` (D157's division: the build fails on what it cannot read,
+the push refuses a loss).
+
+**Revisit when** someone builds and serves databases without `db push`, or an override is wanted
+at build time that keeps the rest of the supplement.
+
+---
+
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.

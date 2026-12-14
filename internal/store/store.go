@@ -587,6 +587,59 @@ type Provenance struct {
 	// true answer for a database built before the field -- nothing had been
 	// declared renamed then.
 	Renamed map[string]string `json:"renamed,omitempty"`
+	// SecDBFiles is, per Alpine secdb file the osv provider read ("v3.25/
+	// community"), how many distinct packages it named (D190, revised
+	// 2026-12-14). A file served with an empty list is recorded at zero; one
+	// that answered 404 is not recorded. It is the baseline the next `db
+	// push` holds the same files to (CountFell): a file that stops being
+	// served, or names markedly fewer packages, is a lost file and not a
+	// quiet night. Packages rather than fix pairs, because secdb trims one
+	// large package's history on its own and the pairs fall with it, while
+	// the packages named do not. Without it, a 404
+	// for a file secdb used to serve read as "not published", the same as a
+	// repository a release never had, and v3.25's community file answering
+	// 404 took 50 of 192 supplement records out of a build that succeeded.
+	//
+	// Additive Meta JSON with no schema bump, Frozen's precedent: nil is the
+	// true answer for a database built before the field, or with
+	// ALPINE_SECDB_ENABLE=0 -- no file was recorded, and nothing is compared.
+	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
+}
+
+// CountFell reports whether a count that is expected to hold or grow from
+// one build to the next fell by more than countTolerance: more than 5% of
+// before, rounded up, so a count of any size may lose one. A count that
+// falls to zero from anything above it has fallen, whatever before was.
+//
+// Shared by the two counts it was measured on (2026-12-14). The packages an
+// Alpine secdb file names: the 47 files served on 2026-12-14 name 10,451,
+// from 304 (v3.25/main) and 523 (v3.25/community) down to v3.3's empty
+// community file; in the week from 2026-12-07, v3.25's community file went
+// 521 -> 523 and the other three files with a copy from then held, and
+// across the 47 files with hours between copies no package left a file.
+// Fix pairs, which the record counted first, are not held to this: the
+// same week trimmed dotnet11-runtime's history from 11 versions to 1, and
+// trimming qt6-qtwebengine, xen or firefox-esr that way takes 6-9% of a
+// file's pairs on healthy data. EPSS and KEV rating counts: across the 12
+// distinct published artifacts kept locally, 2026-10-29 to 2026-12-14,
+// EPSS went 396,966 -> 426,203 and KEV 1,762 -> 1,826 without falling once.
+// 5% refuses a feed cut in half, served blank, or answering 404 -- the
+// failures it exists for. The one-row floor is what a small file or a small
+// fixture needs: KEV losing one entry CISA withdrew is a legitimate shrink
+// at any size, and so is a file of a few packages losing one.
+func CountFell(before, after int) bool {
+	if before <= 0 {
+		return false
+	}
+	if after <= 0 {
+		return true
+	}
+	return before-after > countTolerance(before)
+}
+
+// countTolerance is CountFell's allowance for before: ceil(5%).
+func countTolerance(before int) int {
+	return (before + 19) / 20
 }
 
 // DefaultPath returns <user cache>/assay/db/v<schema>/vulnerability.db,

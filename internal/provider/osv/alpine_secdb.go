@@ -1,6 +1,7 @@
 package osv
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/version"
@@ -105,16 +107,30 @@ func (c *alpineCoverage) observe(data []byte) {
 // one whose list is empty: v3.3's community file is `"packages": []`, and is
 // a file; `null`, `{}` and `{"packages": null}` are not (Codex review
 // 2026-12-14, R7).
+//
+// Each element and its pkg are pointers for the same reason: `null`, `{}`
+// and `{"pkg":null}` decode to a zero struct otherwise, and a zero struct is
+// a package with no name and no fixes that the loop below skips -- which is
+// how `"packages":[null]` emptied v3.25's community file without an error
+// (Codex review 2026-12-14, R2). Secfixes is a pointer so `"secfixes":null`
+// is told from a map.
 type alpineSecDBFile struct {
-	DistroVersion string `json:"distroversion"`
-	RepoName      string `json:"reponame"`
-	Packages      *[]struct {
-		Pkg struct {
-			Name     string              `json:"name"`
-			Secfixes map[string][]string `json:"secfixes"`
-		} `json:"pkg"`
-	} `json:"packages"`
+	DistroVersion string              `json:"distroversion"`
+	RepoName      string              `json:"reponame"`
+	Packages      *[]*alpineSecDBItem `json:"packages"`
 }
+
+type alpineSecDBItem struct {
+	Pkg *struct {
+		Name     string               `json:"name"`
+		Secfixes *map[string][]string `json:"secfixes"`
+	} `json:"pkg"`
+}
+
+// maxSecDBFileBytes bounds one secdb file read into memory. The largest
+// measured on 2026-12-14 is v3.25's community file at 187,113 bytes. A
+// variable so a test can lower it.
+var maxSecDBFileBytes = 64 << 20
 
 // readAlpineSecDB decodes one secdb file and holds it to what was asked
 // for. A body that parses is not yet the file: measured on 2026-12-14, all
@@ -122,9 +138,29 @@ type alpineSecDBFile struct {
 // release and repository, so one that names another is another file, and
 // stored under the requested key it would be that release's fixes on this
 // one's packages.
+//
+// Nor is a list that parses yet a list of packages. In the same 47 files,
+// every one of the 10,451 elements of packages is an object holding one pkg
+// object with a non-empty name and a secfixes object of at least one fixed
+// version, each version naming at least one identifier, and no object
+// anywhere repeats a key. An element of another shape contributes nothing,
+// so it is refused with the file named rather than read as a package
+// without fixes -- secdb lists only packages that have fixes. A repeated
+// key is refused because encoding/json keeps the last one: a second
+// "packages" member, however it got there, replaced the first.
 func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error) {
 	var f alpineSecDBFile
-	dec := json.NewDecoder(r)
+	// Read whole, bounded, because the document is walked twice: once
+	// decoded and once token by token for repeated keys, which the decoder
+	// cannot see.
+	data, err := io.ReadAll(io.LimitReader(r, int64(maxSecDBFileBytes)+1))
+	if err != nil {
+		return f, err
+	}
+	if len(data) > maxSecDBFileBytes {
+		return f, fmt.Errorf("the document is larger than %d bytes", maxSecDBFileBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
 	if err := dec.Decode(&f); err != nil {
 		return f, err
 	}
@@ -134,13 +170,115 @@ func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error)
 	if err := dec.Decode(&extra); err != io.EOF {
 		return f, errors.New("data follows the JSON document")
 	}
+	if err := secdbRepeatedKey(data); err != nil {
+		return f, err
+	}
 	if f.Packages == nil {
 		return f, errors.New("the document has no packages list")
 	}
 	if f.DistroVersion != release || f.RepoName != repo {
 		return f, fmt.Errorf("the document says it is %q %q, not %s %s", f.DistroVersion, f.RepoName, release, repo)
 	}
+	for i, it := range *f.Packages {
+		switch {
+		case it == nil:
+			return f, fmt.Errorf("packages[%d] is null, not a package", i)
+		case it.Pkg == nil:
+			return f, fmt.Errorf("packages[%d] has no pkg object", i)
+		case it.Pkg.Name == "":
+			return f, fmt.Errorf("packages[%d] names no package", i)
+		case it.Pkg.Secfixes == nil:
+			return f, fmt.Errorf("packages[%d] (%s) has no secfixes object", i, it.Pkg.Name)
+		case len(*it.Pkg.Secfixes) == 0:
+			return f, fmt.Errorf("packages[%d] (%s) lists no fixed version", i, it.Pkg.Name)
+		}
+		for v, rows := range *it.Pkg.Secfixes {
+			if len(rows) == 0 {
+				return f, fmt.Errorf("packages[%d] (%s) version %q names no identifier", i, it.Pkg.Name, v)
+			}
+		}
+	}
 	return f, nil
+}
+
+// secdbRepeatedKey reports the first key that appears twice in one object of
+// the first JSON value in data. Keys of the three outer objects (the file,
+// an element, its pkg) are compared as encoding/json matches them to a
+// field, case-insensitively -- "Packages" fills the same field "packages"
+// does; deeper keys (secfixes' versions, which decode into a map) exactly.
+func secdbRepeatedKey(data []byte) error {
+	type frame struct {
+		object, wantKey bool
+		keys            map[string]bool
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var stack []*frame
+	objects := 0
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
+			if top.object {
+				objects--
+			}
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				return nil
+			}
+			continue
+		}
+		if top != nil && top.object && top.wantKey {
+			key, _ := tok.(string)
+			k := key
+			if objects <= 3 {
+				k = foldKey(key)
+			}
+			if top.keys[k] {
+				return fmt.Errorf("the key %q appears twice in one object; only its last value would be read", key)
+			}
+			top.keys[k] = true
+			top.wantKey = false
+			continue
+		}
+		// A value: whatever follows it at this level is a key again.
+		if top != nil && top.object {
+			top.wantKey = true
+		}
+		if d, ok := tok.(json.Delim); ok {
+			f := &frame{object: d == '{', wantKey: d == '{', keys: map[string]bool{}}
+			if f.object {
+				objects++
+			}
+			stack = append(stack, f)
+			continue
+		}
+		if len(stack) == 0 {
+			return nil // a scalar document has no keys
+		}
+	}
+}
+
+// foldKey maps s to one spelling per case-folding class, the equivalence
+// encoding/json uses to match a key to a field (bytes.EqualFold): each rune
+// becomes the least rune of its simple-fold orbit.
+func foldKey(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < least {
+				least = f
+			}
+		}
+		b.WriteRune(least)
+	}
+	return b.String()
 }
 
 // alpineSecDBStats is what the supplement prints.
@@ -152,6 +290,10 @@ type alpineSecDBStats struct {
 	malformed      int // tokens that begin as a CVE id and are not one
 	records        int // records emitted
 	asOf           time.Time
+	// perFile is each file read ("v3.25/community") and the distinct
+	// packages it names, counted within that file alone: the record
+	// Provenance.SecDBFiles carries to `db push`.
+	perFile map[string]int
 }
 
 // supplementAlpine reads secdb for every release key the archive covered and
@@ -167,7 +309,7 @@ type alpineSecDBStats struct {
 // (D9): stored, every scan of the package would carry an incomplete check
 // for a bound nobody can evaluate.
 func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, covered map[string]struct{}, emit func(advisory.Advisory) error, st *stats) (alpineSecDBStats, error) {
-	var s alpineSecDBStats
+	s := alpineSecDBStats{perFile: map[string]int{}}
 	base := p.alpineSecDBURL
 	if base == "" {
 		base = DefaultAlpineSecDBURL
@@ -195,6 +337,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 		release := strings.TrimPrefix(key, "Alpine:")
 		for _, repo := range alpineSecDBRepos {
 			u := fmt.Sprintf("%s/%s/%s.json", base, release, repo)
+			file := release + "/" + repo
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 			if err != nil {
 				return s, err
@@ -205,7 +348,11 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 			}
 			if resp.StatusCode == http.StatusNotFound {
 				// A release with no such repository in secdb (v3.2 has no
-				// community file). Counted, not an error.
+				// community file). Counted, not an error. A file an earlier
+				// build read that now answers 404 lands here too; the build
+				// cannot tell the two apart without a baseline, and `db push`
+				// refuses the loss against the published record
+				// (secdbFileRegression).
 				resp.Body.Close()
 				s.missing++
 				continue
@@ -225,9 +372,21 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					s.asOf = when.UTC()
 				}
 			}
+			// The packages the file names, each once, whatever their
+			// fixes: secdb trims a large package's history on its own
+			// (dotnet11-runtime, 11 versions to 1, in the week to
+			// 2026-12-14), which a count of fix pairs would read as a loss,
+			// while a file emptied, replaced or gone names none.
+			named := map[string]bool{}
 			for _, pk := range *f.Packages {
-				for fixed, rows := range pk.Pkg.Secfixes {
-					if fixed == "0" || pk.Pkg.Name == "" {
+				named[pk.Pkg.Name] = true
+			}
+			s.perFile[file] = len(named)
+			for _, pk := range *f.Packages {
+				// readAlpineSecDB has held every element to a pkg with a
+				// name and a non-empty secfixes object.
+				for fixed, rows := range *pk.Pkg.Secfixes {
+					if fixed == "0" {
 						continue
 					}
 					for _, row := range rows {
@@ -382,6 +541,13 @@ func (s alpineSecDBStats) String() string {
 		"%d absent from OSV's archive: %d record(s) added, %d pair(s) with a version this does not read; "+
 		"%d identifier(s) written as a CVE and not one, not read",
 		s.files, s.missing, s.pairs, asOf, s.absent, s.records, s.rejected, s.malformed)
+}
+
+// recordLine says how many files the per-file record holds: what `db push`
+// holds the next candidate's files to (Provenance.SecDBFiles), by the
+// packages each names.
+func (s alpineSecDBStats) recordLine() string {
+	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and the packages each names for `db push` to hold the next build to", len(s.perFile))
 }
 
 // WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off

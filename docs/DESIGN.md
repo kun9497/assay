@@ -1236,6 +1236,10 @@ exited 0 while 24 findings went unmentioned.
 - [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm
       root by what it is (D193 revised 2026-12-14) — mode 0755 in a bin directory and a
       hardlink under `node_modules` had each made findings disappear with exit 0
+- [x] A malformed or lost Alpine secdb file does not pass silently (D190 revised 2026-12-14) —
+      `db build` refuses a null, empty or nameless entry and a repeated key; `db push` refuses a
+      candidate that lost a file the published build read, or more than 5% of the packages it
+      named, or of EPSS or KEV
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then
