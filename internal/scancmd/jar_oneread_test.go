@@ -58,7 +58,7 @@ func TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2(t *testing.T) {
 			"changed while it was being read", nil},
 		{"list is not the count", func(string) (jar.Archive, error) {
 			return jar.Archive{Stats: cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}, SHA256: "aa"}, nil
-		}, "counted as unidentified", hex.EncodeToString(sum[:])},
+		}, jarPath + ": 1 unit(s) counted as unidentified", hex.EncodeToString(sum[:])},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

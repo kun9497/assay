@@ -233,7 +233,10 @@ func ReadOpen(f File, path string) (Archive, error) {
 		return Archive{}, fmt.Errorf("read %s: %w", path, err)
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	// One byte past the size the parse was held to, no more: a file that grows
+	// under the hash is a ChangedError either way, and reading it to its new
+	// end would read past D112's per-file limit.
+	n, err := io.Copy(h, io.LimitReader(f, size+1))
 	if err != nil {
 		return Archive{}, fmt.Errorf("read %s: %w", path, err)
 	}

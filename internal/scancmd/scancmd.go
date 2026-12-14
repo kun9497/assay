@@ -661,7 +661,10 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// before the parse and the two could describe two files.
 		a, err := readJarTarget(path)
 		if err == nil {
-			err = a.Consistent()
+			if cerr := a.Consistent(); cerr != nil {
+				// Named as dirscan names it; Consistent's own text has no path.
+				err = fmt.Errorf("%s: %w", path, cerr)
+			}
 		}
 		if err != nil {
 			// The run stops at exit 2. The sidecar still identifies the file
