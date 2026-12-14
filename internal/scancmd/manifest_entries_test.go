@@ -329,3 +329,61 @@ func TestRun_AnOSRecordWithNoVersionStillOwnsItsFiles(t *testing.T) {
 		t.Errorf("exit %d, summary %+v; want exit 2, bash evaluated and the bare record not, requests not read\n%s", code, s, stderr)
 	}
 }
+
+// N-META-6, named: the records counted above are named on stderr, so the
+// operator can find them, and stdout's report is what it was. A name is
+// untrusted text from the image and is escaped before it reaches the
+// terminal; past ten names the rest are counted.
+func TestRun_AnOSRecordWithNoVersionIsNamedOnStderr(t *testing.T) {
+	const prefix = " installed package record(s) state no version and were not evaluated: "
+	bare := func(name string) string { return "P:" + name + "\nA:x86_64\n\n" }
+	for name, tc := range map[string]struct {
+		names    []string
+		want     string
+		absent   []string
+		rawBytes string
+	}{
+		"one record": {
+			names: []string{"musl-utils"},
+			want:  "1" + prefix + "musl-utils\n",
+		},
+		"twelve records, one of them hostile": {
+			names: []string{"evil\x1b[31m", "bare01", "bare02", "bare03", "bare04", "bare05", "bare06", "bare07", "bare08", "bare09", "bare10", "bare11"},
+			want: "12" + prefix + `evil\x1b[31m, bare01, bare02, bare03, bare04, bare05, bare06, bare07, bare08, bare09` +
+				", and 2 more\n",
+			absent:   []string{"bare10", "bare11"},
+			rawBytes: "\x1b",
+		},
+	} {
+		db := "P:musl\nV:1.2.4-r2\nA:x86_64\n\n"
+		for _, n := range tc.names {
+			db += bare(n)
+		}
+		tarPath := filepath.Join(t.TempDir(), "image.tar")
+		writeLayeredProbeImage(t, tarPath, []probeLayerEntry{{name: osReleasePath, body: []byte(osReleaseAlpine319)}, {name: apkDBPath, body: []byte(db)}})
+		var out, errOut bytes.Buffer
+		Run(context.Background(), entriesDB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut)
+		stderr := errOut.String()
+		if !strings.Contains(stderr, tc.want) {
+			t.Errorf("%s: stderr does not hold %q:\n%s", name, tc.want, stderr)
+		}
+		for _, n := range tc.absent {
+			if strings.Contains(stderr, n) {
+				t.Errorf("%s: stderr names %q, past the ten:\n%s", name, n, stderr)
+			}
+		}
+		if tc.rawBytes != "" && strings.Contains(stderr, tc.rawBytes) {
+			t.Errorf("%s: stderr carries a raw control byte:\n%q", name, stderr)
+		}
+		if !json.Valid(out.Bytes()) {
+			t.Fatalf("%s: stdout is not one JSON document:\n%s", name, out.String())
+		}
+		// The hostile name is JSON-escaped on stdout, so its plain prefix is
+		// what a leak would show.
+		for _, n := range append([]string{"evil"}, tc.names...) {
+			if strings.Contains(out.String(), n) {
+				t.Errorf("%s: stdout names the bare record %q:\n%s", name, n, out.String())
+			}
+		}
+	}
+}
