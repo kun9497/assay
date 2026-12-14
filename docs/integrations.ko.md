@@ -62,12 +62,14 @@ NVD/EPSS/KEV를 다루려면 `--db-max-rating-age`를 따로 넘기십시오 —
 
 이 게이트는 이미지의 운영체제 패키지와, 이미지 어디에 있든 npm 패키지, Python 배포본, Go
 바이너리(D180), 그리고 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지(D187), 그리고 Java 아카이브의
-`pom.properties`가 이름 붙이는 Maven 패키지(D193)를 다룹니다. Rust crate, `pom.properties`가 없는 Java
-아카이브, 심볼릭 링크로만 닿는 패키지, Yarn Plug'n'Play 설치는
+`pom.properties`가 이름 붙이는 Maven 패키지(D193)를 다룹니다. Rust crate, 심볼릭 링크로만 닿는
+패키지(링크는 `usr/lib/node_modules`, `usr/local/lib/node_modules`, `opt/app-root/src/node_modules`
+아래에서만 따라갑니다), Yarn Plug'n'Play 설치는
 이미지 스캔이 인벤토리화하지 않으므로(D70, [미룸](deferred-decisions.ko.md)), 여기서 통과해도 그것들에 대해서는
 아무것도 말해주지 않습니다 — 그런 경우에는 애플리케이션 자체의 락파일이나 소스 디렉터리
-(`assay scan dir:.`), 빌드된 바이너리나 jar, 혹은 이미지의 SBOM을 게이팅하십시오. Maven 신원이 없는
-Java 아카이브가 있으면 표가 그 수를 말하며, 각각은 평가하지 않은 것으로 셉니다. 모든 이미지 스캔은 이것을 스스로
+(`assay scan dir:.`), 빌드된 바이너리나 jar, 혹은 이미지의 SBOM을 게이팅하십시오. `pom.properties`가
+없는 Java 아카이브는 읽히며 Maven 신원이 없습니다. 그런 아카이브가 있으면 표가 그 수를 말하고, 각각은
+평가하지 않은 것으로 세며, JSON은 각각을 `unidentifiedArchives[]`에 이름 붙입니다(D196). 모든 이미지 스캔은 이것을 스스로
 밝힙니다(D141): 읽은 경로와 읽지 않은 것을 적는 stderr 의 `note:` 줄과 SARIF 의
 `assay/inventory-scope` 노트가 있어, 코드 스캐닝 탭에 이 문장 없는 빈 이미지 스캔이 보이는
 일은 없습니다.

@@ -257,8 +257,10 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). A manifest or binary
   an OS package installed outside the usual locations is left to the OS inventory. Java
   archives are read by their `pom.properties`, nested ones included (D193); one with none is
-  counted not evaluated. Rust crates and packages reached only through a symbolic link are
-  not read ([deferred](docs/deferred-decisions.md)), and
+  counted not evaluated and named in the JSON's `unidentifiedArchives[]` (D196). Rust crates
+  and packages reached only through a symbolic link (links are followed under
+  `usr/lib/node_modules`, `usr/local/lib/node_modules` and `opt/app-root/src/node_modules`
+  only) are not read ([deferred](docs/deferred-decisions.md)), and
   every image scan says exactly what it read and did not on stderr, in SARIF and in the JSON's
   `inventoryScope` (D141).
 - **Releases the upstream stopped publishing stay, marked** — a key the upstream no longer

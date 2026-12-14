@@ -1023,7 +1023,8 @@ func TestUsage_NamesWhatAScanReads(t *testing.T) {
 		"npm packages, Python distributions and Go binaries anywhere in it (D180)",
 		"Ruby gems, Composer packages and NuGet packages its own records of installation name (D187)",
 		"the Maven packages a Java archive's pom.properties names (D193)",
-		"Rust crates, a Java archive with no pom.properties and packages reached only through a symbolic link are not read, and the scan's stderr names what was (D70)",
+		"a Java archive with no pom.properties is read and counted not evaluated",
+		"Rust crates and packages reached only through a symbolic link (links are followed under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules only) are not read, and the scan's stderr names what was (D70)",
 		"Default: linux on this binary's architecture."} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("usage does not say %q", want)
@@ -1040,7 +1041,10 @@ func TestUsage_NamesWhatAScanReads(t *testing.T) {
 		// standard site directories.
 		"under the global node_modules roots", "in the standard site directories",
 		// D180 stage 2: nor at the bin directories.
-		"directly in the standard bin directories", "Go binaries elsewhere"} {
+		"directly in the standard bin directories", "Go binaries elsewhere",
+		// D193 reads an archive with no pom.properties and counts it not
+		// evaluated (R9, 2026-12-14): it is not among what is not read.
+		"a Java archive with no pom.properties and packages"} {
 		if strings.Contains(flat, stale) {
 			t.Errorf("usage still says %q", stale)
 		}

@@ -2041,7 +2041,8 @@ against Maven Central, Trivy named 47 of 50 such archives correctly and Grype 24
 **Extended by D187 (2026-12-11).** Ruby gems, Composer packages and NuGet packages are read
 from each ecosystem's record of installation. None of the three had been named here or in
 the scope note, and the comparison of 2026-12-10 found 78 tuples on them. Rust crates are
-now named as not read. Java archives remain deferred as described below.
+now named as not read. Java archives remain deferred as described below. (Read since D193,
+2026-12-11; see the paragraph above.)
 
 **Partly resolved by D180 (2026-12-09).** An image scan now reads npm packages and Python
 distributions anywhere in the image, and the application's own `package.json`. The revisit
@@ -2049,7 +2050,8 @@ trigger fired as written: application CVEs outside the probes, measured on `ghos
 470 npm tuples Trivy and Grype reported) and `apache/airflow:3.4.0` (no Python package read).
 Go binaries anywhere in the image followed on 2026-12-10, as the first half of D180's stage 2:
 their build info is read from the layer stream, so no whole file is held. Still deferred: Java
-archives. A jar has to be held whole (D112), and one without `pom.properties` has no identity
+archives. (Read since D193, 2026-12-11, from the layer stream; naming an archive without
+`pom.properties` is what stays deferred.) A jar has to be held whole (D112), and one without `pom.properties` has no identity
 this project will guess: `pom.properties` names 55 to 62 percent of the archives in four of five
 application images measured (85 percent in `jenkins/jenkins`), and on `guacamole/guacamole` 49
 of the 78 Java tuples Trivy reports are on archives without it. Whether to name those from the
@@ -2182,7 +2184,8 @@ dist-info 21 and all OS-owned. D160 reads the two shapes in one layer pass and d
 rest per ecosystem. What this entry still holds open: Python and Java inside images (the
 dist-info files are RPM-owned, so reading them without file ownership would double-report OS
 packages), jars inside images, trees and binaries at unnamed paths — the whole-tree walk, with
-the D112 collision above. `locations[].ownedBy`, deferred when the rpmdb and dpkg catalogers
+the D112 collision above. (Since read: Python by D178 and D180, npm trees and Go binaries at any
+path by D180, jars by D193, 2026-12-11.) `locations[].ownedBy`, deferred when the rpmdb and dpkg catalogers
 turned out to read no file lists, landed as D162 the same day (all four OS databases' file
 lists; exact-file ownership). The service-side hybrid stays the way to cover
 what the probes do not. **Revisit when** a `python` or `java-archive` `maxGrypeOnlyApp`
@@ -2226,6 +2229,8 @@ Trivy reported, 0 here, exit 0 under `--fail-on-incomplete=any`), and D162's fil
 removes the double-report reason this entry gave for leaving Python out. The probe now reads
 dist-info and egg-info metadata directly in the fixed site directories and drops OS-owned ones.
 Still open here: virtual environments and anything else outside those directories, and Java.
+(Virtual environments and any python3 site-packages or dist-packages directory read since D180,
+Java archives since D193, 2026-12-11.)
 **Revisit when** a `python` `maxGrypeOnlyApp` ceiling trips on a target whose Python sits outside
 the site directories, or a user reports a CVE in a venv the scan did not read.
 
