@@ -11623,9 +11623,14 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 3. `--explain`은 파일마다 `location:` 줄 하나를 찍고, JSON의 `locations[]`가 담고 있으면 설치 경로, 소유자,
    레이어를 붙입니다. 문서가 파일을 이름 붙이지 않은 SBOM 컴포넌트는 자리 표시 경로 `sbom`을 가지며
    (`pkgmeta.SBOMLocation`, JSON이 쓰는 경로), 아무도 열 수 없는 경로이므로 줄을 얻지 않습니다. 표는 열을
-   그대로 두고 위치를 찍지 않으며(D162), 아래에 몇 행이 다른 행을 그대로 되풀이하는지와 위치가 어디 있는지를
-   말합니다. 칸에 개수를 붙이는 방법은 택하지 않았습니다. PACKAGE나 ADVISORY 열이 넓어지고, 행을 합치면 표의
-   행 수가 `summary.findings`와 달라지기 때문입니다.
+   그대로 두고 위치를 찍지 않으며(D162), 아래에 몇 행이 다른 행을 그대로 되풀이하는지
+   말합니다. 그 행들은 위치나 아키텍처처럼 표가 찍지 않는 것만 다른 발견이며, `--explain`과
+   `--output json`이 서로 구별합니다. 칸에 개수를 붙이는 방법은 택하지 않았습니다. PACKAGE나 ADVISORY 열이 넓어지고, 행을 합치면 표의
+   행 수가 `summary.findings`와 달라지기 때문입니다. 패키지가 아키텍처를 밝히면 `--explain`은 패키지 줄
+   다음에 `arch:` 줄을 찍습니다(`pkgmeta.Package.Arch`: 패키지 데이터베이스의 값, 또는 SBOM purl의 `arch`
+   한정자). 안내 문구의 첫 문장 "the same package and advisory at more than one location"은 SBOM이 `arch=amd64`와
+   `arch=i386`으로 나열한 deb 하나에 대해 틀렸습니다. 두 발견을 구별할 위치가 없었고, `--explain` 블록도
+   같았습니다(이 항목의 리뷰, 2026-12-14).
 4. 억제된 SARIF 결과의 메시지는 권고, 패키지(D8/D95 연결 포함), 대상을 이름 붙이고, D171의 waived 절을
    유지하며, "is suppressed by <vex|ignore-file> and not counted toward the verdict: <reason>"이라고 말합니다.
    수정은 이름 붙이지 않습니다. ruleId, level, locations, partialFingerprints, `suppressions[]`는 바이트 단위로
@@ -11656,10 +11661,12 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 **테스트.** `internal/scancmd`의 `TestRun_UnidentifiedEntryPathTellsNestingFromAName`(이미지, 디렉터리, jar
 대상), `TestRun_ExplainStatesTheFixState`, `TestRun_ExplainSaysTheTargetIsEndOfLife`,
 `TestRun_TwoInstallsOfOnePackageAreToldApart`, `TestRun_SARIFSuppressedResultSaysItIsWaived`,
-`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder`이며, 각각 고치기 전 코드에서 빨갛습니다. 그리고 `jar`와
-`report`의 단위 테스트입니다. 변이 스물두 개 가운데 스물하나를 잡고, 하나는 진짜 동치입니다(`below`가 제자리에
+`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder`, `TestRun_ExplainTellsTwoArchitecturesApart`(CycloneDX
+SBOM 하나에 `arch=amd64`와 `arch=i386`으로 있는 zlib1g)이며, 각각 고치기 전 코드에서 빨갛습니다. 그리고 `jar`와
+`report`의 단위 테스트입니다. 변이 스물세 개 가운데 스물둘을 잡고, 하나는 진짜 동치입니다(`below`가 제자리에
 덧붙이는 것: 순회는 깊이 우선이고 `skip`은 기록하는 단계를 복사합니다). 코드에 그렇게 적었습니다. 기존 기대값
-가운데 바뀐 것은 `schemaVersion` 고정값 40에서 41과 골든 파일뿐입니다.
+가운데 바뀐 것은 `schemaVersion` 고정값 40에서 41과 골든 파일, 그리고 되풀이 행 안내
+문구의 기대값뿐입니다.
 
 ## 6. 벤치마킹 노트
 

@@ -12606,9 +12606,16 @@ than the review; R4 and R5 are not.
    layer where JSON's `locations[]` holds them. An SBOM component whose document names no file
    carries the placeholder path `sbom` (`pkgmeta.SBOMLocation`, the path the JSON writes) and
    gets no line, because no one can open it. The table keeps its columns and prints no locations
-   (D162), and says beneath it how many rows repeat another exactly and where the locations are.
-   A count suffix in a cell was not taken: it widens the PACKAGE or ADVISORY column, and
+   (D162), and says beneath it how many rows repeat another exactly: findings that differ only
+   in what the table does not print, such as location or architecture, which `--explain` and
+   `--output json` tell apart. A count suffix in a cell was not taken: it widens the PACKAGE or ADVISORY column, and
    collapsing the rows would make the table's row count differ from `summary.findings`.
+   `--explain` prints an `arch:` line after the package line when the package states an
+   architecture (`pkgmeta.Package.Arch`: the package database's, or an SBOM purl's `arch`
+   qualifier). The first wording of the note, "the same package and advisory at more than one
+   location", was false for one deb an SBOM lists at `arch=amd64` and `arch=i386`: no location
+   tells those two apart, and their `--explain` blocks were identical (review of this entry,
+   2026-12-14).
 4. A suppressed SARIF result's message names the advisory, the package (with the D8/D95 join)
    and the target, keeps D171's waived clause, and says it "is suppressed by <vex|ignore-file>
    and not counted toward the verdict: <reason>". It names no fix. ruleId, level, locations,
@@ -12643,12 +12650,15 @@ clauses in a suppressed result's message.
 
 **Tests.** `TestRun_UnidentifiedEntryPathTellsNestingFromAName` (image, directory and jar
 targets), `TestRun_ExplainStatesTheFixState`, `TestRun_ExplainSaysTheTargetIsEndOfLife`,
-`TestRun_TwoInstallsOfOnePackageAreToldApart`, `TestRun_SARIFSuppressedResultSaysItIsWaived` and
-`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder` in `internal/scancmd`, each red on the
-code before it, and unit tests in `jar` and `report`. Twenty-two mutations: twenty-one caught,
+`TestRun_TwoInstallsOfOnePackageAreToldApart`, `TestRun_SARIFSuppressedResultSaysItIsWaived`,
+`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder` and
+`TestRun_ExplainTellsTwoArchitecturesApart` (zlib1g at `arch=amd64` and `arch=i386` in one
+CycloneDX SBOM) in `internal/scancmd`, each red on the code before it, and unit tests in `jar`
+and `report`. Twenty-three mutations: twenty-two caught,
 and one true equivalent (`below` appending in place: the walk is depth-first and `skip` copies
 the levels it records), said so in the code. Only the `schemaVersion` pins changed among
-existing expectations, 40 to 41, and the golden file.
+existing expectations, 40 to 41, and the golden file, and the expected wording of the repeated-row
+note.
 
 ## 6. Benchmarking notes
 

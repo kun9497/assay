@@ -1238,8 +1238,8 @@ exited 0 while 24 findings went unmentioned.
       records had each scanned clean; `poetry.lock`'s `package = []` reads as empty; NuGet's
       version 3 lockfile is unread, not read
 - [x] The renderers state what the JSON states (D201) — `--explain` gives the fix state, the
-      EOL line and each location (none for an SBOM placeholder); the table counts repeated
-      rows; a suppressed SARIF result says it is suppressed; `unidentifiedArchives[].entryPath`,
+      EOL line, each location (none for an SBOM placeholder) and the package's architecture;
+      the table counts repeated rows, findings that differ only in what it does not print; a suppressed SARIF result says it is suppressed; `unidentifiedArchives[].entryPath`,
       schema 41
 - [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm
       root by what it is (D193 revised 2026-12-14) — mode 0755 in a bin directory and a
