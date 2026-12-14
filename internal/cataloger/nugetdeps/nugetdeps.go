@@ -30,8 +30,10 @@ type doc struct {
 	RuntimeTarget struct {
 		Name string `json:"name"`
 	} `json:"runtimeTarget"`
-	Targets   map[string]map[string]assets `json:"targets"`
-	Libraries map[string]struct {
+	Targets map[string]map[string]assets `json:"targets"`
+	// Libraries is a pointer so a document without the member is told from
+	// one whose object is empty.
+	Libraries *map[string]struct {
 		Type string `json:"type"`
 	} `json:"libraries"`
 }
@@ -77,12 +79,22 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &d); err != nil {
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", p, err)
 	}
+	// `libraries` is where a deps.json names what the application is made
+	// of. A document that parses and has none -- `null`, `{}`, targets with
+	// no libraries -- is not a manifest of an application with no package:
+	// the SDK writes the object for every application, with the project in
+	// it at least. Read as empty it was a clean scan of an unknown
+	// inventory, exit 0 (Codex review 2026-12-14, R3).
+	if d.Libraries == nil {
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: the document has no libraries object", p)
+	}
+	libraries := *d.Libraries
 	// A runtime target the document does not hold is a nil map: nothing is
 	// listed in it, so every library is kept.
 	target := d.Targets[d.RuntimeTarget.Name]
 
-	keys := make([]string, 0, len(d.Libraries))
-	for k := range d.Libraries {
+	keys := make([]string, 0, len(libraries))
+	for k := range libraries {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -96,7 +108,7 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 		seen = map[string][]string{}
 	)
 	for _, k := range keys {
-		typ := strings.ToLower(d.Libraries[k].Type)
+		typ := strings.ToLower(libraries[k].Type)
 		if typ != "package" && typ != "runtimepack" {
 			continue
 		}
@@ -134,6 +146,18 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 			Locations: []pkgmeta.Location{{Path: p}},
 		})
 	}
+	// A key the runtime target gives a file to and `libraries` does not
+	// list: the two sections of the document disagree about what is
+	// deployed, and its type, the one thing that says whether it is a
+	// package, is not stated. Counted (D36), where it was passed over.
+	var unlisted []string
+	for k, a := range target {
+		if _, ok := libraries[k]; !ok && (len(a.Runtime) > 0 || len(a.RuntimeTargets) > 0 || len(a.Native) > 0) {
+			unlisted = append(unlisted, k)
+		}
+	}
+	stats.Components += len(unlisted)
+	stats.SkippedNoVersion += len(unlisted)
 	return pkgs, stats, nil
 }
 
