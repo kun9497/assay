@@ -152,11 +152,13 @@ the DB and signing key. `--config none` prevents a checkout's `.assay.yaml` from
 could not run or its result is incomplete, and it outranks `1`: a report that exits 2 can
 still hold findings, so keep `assay-report.json` when the step fails.
 
-**Listing what was scanned.** Add `--list-all-pkgs` to a JSON scan to see every package the
-scan handed to the matcher, with or without a finding:
+**Listing what was scanned.** Add `--list-all-pkgs` to the CI command above to see every
+package the scan handed to the matcher, with or without a finding. The flag changes no finding
+and no exit code, so the gates stay as they were:
 
 ```sh
-assay scan "$IMAGE" --output json --list-all-pkgs > assay-report.json
+assay scan "$IMAGE" --platform linux/amd64 --config none \
+  --fail-on high --fail-on-incomplete --output json --list-all-pkgs > assay-report.json
 ```
 
 `packages[]` then holds each package's name, version, ecosystem, purl and the files it was

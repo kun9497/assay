@@ -146,11 +146,12 @@ assay scan "$IMAGE" --platform linux/amd64 --config none \
 불완전하다는 뜻이며 `1`보다 우선합니다. 종료 코드 2로 끝난 보고서에도 탐지 결과가 들어 있을 수 있으므로,
 단계가 실패해도 `assay-report.json`을 보관하세요.
 
-**스캔한 것 나열하기.** JSON 스캔에 `--list-all-pkgs`를 더하면 스캔이 매처에 넘긴 모든 패키지를, 탐지
-결과가 있든 없든 볼 수 있습니다.
+**스캔한 것 나열하기.** 위 CI 명령에 `--list-all-pkgs`를 더하면 스캔이 매처에 넘긴 모든 패키지를, 탐지
+결과가 있든 없든 볼 수 있습니다. 이 플래그는 탐지 결과도 종료 코드도 바꾸지 않으므로 게이트는 그대로입니다.
 
 ```sh
-assay scan "$IMAGE" --output json --list-all-pkgs > assay-report.json
+assay scan "$IMAGE" --platform linux/amd64 --config none \
+  --fail-on high --fail-on-incomplete --output json --list-all-pkgs > assay-report.json
 ```
 
 그러면 `packages[]`에 패키지마다 이름, 버전, ecosystem, purl, 그리고 그것을 읽은 파일이 담깁니다. DB와 비교한

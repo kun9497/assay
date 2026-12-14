@@ -240,7 +240,7 @@ jobs:
           mkdir -p ./scanner-diff-capture
           # Disk headroom on the nightly runner is unmeasured: this job now
           # holds the seed, the candidate, the tracker spool, two scanner
-          # databases and 25 image pulls. Printed so the first gated run
+          # databases and 30 image pulls. Printed so the first gated run
           # records the number instead of a human guessing it.
           df -h . | tail -1
           ./bin/scandiff -regressions-only \

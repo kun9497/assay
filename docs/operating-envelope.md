@@ -166,7 +166,7 @@ temporarily needs room for both the old and new DB files.
 **Peak RSS has not been measured.** No number on this page is a measured resident-set size,
 and none should be inferred from the bounds above: the bounds are ceilings on input, not on
 the process. The measurement belongs on the weekly scanner-differential runner
-(`.github/workflows/scanner-diff.yml`, `cmd/scandiff`), which already scans 26 pinned images
+(`.github/workflows/scanner-diff.yml`, `cmd/scandiff`), which already scans 30 pinned images
 every week and is the one place a per-target peak can be recorded against a known input. Until
 it exists, a deployment sets its memory limit from its own measurement on its own targets —
 and reads a kill under that limit the way section 5 describes. The Go runtime's `GOMEMLIMIT`

@@ -66,8 +66,8 @@ jobs:
       # version below.
       GRYPE_CHECK_FOR_APP_UPDATE: "false"
       # trivy prints a one-time notice about its VEX handling on every
-      # invocation unless this is set; with 18 targets running trivy, that
-      # notice would otherwise repeat 18 times in the log for no benefit --
+      # invocation unless this is set; with 22 targets running trivy, that
+      # notice would otherwise repeat 22 times in the log for no benefit --
       # this workflow does not consume VEX at all (see D104's OpenVEX
       # support, which lives on the assay side, not trivy's).
       TRIVY_DISABLE_VEX_NOTICE: "true"
