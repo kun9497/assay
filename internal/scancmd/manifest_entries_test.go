@@ -302,3 +302,22 @@ func TestRun_AnOSRecordWithNoVersionIsOneSkip(t *testing.T) {
 		}
 	}
 }
+
+// A record with no version is not evaluated, and still owns its files: the
+// Python distribution its dpkg list names stays the OS inventory's (D178),
+// where handing the probes only the versioned records read it a second
+// time, as an application package of its own.
+func TestRun_AnOSRecordWithNoVersionStillOwnsItsFiles(t *testing.T) {
+	const meta = "usr/lib/python3/dist-packages/requests-2.25.0.dist-info/METADATA"
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseDebian12)},
+		{name: dpkgDBPath, body: []byte("Package: python3-requests\nStatus: install ok installed\nArchitecture: all\n\n")},
+		{name: "var/lib/dpkg/info/python3-requests.list", body: []byte("/.\n/usr/lib/python3/dist-packages/requests-2.25.0.dist-info\n/" + meta + "\n")},
+		{name: meta, body: []byte("Metadata-Version: 2.1\nName: requests\nVersion: 2.25.0\n")},
+	})
+	code, doc, stderr := scanEntries(t, entriesDB(t), "docker-archive:"+tarPath)
+	if s := doc.Summary; code != 2 || s.Components != 1 || s.NotEvaluated != 1 || s.Evaluated != 0 {
+		t.Errorf("exit %d, summary %+v; want exit 2 and the one record, not evaluated, alone\n%s", code, s, stderr)
+	}
+}
