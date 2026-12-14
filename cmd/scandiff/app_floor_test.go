@@ -33,7 +33,9 @@ func runOfflineMode(t *testing.T, target Target, assayBytes []byte, regressionsO
 // a minApplicationPackages floor holds it with the coverage its 2026-11-09
 // weekly capture measured, and breaches it in BOTH modes once the npm and Go
 // rows are gone -- the QA's "without-go-npm" variant, which the gate judged
-// ok in both modes before D167. Only this floor's line is asserted: the
+// ok in both modes before D167. Since R8 (2026-12-14) every probed
+// ecosystem's rows are removed, not npm's and Go's alone, and the table holds
+// the five targets R8 floored. Only this floor's line is asserted: the
 // synthetic document holds no findings, so the finding floors breach on
 // their own, which is not what this test is about.
 func TestCommittedTargets_ApplicationPackageFloors(t *testing.T) {
@@ -42,6 +44,13 @@ func TestCommittedTargets_ApplicationPackageFloors(t *testing.T) {
 		"bci156":              {{Ecosystem: "Go", Packages: 1}, {Ecosystem: "SUSE:15.6", Packages: 120}},
 		"archlinux":           {{Ecosystem: "Go", Packages: 3}, {Ecosystem: "Arch:rolling", Packages: 130}},
 		"cleanstart-postgres": {{Ecosystem: "Go", Packages: 3}, {Ecosystem: "CleanStart", Packages: 40}},
+		// R8, 2026-12-14: bitnami-legacy-pg from the 2026-12-14 capture, the
+		// four new targets from their first live run.
+		"bitnami-legacy-pg": {{Ecosystem: "Bitnami", Packages: 18}, {Ecosystem: "Debian:12", Packages: 114}, {Ecosystem: "Maven", Packages: 3}},
+		"fluentd":           {{Ecosystem: "Alpine:v3.19", Packages: 28}, {Ecosystem: "RubyGems", Packages: 31}},
+		"phpmyadmin":        {{Ecosystem: "Alpine:v3.21", Packages: 88}, {Ecosystem: "Packagist", Packages: 56}, {Ecosystem: "npm", Packages: 1}},
+		"mealie":            {{Ecosystem: "Debian:12", Packages: 118}, {Ecosystem: "Go", Packages: 1}, {Ecosystem: "PyPI", Packages: 135}},
+		"kavita":            {{Ecosystem: "NuGet", Packages: 85}, {Ecosystem: "Ubuntu:20.04:LTS", Packages: 166}},
 	}
 	targets, err := loadTargets("../../.github/scanner-diff-targets.json")
 	if err != nil {
@@ -61,7 +70,7 @@ func TestCommittedTargets_ApplicationPackageFloors(t *testing.T) {
 		tg.Trivy = nil
 		var osOnly []assayCoverage
 		for _, c := range cov {
-			if c.Ecosystem != "npm" && c.Ecosystem != "Go" {
+			if !probedEcosystems[c.Ecosystem] {
 				osOnly = append(osOnly, c)
 			}
 		}
@@ -78,7 +87,7 @@ func TestCommittedTargets_ApplicationPackageFloors(t *testing.T) {
 		}
 	}
 	if floored != len(measured) {
-		t.Errorf("%d targets carry a minApplicationPackages floor, want %d (ubi8n18 npm, and the three Go targets)", floored, len(measured))
+		t.Errorf("%d targets carry a minApplicationPackages floor, want %d (one per entry of the measured table)", floored, len(measured))
 	}
 }
 

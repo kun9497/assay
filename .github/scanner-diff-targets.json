@@ -291,7 +291,8 @@
       "minFindings": 422,
       "maxFindings": 994
     },
-    "maxIncompleteChecks": 1
+    "maxIncompleteChecks": 1,
+    "minApplicationPackages": {"Maven": 1}
   },
   {
     "name": "cleanstart-postgres",
@@ -333,5 +334,70 @@
       "maxFindings": 88
     },
     "minComponents": 90
+  },
+  {
+    "name": "fluentd",
+    "tag": "fluent/fluentd:v1.16.5-1.0",
+    "ref": "mirror.gcr.io/fluent/fluentd@sha256:e9f2dc78e476d0368b2f9ab40e0ac0d6a29104075cefbb84dee54913f589b75d",
+    "minAgree": 42,
+    "minFindings": 43,
+    "maxFindings": 102,
+    "maxAssayOnlyFixed": 26,
+    "maxNotEvaluated": 2,
+    "maxTargetIncomplete": 2,
+    "minApplicationPackages": {"RubyGems": 15},
+    "trivy": {
+      "minAgree": 42,
+      "minFindings": 42,
+      "maxFindings": 100
+    }
+  },
+  {
+    "name": "phpmyadmin",
+    "tag": "phpmyadmin:5.2.1-fpm-alpine",
+    "ref": "mirror.gcr.io/library/phpmyadmin@sha256:600514171e264a2d447a7c136f0b88a21e3211e195f38f8d4160eca6e7f02ce8",
+    "minAgree": 272,
+    "minFindings": 277,
+    "maxFindings": 652,
+    "maxAssayOnlyFixed": 30,
+    "maxGrypeOnlyApp": {"binary": 184},
+    "minApplicationPackages": {"Packagist": 28},
+    "trivy": {
+      "minAgree": 277,
+      "minFindings": 289,
+      "maxFindings": 682
+    }
+  },
+  {
+    "name": "mealie",
+    "tag": "mealie-recipes/mealie:v1.4.0",
+    "ref": "ghcr.io/mealie-recipes/mealie@sha256:b56da41cf17850ede8557a60ff4041843b943fb473d6c9c1a020718490988e52",
+    "minAgree": 763,
+    "minFindings": 882,
+    "maxFindings": 2076,
+    "maxAssayOnlyFixed": 262,
+    "maxGrypeOnlyApp": {"binary": 172},
+    "minApplicationPackages": {"PyPI": 67},
+    "trivy": {
+      "minAgree": 779,
+      "minFindings": 779,
+      "maxFindings": 1834
+    }
+  },
+  {
+    "name": "kavita",
+    "tag": "kareadita/kavita:0.8.0",
+    "ref": "ghcr.io/kareadita/kavita@sha256:bd163e1051da7d2d64b52485bca1f35860340766bde7a19d2adf226ab2e680c0",
+    "minAgree": 133,
+    "minFindings": 1090,
+    "maxFindings": 2566,
+    "maxAssayOnlyFixed": 2252,
+    "maxGrypeOnlyApp": {"binary": 274},
+    "minApplicationPackages": {"NuGet": 42},
+    "trivy": {
+      "minAgree": 1045,
+      "minFindings": 1045,
+      "maxFindings": 2460
+    }
   }
 ]
