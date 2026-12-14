@@ -107,6 +107,15 @@ func TestMatch_D195_AnotherSystemsArchitectureDecidesNothing(t *testing.T) {
 		"its own word against its system's":      {[]pkgmeta.Package{zlib("aarch64"), wolfi("busybox", "x86_64")}, []string{"CGA-zlib-arm"}},
 		"two systems under one key":              {[]pkgmeta.Package{zlib(""), wolfi("a", "x86_64"), wolfi("b", "aarch64"), wolfi("c", "x86_64")}, both},
 		"a CPU no record names":                  {[]pkgmeta.Package{zlib("s390x")}, nil},
+		// The key, not the package format and not the distribution's
+		// family: another apk distribution is another system, and so is
+		// another release of the same one.
+		"beside an Alpine apk built for aarch64": {[]pkgmeta.Package{zlib(""), {Name: "busybox", Version: "1-r0", Type: "apk", Ecosystem: "Alpine:v3.19", Arch: "aarch64"}}, both},
+		"beside a keyless package with a CPU":    {[]pkgmeta.Package{zlib(""), {Name: "x", Version: "1", Type: "apk", Arch: "aarch64"}}, both},
+		// A package the scan does not judge names no system.
+		"beside an unevaluable package of its key": {[]pkgmeta.Package{zlib(""), {Name: "busybox", Version: "1-r0", Type: "apk", Ecosystem: "Wolfi", Arch: "aarch64", Unevaluable: "its purl repeats arch"}}, both},
+		"beside one whose OS evidence conflicts":   {[]pkgmeta.Package{zlib(""), {Name: "busybox", Version: "1-r0", Type: "apk", Ecosystem: "Wolfi", Arch: "aarch64", OSConflict: "two releases"}}, both},
+		"a purl that states two architectures":     {[]pkgmeta.Package{{Name: "zlib", Version: "1.2.13-r0", Type: "apk", Ecosystem: "Wolfi", PURL: "pkg:apk/wolfi/zlib@1.2.13-r0?arch=aarch64&arch=x86_64"}}, both},
 	} {
 		res, err := New(st).Match(pkgmeta.Target{Packages: tc.pkgs})
 		if err != nil {
@@ -122,6 +131,26 @@ func TestMatch_D195_AnotherSystemsArchitectureDecidesNothing(t *testing.T) {
 				t.Errorf("%s: zlib skipped (%s); it is evaluated", name, s.Reason)
 			}
 		}
+	}
+}
+
+// One release of a distribution is one system: an Oracle Linux 8 package
+// built for aarch64 does not make an Oracle Linux 9 noarch package's system
+// aarch64. Keyed by the family before the colon, it did.
+func TestMatch_D195_AnotherReleaseIsAnotherSystem(t *testing.T) {
+	adv := advisory.Advisory{ID: "ELSA-2026-0001", Kind: advisory.KindVulnerability, Database: "ELSA",
+		Affected: []advisory.Affected{{Ecosystem: "Oracle Linux:9", Name: "kernel-doc", Arches: []string{"x86_64"},
+			Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "0:5.14.0-2.el9"}}}}}}}
+	st := fakeStore{covers: []string{"Oracle Linux:8", "Oracle Linux:9"}, byKey: map[string][]advisory.Advisory{"Oracle Linux:9\x00kernel-doc": {adv}}}
+	res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{
+		{Name: "kernel-doc", Version: "5.14.0-1.el9", Type: "rpm", Ecosystem: "Oracle Linux:9", Arch: "noarch"},
+		{Name: "bash", Version: "4.4-1.el8", Type: "rpm", Ecosystem: "Oracle Linux:8", Arch: "aarch64"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 {
+		t.Errorf("%d findings, want the Oracle Linux 9 record: the aarch64 package is Oracle Linux 8's", len(res.Findings))
 	}
 }
 

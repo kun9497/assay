@@ -197,8 +197,9 @@ All notable changes to this project are documented here. The format follows
   `--fail-on high --fail-on-incomplete`. Only a word that names a CPU counts now, and only
   for packages under the same ecosystem key.
   - Affected inputs are SBOMs where such a package states no CPU of its own (`noarch`, or a
-    purl with no `arch`) beside a component of another distribution or ecosystem that
-    carries an architecture word. Image scans were not affected through application packages.
+    purl with no `arch`) beside a component that carries an architecture word its records
+    do not name: `all`, `any`, or another CPU on a package of another distribution or
+    ecosystem. Image scans were not affected through application packages.
   - Released binaries are affected for Oracle Linux with any database, and for Chainguard
     and Wolfi with a database published since 2026-12-11. Until you upgrade, scan such an
     SBOM one distribution at a time, or scan the image.

@@ -11846,26 +11846,38 @@ Wolfi (352,054) and Oracle Linux (113,527). No other family's findings can be af
 image scan was not affected through application packages: no application cataloger writes a
 package architecture. The inputs that were affected are SBOMs in which an Oracle,
 Chainguard or Wolfi package states no CPU of its own (`noarch`, or a purl with no `arch`)
-beside a component of another key carrying a word the old rule took for a CPU: an Oracle
-Linux 9 `kernel-doc` went from 105 findings to none beside the same `tzdata`.
+beside any component, of another key or its own, carrying a word the old rule took for a
+CPU and its records do not name: an Oracle Linux 9 `kernel-doc` went from 105 findings to
+none beside the same `tzdata`, and a Wolfi `zlib` lost its ten beside a Wolfi `busybox`
+written with `arch=all`. A package whose own word is such a word lost its findings alone.
 
 **Released versions.** The gate shipped in v0.20.0, so v0.20.0 to v0.21.2 have this defect
 for Oracle Linux with any database, and for Chainguard and Wolfi with a database published
-since 2026-12-11, when D184's scopes first reached the artifact. Pinning an older binary
-does not avoid it. Until the fixed release, such an SBOM is scanned one distribution at a
-time, or the image is scanned in place of its SBOM.
+since 2026-12-11, when D184's scopes first reached the artifact. A binary older than
+v0.20.0 has no gate and applies every architecture's record. Until the fixed release, such
+an SBOM is scanned one distribution at a time, or the image is scanned in place of its SBOM.
 
 **Gives up, stated.** A package whose word is a CPU this list does not hold is treated as
 unstated and keeps every architecture's record: at worst a finding the vendor states for
 another architecture. An image whose OS packages name no CPU at all (every one `noarch`)
 keeps both architectures' records, although the scan knows the platform it pulled (D119);
 using the platform as the fallback was not built. A key naming two CPUs, as a merged SBOM
-of two images does, keeps both.
+of two images does, keeps both. A package the scan does not judge (a contradictory purl,
+conflicting OS evidence) names no system, and a purl stating `arch` twice states none.
 
 **Tests.** `TestMatch_D195_AnotherSystemsArchitectureDecidesNothing` drives `Match` over
-fifteen inventories; `TestDecisiveArch` holds the word list. Seventeen mutations: fifteen
-caught, and the two survivors were rules this change had added without a need, which were
-removed.
+twenty inventories, `TestMatch_D195_AnotherReleaseIsAnotherSystem` holds the key against
+the distribution's family, and `TestDecisiveArch` holds the word list. Seventeen mutations
+at first: fifteen caught, and the two survivors were rules this change had added without a
+need, which were removed.
+
+**What the branch review changed.** The first build let a package the scan refuses to judge
+still name its key's system: a purl stating `arch` twice put its first value there, and a
+neighbour lost half its findings, a different half on the other order. The tests could not
+tell the ecosystem key from the package format or from the distribution's family, since
+every other-system row differed in all three. The text said an older binary does not avoid
+the defect, which is true only from v0.20.0, and described the affected inputs as mixed
+ones only.
 
 ## 6. Benchmarking notes
 

@@ -26,7 +26,9 @@ func packageArch(p pkgmeta.Package) string {
 		return ""
 	}
 	u, err := pkgmeta.ParsePURL(p.PURL)
-	if err != nil {
+	if err != nil || slices.Contains(u.Conflicting, "arch") {
+		// A purl that states arch twice with different values states
+		// none: which one Qualifiers holds is the order they came in.
 		return ""
 	}
 	return canonArch(strings.ToLower(u.Qualifiers["arch"]))
@@ -100,6 +102,13 @@ func inventoryArches(pkgs []pkgmeta.Package) map[string]string {
 	found := map[string]string{}
 	mixed := map[string]bool{}
 	for _, p := range pkgs {
+		// A package the scan will not judge names no system either: one
+		// whose purl is contradictory, or whose OS evidence is (branch
+		// review: such a package's first-written arch halved a
+		// neighbour's findings, and the other half on the other order).
+		if p.Unevaluable != "" || p.OSConflict != "" {
+			continue
+		}
 		a := packageArch(p)
 		if !decisiveArch(a) || mixed[p.Ecosystem] {
 			continue
