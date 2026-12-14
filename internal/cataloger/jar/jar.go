@@ -84,17 +84,64 @@ const (
 // The size comes from the open handle rather than a Stat of the name, so the
 // file measured is the file read.
 func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
+	pkgs, stats, _, err := ParseNamed(path)
+	return pkgs, stats, err
+}
+
+// Unidentified is one thing an archive holds that the reader counted and
+// could not name as a Maven package (D196): the archive itself, a nested
+// archive, or a pom.properties entry. One per unit of Stats.SkippedNoVersion,
+// which until D196 was all the report had of them: 38 on keycloak, and no
+// way to learn which 38.
+type Unidentified struct {
+	// Path is the archive the scan was given, as the caller named it.
+	Path string
+	// Entry is the unit inside it, each nesting level joined by the
+	// location separator; empty when the unit is the archive itself.
+	Entry string
+	// Reason is one of the Reason constants.
+	Reason string
+}
+
+// Why a unit has no Maven identity. A closed list: a renderer words each.
+const (
+	// ReasonNoPomProperties: the archive has no META-INF/maven/**/pom.properties.
+	ReasonNoPomProperties = "no-pom-properties"
+	// ReasonPomUnreadable: a pom.properties entry could not be read (its
+	// size or checksum is not what the archive states, or it is over a limit).
+	ReasonPomUnreadable = "pom-properties-unreadable"
+	// ReasonPomInvalid: a pom.properties the JVM itself refuses to load.
+	ReasonPomInvalid = "pom-properties-invalid"
+	// ReasonPomIncomplete: a pom.properties without groupId, artifactId or version.
+	ReasonPomIncomplete = "pom-properties-incomplete"
+	// ReasonNestedUnreadable: a nested archive could not be read or is no whole zip.
+	ReasonNestedUnreadable = "nested-archive-unreadable"
+	// ReasonNestedTooDeep: a nested archive below the depth the reader descends to.
+	ReasonNestedTooDeep = "nested-archive-too-deep"
+)
+
+// ParseNamed is Parse with each counted skip named: one Unidentified per
+// unit of the returned Stats.SkippedNoVersion, in the order they were met.
+func ParseNamed(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Unidentified, error) {
+	pkgs, stats, unid, err := parseNamed(path)
+	if err != nil {
+		return nil, cyclonedx.Stats{}, nil, err
+	}
+	return pkgs, stats, unid, nil
+}
+
+func parseNamed(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Unidentified, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, fmt.Errorf("open %s: %w", path, err)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, cyclonedx.Stats{}, fmt.Errorf("open %s: %w", path, err)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	if info.Size() > source.MaxFileBytes {
-		return nil, cyclonedx.Stats{}, source.FileLimitError(path)
+		return nil, cyclonedx.Stats{}, nil, source.FileLimitError(path)
 	}
 	// source.OpenZip, not zip.NewReader: archive/zip believes the first end
 	// record it meets in the last 64 KiB, and a truncated jar whose last entry
@@ -102,7 +149,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	// itself missing, exit 0 (QA 2026-12-04 L6).
 	zr, err := source.OpenZip(f, info.Size())
 	if err != nil {
-		return nil, cyclonedx.Stats{}, fmt.Errorf("open %s: %w", path, err)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 
 	p := newParser(path)
@@ -112,7 +159,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		// other refusal here exists to avoid (D112's own reasoning for exit 2
 		// over a skip), and the caller already treats a Parse error as the
 		// whole archive unread.
-		return nil, cyclonedx.Stats{}, err
+		return nil, cyclonedx.Stats{}, nil, err
 	}
 
 	sortPackages(p.pkgs)
@@ -127,7 +174,16 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 			}
 		}
 	}
-	return p.pkgs, p.stats, nil
+	return p.pkgs, p.stats, p.unid, nil
+}
+
+// skip counts one unit the reader could not name and records which: at is
+// the unit's location, the archive's path or that path, the separator and
+// the entry.
+func (p *parser) skip(at, reason string) {
+	p.stats.SkippedNoVersion++
+	entry := strings.TrimPrefix(strings.TrimPrefix(at, p.path), jarLocationSeparator)
+	p.unid = append(p.unid, Unidentified{Path: p.path, Entry: entry, Reason: reason})
 }
 
 // parser is the state of one Parse call: what it has found, and how much it
@@ -139,6 +195,8 @@ type parser struct {
 	path  string
 	pkgs  []pkgmeta.Package
 	stats cyclonedx.Stats
+	// unid names each unit of stats.SkippedNoVersion (D196).
+	unid []Unidentified
 	// budget is the decompressed bytes this parse may still read, across
 	// every entry at every depth (QA 2026-11-02). readEntry bounds each entry
 	// at source.MaxFileBytes, and that bound alone let an archive of many
@@ -210,7 +268,7 @@ func (p *parser) parseArchive(zr *zip.Reader, location string, depth int) error 
 		// out to hold nothing recognizable must look different in Stats from
 		// one that was never opened.
 		p.stats.Components++
-		p.stats.SkippedNoVersion++
+		p.skip(location, ReasonNoPomProperties)
 	}
 	return nil
 }
@@ -235,9 +293,10 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		// f.Name is one level past maxNestedDepth from location — named in
 		// this comment rather than in Stats because cyclonedx.Stats (D70's
 		// fixed Parse signature) carries only counts, no per-entry detail;
-		// the count itself is what reaches the report.
+		// the count itself is what reaches the report. (Since D196 the
+		// entry is named beside the count: parser.skip.)
 		p.stats.Components++
-		p.stats.SkippedNoVersion++
+		p.skip(location+jarLocationSeparator+f.Name, ReasonNestedTooDeep)
 		return nil
 	}
 
@@ -253,7 +312,7 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		// treatment as a nested archive with no pom.properties, because from
 		// here nothing more can be said about what it contains.
 		p.stats.Components++
-		p.stats.SkippedNoVersion++
+		p.skip(location+jarLocationSeparator+f.Name, ReasonNestedUnreadable)
 		return nil
 	}
 
@@ -271,7 +330,7 @@ func (p *parser) nestedFrom(data []byte, name, location string, depth int) error
 	if err != nil {
 		// name ends .jar or .war but is not actually a readable, whole zip.
 		p.stats.Components++
-		p.stats.SkippedNoVersion++
+		p.skip(location+jarLocationSeparator+name, ReasonNestedUnreadable)
 		return nil
 	}
 
@@ -293,18 +352,18 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		// Unreadable or larger than the cap: the identity cannot be trusted,
 		// so this is a skip rather than a guess — the same rule a missing key
 		// gets below.
-		p.stats.SkippedNoVersion++
+		p.skip(location+jarLocationSeparator+f.Name, ReasonPomUnreadable)
 		return nil
 	}
 
-	p.componentFrom(data, location)
+	p.componentFrom(data, location, f.Name)
 	return nil
 }
 
 // componentFrom is addComponent after the read: the identity one
 // pom.properties' bytes state, or a counted skip. The caller has counted
 // the component. Shared with the stream reader (D193).
-func (p *parser) componentFrom(data []byte, location string) {
+func (p *parser) componentFrom(data []byte, location, entry string) {
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -312,8 +371,8 @@ func (p *parser) componentFrom(data []byte, location string) {
 		// (Dropping this check is an equivalent mutation, verified: a
 		// refused file returns a nil map, so the missing-key skip below
 		// counts it the same. It is kept so the refusal does not rest on
-		// that.)
-		p.stats.SkippedNoVersion++
+		// that. Since D196 it also says which of the two it was.)
+		p.skip(location+jarLocationSeparator+entry, ReasonPomInvalid)
 		return
 	}
 	groupID := props["groupId"]
@@ -323,7 +382,7 @@ func (p *parser) componentFrom(data []byte, location string) {
 		// D70: never partially guess an identity from two of the three keys.
 		// A pom.properties missing one is counted and skipped, not patched
 		// with a fabricated value.
-		p.stats.SkippedNoVersion++
+		p.skip(location+jarLocationSeparator+entry, ReasonPomIncomplete)
 		return
 	}
 
