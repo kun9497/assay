@@ -102,6 +102,10 @@ type Manifests struct {
 	// into Unread would say the file went unread, which is the opposite of
 	// what happened and would hide the packages it did yield.
 	Unusable []Unusable
+	// UnidentifiedArchives names what the Java archives hold that could not
+	// be named as a Maven package (D196), one per counted skip, each under
+	// its archive's path relative to the root.
+	UnidentifiedArchives []jar.Unidentified
 	// Local is every npm workspace link a lockfile was confirmed to point
 	// at a directory of this project (QA 2026-12-04, the B5 follow-up). It
 	// is a fourth state, and informational: the link is project code, so it
@@ -219,6 +223,17 @@ func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 		if u != nil {
 			found.Unread = append(found.Unread, *u)
 			continue
+		}
+		if m.Kind == KindJarArchive {
+			// Read a second time for the names alone: parseManifest's
+			// signature is every cataloger's, and one archive in a tree is
+			// read in milliseconds. The counts are the first read's.
+			if _, _, unid, err := jar.ParseNamed(filepath.Join(root, filepath.FromSlash(m.Path))); err == nil {
+				for _, x := range unid {
+					x.Path = m.Path
+					found.UnidentifiedArchives = append(found.UnidentifiedArchives, x)
+				}
+			}
 		}
 		for _, x := range un {
 			if x.linkTarget != "" {

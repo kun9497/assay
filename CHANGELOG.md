@@ -39,7 +39,11 @@ All notable changes to this project are documented here. The format follows
     were none.
   - An archive with no `pom.properties` is counted as not evaluated, as in a `dir:` scan: 38
     of keycloak's 381. `--fail-on-incomplete` and `=target` exit 2 on such an image. No
-    identity is guessed from a file name.
+    identity is guessed from a file name. The JSON report's `unidentifiedArchives[]` names
+    each one with its reason (D196, below).
+  - A pipeline on `--fail-on-incomplete` that scans a Java image can newly exit 2. Exit 2
+    does not mean nothing was found: the report still holds every finding, so keep the
+    JSON on failure too.
   - An archive that cannot be read front to back (a launch script in front of it, a damaged
     one) is listed in `unread[]`.
   - `inventoryScope.applicationScope[]`: the Maven record is `read`, `none` or `partial`,
@@ -60,6 +64,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The report names each Java archive it could not identify, and why (D196). JSON
+  `schemaVersion` 39, additive.** `unidentifiedArchives[]` holds one record per archive,
+  nested archive or `pom.properties` that was read and could not be named as a Maven
+  package: `path`, `entry` (inside the archive, when it is not the archive itself),
+  `reason` and, for an image, `layerDigest`. The six reasons are listed in
+  `docs/compatibility.md`. They were already counted in `summary.notEvaluated`; the list
+  adds no count and changes no exit code. An image, a directory and a single jar report
+  theirs alike. The table prints up to ten, and SARIF carries the same lines.
 - **`scan --list-all-pkgs`: the JSON report can list every package the scan cataloged
   (D194). JSON `schemaVersion` 38, additive.** With `--output json`, the report gains
   `packages[]`: each package the scan handed to the matcher, a finding or not, with its

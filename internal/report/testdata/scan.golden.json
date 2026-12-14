@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 38,
+  "schemaVersion": 39,
   "findings": [
     {
       "package": {
@@ -188,6 +188,7 @@
   "suppressed": [],
   "notApplicable": [],
   "unread": [],
+  "unidentifiedArchives": [],
   "summary": {
     "components": 6,
     "evaluated": 4,

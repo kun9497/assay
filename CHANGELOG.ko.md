@@ -38,7 +38,11 @@
     finding이 228개(critical 6개, high 93개) 생깁니다.
   - `pom.properties`가 없는 아카이브는 `dir:` 스캔에서처럼 평가하지 않은 것으로 셉니다. keycloak의 381개
     중 38개입니다. 이런 이미지에서 `--fail-on-incomplete`와 `=target`은 exit 2입니다. 파일 이름에서
-    신원을 추측하지 않습니다.
+    신원을 추측하지 않습니다. JSON 보고서의 `unidentifiedArchives[]`가 각각을 이유와 함께 이름
+    붙입니다(D196, 아래).
+  - Java 이미지를 스캔하며 `--fail-on-incomplete`를 거는 파이프라인이 새로 exit 2가 될 수 있습니다. exit 2는
+    아무것도 찾지 못했다는 뜻이 아닙니다. 보고서에는 모든 finding이 그대로 있으므로, 실패했을 때도 JSON을
+    보관하세요.
   - 앞에서 뒤로 읽을 수 없는 아카이브(앞에 실행 스크립트가 붙은 것, 손상된 것)는 `unread[]`에 오릅니다.
   - `inventoryScope.applicationScope[]`: Maven 레코드는 `read`, `none`, `partial`이고, `archives`는 전과 같이
     이미지에 있는 Java 아카이브 전부를 세며, `unidentified`가 새로 생겼습니다.
@@ -56,6 +60,13 @@
 
 ### Added
 
+- **보고서는 식별하지 못한 Java 아카이브를 하나씩, 이유와 함께 이름 붙입니다(D196). JSON
+  `schemaVersion` 39, 추가적 변경.** `unidentifiedArchives[]`는 읽었으나 Maven 패키지로 이름 붙이지
+  못한 아카이브, 중첩 아카이브, `pom.properties`마다 레코드 하나를 담습니다: `path`, `entry`(아카이브
+  자신이 아닐 때 그 안의 단위), `reason`, 이미지라면 `layerDigest`. 여섯 가지 이유는
+  `docs/compatibility.md`에 나열되어 있습니다. 이것들은 이미 `summary.notEvaluated`에 세어져
+  있었으며, 목록은 개수를 더하지 않고 종료 코드를 바꾸지 않습니다. 이미지, 디렉터리, jar 하나가 같은 방식으로
+  자신의 것을 보고합니다. 표는 최대 열 개를 찍고, SARIF가 같은 줄을 담습니다.
 - **`scan --list-all-pkgs`: JSON 보고서가 스캔이 카탈로그한 모든 패키지를 나열할 수 있습니다(D194). JSON
   `schemaVersion` 38, 추가적 변경.** `--output json`에서 보고서에 `packages[]`가 생깁니다. 스캔이 매처에
   넘긴 패키지를 finding이 있든 없든 모두, 버전, purl, source, 위치와 함께 담습니다(매처가 비교하지 못한 패키지도 나열하며, `skipped[]`에도 있습니다). 기본은 꺼져

@@ -1218,6 +1218,11 @@ exited 0 while 24 findings went unmentioned.
 - [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
       measured 2026-12-11 and not built: it reaches 16 of 43 `(devel)` binaries, and the
       product version it reads is not always the module's (`docs/deferred-decisions.md`)
+- [x] Each Java archive the scan could not identify is named with its reason (D196) —
+      `unidentifiedArchives[]`, schema 39; the strict gate still exits 2 on one
+- [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm
+      root by what it is (D193 revised 2026-12-14) — mode 0755 in a bin directory and a
+      hardlink under `node_modules` had each made findings disappear with exit 0
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then
