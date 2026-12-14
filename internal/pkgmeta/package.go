@@ -36,6 +36,15 @@ type Package struct {
 	// DistroContext retains the local OS evidence separately from the (often
 	// coarser) advisory key. Only CycloneDX has nested OS declarations.
 	DistroContext DistroScope `json:"-"`
+	// System names the one system this package was listed under, where a
+	// document holds several: the operating-system component it sits
+	// beneath in a CycloneDX SBOM (D195 revised). Two packages share what
+	// one system has in common, its CPU architecture above all, only when
+	// System is equal; the value itself is the reader's own and means
+	// nothing else. "" is the target's one system: an image, a directory,
+	// a flat document. SystemUnknown is a package listed under more than
+	// one, which shares with nobody.
+	System string `json:"-"`
 	// OSConflict records why ambiguous or contradictory local OS evidence supplied
 	// no advisory key. Refreshing the database cannot resolve it.
 	OSConflict string `json:"-"`
@@ -263,3 +272,7 @@ func IsSourceRPMArch(arch string) bool {
 func EpochlessRPMFeed(eco string) bool {
 	return strings.HasPrefix(eco, "Azure Linux:") || strings.HasPrefix(eco, "Photon OS:")
 }
+
+// SystemUnknown is Package.System for a package the document lists under
+// more than one system: it is on none of them for certain.
+const SystemUnknown = "\x00more than one system"

@@ -12,6 +12,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -253,7 +254,7 @@ func catalogSubject(subject component, ctx osContext, target *pkgmeta.Target, st
 	if len(all.Packages) == base && pseudoSubjectShape(subject, subjectStats) {
 		subjectStats = Stats{} // a document root is not a counted skip
 	}
-	catalog(subject.Components, childContext(subject, ctx), &all, &subjectStats, own)
+	catalog(subject.Components, childContext(subject, ctx, -1), &all, &subjectStats, own)
 	subjectPackages := all.Packages[base:]
 	// Skips are counted here. Cataloged components are counted only when
 	// the merge retains a separate inventory entry.
@@ -952,6 +953,10 @@ func keepEvidence(kept *pkgmeta.Package, dropped pkgmeta.Package) {
 		kept.Unevaluable = dropped.Unevaluable
 	}
 	kept.AmbiguousOS = kept.AmbiguousOS || dropped.AmbiguousOS
+	// Listed under two systems, it is on neither for certain (D195).
+	if kept.System != dropped.System {
+		kept.System = pkgmeta.SystemUnknown
+	}
 	kept.DistroContext = kept.DistroContext.Merge(dropped.DistroContext)
 	// The keyed listing's key wins over an unkeyed twin's (indexOfPackage).
 	if kept.Ecosystem == "" && dropped.Ecosystem != "" {
@@ -1105,9 +1110,9 @@ func pseudoSubjectShape(subject component, scratch Stats) bool {
 // of catalogOne increments exactly one counter, which is what lets the report's
 // summary account for every component the document contained.
 func catalog(components []component, ctx osContext, target *pkgmeta.Target, stats *Stats, own ownReleases) {
-	for _, c := range components {
+	for i, c := range components {
 		catalogOne(c, ctx, target, stats, own)
-		catalog(c.Components, childContext(c, ctx), target, stats, own)
+		catalog(c.Components, childContext(c, ctx, i), target, stats, own)
 	}
 }
 
@@ -1226,6 +1231,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		upstream     string
 		moduleStream string
 		arch         string
+		// formatConflict is why a distro purl was keyed to nothing although
+		// a release was named for it (D198).
+		formatConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1254,6 +1262,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			return
 		}
 		eco = res.Ecosystem
+		formatConflict = res.FormatConflict
 		version = res.Version
 		source = res.Source
 		upstream = res.Upstream
@@ -1321,6 +1330,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		Ecosystem:     eco,
 		PURL:          c.PURL,
 		DistroContext: scope.ForInstallation(p.Qualifiers["distro"]),
+		System:        ctx.system,
 		Locations:     []pkgmeta.Location{loc},
 		Source:        source,
 		Upstream:      upstream,
@@ -1332,6 +1342,12 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	if eco == "" {
 		qualifier := pkgmeta.CanonicalDistroQualifier(p.Qualifiers["distro"])
 		switch {
+		case formatConflict != "":
+			// D198: the release named for it is not one its package format
+			// is judged under. Reported with that reason (D168's path), and
+			// before the cases below, which would call it a release with no
+			// advisory key or an ambiguous one.
+			pkg.OSConflict = formatConflict
 		case ctx.distro != nil && ctx.ecosystem == "" && ctx.distro.VersionID != "":
 			pkg.UncoveredRelease = releaseScope(ctx.distro).Qualifier
 		case ctx.uncoveredReleases[qualifier]:
@@ -1532,6 +1548,12 @@ type osContext struct {
 	// declaration contradicts itself, for the reason its unkeyed packages
 	// are reported with.
 	conflict string
+	// system names the operating-system component the branch sits beneath
+	// (pkgmeta.Package.System): "" at the document's own level, and a
+	// value of its own under each operating-system component that has
+	// children. Two such components are two systems even when they
+	// declare the same release.
+	system string
 }
 
 func (c osContext) scope() pkgmeta.DistroScope {
@@ -1703,7 +1725,19 @@ func contextFor(siblings []component, inherited osContext) osContext {
 // Debian declared at the top when there was one -- 51 false findings); an
 // OS declared among the children is nearer still and comes first
 // (contextFor).
-func childContext(parent component, inherited osContext) osContext {
+func childContext(parent component, inherited osContext, ordinal int) osContext {
+	system := inherited.system
+	if parent.Type == "operating-system" {
+		// Its own system, named by where it stands in the document: two
+		// declarations of one release are still two.
+		system = inherited.system + "/" + strconv.Itoa(ordinal)
+	}
+	out := childContextOf(parent, inherited)
+	out.system = system
+	return out
+}
+
+func childContextOf(parent component, inherited osContext) osContext {
 	// Only an OS that resolves to an ecosystem key overrides what the
 	// children inherit: one with no version, or a name no key is built for
 	// ("linux"), would leave them a distro with no key -- unkeyed, and with

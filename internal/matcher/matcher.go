@@ -833,7 +833,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 	sysArches := inventoryArches(t.Packages)
 	for pkgIndex, p := range t.Packages {
 		pkgArch := packageArch(p)
-		sysArch := sysArches[p.Ecosystem]
+		sysArch := sysArches[systemKey(p)]
+		if p.System == pkgmeta.SystemUnknown {
+			sysArch = ""
+		}
 		if p.OSConflict != "" {
 			res.Skipped = append(res.Skipped, Skipped{Package: p, Cause: SkipTarget,
 				Reason: p.OSConflict})
