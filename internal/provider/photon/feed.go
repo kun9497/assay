@@ -70,8 +70,11 @@ func distTagMajor(resVer string) (string, bool) {
 //
 // A Fixed row with no tag states no major and is counted, not refused: four
 // are real (gstreamer-plugins-base and -devel 1.22.7-2, CVE-2024-4453, in
-// both the 4.0 and 5.0 files). Not Affected rows carry res_ver "NA" and
-// are not read.
+// both the 4.0 and 5.0 files). Only Fixed rows are read, because only they
+// are stored: every Not Affected row measured carries res_ver "NA" (32,101
+// on 2026-12-14), and one that some day carried a version would still
+// produce no record under this key, so it is not a reason to fail the
+// nightly build.
 func checkDistTags(rows []row, maj Major, url string, st *stats) error {
 	want, _, _ := strings.Cut(maj.Version, ".")
 	other := 0

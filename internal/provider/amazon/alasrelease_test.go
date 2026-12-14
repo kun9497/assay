@@ -34,13 +34,16 @@ func TestALASRelease(t *testing.T) {
 }
 
 // An id with no ALAS namespace states no release: kept, and counted on the
-// summary line rather than refused or passed over silently.
+// summary line rather than refused or passed over silently. An update with
+// no id at all is not counted here; convertUpdate skips and counts it.
 func TestFetch_AnIDWithNoALASNamespaceIsCounted(t *testing.T) {
 	srv := repoServer(t, []updateFixture{
 		{id: "ALAS2-2026-0301", severity: "low",
 			pkgs: []pkgFixture{{name: "curl", epoch: "0", version: "8.0", release: "1.amzn2"}}},
 		{id: "XYZ-2026-0302", severity: "low",
 			pkgs: []pkgFixture{{name: "zlib", epoch: "0", version: "1.3", release: "1.amzn2"}}},
+		{id: "", severity: "low",
+			pkgs: []pkgFixture{{name: "bzip2", epoch: "0", version: "1.0", release: "1.amzn2"}}},
 	})
 	defer srv.Close()
 	var progress bytes.Buffer

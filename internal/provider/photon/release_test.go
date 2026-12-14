@@ -51,7 +51,9 @@ func TestFetch_AMajorsFileThatNamesAnotherMajorIsRefused(t *testing.T) {
 // before its tag, a Fixed row with no tag at all (gstreamer-plugins-base
 // 1.22.7-2 in both the 4.0 and 5.0 files), a tag-like string inside the
 // version that is not the trailing dist tag, and Not Affected rows, whose
-// res_ver is "NA". The untagged row is counted on the summary line.
+// res_ver is "NA" -- and one that carried another major's version would
+// still be stored nowhere, so it is not read either. The untagged row is
+// counted on the summary line.
 func TestFetch_RealDistTagShapesAreAccepted(t *testing.T) {
 	srv := photonServer(t, map[string][]rawRow{
 		"5.0": {
@@ -59,6 +61,7 @@ func TestFetch_RealDistTagShapesAreAccepted(t *testing.T) {
 			{CVEID: "CVE-2026-20012", Pkg: "gstreamer-plugins-base", ResVer: "1.22.7-2", Status: "Fixed"},
 			{CVEID: "CVE-2026-20013", Pkg: "demo", ResVer: "1.0.ph4-1.ph5", Status: "Fixed"},
 			{CVEID: "CVE-2026-20014", Pkg: "zlib", AffVer: "NA", ResVer: "NA", Status: "Not Affected"},
+			{CVEID: "CVE-2026-20015", Pkg: "zlib", ResVer: "1.3-1.ph4", Status: "Not Affected"},
 		},
 	}, nil)
 	defer srv.Close()
