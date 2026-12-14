@@ -84,9 +84,10 @@ type Read struct {
 	Components int
 	// SHA256 is the manifest file's content hash, for the scan's provenance
 	// record (D120): a lockfile changed in place produces different findings,
-	// and this is what tells the two runs' inputs apart. Empty only when the
-	// file could not be read a second time to hash it — it was parsed, so
-	// that is a file that changed or vanished in between.
+	// and this is what tells the two runs' inputs apart. It is the hash of
+	// the bytes the manifest's packages came from, taken in the same read
+	// (parseManifest), so it is never empty: a manifest whose hash could not
+	// be taken is unread, not read without one.
 	SHA256 string
 }
 
@@ -219,219 +220,223 @@ func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 	found.Unread = append(found.Unread, skipped...)
 
 	for _, m := range manifests {
-		pkgs, s, un, u := parseManifest(root, m)
+		r, u := parseManifest(root, m)
 		if u != nil {
 			found.Unread = append(found.Unread, *u)
 			continue
 		}
-		if m.Kind == KindJarArchive {
-			// Read a second time for the names alone: parseManifest's
-			// signature is every cataloger's, and one archive in a tree is
-			// read in milliseconds. The counts are the first read's.
-			if _, _, unid, err := jar.ParseNamed(filepath.Join(root, filepath.FromSlash(m.Path))); err == nil {
-				for _, x := range unid {
-					x.Path = m.Path
-					found.UnidentifiedArchives = append(found.UnidentifiedArchives, x)
-				}
-			}
+		for _, x := range r.unidentified {
+			x.Path = m.Path
+			found.UnidentifiedArchives = append(found.UnidentifiedArchives, x)
 		}
-		for _, x := range un {
+		for _, x := range r.unusable {
 			if x.linkTarget != "" {
 				found.Local = append(found.Local, LocalLink{Path: x.Path, Name: x.Line, Target: x.linkTarget, Reason: x.Reason})
 				continue
 			}
 			found.Unusable = append(found.Unusable, x)
 		}
-		found.Read = append(found.Read, Read{Path: m.Path, Kind: m.Kind, Components: s.Components,
-			SHA256: fileSHA256(filepath.Join(root, filepath.FromSlash(m.Path)))})
-		target.Packages = append(target.Packages, pkgs...)
-		addStats(&stats, s)
+		found.Read = append(found.Read, Read{Path: m.Path, Kind: m.Kind, Components: r.stats.Components, SHA256: r.sha256})
+		target.Packages = append(target.Packages, r.pkgs...)
+		addStats(&stats, r.stats)
 	}
 
 	sortPackages(target.Packages)
 	return target, stats, found, nil
 }
 
-// parseManifest dispatches one manifest to the cataloger for its Kind. It
-// returns either the packages that manifest produced (with stats non-zero
-// only on success), or a non-nil unread explaining why it was not cataloged
-// - never both. u == nil is what signals "cataloged", not len(pkgs) == 0:
-// a manifest can legitimately produce zero packages (an empty lockfile)
-// without being unread.
-//
-// The default case exists because Kind and this switch are two separate
-// declarations that nothing forces to stay in lockstep: walk.go's Kind enum
-// can grow a value this switch has no case for (a new manifest type Task 1
-// learns to recognize before this dispatch learns to read it, or simply a
-// typo in a future edit). Without a default, that manifest would vanish
-// silently - no packages, no Unread, no error - which is exactly the class
-// of silent false negative this whole slice exists to remove, reproduced
-// inside the slice's own dispatch code. Recording it as Unread instead keeps
-// it visible in the disclosure a reader actually sees.
-func parseManifest(root string, m Manifest) ([]pkgmeta.Package, cyclonedx.Stats, []Unusable, *Unread) {
-	full := filepath.Join(root, filepath.FromSlash(m.Path))
-	var unusable []Unusable
+// parsed is what one manifest's single read produced: its packages and
+// counts, the lines it could not use, the units of a Java archive it could not
+// name, and the SHA-256 of the bytes all of those came from.
+type parsed struct {
+	pkgs         []pkgmeta.Package
+	stats        cyclonedx.Stats
+	unusable     []Unusable
+	unidentified []jar.Unidentified
+	sha256       string
+}
 
-	switch m.Kind {
+// manifestFile is an open manifest. *os.File is one.
+type manifestFile interface {
+	jar.File
+	io.Closer
+}
+
+// openManifest opens a manifest, and readJar reads a Java archive from the
+// open file. Both are variables so a test can stand in a file whose bytes
+// change between two reads, the shape the D196 follow-up removed: a manifest
+// is opened once, and its packages, its counts, its unidentified list and its
+// recorded hash all come from that one open file.
+var (
+	openManifest = func(path string) (manifestFile, error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	}
+	readJar = jar.ReadOpen
+)
+
+// bytesParser parses one manifest kind from the bytes parseManifest read and
+// hashed. full is the manifest's path, which the cataloger stamps on its
+// packages and names in its errors; relPath is what relocate rewrites that to.
+type bytesParser func(full, relPath string, data []byte) (parsed, error)
+
+// skippedTo turns a cataloger's named skips into Unusable entries, so each arm
+// below does not spell the loop.
+func skippedTo[S any](relPath string, skipped []S, line func(S) (string, string, string)) []Unusable {
+	var out []Unusable
+	for _, sk := range skipped {
+		name, reason, link := line(sk)
+		out = append(out, Unusable{Path: relPath, Line: name, Reason: reason, linkTarget: link})
+	}
+	return out
+}
+
+// byteParsers is every manifest kind read as whole bytes. A kind in neither
+// this table nor parseManifest's two streamed arms (a Java archive, a pnpm
+// lockfile) is reported unread with no parser, before anything opens it.
+var byteParsers = map[Kind]bytesParser{
+	KindGoMod: func(full, rel string, data []byte) (parsed, error) {
+		// gomod.Parse takes the directory holding go.mod; ParseBytes takes the
+		// manifest's own path, which is the file just read.
+		t, s, err := gomod.ParseBytes(full, data)
+		relocate(t.Packages, rel)
+		return parsed{pkgs: t.Packages, stats: s}, err
+	},
+	// One arm for both: npm-shrinkwrap.json is package-lock.json's schema
+	// under another filename, so a second entry calling another parser would
+	// be two places to keep in step for no gain.
+	KindNPMLock:       npmBytes,
+	KindNPMShrinkwrap: npmBytes,
+	KindPoetryLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, skipped, err := poetrylock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk poetrylock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
+	},
+	// D38: read, but only the lines that name exactly one version. The rest
+	// are counted and named rather than guessed at — see the requirements
+	// package for why a fabricated version is worse than a refusal in both
+	// directions.
+	KindRequirements: func(full, rel string, data []byte) (parsed, error) {
+		t, s, un, err := requirements.ParseBytes(full, data)
+		relocate(t.Packages, rel)
+		return parsed{pkgs: t.Packages, stats: s, unusable: skippedTo(rel, un, func(u requirements.Unusable) (string, string, string) {
+			return u.Line, u.Reason, ""
+		})}, err
+	},
+	// yarnlock reads both dialects (D103): yarn v1's own grammar and yarn
+	// berry's YAML. What reaches Unread is a file it could not classify or
+	// could not decode at all, not "it was berry".
+	KindYarnLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, skipped, err := yarnlock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk yarnlock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
+	},
+	KindCargoLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, skipped, err := cargolock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk cargolock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
+	},
+	KindPipfileLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, err := pipfilelock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s}, err
+	},
+	KindUVLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, skipped, err := uvlock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk uvlock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
+	},
+	KindGemfileLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, err := gemlock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s}, err
+	},
+	KindComposerLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, skipped, err := composerlock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk composerlock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
+	},
+	KindNuGetLock: func(full, rel string, data []byte) (parsed, error) {
+		pkgs, s, err := nugetlock.ParseBytes(full, data)
+		relocate(pkgs, rel)
+		return parsed{pkgs: pkgs, stats: s}, err
+	},
+}
+
+func npmBytes(full, rel string, data []byte) (parsed, error) {
+	pkgs, s, skipped, err := npmlock.ParseBytes(full, data)
+	relocate(pkgs, rel)
+	return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk npmlock.Skipped) (string, string, string) {
+		return sk.Name, sk.Reason, sk.LinkTarget
+	})}, err
+}
+
+// openError words a failure to open or read a manifest as the cataloger's own
+// Parse worded it before parseManifest did the reading, so a reason a reader
+// or a test already knows stays the same: go.mod and requirements.txt say
+// which file they were reading, a Java archive says it was opening one, and
+// every other cataloger returned the os error as it was, which names the path.
+func openError(k Kind, full string, err error) error {
+	switch k {
 	case KindGoMod:
-		// gomod.Parse takes the directory holding go.mod, not the
-		// manifest's own path, unlike the other two catalogers below -
-		// the asymmetry the brief calls out. full is the manifest file
-		// itself, so its parent directory is what gomod.Parse wants.
-		t, s, perr := gomod.Parse(filepath.Dir(full))
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(t.Packages, m.Path)
-		return t.Packages, s, nil, nil
-
-	case KindNPMLock, KindNPMShrinkwrap:
-		// One arm for both: npm-shrinkwrap.json is package-lock.json's schema
-		// under another filename, so a second case calling the same parser
-		// would be two places to keep in step for no gain.
-		pkgs, s, skipped, perr := npmlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason, linkTarget: sk.LinkTarget})
-		}
-		return pkgs, s, unusable, nil
-
-	case KindPoetryLock:
-		pkgs, s, skipped, perr := poetrylock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
-
+		return fmt.Errorf("read go.mod: %w", err)
 	case KindRequirements:
-		// D38: read, but only the lines that name exactly one version. The
-		// rest are counted and named rather than guessed at — see the
-		// requirements package for why a fabricated version is worse than a
-		// refusal in both directions.
-		t, s, un, perr := requirements.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(t.Packages, m.Path)
-		for _, u := range un {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: u.Line, Reason: u.Reason})
-		}
-		return t.Packages, s, unusable, nil
-
-	case KindYarnLock:
-		// yarnlock.Parse reads both dialects now (D103): yarn v1's own
-		// grammar and yarn berry's YAML. What reaches Unread is a file this
-		// parser could not classify or could not decode at all - a v1 file
-		// with a truncated header, or a yarn.lock that is neither dialect -
-		// not "it was berry", which used to be the only reason this arm ever
-		// failed.
-		pkgs, s, skipped, perr := yarnlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
-
-	case KindCargoLock:
-		pkgs, s, skipped, perr := cargolock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
-
-	case KindPipfileLock:
-		pkgs, s, perr := pipfilelock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		return pkgs, s, nil, nil
-
-	case KindUVLock:
-		pkgs, s, skipped, perr := uvlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
-
-	case KindGemfileLock:
-		pkgs, s, perr := gemlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		return pkgs, s, nil, nil
-
-	case KindComposerLock:
-		pkgs, s, skipped, perr := composerlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
-
-	case KindNuGetLock:
-		pkgs, s, perr := nugetlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		return pkgs, s, nil, nil
-
+		return fmt.Errorf("read %s: %w", filepath.Base(full), err)
 	case KindJarArchive:
-		pkgs, s, perr := jar.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		// Not relocate(): jar.Parse can stamp a Location with more than the
-		// manifest path alone — a nested entry's composite
-		// "<jar path>!<inner path>" (jar.go's own doc comment on
-		// jarLocationSeparator) — and relocate() would flatten that suffix
-		// away entirely, exactly the loss its own doc comment warns a future
-		// caller about. relocateJar rewrites only the absolute prefix
-		// jar.Parse stamped, to this manifest's repo-relative path, and
-		// keeps whatever "!nested/entry" suffix follows it.
-		relocateJar(pkgs, full, m.Path)
-		return pkgs, s, nil, nil
+		return fmt.Errorf("open %s: %w", full, err)
+	}
+	return err
+}
 
-	case KindPnpmLock:
-		// D103: gopkg.in/yaml.v3 is already a direct dependency (the ignore
-		// file, D102), so reading pnpm's YAML lockfile is no longer the new
-		// dependency walk.go's Kind comment used to weigh against reading it
-		// at all.
-		pkgs, s, skipped, perr := pnpmlock.Parse(full)
-		if perr != nil {
-			return nil, cyclonedx.Stats{}, nil, &Unread{Path: m.Path, Reason: perr.Error(), Failed: true}
-		}
-		relocate(pkgs, m.Path)
-		for _, sk := range skipped {
-			unusable = append(unusable, Unusable{Path: m.Path, Line: sk.Name, Reason: sk.Reason})
-		}
-		return pkgs, s, unusable, nil
+// parseManifest dispatches one manifest to the cataloger for its Kind. It
+// returns either what that manifest produced, or a non-nil unread explaining
+// why it was not cataloged - never both. u == nil is what signals
+// "cataloged", not len(pkgs) == 0: a manifest can legitimately produce zero
+// packages (an empty lockfile) without being unread.
+//
+// The manifest is opened once, and everything recorded of it comes from that
+// one open file: the packages, the counts, the unidentified units and the
+// hash. Until the D196 follow-up each cataloger opened the file itself, the
+// hash was a second read, and a Java archive was read a third time for the
+// names of its unidentified units -- a file replaced during the scan was
+// reported with a list from one version, a count from another and the hash
+// of a third, and a jar's unidentified unit was named with nothing counted
+// not evaluated, exit 0 under --fail-on-incomplete. A lockfile is read whole
+// through the hash, as its cataloger read it whole, into a buffer sized once
+// from its Stat (readWhole); a pnpm lockfile is
+// decoded as it streams through the hash, as before; a Java archive is parsed
+// at offsets and hashed on the same handle, held to its size and
+// modification time (jar.ReadOpen).
+//
+// A kind with no parser is reported unread before it is opened. That arm
+// exists because Kind and this dispatch are two separate declarations that
+// nothing forces to stay in lockstep: walk.go's Kind enum can grow a value
+// this dispatch has no entry for. Without it, that manifest would vanish
+// silently - no packages, no Unread, no error - which is exactly the class of
+// silent false negative this whole slice exists to remove, reproduced inside
+// the slice's own dispatch code.
+func parseManifest(root string, m Manifest) (parsed, *Unread) {
+	full := filepath.Join(root, filepath.FromSlash(m.Path))
+	fail := func(err error) (parsed, *Unread) {
+		return parsed{}, &Unread{Path: m.Path, Reason: err.Error(), Failed: true}
+	}
 
-	default:
-		return nil, cyclonedx.Stats{}, nil, &Unread{
+	parse, isBytes := byteParsers[m.Kind]
+	if !isBytes && m.Kind != KindJarArchive && m.Kind != KindPnpmLock {
+		return parsed{}, &Unread{
 			Path: m.Path,
 			// Failed, because this arm means Kind grew a value the dispatch
 			// was never taught: the manifest was found, nothing read it, and
@@ -440,6 +445,110 @@ func parseManifest(root string, m Manifest) ([]pkgmeta.Package, cyclonedx.Stats,
 			// cataloger exists to remove.
 			Reason: fmt.Sprintf("recognized manifest kind %q has no parser", m.Kind),
 			Failed: true,
+		}
+	}
+
+	f, err := openManifest(full)
+	if err != nil {
+		return fail(openError(m.Kind, full, err))
+	}
+	defer f.Close()
+
+	if m.Kind == KindJarArchive {
+		a, err := readJar(f, full)
+		if err != nil {
+			// jar's own errors name the path; a ChangedError among them is an
+			// archive replaced while it was read, unread like any other.
+			return fail(err)
+		}
+		// The list and the count are one parser's two records of the same
+		// skips; an archive whose two disagree is unread, never reported
+		// with a list that says one thing and a count that says another.
+		if err := a.Consistent(); err != nil {
+			return fail(fmt.Errorf("%s: %w", full, err))
+		}
+		// Not relocate(): jar can stamp a Location with more than the
+		// manifest path alone — a nested entry's composite
+		// "<jar path>!<inner path>" (jar.go's own doc comment on
+		// jarLocationSeparator) — and relocate() would flatten that suffix
+		// away entirely, exactly the loss its own doc comment warns a future
+		// caller about. relocateJar rewrites only the absolute prefix
+		// jar stamped, to this manifest's repo-relative path, and keeps
+		// whatever "!nested/entry" suffix follows it.
+		relocateJar(a.Packages, full, m.Path)
+		return parsed{pkgs: a.Packages, stats: a.Stats, unidentified: a.Unidentified, sha256: a.SHA256}, nil
+	}
+
+	h := sha256.New()
+
+	if m.Kind == KindPnpmLock {
+		in := io.TeeReader(f, h)
+		// D103: gopkg.in/yaml.v3 is already a direct dependency (the ignore
+		// file, D102), so reading pnpm's YAML lockfile is no longer the new
+		// dependency walk.go's Kind comment used to weigh against reading it
+		// at all. Decoded as it streams through the hash; whatever the decoder
+		// left unread is drained into the hash too, so the digest is of the
+		// whole file this decode read from.
+		pkgs, s, skipped, err := pnpmlock.ParseReader(full, in)
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := io.Copy(io.Discard, in); err != nil {
+			return fail(openError(m.Kind, full, err))
+		}
+		relocate(pkgs, m.Path)
+		return parsed{pkgs: pkgs, stats: s, sha256: hex.EncodeToString(h.Sum(nil)),
+			unusable: skippedTo(m.Path, skipped, func(sk pnpmlock.Skipped) (string, string, string) {
+				return sk.Name, sk.Reason, ""
+			})}, nil
+	}
+
+	data, err := readWhole(f, h)
+	if err != nil {
+		return fail(openError(m.Kind, full, err))
+	}
+	r, err := parse(full, m.Path, data)
+	if err != nil {
+		return fail(err)
+	}
+	r.sha256 = hex.EncodeToString(h.Sum(nil))
+	return r, nil
+}
+
+// readWhole reads an open manifest to EOF, writing every byte it reads into
+// h, and returns those bytes. The buffer is sized once from the file's Stat,
+// as os.ReadFile sizes its own: io.ReadAll grows by append from 512 bytes and
+// peaked about 1.5x os.ReadFile's footprint on a 286 MiB requirements.txt.
+// The stated size is an estimate, not a limit. A file that grew after Stat is
+// still read to EOF and hashed whole, growing the buffer only then, so the
+// parse and the hash both stay of everything the one open served.
+func readWhole(f manifestFile, h io.Writer) ([]byte, error) {
+	var size int
+	if info, err := f.Stat(); err == nil {
+		if s := info.Size(); s > 0 && int64(int(s)) == s {
+			size = int(s)
+		}
+	}
+	// One byte past the stated size, so a file that holds exactly that many
+	// reaches EOF without the buffer growing.
+	size++
+	if size < 512 {
+		size = 512
+	}
+	data := make([]byte, 0, size)
+	for {
+		n, err := f.Read(data[len(data):cap(data)])
+		h.Write(data[len(data) : len(data)+n])
+		data = data[:len(data)+n]
+		if err != nil {
+			if err == io.EOF {
+				return data, nil
+			}
+			return nil, err
+		}
+		if len(data) >= cap(data) {
+			d := append(data[:cap(data)], 0)
+			data = d[:len(data)]
 		}
 	}
 }
@@ -554,23 +663,4 @@ func locationPath(p pkgmeta.Package) string {
 		return ""
 	}
 	return p.Locations[0].Path
-}
-
-// fileSHA256 hashes one manifest by streaming it, so a large jar is never held
-// in memory twice. A second read rather than a hash of the bytes the parser
-// read: thirteen parsers each open their own file, and threading a hash
-// through every one of them would change every signature for one field. The
-// manifest was just parsed, and is under D112's per-file limit, so the second
-// read is bounded by the first. "" when it cannot be read again.
-func fileSHA256(path string) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return ""
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }

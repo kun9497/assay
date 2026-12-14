@@ -11162,6 +11162,59 @@ OS 근거)는 어떤 시스템도 이름 붙이지 않으며, `arch`를 두 번 
 `TestRun_D196_ADirectoryAndAJarNameTheirsToo`, `TestUnidentified_EachCountedSkipIsNamed`, 그리고 리더
 일치 헬퍼입니다. 변이 23개를 모두 잡았습니다.
 
+**수정 2026-12-14, 같은 날: 아카이브마다 한 번 읽는다(두 번째 Codex 리뷰).** 세 번 읽기는 D196 자신의
+빌드가 만든 회귀였습니다. 디렉터리 스캔은 아카이브의 패키지와 개수를 `jar.Parse`에서 얻었고, 식별하지 못한
+단위의 이름은 오류를 버리는 두 번째 읽기(`jar.ParseNamed`)로 채웠으며, `target.manifests[].sha256`을 위한
+해시는 세 번째 읽기(D120의 것)로 구했습니다. 모든 락파일도 같은 모양의 뒷부분을 지녀, 카탈로거의 읽기로
+파싱하고 다른 읽기로 해시했습니다. jar 대상은 파싱하기 전에 따로 읽어 파일을 해시했습니다. 24 MiB jar를 스캔
+도중에 바꾸자, 시간을 맞춘 28회 중 6회가 서로 다른 파일에서 온 목록과 개수를 보고했습니다. 셋은
+`unidentifiedArchives` 레코드 하나, `notEvaluated` 0, `--fail-on-incomplete`에서 exit 0이었고, 셋은
+`notEvaluated` 1, 빈 목록, exit 2였습니다.
+
+**규칙.** 매니페스트는 한 번 열고, 그에 대해 기록하는 모든 것, 즉 패키지, 개수, 식별하지 못한 목록, 해시를
+그 열린 파일에서 얻습니다.
+
+- 락파일은 해시를 거쳐 통째로 읽고 그 바이트에서 파싱합니다. 카탈로거마다 `ParseBytes`가 생겼고, 그
+  `Parse`는 파일을 읽어 그것을 부릅니다. 버퍼는 `os.ReadFile`이 하듯 열린 파일의 `Stat`으로 한 번에 크기를
+  정합니다(`readWhole`). 그 크기는 추정치이며, 그보다 커진 파일도 끝까지 읽고 전체를 해시합니다. 처음 구현은
+  `TeeReader` 위에서 `io.ReadAll`로 읽었는데, append로 늘어나서 286 MiB `requirements.txt`에서
+  `os.ReadFile`보다 최대 메모리가 약 1.5배 높았습니다(두 번째 리뷰). pnpm 락파일은 해시를 거쳐 흐르는 대로 디코딩하고, 디코더가 읽지
+  않고 남긴 것은 해시로 흘려 넣습니다.
+- Java 아카이브는 오프셋으로 파싱하고 같은 핸들에서 해시합니다(`jar.ReadOpen`, `Archive` 하나). 크기와
+  수정 시각을 파싱 전과 해시 후에 재고, 해시한 바이트 수는 크기와 같아야 합니다. 해시는 그 크기보다 많아야
+  1바이트만 더 읽습니다. 어느 하나라도 다르면 `jar.ChangedError`("changed while it was being read")이며,
+  아카이브는 `unread[]`에 실패로 나열되고 아무것도 보태지 않으며 exit 2입니다. 해시를 구하지 못하면 오류이며,
+  전에는 다이제스트를 비워 두었습니다.
+- 식별하지 못한 목록이 그 개수와 다른 아카이브(`Archive.Consistent`)는 디렉터리에서는 같은 방식으로 읽지
+  않은 것이 되고, jar 대상에서는 exit 2입니다.
+- jar 대상의 `target.sha256`은 그 읽기 자신의 해시입니다. 거부된 jar의 사이드카는 여전히 파일의 해시를
+  담지만, `ChangedError` 뒤에는 아무 해시도 담지 않습니다. 어떤 해시든 두 파일 중 하나를 가리키게 되기
+  때문입니다.
+
+변경 뒤 같은 스크립트로는 28회 중 0회가 어긋났습니다. 스캔 도중에 바뀐 실행은 모두 exit 2로 끝났는데,
+"changed while it was being read"이거나, 교체가 이미 끝나 있었을 때는 zip 오류였습니다. 먼저 끝난 실행은
+모두 스스로 일치했습니다.
+
+**그대로인 것.** 정적 스캔입니다. 대상 89개(애플리케이션 레이아웃, keycloak, Spring Boot 이미지, 빌드한
+디렉터리 둘, jar 셋)가 도구 버전을 빼고 같은 JSON 보고서를 냈으며 `manifests[].sha256`도 같았습니다. 파일당
+한도, 파싱 예산, 그리고 락파일에 한도가 없다는 점도 그대로입니다. 락파일은 한도가 없었고 지금도 없습니다.
+JSON 필드는 바뀌지 않았으므로 스키마를 올리지 않습니다. 이미지 경로는 건드리지 않았습니다. `jar.ReadStream`은
+이미 자신이 파싱한 스트림을 해시했습니다.
+
+**만들지 않은 것.** 크기를 유지하고 수정 시각을 되돌리는 재작성은 알아채지 못합니다. 보통의 쓰기는 그렇게
+하지 않습니다. Go 바이너리 대상은 여전히 파싱과 따로 읽어 파일을 해시합니다.
+
+**테스트.** `TestParse_AJarIsOpenedOnceAndEverythingRecordedIsOfThatRead`,
+`TestParse_AJarThatChangesWhileReadIsAFailedUnread`,
+`TestParse_AnArchiveWhoseListIsNotItsCountIsAFailedUnread`,
+`TestParse_EveryLockfileIsHashedFromTheBytesItsParserRead`(락파일 픽스처 14개 모두, 디스크에 없는 바이트를
+내줌), `TestParse_ALockfileWhoseReadFailsIsAFailedUnread`,
+`TestParse_APnpmLockStoppedEarlyIsStillHashedWhole`, `TestReadOpen_*` 표와 `TestArchiveConsistent`,
+`TestRun_D196_AJarTargetsHashIsTheParsedReadsOwn`, `TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2`입니다.
+변이 21개를 모두 잡았습니다. 버퍼 크기는 `TestParse_ALockfilesParserIsHandedABufferSizedFromStat`,
+`TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole`(`Stat`이 실제보다 작게 말하는 경우),
+`TestReadWhole_SizesItsBufferFromStat`이 지킵니다. 호출을 지운 것을 포함한 변이 5개를 더 모두 잡았습니다.
+
 ### D197 — 버전은 매처 자신의 범위 판정이 해소할 때만 안내한다
 
 **결정 (2026-12-14, Codex 리뷰의 R4에 대한 것이며 R5, R6이 함께).** finding이 안내하는 수정(`AdvisedFix`,

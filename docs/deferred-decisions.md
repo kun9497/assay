@@ -2817,6 +2817,14 @@ finding on every RHEL image. Any path that reads CSAF as a waiver source (direct
 a CSAF→OpenVEX conversion) must carry the relationship's platform as a scope. assay's own
 Red Hat and SUSE providers read CSAF as advisory data, where this does not arise.
 
+**A Go-binary target is hashed in a read separate from its parse.** Since D196's revision a
+directory scan and a jar target take a Java archive's packages, counts and hash from one open
+file, and a file that changes while it is read is unread, exit 2. A single Go binary target
+still records `target.sha256` from a read before `gobinary.Parse` opens it again, so a binary
+replaced in between is reported with one file's packages and the other's hash. Neither read
+detects a rewrite that keeps the size and restores the modification time. **Revisit when** a
+Go binary target's hash is used to tie a report to bytes, or the shape is reported.
+
 ---
 
 ## Assumptions

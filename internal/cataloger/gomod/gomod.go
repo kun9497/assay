@@ -52,7 +52,14 @@ func Parse(dir string) (pkgmeta.Target, cyclonedx.Stats, error) {
 		// a future Go version ever stops naming the path in its own error.
 		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read go.mod: %w", err)
 	}
+	return ParseBytes(path, data)
+}
 
+// ParseBytes is Parse over the go.mod at path, whose bytes the caller has
+// already read. A directory scan reads each manifest once and records the
+// hash of the bytes it parsed, rather than parsing one read and hashing
+// another (the D196 follow-up).
+func ParseBytes(path string, data []byte) (pkgmeta.Target, cyclonedx.Stats, error) {
 	requires, replaceAny, replaceExact, err := directives(data)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", path, err)

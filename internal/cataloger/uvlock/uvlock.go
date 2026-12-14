@@ -49,7 +49,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		// os.ReadFile's error already carries the full path.
 		return nil, cyclonedx.Stats{}, nil, err
 	}
+	return ParseBytes(path, data)
+}
 
+// ParseBytes is Parse over bytes the caller has already read. A directory
+// scan reads each manifest once and records the hash of the bytes it parsed,
+// rather than parsing one read and hashing another (the D196 follow-up).
+func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	var (
 		pkgs    []pkgmeta.Package
 		stats   cyclonedx.Stats
