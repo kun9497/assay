@@ -1233,6 +1233,10 @@ exited 0 while 24 findings went unmentioned.
 - [x] A Java archive in a directory or jar scan is read once (D196 revised 2026-12-14) —
       packages, counts, the unidentified list and the recorded hash come from one open file; a
       jar that changes while read is unread, exit 2, where its list and count had disagreed
+- [x] A manifest no tool writes is not read as an empty one, and an entry that names nothing
+      is counted (D200) — deps.json, Composer, six directory lockfiles and versionless OS
+      records had each scanned clean; `poetry.lock`'s `package = []` reads as empty; NuGet's
+      version 3 lockfile is unread, not read
 - [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm
       root by what it is (D193 revised 2026-12-14) — mode 0755 in a bin directory and a
       hardlink under `node_modules` had each made findings disappear with exit 0

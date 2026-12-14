@@ -2389,6 +2389,14 @@ is not built because no user has asked and the built jar already answers. Resolv
 `pom.xml` means reimplementing Maven's inheritance, property and BOM resolution, which is a
 different project. **Revisit when** someone scans a Gradle project that ships no jar.
 
+**Added 2026-12-14 (D200, second Codex review).** NuGet's version 3 `packages.lock.json`, which
+NuGet.Client's development line writes with each target framework at the top level instead of
+under `dependencies`, is not read. Before D200 such a file was read as empty: with a real
+package in it, the scan was clean, exit 0. It is now listed in `unread[]` with a reason that
+names the version, so `--fail-on-incomplete` exits 2. Reading it is a new layout, not a fix;
+which NuGet release first writes it was not checked. **Revisit when** a user scans a project
+that has one.
+
 ---
 
 ### Disclosing the deliberate directory-scan prunes

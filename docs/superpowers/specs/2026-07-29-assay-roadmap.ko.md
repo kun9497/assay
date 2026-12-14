@@ -11421,6 +11421,95 @@ Azure Linux), `TestFetch_RealALASNamespacesAreAccepted`, `TestFetch_AnIDWithNoAL
 살아남았고(Photon의 Not Affected 행을 읽는 것, Amazon의 빈 id를 건너뛰지 않는 것) 테스트에 행을 추가해
 막았습니다.
 
+### D200 — 어떤 도구도 쓰지 않는 매니페스트는 빈 것으로 읽지 않고, 아무것도 이름 붙이지 않은 항목은 센다
+
+**결정 (2026-12-14, 두 번째 Codex 리뷰의 N-META-1, -2, -4, -5, -6에 대한 것).** 파싱은 되지만 그 도구가
+쓰는 모양이 아닌 레코드 항목이나 lockfile을, 이름 붙인 것보다 적은 패키지로 또는 패키지가 없는 것으로
+더는 읽지 않습니다. 패키지를 이름 붙이지 않은 항목은 평가하지 않은 패키지 하나입니다. 형식의 패키지
+컨테이너를 하나도 담지 않은 디렉터리 lockfile은 이유와 함께 읽지 않음(`Failed`)입니다. 버전이 없는 설치된
+OS 패키지 레코드는 평가하지 않은 것으로 한 번 세고 매처에서 뺍니다. JSON 필드는 바뀌지 않았고 스키마는
+40 그대로입니다.
+
+**이유.** 이 모양들은 모두 평가하지 않은 것 없이 스캔되었습니다. 타입이 package나 runtimepack이 아닌
+deps.json 라이브러리는 세지 않는 `continue`에 걸렸고(`nugetdeps.go`), `name`이 없는 Composer 요소도
+같았습니다(`composerlock.go`). 둘 다 exit 0으로 스캔되었습니다. `package-lock.json`으로서의 `{}`, `null`,
+`{"lockfileVersion":3}`, `packages.lock.json`이나 `Pipfile.lock`으로서의 `{}`, 그리고 빈 `Cargo.lock`,
+`uv.lock`, `Gemfile.lock`은 각각 빈 매니페스트였고 exit 0이었습니다. 버전이 없는 apk 레코드는 평가한
+것으로 인벤토리에 있으면서 그것을 이름 붙인 권고마다 하나씩 불완전한 검사 27개를 냈고(dpkg는 16개),
+어떤 권고도 이름 붙이지 않는 버전 없는 pacman 레코드는 exit 0이었고 아무 말도 하지 않았습니다. 반대로
+Poetry가 쓰는 `package = []`의 `poetry.lock`은 거부되었습니다. db37d0c3 바이너리와 이 바이너리로 스캔한
+합성 사례 147개 가운데 38개가 바뀌었습니다.
+
+**규칙: 항목.** deps.json 라이브러리는 먼저 컴파일 전용 규칙으로 판정합니다. 대상이 runtime,
+runtimeTargets, native 자산 없이 나열한 라이브러리는 타입과 상관없이 세지 않습니다. 나머지 가운데
+project, reference, referenceassembly, msbuildproject는 전처럼 넘어가고 package와 runtimepack은 읽습니다.
+그 밖의 타입(없음, 빈 값, null, 모르는 값)과 null 항목은, 대상이 그 라이브러리를 배포할 때, 그리고 쓸 수
+있는 런타임 대상이 없으면 모든 항목에 대해, 센 건너뜀 하나입니다(`Components`와 `SkippedNoVersion`). 타입
+집합은 SDK의 것입니다. `DependencyContextBuilder.cs`는 project, reference, referenceassembly,
+runtimepack을 직접 쓰고 package와 project는 assets 파일에서 옮겨 옵니다. msbuildproject는 project.json
+시절의 이름이며 현재 SDK에는 없습니다. NuGet의 다른 라이브러리 타입(externalProject, assembly, winmd,
+unresolved)은 deps.json에 쓰이지 않으며 나타나면 셉니다. 패키지를 이름 붙인 객체가 아닌 Composer
+`packages` 요소는 `installed.json`과 `composer.lock` 모두에서 센 건너뜀 하나입니다.
+
+**규칙: 디렉터리 lockfile.** 각 형식은 의존성이 없는 프로젝트에 대해 그 도구가 쓰는 것으로 판정하며, 그
+모양은 여전히 빈 것으로 읽습니다.
+
+| 파일 | 읽지 않는 경우 | 여전히 빈 것으로 읽는 것 |
+|---|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | 객체가 아니거나, null이 아닌 `packages`도 null이 아닌 `dependencies`도 없음 | `packages: {}`, 의존성 없는 `lockfileVersion: 1`, `lockfileVersion` 없는 shrinkwrap |
+| `packages.lock.json` | `dependencies` 객체 없음, 버전 3 문서(자기 이유와 함께) | `{"version":1,"dependencies":{"net8.0":{}}}` |
+| `Pipfile.lock` | `default`도 `develop`도 객체가 아님 | 빈 Pipfile에 대한 pipenv의 lock |
+| `Cargo.lock`, `uv.lock` | `[[package]]`도 최상위 `version`도 없음 | `version`만 있는 것 |
+| `Gemfile.lock` | GEM, GIT, PATH, PLUGIN SOURCE 섹션 없음 | 빈 `specs:`를 가진 `GEM` |
+
+오른쪽 열의 근거는 다음과 같습니다. npm 11.16.0은 `""` 루트를 가진 `packages`를 씁니다. NuGet.Client의
+`PackagesLockFileFormat.cs`는 버전 1과 2에 늘 `dependencies`를 쓰며 그 리더는 그것이 없는 파일을
+거부합니다. pipenv의 `project.py`는 default와 develop을 포함해 모든 범주를 씁니다. Cargo는 루트 크레이트를
+`[[package]]`로 나열합니다. uv 0.9.26은 멤버가 없는 워크스페이스 루트에 대해 `version`, `revision`,
+`requires-python`만 쓰고 패키지는 쓰지 않습니다. bundler의 `LockfileGenerator#add_sources`는 늘 기본
+rubygems 소스를 넣습니다. `tomlblock.TopLevel`은 첫 테이블 헤더 위의 대입을 읽습니다. Poetry의
+`locker.py`는 `package`를 조건 없이 쓰므로, `[metadata]`와 함께인 `package = []`는 빈 것으로 읽고(exit 2에서
+0으로) 메타데이터만 있는 것이나 `package = [1]`은 거부합니다.
+
+**규칙: OS 레코드.** `catalogFromImage`에서 데이터베이스를 고르고 데이터베이스 없음 판정을 한 뒤, 버전이
+없는 레코드(apk, dpkg, pacman, 모든 rpm 백엔드)는 대상에서 빼고 `skippedRecords`에 한 번 셉니다. 이것이
+`SkippedNoVersion`으로 이어집니다. 프로브는 여전히 모든 레코드를 받으므로 버전 없는 레코드도 자기 파일을
+계속 소유합니다. rpm 소유권이 원래의 패키지 슬라이스를 색인하므로, 필터는 그것을 덮어쓰지 않고 새
+슬라이스를 만듭니다. dpkg의 config-files와 not-installed 스탠자는 여전히 `Status`로 빠지며 세지 않습니다.
+
+**매니페스트마다 한 번 읽기.** 위의 모든 검사는 카탈로거의 `ParseBytes`에서, `dirscan`이 한 번 읽은
+바이트에 대해 돕니다(D196 수정). `Parse`는 `os.ReadFile` 다음에 `ParseBytes`입니다.
+
+**측정.** 타입이 없거나, 이상한 타입이거나, null 항목이거나, 빈 타입인 deps.json은 exit 0에서 2로, 평가하지
+않은 것 하나, components 1에서 2로 바뀌었습니다. 아무것도 이름 붙이지 않은 Composer 항목은 각각 exit 0에서
+2로, 평가하지 않은 것 하나이며, 유효한 항목 곁에 null이 있는 것은 exit 1에서 2로 바뀌었습니다. 거부하는
+lockfile 모양은 각각 exit 2이며 `unread[]` 항목 하나입니다. 버전 없는 apk는 평가하지 않은 것 하나이고
+`targetIncomplete`가 27에서 1로, dpkg는 16에서 1로, 어떤 권고도 이름 붙이지 않는 이름의 pacman은 exit
+0에서 2로 바뀌었습니다. 쌍둥이(유효한 deps.json, 실제로 빈 것, reference, runtimepack, 유효하거나 빈
+Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리뷰 세트의 OCI 레이아웃 82개를 두 바이너리로
+스캔한 결과에는 차이가 없습니다.
+
+**그대로인 것.** 버전 표시만 있는 `Cargo.lock`(멤버 없는 워크스페이스에 Cargo가 그런 것을 쓰는지는
+확인하지 못했고 Cargo가 손에 없었습니다), 패키지 없는 `uv.lock` 헤더(uv가 씁니다), `lockfileVersion`만
+있거나 `packages`가 null인 pnpm lockfile(옛 pnpm이 쓸 수 있습니다. `lockfileVersion` 없는 것과 빈 파일은
+이미 거부했습니다), 빈 `go.mod`, 그리고 의존성 없는 npm의 `lockfileVersion: 1`입니다. 마지막은 npm 5와 6에
+대한 기억으로 읽을 수 있게 둔 것입니다. npm 문서로 확인되지 않았고 npm 6을 돌려 보지 않았습니다. 객체가
+아닌 Composer 요소(문자열 등)는 여전히 파싱 오류이며 파일을 읽지 않음입니다.
+
+**만들지 않은 것.** NuGet.Client의 개발 라인이 각 대상을 최상위에 두고 쓰는 NuGet 버전 3
+`packages.lock.json`. db37d0c3에서 실제 패키지를 담은 그런 파일은 깨끗하게 exit 0으로 스캔되었고, 이제는
+읽지 않고 자기 이유와 함께 거부합니다. 버전 없는 OS 레코드는 JSON 보고서에 이름이 나오지 않습니다. 전에는
+권고마다 한 번씩 `skipped[]`에 나왔으며, 이름을 붙이려면 새 필드와 스키마 올림이 필요합니다.
+
+**테스트.** `internal/scancmd`의 `TestRun_ADeployedLibraryOfNoKnownTypeIsCounted`,
+`TestRun_AComposerEntryNamingNoPackageIsCounted`(이미지와 디렉터리), `TestRun_ALockfileNoToolWritesIsNotRead`,
+`TestRun_AnOSRecordWithNoVersionIsOneSkip`, `TestRun_AnOSRecordWithNoVersionStillOwnsItsFiles`이며, 쌍둥이를
+붙드는 행을 빼고 모두 db37d0c3 구현에서 빨갛습니다. 그리고 gemlock, nugetlock, pipfilelock, tomlblock의 단위
+테스트입니다. `gemlock`의 `TestParse_EmptyFileIsNotAnError`는 결함을 단언하고 있었고 이제
+`TestParse_EmptyFileIsNotAGemfileLock`입니다. 열한 영역에 걸친 변이 서른일곱 개를 모두 잡습니다. 첫 회차에서
+넷이 살아남았고(nugetlock의 버전 3 이유, `develop`만 있는 `Pipfile.lock`, 첫 테이블을 지나 읽는
+`TopLevel`, 버전 있는 레코드만 받은 프로브) 각각 그것을 붙드는 테스트를 얻었습니다.
+
 ## 6. 벤치마킹 노트
 
 기존 도구에서 가져온 설계 요소와, 남겨둔 것.

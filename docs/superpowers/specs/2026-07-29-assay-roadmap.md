@@ -12381,6 +12381,106 @@ four Azure Linux documents served at both URLs read `.azl3`. Twenty-three mutati
 caught; two survived the first round (Photon's Not Affected rows read, Amazon's empty id not
 skipped) and were closed by rows added to the tests.
 
+### D200 — a manifest no tool writes is not read as an empty one, and an entry that names nothing is counted
+
+**Decision (2026-12-14, on the second Codex review, N-META-1, -2, -4, -5 and -6).** A record
+entry or a lockfile that parses and is not what its tool writes is no longer read as fewer
+packages than it names, or as none. An entry that names no package is one package not
+evaluated. A directory lockfile that holds none of its format's package containers is unread
+(`Failed`) with the reason. An installed OS package record with no version is counted once as
+not evaluated and kept out of the matcher. No JSON field changed; the schema stays at 40.
+
+**Why.** Every one of these shapes scanned with nothing not evaluated. A deps.json library
+whose type was not package or runtimepack hit a `continue` with no count (`nugetdeps.go`), and
+a Composer element with no `name` did the same (`composerlock.go`): both scanned exit 0. As a
+`package-lock.json`, `{}`, `null` or `{"lockfileVersion":3}`; as a `packages.lock.json` or a
+`Pipfile.lock`, `{}`; and an empty `Cargo.lock`, `uv.lock` or `Gemfile.lock` were each an
+empty manifest, exit 0. An apk record with no version stood in the inventory as evaluated with
+27 incomplete checks, one per advisory naming it (dpkg: 16), and a pacman record with no
+version that no advisory names was exit 0 and silent. The other way round, `poetry.lock` with
+`package = []`, which Poetry writes, was refused. Of 147 crafted cases scanned with the
+db37d0c3 binary and with this one, 38 changed.
+
+**The rule, for entries.** A deps.json library is first held to the compile-only rule: one the
+target lists with no runtime, runtimeTargets or native asset is uncounted, whatever its type.
+Of the rest, project, reference, referenceassembly and msbuildproject are passed over as
+before, and package and runtimepack are read. Any other type (missing, empty, null or unknown)
+and a null entry is one counted skip (`Components` and `SkippedNoVersion`), when the target
+deploys the library, and for every entry when there is no usable runtime target. The type set
+is the SDK's: `DependencyContextBuilder.cs` writes project, reference, referenceassembly and
+runtimepack itself and copies package and project from the assets file; msbuildproject is
+the project.json-era name, absent from the current SDK. NuGet's other library types
+(externalProject, assembly, winmd, unresolved) are not written to deps.json and are counted
+if they appear. A Composer `packages` element that is not an object naming a package is one
+counted skip, in `installed.json` and in `composer.lock`.
+
+**The rule, for directory lockfiles.** Each format is held to what its tool writes for a
+project with no dependency, and that shape still reads as empty:
+
+| File | Unread when | Still read as empty |
+|---|---|---|
+| `package-lock.json`, `npm-shrinkwrap.json` | not an object, or no non-null `packages` and no non-null `dependencies` | `packages: {}`; `lockfileVersion: 1` with no dependencies; a shrinkwrap with no `lockfileVersion` |
+| `packages.lock.json` | no `dependencies` object; a version 3 document, with its own reason | `{"version":1,"dependencies":{"net8.0":{}}}` |
+| `Pipfile.lock` | neither `default` nor `develop` is an object | pipenv's lock of an empty Pipfile |
+| `Cargo.lock`, `uv.lock` | no `[[package]]` and no top-level `version` | `version` alone |
+| `Gemfile.lock` | no GEM, GIT, PATH or PLUGIN SOURCE section | `GEM` with an empty `specs:` |
+
+The evidence for the right-hand column: npm 11.16.0 writes `packages` with a `""` root;
+NuGet.Client's `PackagesLockFileFormat.cs` always writes `dependencies` for versions 1 and 2
+and its reader refuses a file without it; pipenv's `project.py` writes every category,
+default and develop included; Cargo lists the root crate as a `[[package]]`; uv 0.9.26 writes
+`version`, `revision` and `requires-python` and no package for a workspace root with no
+member; bundler's `LockfileGenerator#add_sources` always includes the default rubygems
+source. `tomlblock.TopLevel` reads the assignments above the first table header. Poetry's
+`locker.py` writes `package` unconditionally, so `package = []` with `[metadata]` reads as
+empty (exit 2 to 0) and metadata alone, or `package = [1]`, is refused.
+
+**The rule, for OS records.** In `catalogFromImage`, after the database is chosen and the
+no-database test, a record with no version (apk, dpkg, pacman, any rpm backend) is dropped
+from the target and counted once in `skippedRecords`, which feeds `SkippedNoVersion`. The
+probes are still handed every record, so a bare record keeps owning its files. The filter
+builds a new slice, because rpm ownership indexes the package slice it would otherwise
+overwrite. dpkg's config-files and not-installed stanzas are still dropped by `Status` and not
+counted.
+
+**One read per manifest.** Every check above runs in the cataloger's `ParseBytes`, on the
+bytes `dirscan` read once (D196 revised); `Parse` is `os.ReadFile` followed by `ParseBytes`.
+
+**Measured.** deps.json with no type, an odd type, a null entry or an empty type: exit 0 to 2,
+one not evaluated, components 1 to 2. Each Composer entry naming nothing: exit 0 to 2, one not
+evaluated; a valid entry beside a null one, exit 1 to 2. Each refused lockfile shape: exit 2,
+one `unread[]` entry. apk with no version: one not evaluated, `targetIncomplete` 27 to 1; dpkg
+16 to 1; pacman with a name no advisory names, exit 0 to 2. The twins (a valid deps.json, an
+empty real one, a reference, a runtimepack, a valid or empty Composer file, each tool's empty
+lockfile) are unchanged. 82 OCI layouts from earlier review sets scanned with both binaries
+show no difference.
+
+**What stays.** A `Cargo.lock` of the version marker alone (whether Cargo writes one for a
+workspace with no member is not established, and Cargo was not at hand), a `uv.lock` header
+with no package (uv writes it), a pnpm lockfile with `lockfileVersion` and nothing else or a
+null `packages` (older pnpm may write them; no `lockfileVersion` and an empty file were already
+refused), an empty `go.mod`, and npm's `lockfileVersion: 1` with no dependencies, which is kept
+readable from memory of npm 5 and 6: npm's documentation did not confirm it and no npm 6 was
+run. A Composer element that is not an object, such as a string, is still a parse error and the
+file is unread.
+
+**Not built.** NuGet's version 3 `packages.lock.json`, which NuGet.Client's development line
+writes with each target at the top level: on db37d0c3 such a file with a real package scanned
+clean, exit 0, and it is now refused with its own reason rather than read. A versionless OS
+record is not named in the JSON report; it had appeared in `skipped[]` once per advisory, and
+naming it would need a new field and a schema bump.
+
+**Tests.** `TestRun_ADeployedLibraryOfNoKnownTypeIsCounted`,
+`TestRun_AComposerEntryNamingNoPackageIsCounted` (image and directory),
+`TestRun_ALockfileNoToolWritesIsNotRead`, `TestRun_AnOSRecordWithNoVersionIsOneSkip` and
+`TestRun_AnOSRecordWithNoVersionStillOwnsItsFiles` in `internal/scancmd`, each red on the
+db37d0c3 implementation except the rows that hold a twin, and unit tests in gemlock, nugetlock,
+pipfilelock and tomlblock. `gemlock`'s `TestParse_EmptyFileIsNotAnError` asserted the defect and
+is now `TestParse_EmptyFileIsNotAGemfileLock`. Thirty-seven mutations over eleven areas are all
+caught; four survived the first round (nugetlock's version 3 reason, a `Pipfile.lock` with `develop` alone,
+`TopLevel` reading past the first table, the probes handed only versioned records) and got the
+test that holds them.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

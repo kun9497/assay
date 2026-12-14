@@ -308,6 +308,27 @@
   맞춘 28회 중 3회가 식별하지 못한 단위를 이름 붙이고도 평가하지 않은 것을 하나도 세지 않아
   `--fail-on-incomplete`에서 exit 0이었습니다. `target.manifests[].sha256`과 jar 대상의
   `target.sha256`은 이제 파싱한 바이트의 해시입니다. JSON 필드는 바뀌지 않았습니다.
+- **도구가 쓸 패키지를 하나도 담지 않은 매니페스트를 더는 깨끗한 것으로 읽지 않습니다(D200).
+  exit 0이던 스캔이 `--fail-on-incomplete`에서 exit 2가 될 수 있습니다.** 아래는 모두 평가하지
+  않은 것 없이 스캔되던 것입니다.
+  - 런타임 대상이 배포하는 deps.json 라이브러리 가운데 타입이 없거나 비었거나 null이거나 .NET
+    SDK가 쓰지 않는 것, 그리고 패키지를 이름 붙이지 않은 Composer `packages` 항목(`installed.json`
+    또는 `composer.lock`)은 각각 평가하지 않은 패키지 하나입니다.
+  - 디렉터리 스캔에서 형식의 패키지 컨테이너를 하나도 담지 않은 `package-lock.json`,
+    `packages.lock.json`, `Pipfile.lock`, `Cargo.lock`, `uv.lock`, `Gemfile.lock`(`{}`, `null`,
+    빈 파일)은 이유와 함께 `unread[]`에 나열합니다. 의존성이 없는 프로젝트에 대해 각 도구가 쓰는
+    것은 여전히 빈 것으로 읽습니다.
+  - NuGet 버전 3 `packages.lock.json`은 빈 것으로 읽지 않고 자기 이유와 함께 읽지 않음으로
+    나열합니다. 그 배치를 읽는 것은 만들지 않았습니다.
+  - Poetry가 의존성 없는 프로젝트에 쓰는 `package = []`의 `poetry.lock`은 빈 lock으로 읽습니다.
+    전에는 거부했습니다.
+  - 버전이 없는 설치된 OS 패키지 레코드(apk, dpkg, pacman, rpm)는 평가하지 않은 것 하나로 세고
+    매칭하지 않습니다. 전에는 평가한 것으로 세면서 그것을 이름 붙인 권고마다 불완전한 검사를 하나씩
+    더했고(apk 레코드 하나에 27개), 그것을 이름 붙인 권고가 없으면 깨끗한 것으로 셌습니다. 그
+    레코드는 여전히 자기 파일을 소유합니다.
+
+  JSON 필드는 바뀌지 않았습니다. 개수가 `notEvaluated`, `unread[]`, `incompleteChecks` 사이에서
+  옮겨 가며, `packages[]`는 버전 없는 OS 레코드를 더는 나열하지 않습니다.
 
 ### Security
 
