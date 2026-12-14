@@ -587,6 +587,53 @@ type Provenance struct {
 	// true answer for a database built before the field -- nothing had been
 	// declared renamed then.
 	Renamed map[string]string `json:"renamed,omitempty"`
+	// SecDBFiles is, per Alpine secdb file the osv provider read ("v3.25/
+	// community"), how many fix pairs it held (D190, revised 2026-12-14). A
+	// file served with an empty list is recorded at zero; one that answered
+	// 404 is not recorded. It is the baseline the next seeded build and the
+	// next `db push` hold the same files to (CountFell): secfixes
+	// accumulate, so a file that stops being served, or holds markedly
+	// fewer pairs, is a lost file and not a quiet night. Without it, a 404
+	// for a file secdb used to serve read as "not published", the same as a
+	// repository a release never had, and v3.25's community file answering
+	// 404 took 50 of 192 supplement records out of a build that succeeded.
+	//
+	// Additive Meta JSON with no schema bump, Frozen's precedent: nil is the
+	// true answer for a database built before the field, or with
+	// ALPINE_SECDB_ENABLE=0 -- no file was recorded, and nothing is compared.
+	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
+}
+
+// CountFell reports whether a count that is expected to hold or grow from
+// one build to the next fell by more than countTolerance: more than 5% of
+// before, rounded up, so a count of any size may lose one. A count that
+// falls to zero from anything above it has fallen, whatever before was.
+//
+// Shared by the two counts it was measured on (2026-12-14). Alpine secdb
+// files: in a week, v3.25's community file gained 103 fix pairs and lost 95
+// (one package's history trimmed from 11 versions to 1), the largest
+// removal seen, 1.2% of its 7,656; no file's count fell net across the 4
+// files with a week between copies or the 47 with hours between. EPSS and
+// KEV rating counts: across the 12 distinct published artifacts kept
+// locally, 2026-10-29 to 2026-12-14, EPSS went 396,966 -> 426,203 and KEV
+// 1,762 -> 1,826 without falling once. 5% is four times the largest removal
+// measured and still refuses a feed cut in half, served blank, or answering
+// 404 -- the failures it exists for. The one-row floor is what a small
+// file or a small fixture needs: KEV losing one entry CISA withdrew is a
+// legitimate shrink at any size.
+func CountFell(before, after int) bool {
+	if before <= 0 {
+		return false
+	}
+	if after <= 0 {
+		return true
+	}
+	return before-after > countTolerance(before)
+}
+
+// countTolerance is CountFell's allowance for before: ceil(5%).
+func countTolerance(before int) int {
+	return (before + 19) / 20
 }
 
 // DefaultPath returns <user cache>/assay/db/v<schema>/vulnerability.db,

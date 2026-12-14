@@ -238,6 +238,9 @@ type Provider struct {
 	// alpineSecDBEnabled and alpineSecDBURL are D190's, on the same terms.
 	alpineSecDBEnabled bool
 	alpineSecDBURL     string
+	// secdbSeed is the seed's Provenance.SecDBFiles, set by SeedFrom; nil
+	// when the build is not seeded or the seed recorded no file.
+	secdbSeed map[string]int
 }
 
 func New(ecosystems []string, baseURL string) *Provider {
@@ -348,6 +351,8 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 				return store.Provenance{}, fmt.Errorf("alpine secdb: %w; set ALPINE_SECDB_ENABLE=0 to build without it", err)
 			}
 			fmt.Fprintln(p.progress, "osv: "+s.String())
+			fmt.Fprintln(p.progress, "osv: "+s.baselineLine(p.secdbSeed))
+			prov.SecDBFiles = s.perFile
 			n += s.records
 		}
 		// There is no discovery step left to fail instead (release discovery

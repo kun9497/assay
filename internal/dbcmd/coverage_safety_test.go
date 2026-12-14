@@ -140,7 +140,11 @@ func TestRatingCountRegression_SnapshotsMayShrinkButNVDMayNot(t *testing.T) {
 		{map[string]int{"NVD": 100, "KEV": 4}, false},
 		{map[string]int{"NVD": 99, "KEV": 100}, true},
 		{map[string]int{"NVD": 100}, true},
-		{map[string]int{"NVD": 100, "KEV": 0}, false},
+		// N-DB-2: this row asserted the defect. A KEV snapshot that ran and
+		// stored nothing published over five entries; it is the "shrank to
+		// almost nothing" case, and is refused (store.CountFell).
+		{map[string]int{"NVD": 100, "KEV": 0}, true},
+		{map[string]int{"NVD": 100, "KEV": 3}, true},
 	} {
 		t.Run(fmt.Sprint(tc.counts), func(t *testing.T) {
 			if got := ratingCountRegression(cur, dbartifact.Meta{RatingCounts: tc.counts}); (got != "") != tc.refuse {
