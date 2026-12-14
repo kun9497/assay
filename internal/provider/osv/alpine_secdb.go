@@ -7,17 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/kun9497/assay/internal/advisory"
-	"github.com/kun9497/assay/internal/store"
 	"github.com/kun9497/assay/internal/version"
 )
 
@@ -295,7 +292,7 @@ type alpineSecDBStats struct {
 	asOf           time.Time
 	// perFile is each file read ("v3.25/community") and the fix pairs it
 	// held, counted within that file alone: the record Provenance.SecDBFiles
-	// carries to the next build and to `db push`.
+	// carries to `db push`.
 	perFile map[string]int
 }
 
@@ -350,16 +347,13 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 				return s, err
 			}
 			if resp.StatusCode == http.StatusNotFound {
-				resp.Body.Close()
-				// A file the seed's build read is a file secdb published,
-				// and its 404 is a loss: counted as "not published", it
-				// took its release's supplement out of a build that
-				// succeeded (Codex review 2026-12-14, R2).
-				if before, ok := p.secdbSeed[file]; ok {
-					return s, fmt.Errorf("%s answers 404, and the seed's build read it with %d fix pair(s) -- a file secdb published is gone", u, before)
-				}
 				// A release with no such repository in secdb (v3.2 has no
-				// community file). Counted, not an error.
+				// community file). Counted, not an error. A file an earlier
+				// build read that now answers 404 lands here too; the build
+				// cannot tell the two apart without a baseline, and `db push`
+				// refuses the loss against the published record
+				// (secdbFileRegression).
+				resp.Body.Close()
 				s.missing++
 				continue
 			}
@@ -428,31 +422,6 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					}
 				}
 			}
-		}
-	}
-	// Held to the seed's record (D190 revised): every file the seed's build
-	// read, of a release this build asked for, is read again (a 404 failed
-	// above) and holds about as many pairs (store.CountFell). A release the
-	// archive no longer covers is not asked for and not compared.
-	if p.secdbSeed != nil {
-		var lost []string
-		asked := map[string]bool{}
-		for _, key := range keys {
-			asked[strings.TrimPrefix(key, "Alpine:")] = true
-		}
-		for _, file := range slices.Sorted(maps.Keys(p.secdbSeed)) {
-			release, _, _ := strings.Cut(file, "/")
-			if !asked[release] {
-				continue
-			}
-			before, after := p.secdbSeed[file], s.perFile[file]
-			if store.CountFell(before, after) {
-				lost = append(lost, fmt.Sprintf("%s %d -> %d", file, before, after))
-			}
-		}
-		if len(lost) > 0 {
-			return s, fmt.Errorf("%s: fix pairs fell against the seed's build, beyond its 5%% tolerance: %s -- secfixes accumulate, so a file that shrank is a file that lost entries",
-				base, strings.Join(lost, ", "))
 		}
 	}
 	// A release the archive covers has fixes in secdb: OSV's Alpine records
@@ -573,21 +542,10 @@ func (s alpineSecDBStats) String() string {
 		s.files, s.missing, s.pairs, asOf, s.absent, s.records, s.rejected, s.malformed)
 }
 
-// SeedFrom takes the seed's per-file secdb record (provider.SeededProvider):
-// what a seeded `db build` holds this build's secdb files to. A seed with
-// no record -- built before the field, or with ALPINE_SECDB_ENABLE=0 --
-// leaves nothing to compare, and the build records its own as the baseline.
-func (p *Provider) SeedFrom(seed store.Provenance) {
-	p.secdbSeed = seed.SecDBFiles
-}
-
-// baselineLine says what the per-file record was held to.
-func (s alpineSecDBStats) baselineLine(seed map[string]int) string {
-	if seed == nil {
-		return fmt.Sprintf("alpine secdb (D190): no per-file record in a seed to hold these files to; "+
-			"recorded %d file(s) as the baseline for the next seeded build and `db push`", len(s.perFile))
-	}
-	return fmt.Sprintf("alpine secdb (D190): %d file(s) held to the seed's per-file record (%d recorded there); none lost", len(s.perFile), len(seed))
+// recordLine says how many files the per-file record holds: what `db push`
+// holds the next candidate's files to (Provenance.SecDBFiles).
+func (s alpineSecDBStats) recordLine() string {
+	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and their fix pairs for `db push` to hold the next build to", len(s.perFile))
 }
 
 // WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off

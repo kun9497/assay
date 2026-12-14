@@ -590,10 +590,10 @@ type Provenance struct {
 	// SecDBFiles is, per Alpine secdb file the osv provider read ("v3.25/
 	// community"), how many fix pairs it held (D190, revised 2026-12-14). A
 	// file served with an empty list is recorded at zero; one that answered
-	// 404 is not recorded. It is the baseline the next seeded build and the
-	// next `db push` hold the same files to (CountFell): secfixes
-	// accumulate, so a file that stops being served, or holds markedly
-	// fewer pairs, is a lost file and not a quiet night. Without it, a 404
+	// 404 is not recorded. It is the baseline the next `db push` holds the
+	// same files to (CountFell): secfixes accumulate, so a file that stops
+	// being served, or holds markedly fewer pairs, is a lost file and not a
+	// quiet night. Without it, a 404
 	// for a file secdb used to serve read as "not published", the same as a
 	// repository a release never had, and v3.25's community file answering
 	// 404 took 50 of 192 supplement records out of a build that succeeded.

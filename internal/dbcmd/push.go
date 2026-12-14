@@ -567,9 +567,12 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // supplement is a few hundred records beside an Alpine key's ten thousand
 // (Alpine:v3.25: 198 of 10,049 on the 2026-12-14 artifact), so losing all of
 // it is inside advisoryRegression's 20% and passed every other guard; the
-// per-file record is what moves when it goes. A seeded build already holds
-// its files to the seed, and this is the same rule at the tag, for a build
-// whose seed was not the published artifact or that recorded nothing. A
+// per-file record is what moves when it goes. The build does not compare
+// its files with its seed's: a build that failed there would leave the
+// operator ALPINE_SECDB_ENABLE=0, every supplement record gone for a night,
+// as the only remedy, where this refusal has `--force` for an upstream
+// change that is real (D157's division: the build fails on what it cannot
+// read, the push refuses a loss). A
 // published artifact without the record (nil) has nothing to compare. A
 // file the candidate read and the published one did not is not a loss.
 // A published manifest without the annotation is not unpacked for it, as the

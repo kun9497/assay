@@ -20,17 +20,6 @@ type Provider interface {
 	Fetch(ctx context.Context, emit func(advisory.Advisory) error) (store.Provenance, error)
 }
 
-// SeededProvider is a Provider that holds part of what it fetches to what the
-// seed's build recorded about the same source (D190, revised 2026-12-14: the
-// osv provider's per-file secdb record). `db build` calls SeedFrom once,
-// before Fetch, with the seed's Provenance under this provider's Name -- the
-// zero value when the build has no seed or the seed has no such entry, which
-// leaves nothing to compare.
-type SeededProvider interface {
-	Provider
-	SeedFrom(store.Provenance)
-}
-
 // Annotator is an upstream that says what a CVE is worth, rather than which
 // package is affected. NVD is the first; KISA is the reason the interface is
 // not called "NVDProvider".

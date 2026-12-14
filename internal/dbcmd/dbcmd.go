@@ -166,10 +166,6 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 	}
 
 	var seedMeta store.Meta
-	// seedProviders is the seed's Meta.Providers for a seeded build that runs
-	// providers, nil otherwise (indexing it then yields the zero Provenance);
-	// see the SeededProvider call below.
-	var seedProviders map[string]store.Provenance
 	if ratingsOnly {
 		// Read BEFORE the copy below and before the annotators run: this is
 		// what supplies meta.Providers verbatim and meta.Ratings' starting
@@ -207,15 +203,6 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		if !seedVerifies(seedPath, label, stderr) {
 			return 2
 		}
-		// D190 revised: a SeededProvider is handed its seed Provenance before
-		// it fetches. Read here, from the verified seed, because the seed
-		// block below reads Meta only after every provider has run.
-		sp, err := readSeedProviders(seedPath)
-		if err != nil {
-			fmt.Fprintf(stderr, "error: read seed metadata %s: %v\n", label, err)
-			return 2
-		}
-		seedProviders = sp
 	}
 
 	// store.Create on a path that already holds a complete database (the
@@ -313,11 +300,6 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 	// this build carries forward.
 	if !ratingsOnly {
 		for _, p := range providers {
-			// An unseeded build, and a seed with no entry for the provider,
-			// hand it the zero Provenance: nothing to compare with.
-			if sp, ok := p.(provider.SeededProvider); ok {
-				sp.SeedFrom(seedProviders[p.Name()])
-			}
 			fmt.Fprintf(stderr, "fetching %s…\n", p.Name())
 			started := time.Now()
 			// D56. The store write is timed SEPARATELY from the fetch, because a
@@ -883,26 +865,6 @@ func seedVerifies(path, label string, stderr io.Writer) bool {
 	fmt.Fprintln(stderr, "  a build carries the seed's ratings and frozen records under new digests, so a damaged seed is refused")
 	fmt.Fprintln(stderr, "  pull the seed again, or build without --seed")
 	return false
-}
-
-// readSeedProviders is the seed's Meta.Providers, never nil, read the way
-// seedVerifies opens the seed (a seed one schema behind is readable, D67).
-// The providers' Provenance is plain JSON in Meta, so a seed built before a
-// field reads it as its zero value.
-func readSeedProviders(seedPath string) (map[string]store.Provenance, error) {
-	db, err := store.OpenSeedRatings(seedPath)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	m, err := db.Meta()
-	if err != nil {
-		return nil, err
-	}
-	if m.Providers == nil {
-		return map[string]store.Provenance{}, nil
-	}
-	return m.Providers, nil
 }
 
 func readSeedMeta(seedPath string) (store.Meta, error) {
