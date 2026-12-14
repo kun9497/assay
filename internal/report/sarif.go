@@ -620,7 +620,11 @@ func summaryLevel(s Summary) string {
 
 func findingMessage(f matcher.Finding, target string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s affects %s %s", f.Advisory.ID, f.Package.Name, f.Package.Version)
+	// The verb is the fix state's. An undetermined finding (D188) is one
+	// the distribution has not judged: "affects" in front of "has not
+	// determined whether the package is affected" was the message saying
+	// two things (Codex review 2026-12-14, R5).
+	fmt.Fprintf(&b, "%s %s %s %s", f.Advisory.ID, findingVerb(f), f.Package.Name, f.Package.Version)
 	if f.MatchedName != "" && f.MatchedName != f.Package.Name {
 		// D8 (or D95's apk provides bridge — see MatchedViaProvides). Without
 		// this the reader looks up an advisory that never mentions the
@@ -664,7 +668,10 @@ func findingMessage(f matcher.Finding, target string) string {
 	}
 	switch f.FixState() {
 	case advisory.FixStateFixed:
-		if fix := f.FixToUpgradeTo(); fix != "" {
+		if fix := f.FixToUpgradeTo(); fix != "" && f.FixUnverified {
+			// D197: one record's fix, and not known to end the finding.
+			fmt.Fprintf(&b, ". %s names %s as the fix; another record of the same vulnerability, or another range of this one, still reports that version.", f.Advisory.ID, fix)
+		} else if fix != "" {
 			fmt.Fprintf(&b, ". Fixed in %s.", fix)
 		}
 	case advisory.FixStateWontFix:
@@ -692,11 +699,20 @@ func skipMessage(s matcher.Skipped) string {
 	return fmt.Sprintf("%s could not be evaluated: %s (cause: %s)", who, s.Reason, s.Cause)
 }
 
+// findingVerb is how a message joins an advisory to a package: "affects",
+// except where the finding's own state does not say so.
+func findingVerb(f matcher.Finding) string {
+	if f.FixState() == advisory.FixStateUndetermined {
+		return "is recorded for"
+	}
+	return "affects"
+}
+
 func descriptionOf(f matcher.Finding) string {
 	if f.Advisory.Summary != "" {
 		return f.Advisory.Summary
 	}
-	return fmt.Sprintf("%s affects %s.", f.Advisory.ID, f.Package.Name)
+	return fmt.Sprintf("%s %s %s.", f.Advisory.ID, findingVerb(f), f.Package.Name)
 }
 
 func helpText(f matcher.Finding) string {
@@ -757,7 +773,9 @@ func undeterminedClause(sum Summary) string {
 func fixSentence(f matcher.Finding) string {
 	switch f.FixState() {
 	case advisory.FixStateFixed:
-		if fix := f.FixToUpgradeTo(); fix != "" {
+		if fix := f.FixToUpgradeTo(); fix != "" && f.FixUnverified {
+			return "upgrade to " + fix + " (another record of the same vulnerability, or another range of this one, still reports that version)"
+		} else if fix != "" {
 			return "upgrade to " + fix
 		}
 		return "a fix exists"

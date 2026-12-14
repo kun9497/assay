@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 39 |
+| `report` | `assay scan --output json` | `schemaVersion` | 40 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -228,6 +228,11 @@ it relied on:
   `pom-properties-unreadable`, `nested-archive-unreadable`, `nested-archive-too-deep`; a
   consumer should pass over a word it does not know. Every record is already counted in
   `summary.notEvaluated`. A file that could not be read at all is in `unread[]` and not here.
+- Schema 40 (additive): `findings[].fixUnverified` (D197), `true` when the finding names a fix
+  and no version its records state clears every record of the vulnerability: scanned again at
+  that fix, another record, or another range of the same one, still reports it. Absent
+  otherwise. `advisedFix` (schema 32) is now the lowest version every such record is cleared
+  at, and may name one where it named none.
 
 ## The provenance sidecar, status.json and `db status`
 

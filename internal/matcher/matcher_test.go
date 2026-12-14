@@ -1034,6 +1034,12 @@ func TestMatch_IndirectLookupComparesTheSourceVersion(t *testing.T) {
 	if got := res.Findings[0].Advisory.ID; got != "DEBIAN-CVE-2026-1" {
 		t.Errorf("Advisory.ID = %q, want DEBIAN-CVE-2026-1", got)
 	}
+	// D197 holds the fix against the version that was judged, the source's:
+	// held against the binary's, which sorts above the fix, no version
+	// could be above the installed one and the fix was called unverified.
+	if f := res.Findings[0]; f.FixUnverified || f.AdvisedFix != "" {
+		t.Errorf("AdvisedFix %q, unverified %v; want the record's fix taken as it is", f.AdvisedFix, f.FixUnverified)
+	}
 }
 
 // The 2026-10-22 external review's #3. The test above holds only when the

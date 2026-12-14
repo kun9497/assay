@@ -29,9 +29,13 @@ type Finding struct {
 	// Evidence and Ratings are untouched: each record still says what it
 	// says, and this is the remediation for the row as a whole.
 	AdvisedFix string
-	// advice is each grouped record's own advice, kept only to compute
-	// AdvisedFix once the group is complete.
-	advice []fixAdvice
+	// FixUnverified (D197) is set when the finding names a fix and no
+	// version the grouped records state clears every record that shares an
+	// identifier with it: at the fix shown, a re-scan still reports this
+	// vulnerability through another record, or through another window of
+	// the same one. The fix stays as the displayed record's own statement;
+	// this says it is not the whole answer.
+	FixUnverified bool
 	// Evidence is on the type, not in a log line, because explainability is
 	// goal #1 and anything left to logging effectively does not exist (D10).
 	Evidence version.Evidence
@@ -1053,6 +1057,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// exists to establish. Given A(CVE-1), B(CVE-2), C(CVE-1, CVE-2):
 		// arriving A, B, C yields two findings and C, A, B yields one.
 		group := make(map[string]int)
+		// checks is every entry judged for this package without an error,
+		// the ones that did not hold the installed version included: a
+		// version advised for a finding is held against each (D197).
+		var checks []fixCheck
 		// D181: this package's matches set aside by platform, settled once
 		// its findings are known (below the lookups).
 		var offPlatform []NotApplicable
@@ -1131,6 +1139,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				if p.Ecosystem == goEcosystem {
 					entries, offPlatformEntries = splitByGoPlatform(a.Affected, wantName, p.GoOS, p.GoArch)
 				}
+				// recordHit is set once an entry of this record has held the
+				// installed version: the record's finding is made from that
+				// entry, and the entries after it are kept as checks only.
+				recordHit := false
 				for _, aff := range coalesceAffected(entries) {
 					// The store is keyed on (ecosystem, name), so a returned
 					// advisory can still carry entries for sibling packages — a Go
@@ -1166,6 +1178,26 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						continue
 					}
 					streamMatched := aff.ModuleStream != "" && aff.ModuleStream == p.ModuleStream
+					if recordHit {
+						// D197: an entry after the one that matched is not
+						// judged for a finding (one record is one rating),
+						// but a version advised for the finding is still
+						// held against it. Left out, a record kept apart by
+						// architecture advised the fix of whichever entry
+						// came first, and the other still reported at it. A
+						// stream-blind entry on a module install is not one
+						// to hold anything against (the guard below).
+						if p.ModuleStream != "" && aff.ModuleStream == "" {
+							continue
+						}
+						c := cmp
+						if streamMatched {
+							c = moduleTailComparer{inner: cmp}
+						}
+						checks = append(checks, fixCheck{ids: identifiers(a), cmp: c,
+							aff: readAtInstalledEpoch(ownMinorOnly(aff, compareVersion), compareVersion), installed: compareVersion})
+						continue
+					}
 					if p.ModuleStream != "" && aff.ModuleStream == "" {
 						if _, ok := moduleBuildBound(aff); !ok {
 							// A plain mainline entry cannot judge a module
@@ -1282,6 +1314,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						}
 						continue
 					}
+					checkAt := len(checks)
+					checks = append(checks, fixCheck{ids: identifiers(a), cmp: evalCmp, aff: aff, installed: compareVersion})
 					if hit {
 						// QA 2026-12-04 C8: a Go record's entries judged as
 						// one union are cleared only at the last release
@@ -1296,6 +1330,13 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							applies.Affected = entries
 							ev = goReleaseLineAdvice(evalCmp, compareVersion, lookupName,
 								goEntriesFor(applies, p.Ecosystem, wantName, pkgmeta.NormalizeName), ev)
+							// C8 stands under D197: the union of a Go
+							// record's entries still holds the installed
+							// line's own fix, by design, and that fix is
+							// the advice. The check takes it as clear.
+							if ev.Fixed != recordFixed {
+								checks[checkAt].lineFix = ev.Fixed
+							}
 						}
 						// D95, rule 3: the Evidence must say the join was via
 						// provides and name the provide (D10) — without this a
@@ -1378,12 +1419,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								self:               selfOf(a),
 								related:            relatedOf(a),
 								pkg:                pkgIndex,
-								advice:             []fixAdvice{{fixed: ev.Fixed, lastAffected: ev.LastAffected}},
 							})
 						} else {
 							f := &res.Findings[idx]
 							f.Ratings = append(f.Ratings, r)
-							f.advice = append(f.advice, fixAdvice{fixed: ev.Fixed, lastAffected: ev.LastAffected})
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
 							f.self = append(f.self, selfOf(a)...)
 							f.related = append(f.related[:len(f.related):len(f.related)], relatedOf(a)...)
@@ -1406,7 +1445,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						for _, id := range ids {
 							group[id] = idx
 						}
-						break
+						recordHit = true
+						continue
 					}
 				}
 				// D181: the entries taken out above are judged all the same,
@@ -1454,9 +1494,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// D185: with the package's groups complete, the fix that clears each
 		// one. cmp is the package's own comparer; a group whose versions it
 		// cannot order keeps the displayed record's fix.
+		byFinding := checksByFinding(checks, group)
 		for _, idx := range groupIndexes(group) {
 			if f := &res.Findings[idx]; len(f.Ratings) > 0 {
-				f.AdvisedFix = raisedFix(cmp, f.Evidence.Fixed, f.advice)
+				f.AdvisedFix, f.FixUnverified = settleAdvice(cmp, f.Evidence.Fixed, byFinding[idx])
 			}
 		}
 		// D181: a match set aside by platform is reported as not applicable
@@ -1714,7 +1755,6 @@ func groupsOf(group map[string]int, ids []string) []int {
 func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d, s := &findings[dst], &findings[src]
 	d.Ratings = append(d.Ratings, s.Ratings...)
-	d.advice = append(d.advice, s.advice...)
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
 	d.self = append(d.self, s.self...)
 	d.related = append(d.related[:len(d.related):len(d.related)], s.related...)
@@ -2199,6 +2239,21 @@ func coalesceAffected(in []advisory.Affected) []advisory.Affected {
 			continue
 		}
 		m := &out[i]
+		// Two rows of one notice for one package: the notice's CVEs for
+		// the release are every row's, and it is scoped only if each row
+		// says so. The first row's list was kept and the rest dropped, so
+		// which CVEs the notice carried, the rating joined on them and
+		// whether it folded all turned on the order the rows were stored
+		// in (D25; Codex review 2026-12-14, R6: no published USN has two
+		// such rows today). A row with no list leaves the notice unscoped,
+		// the reading that drops nothing.
+		m.NoticeScoped = m.NoticeScoped && aff.NoticeScoped
+		for _, id := range aff.NoticeCVEs {
+			if !slices.Contains(m.NoticeCVEs, id) {
+				m.NoticeCVEs = append(m.NoticeCVEs[:len(m.NoticeCVEs):len(m.NoticeCVEs)], id)
+			}
+		}
+		slices.Sort(m.NoticeCVEs)
 		m.Ranges = append(m.Ranges[:len(m.Ranges):len(m.Ranges)], aff.Ranges...)
 		m.Versions = append(m.Versions[:len(m.Versions):len(m.Versions)], aff.Versions...)
 		// Imports are not merged: the merged entry's are never read, because

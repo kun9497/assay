@@ -168,7 +168,11 @@ the same review a file named as a Java archive is read by its first bytes (an EL
 execute bit is the Go reader's, and listed unread when it is no Go binary; anything else is
 the Java reader's: mode 0755 in a bin directory had hidden a real jar), a hardlink under an npm root goes to the reader of its kind (`npmRootRulesLink`), and
 since D196 `unidentifiedArchives[]` names each archive, nested archive or `pom.properties`
-the scan counted and could not name, with one of six reasons (schema 39). Findings
+the scan counted and could not name, with one of six reasons (schema 39). Since D197 the
+advised fix is the lowest version the matcher's own range test clears against every entry
+of every record sharing an identifier with the finding (`settleAdvice`, `fixCheck`), and a
+finding whose shown fix no such version backs carries `FixUnverified` (`fixUnverified`,
+schema 40); a notice's rows merge order-free (`coalesceAffected`). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

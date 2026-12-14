@@ -172,3 +172,39 @@ func TestDecisiveArch(t *testing.T) {
 		}
 	}
 }
+
+// D197 with a record kept apart by architecture, on a package that states
+// none: both entries apply, one sets the row, and the version advised is one
+// neither holds, whichever entry the record lists first. The entry after
+// the one that matched had not been asked: the row named the aarch64 fix,
+// and at that version the x86_64 entry still reported (branch review).
+func TestMatch_D197_EntriesKeptApartAreBothAsked(t *testing.T) {
+	entry := func(arch, fixed string) advisory.Affected {
+		return advisory.Affected{Ecosystem: "Oracle Linux:7", Name: "binutils", Arches: []string{arch},
+			Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: fixed}}}}}
+	}
+	for _, entries := range [][]advisory.Affected{
+		{entry("aarch64", "0:2.27-44.base.0.2.el7"), entry("x86_64", "0:2.27-44.base.0.3.el7")},
+		{entry("x86_64", "0:2.27-44.base.0.3.el7"), entry("aarch64", "0:2.27-44.base.0.2.el7")},
+	} {
+		st := fakeStore{covers: []string{"Oracle Linux:7"}, byKey: map[string][]advisory.Advisory{"Oracle Linux:7\x00binutils": {
+			{ID: "ELSA-2021-4033", Kind: advisory.KindVulnerability, Database: "ELSA", Affected: entries}}}}
+		scan := func(v string) []Finding {
+			res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "binutils", Version: v, Type: "rpm", Ecosystem: "Oracle Linux:7"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Findings
+		}
+		fs := scan("2.27-44.base.el7")
+		if len(fs) != 1 {
+			t.Fatalf("%d findings, want one", len(fs))
+		}
+		if got := fs[0].FixToUpgradeTo(); got != "0:2.27-44.base.0.3.el7" || fs[0].FixUnverified {
+			t.Errorf("first entry %s: upgrade to %q, unverified %v; want the fix both entries are cleared at", entries[0].Arches[0], got, fs[0].FixUnverified)
+		}
+		if again := scan("2.27-44.base.0.3.el7"); len(again) != 0 {
+			t.Errorf("scanned again at the advised version the record still reports")
+		}
+	}
+}

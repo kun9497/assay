@@ -64,6 +64,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **A finding says when the fix it shows is not known to clear it (D197). JSON
+  `schemaVersion` 40, additive.** The advised fix is now checked against every record of the
+  vulnerability, by the range test that judged the installed version. Where another record,
+  or another range of the same one, still reports the version shown, the finding carries `fixUnverified: true`; `--explain`
+  and SARIF say so, and the table prints one line with the count. `advisedFix` names the
+  lowest version every record is cleared at, where the records state one: for
+  `github.com/fleetdm/fleet/v4` v4.75.0 and CVE-2026-23517 that is 4.78.3, where the row had
+  shown a pre-release of it that a re-scan still reported. No band, count or exit code
+  changes.
 - **The report names each Java archive it could not identify, and why (D196). JSON
   `schemaVersion` 39, additive.** `unidentifiedArchives[]` holds one record per archive,
   nested archive or `pom.properties` that was read and could not be named as a Maven
@@ -205,6 +214,11 @@ All notable changes to this project are documented here. The format follows
   The README demo is regenerated with the new order, which v0.21.2 does not print.
 
 ### Fixed
+
+- **SARIF no longer calls a finding Debian has not judged "affected" (D188, D197).** The
+  message said `<id> affects <package>` and then that the distribution has not determined
+  whether the package is affected. It now says `<id> is recorded for <package>`. The level,
+  `fixState` and fingerprints are unchanged.
 
 - **An unrelated SBOM component could remove every finding of an Oracle Linux, Chainguard or
   Wolfi package, with exit 0 (D195). Affects v0.20.0 to v0.21.2.** The matcher read any

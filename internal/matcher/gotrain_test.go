@@ -72,6 +72,13 @@ func TestMatch_GoAdviceKeepsToTheInstalledReleaseLine(t *testing.T) {
 				if f.Evidence.Fixed != tc.fixed {
 					t.Errorf("%s imports=%v swap=%v: advised %q, want %q (%s)", tc.ver, imports, swap, f.Evidence.Fixed, tc.fixed, f.Evidence.Reason)
 				}
+				// D197 leaves C8 standing: the union of the record's
+				// entries still holds the own-line fix, and it is the
+				// advice all the same; no other line's fix is put over it
+				// and it is not called unverified.
+				if f.AdvisedFix != "" || f.FixUnverified {
+					t.Errorf("%s imports=%v swap=%v: AdvisedFix %q, unverified %v; want the release line's advice left alone", tc.ver, imports, swap, f.AdvisedFix, f.FixUnverified)
+				}
 				if f.Unfixable() || f.FixState() != advisory.FixStateFixed {
 					t.Errorf("%s: unfixable=%v fixState=%s, want a fixed finding", tc.ver, f.Unfixable(), f.FixState())
 				}

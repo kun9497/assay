@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 39 |
+| `report` | `assay scan --output json` | `schemaVersion` | 40 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -201,6 +201,10 @@
   `pom-properties-invalid`, `pom-properties-unreadable`, `nested-archive-unreadable`,
   `nested-archive-too-deep` 중 하나이며, 소비자는 모르는 단어를 지나쳐야 합니다. 모든 레코드는 이미
   `summary.notEvaluated`에 세어져 있습니다. 아예 읽지 못한 파일은 `unread[]`에 있으며 여기에는 없습니다.
+- 스키마 40 (추가): `findings[].fixUnverified`(D197)는 finding이 수정을 이름 붙였으나 레코드들이 밝힌
+  어떤 버전도 취약점의 모든 레코드를 해소하지 못할 때 `true`입니다. 그 수정으로 다시 스캔해도 다른 레코드나
+  같은 레코드의 다른 범위가 여전히 보고합니다. 그렇지 않으면 없습니다. `advisedFix`(스키마 32)는 이제
+  그런 모든 레코드가 해소되는 가장 낮은 버전이며, 전에는 없던 곳에서 하나를 이름 붙일 수 있습니다.
 
 ## provenance sidecar, status.json, `db status`
 

@@ -374,12 +374,40 @@ func TestSARIF_FixStateReachesTheDocument(t *testing.T) {
 			if !strings.Contains(msg, tt.wantInMsg) {
 				t.Errorf("message = %q, want it to contain %q", msg, tt.wantInMsg)
 			}
+			// R5: the message does not call an undetermined finding
+			// affected and then say nobody knows; nor does the rule's
+			// description when the record has no summary of its own.
+			bare := res.Findings[0]
+			bare.Advisory.Summary = ""
+			desc := descriptionOf(bare)
+			affects := strings.Contains(msg, "CVE-2026-9 affects curl 1.0.0") && desc == "CVE-2026-9 affects curl."
+			neutral := strings.Contains(msg, "CVE-2026-9 is recorded for curl 1.0.0") && desc == "CVE-2026-9 is recorded for curl."
+			if undetermined := tt.state == advisory.FixStateUndetermined; affects == undetermined || neutral != undetermined {
+				t.Errorf("message %q, description %q: affects %v, neutral %v for state %s", msg, desc, affects, neutral, tt.wantProp)
+			}
 			// The help text must not leave the blank grype leaves.
 			help := rule["help"].(map[string]any)["text"].(string)
 			if strings.Contains(help, "Fix: \n") {
 				t.Errorf("help leaves an empty Fix line:\n%s", help)
 			}
 		})
+	}
+}
+
+// R5's boundary (D188): a finding one record calls undetermined and another
+// calls affected is affected, and its message says so. Only a finding whose
+// own state is undetermined takes the neutral verb.
+func TestFindingVerb_AMixedFindingIsStillAffected(t *testing.T) {
+	f := findingFixture("CVE-2026-9", "curl", severity.High, 7.0, "", advisory.FixStateUndetermined)
+	if got := findingVerb(f); got != "is recorded for" {
+		t.Errorf("undetermined alone: %q", got)
+	}
+	f.Ratings = append(f.Ratings, matcher.Rating{Database: "GHSA", AdvisoryID: "GHSA-x", Severity: severity.High, FixState: advisory.FixStateNotFixed})
+	if f.FixState() == advisory.FixStateUndetermined {
+		t.Fatal("the fixture means a finding that is not undetermined as a whole")
+	}
+	if got := findingVerb(f); got != "affects" {
+		t.Errorf("an undetermined record beside one that calls the package affected: %q, want affects", got)
 	}
 }
 

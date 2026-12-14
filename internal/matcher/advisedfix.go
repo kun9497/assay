@@ -1,65 +1,119 @@
 package matcher
 
 import (
+	"slices"
 	"sort"
 
+	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/version"
 )
 
-// fixAdvice is what one grouped record advises: the fix it names for the
-// installed version, and the last version it says is affected.
-type fixAdvice struct {
-	fixed, lastAffected string
+// fixCheck is one entry the matcher judged for a package: the entry as it
+// was judged (after the per-version transforms), the comparer it was judged
+// with, the version it was judged at, and the identifiers of its record.
+type fixCheck struct {
+	ids       []string
+	cmp       version.Comparer
+	aff       advisory.Affected
+	installed string
+	// lineFix is, for a Go record, the fix of the installed version's own
+	// release line where that is what the record advises (C8): the union
+	// the check holds still covers it, and it is clear all the same.
+	lineFix string
 }
 
-// raisedFix returns the fix that clears every record of a group when it is
-// higher than headline, the displayed record's own fix, and "" when it is
-// not, or cannot be told (D185).
+// checksByFinding sorts a package's checks under each finding whose records
+// they share an identifier with: the grouped records' entries, and those of
+// records that did not hold the installed version and so are in no finding.
+// One pass over the checks: asked per finding, a package with ten thousand
+// advisories (a kernel) paid for every pair, and its scan took six times as
+// long for the same answer (branch review).
+func checksByFinding(checks []fixCheck, group map[string]int) map[int][]fixCheck {
+	out := map[int][]fixCheck{}
+	for _, c := range checks {
+		for _, idx := range groupsOf(group, c.ids) {
+			out[idx] = append(out[idx], c)
+		}
+	}
+	return out
+}
+
+// settleAdvice decides what a finding advises (D185, revised by D197). The
+// rule is the matcher's own range test: a version is advised only if no
+// entry of any record sharing an identifier with the finding holds it.
 //
-// It only ever raises a fix the finding already names. A finding with no
-// headline fix keeps none: its displayed record says there is nothing to
-// upgrade to, and whether another record's fix also clears it is that
-// record's statement alone. And the higher fix is named only if every
-// grouped record is cleared by it: it is past each record's last affected
-// version, and no grouped record is one that names neither a fix nor a last
-// affected version. Such a record holds the installed version through an
-// open range or a list of versions and says nothing of where it stops, so
-// no version can be said to clear it (branch review: the row advised 0.1.13
-// beside a record that listed 0.1.13 as affected). A version the comparer
-// cannot read leaves the headline as it was: a fix is never dropped, and
-// never invented, over a string that would not parse.
-func raisedFix(c version.Comparer, headline string, advice []fixAdvice) string {
+// headline is the displayed record's fix. A finding with none keeps none:
+// its displayed record says there is nothing to upgrade to, and a fix is
+// never invented beside that. Otherwise the candidates are the headline and
+// every fixed bound the checked entries state (which holds each grouped
+// record's own fix), taken in the comparer's order, lowest first, above the
+// installed version. The first one every check clears is the answer: "" when that is
+// the headline, the version when it is another. When none clears, the fix
+// shown is not known to end the finding, and unverified says so; no version
+// is named in its place.
+//
+// Before D197 the rule compared the records' fix strings alone. A record
+// with a later window, a list of versions, or one that had not held the
+// installed version at all was never asked: for fleet v4.75.0 the row named
+// 4.78.3-0.20260112221730-5c030e32a3a9 and a scan at that version still
+// reported the CVE, through the Go record's window ending at 4.78.3.
+func settleAdvice(c version.Comparer, headline string, checks []fixCheck) (advised string, unverified bool) {
 	if headline == "" || c == nil {
-		return ""
+		return "", false
 	}
-	best := headline
-	for _, a := range advice {
-		if a.fixed == "" {
-			continue
-		}
-		n, err := c.Compare(a.fixed, best)
-		if err != nil {
-			return ""
-		}
-		if n > 0 {
-			best = a.fixed
+	cands := []string{headline}
+	add := func(v string) {
+		if v != "" && !slices.Contains(cands, v) {
+			cands = append(cands, v)
 		}
 	}
-	if best == headline {
-		return ""
-	}
-	for _, a := range advice {
-		if a.lastAffected == "" {
-			if a.fixed == "" {
-				return ""
+	for _, k := range checks {
+		for _, r := range k.aff.Ranges {
+			for _, e := range r.Events {
+				add(e.Fixed)
 			}
-			continue
-		}
-		if n, err := c.Compare(best, a.lastAffected); err != nil || n <= 0 {
-			return ""
 		}
 	}
-	return best
+	// A candidate the comparer cannot place is not one to advise, and is
+	// left out so the order below is an order. (clearsAll would refuse it
+	// too, by its comparison with the installed version, so a mutation
+	// keeping it survives; it is not left to that.)
+	usable := cands[:0:0]
+	for _, v := range cands {
+		if _, err := c.Compare(v, headline); err == nil {
+			usable = append(usable, v)
+		}
+	}
+	sort.SliceStable(usable, func(i, j int) bool {
+		n, _ := c.Compare(usable[i], usable[j])
+		return n < 0
+	})
+	for _, v := range usable {
+		if clearsAll(v, checks) {
+			if v == headline {
+				return "", false
+			}
+			return v, false
+		}
+	}
+	return "", true
+}
+
+// clearsAll reports whether v is above the installed version and held by no
+// checked entry. A comparison that fails is not a clearance.
+func clearsAll(v string, checks []fixCheck) bool {
+	for _, k := range checks {
+		if n, err := k.cmp.Compare(v, k.installed); err != nil || n <= 0 {
+			return false
+		}
+		if k.lineFix != "" && v == k.lineFix {
+			continue
+		}
+		if hit, _, _, err := version.AffectsVersion(k.cmp, v, k.aff); err != nil || hit {
+			return false
+		}
+	}
+	return true
 }
 
 // FixToUpgradeTo is the fix a report names for the finding as a whole: the

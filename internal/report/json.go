@@ -73,7 +73,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 39
+const schemaVersion = 40
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -205,6 +205,11 @@ type FindingRecord struct {
 	// "what to upgrade to" reads this first and evidence.fixed when it is
 	// absent; evidence and ratings[] still say what each record says.
 	AdvisedFix string `json:"advisedFix,omitempty"`
+	// FixUnverified (schema 40, D197) is true when the finding names a fix
+	// and no version its records state clears every record of the
+	// vulnerability: scanned again at that fix, another record, or another
+	// window of the same one, still reports it. Absent otherwise.
+	FixUnverified bool `json:"fixUnverified,omitempty"`
 	// MatchedName is always present, never omitted even when it equals
 	// Package.Name (a direct match): a field that only appears for the D8
 	// indirection case would make its own absence ambiguous between "matched
@@ -693,11 +698,12 @@ func findingRecord(f matcher.Finding) FindingRecord {
 			LastAffected: f.Evidence.LastAffected,
 			Reason:       f.Evidence.Reason,
 		},
-		AdvisedFix: f.AdvisedFix,
-		Ratings:    ratings,
-		Unfixable:  f.Unfixable(),
-		FixState:   f.FixState().String(),
-		Enrichment: enrichment,
+		AdvisedFix:    f.AdvisedFix,
+		FixUnverified: f.FixUnverified,
+		Ratings:       ratings,
+		Unfixable:     f.Unfixable(),
+		FixState:      f.FixState().String(),
+		Enrichment:    enrichment,
 	}
 }
 
