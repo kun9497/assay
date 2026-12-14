@@ -140,3 +140,52 @@ func TestMatch_AKeptNoticeNarrowsRelatedToo(t *testing.T) {
 		t.Errorf("the stored record's related was edited in place: %v", usn.Related)
 	}
 }
+
+// Codex review 2026-12-14, R6. Two rows of one notice for one package, as a
+// record that names the package twice under one key would carry them: the
+// notice's CVEs for the release are both rows', whichever is stored first.
+// The first row's list had been kept and the other dropped, so the
+// identifiers, the rating joined on them and the band all turned on the
+// order (D25). No published USN has two such rows; this holds it if one
+// ever does.
+func TestMatch_ANoticesRowsAreMergedWhateverTheirOrder(t *testing.T) {
+	ratings := map[string][]advisory.Rating{"CVE-2023-9": {{Source: "NVD", CVE: "CVE-2023-9",
+		Severity: []advisory.Severity{{Type: "CVSS_V3", Score: vecCrit}}}}}
+	upstream := []string{"CVE-2023-1", "CVE-2023-9"}
+	row := func(scoped bool, cves ...string) advisory.Affected {
+		r := rollRec("USN-1-1", "2.0", upstream...).Affected[0]
+		r.NoticeScoped, r.NoticeCVEs = scoped, cves
+		return r
+	}
+	for name, tc := range map[string]struct {
+		rows []advisory.Affected
+		ids  string
+		sev  severity.Band
+	}{
+		// Both rows scoped: the notice is scoped to the two lists together.
+		"two scoped rows": {[]advisory.Affected{row(true, "CVE-2023-1"), row(true, "CVE-2023-9")}, "CVE-2023-1 CVE-2023-9 USN-1-1", severity.Critical},
+		// One row states no list: the notice is not scoped for the
+		// release, and every CVE of the record is its own.
+		"a scoped row and one with no list": {[]advisory.Affected{row(true, "CVE-2023-1"), row(false)}, "CVE-2023-1 CVE-2023-9 USN-1-1", severity.Critical},
+		// The same list twice is that list.
+		"the same list twice": {[]advisory.Affected{row(true, "CVE-2023-1"), row(true, "CVE-2023-1")}, "CVE-2023-1 USN-1-1", severity.Unknown},
+	} {
+		for _, reversed := range []bool{false, true} {
+			a := rollRec("USN-1-1", "2.0", upstream...)
+			a.Affected = append([]advisory.Affected{}, tc.rows...)
+			if reversed {
+				slices.Reverse(a.Affected)
+			}
+			fs := matchOpenSSL(t, fakeStore{byKey: keyed([]advisory.Advisory{a}), ratings: ratings})
+			if len(fs) != 1 {
+				t.Fatalf("%s (reversed %v): %d findings, want one", name, reversed, len(fs))
+			}
+			ids := append([]string{}, fs[0].Identifiers...)
+			slices.Sort(ids)
+			ids = slices.Compact(ids)
+			if got := strings.Join(ids, " "); got != tc.ids || fs[0].Severity != tc.sev {
+				t.Errorf("%s (reversed %v): identifiers %q, band %s; want %q, %s", name, reversed, got, fs[0].Severity, tc.ids, tc.sev)
+			}
+		}
+	}
+}
