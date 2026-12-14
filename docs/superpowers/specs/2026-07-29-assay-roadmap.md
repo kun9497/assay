@@ -12127,6 +12127,15 @@ and CHANGELOG said "another record" where the nine measured cases are another ra
 same record. And nothing held that the check uses the entry and the version as they were
 judged: a source version, a RHEL minor's own fixes, a skipped record.
 
+**Revised 2026-12-14, the same day: the release line's fix is said to be unverified (second
+Codex review).** The branch review's repair of C8 took the installed line's own fix as clear,
+so cometbft 0.38.16 showed 0.38.17 with nothing beside it, and a scan at 0.38.17 still
+reported CVE-2025-24371 through the Go record's other entry. The reviewer's re-check of
+114,719 unmarked advices over 5,492 package names in eight ecosystems found two that were
+reported again, both this one. C8's advice stands (no other release line's fix is put over
+the installed line's), and the finding now carries `fixUnverified`, as any other fix the
+records still hold does. fleet's 4.78.3 is unchanged.
+
 **Not built.** Among entries of one record kept apart by architecture, the first that holds
 the installed version still sets the displayed row when the package's architecture is
 unknown; the advice beside it is now the version every such entry is cleared at.

@@ -68,11 +68,12 @@ func settleAdvice(c version.Comparer, headline string, checks []fixCheck) (advis
 	// scan at it reports the same vulnerability again: cometbft 0.38.16
 	// was shown 0.38.17 with nothing beside it, and at 0.38.17 the finding
 	// was still there (second Codex review, 2026-12-14). The line's fix
-	// stays the advice and is said to be unverified, unless it does clear
-	// every entry.
+	// stays the advice and is said to be unverified. (lineFix is set only
+	// where the line's fix is not the record's own, which is where the
+	// record holds it: there is no case of it clearing to test for.)
 	for _, k := range checks {
 		if k.lineFix != "" {
-			return "", !clearsAll(headline, checks)
+			return "", true
 		}
 	}
 	cands := []string{headline}
