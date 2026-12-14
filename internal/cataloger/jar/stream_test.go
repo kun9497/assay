@@ -174,7 +174,17 @@ func class(name string, size int) rawEntry {
 // stands in for.
 func both(t *testing.T, name string, data []byte) StreamResult {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "app.jar")
+	got, _ := bothIn(t, name, t.TempDir(), data)
+	return got
+}
+
+// bothIn is both with the archive written into dir, and returns the
+// archive's path beside the result: a location is that path, or that path,
+// the separator and an entry name, and the only sound way to take the outer
+// path off one is as that prefix. The path may itself hold the separator.
+func bothIn(t *testing.T, name, dir string, data []byte) (StreamResult, string) {
+	t.Helper()
+	path := filepath.Join(dir, "app.jar")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +199,7 @@ func both(t *testing.T, name string, data []byte) StreamResult {
 	if !reflect.DeepEqual(got.Packages, pkgs) || got.Stats != stats {
 		t.Errorf("%s: stream\n  %+v\n  %+v\nParse\n  %+v\n  %+v", name, got.Packages, got.Stats, pkgs, stats)
 	}
-	return got
+	return got, path
 }
 
 // The two readers agree on every shape a jar takes.
@@ -223,14 +233,28 @@ func TestReadStream_AgreesWithParse(t *testing.T) {
 
 	// What the first of them actually is, so the agreement is not two
 	// readers agreeing on nothing.
-	got := both(t, "check", rawZip(t, rawEntry{name: "BOOT-INF/lib/inner.jar", body: inner, stored: true}, pom("org.example", "boot", "3.0")))
-	var names []string
-	for _, p := range got.Packages {
-		names = append(names, p.Name+"@"+p.Version+" "+filepath.Base(strings.SplitN(p.Locations[0].Path, "!", 2)[0])+strings.TrimPrefix(p.Locations[0].Path, strings.SplitN(p.Locations[0].Path, "!", 2)[0]))
-	}
-	want := []string{"org.example:boot@3.0 app.jar", "org.inner:lib@1.0 app.jar!BOOT-INF/lib/inner.jar"}
-	if !reflect.DeepEqual(names, want) || got.Stats.Cataloged != 2 || got.Stats.Components != 2 {
-		t.Errorf("packages = %v, stats %+v; want %v", names, got.Stats, want)
+	// Once in an ordinary directory and once in one whose own name holds the
+	// separator: this check split a location at its first "!" and failed
+	// wherever the temporary directory's path had one (a sandbox's
+	// "#!sandbox", Codex review 2026-12-14).
+	for _, sub := range []string{"plain", "#!sandbox", "a!b!c"} {
+		dir := filepath.Join(t.TempDir(), sub)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		got, path := bothIn(t, "check in "+sub, dir, rawZip(t, rawEntry{name: "BOOT-INF/lib/inner.jar", body: inner, stored: true}, pom("org.example", "boot", "3.0")))
+		var names []string
+		for _, p := range got.Packages {
+			loc := p.Locations[0].Path
+			if !strings.HasPrefix(loc, path) {
+				t.Fatalf("%s: location %q does not begin with the archive's path %q", sub, loc, path)
+			}
+			names = append(names, p.Name+"@"+p.Version+" app.jar"+strings.TrimPrefix(loc, path))
+		}
+		want := []string{"org.example:boot@3.0 app.jar", "org.inner:lib@1.0 app.jar!BOOT-INF/lib/inner.jar"}
+		if !reflect.DeepEqual(names, want) || got.Stats.Cataloged != 2 || got.Stats.Components != 2 {
+			t.Errorf("%s: packages = %v, stats %+v; want %v", sub, names, got.Stats, want)
+		}
 	}
 }
 
