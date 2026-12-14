@@ -177,10 +177,6 @@
   이미지에 있는 Node.js, PHP, Python 인터프리터이며, 각각 `name`, `path`, 실행 파일이 밝히는 경우
   `version`을 가집니다. 어떤 advisory와도 비교하지 않았습니다. 알아본 것이 없으면 없으며, 이는 이미지에
   그런 런타임이 없다는 말이 아닙니다.
-- 스키마 40 (추가): `findings[].fixUnverified`(D197)는 finding이 수정을 이름 붙였으나 레코드들이 밝힌
-  어떤 버전도 취약점의 모든 레코드를 해소하지 못할 때 `true`입니다. 그 수정으로 다시 스캔해도 다른 레코드나
-  같은 레코드의 다른 범위가 여전히 보고합니다. 그렇지 않으면 없습니다. `advisedFix`(스키마 32)는 이제
-  그런 모든 레코드가 해소되는 가장 낮은 버전이며, 전에는 없던 곳에서 하나를 이름 붙일 수 있습니다.
 - 스키마 36 (추가적 변경): `findings[].ratings[].vendorWord`(D192). 벡터가 아니라 벤더의 severity 단어가
   레이팅의 `severity`를 정했을 때 그 단어이며, 이때 `score`는 band가 서 있는 숫자로 벤더가 게시한 것이
   아닙니다. 그리고 NVD의 행만 지녔던 `ratings[].assessments[]`가 이제 레코드 자신이 각 항목을 누가
@@ -205,6 +201,10 @@
   `pom-properties-invalid`, `pom-properties-unreadable`, `nested-archive-unreadable`,
   `nested-archive-too-deep` 중 하나이며, 소비자는 모르는 단어를 지나쳐야 합니다. 모든 레코드는 이미
   `summary.notEvaluated`에 세어져 있습니다. 아예 읽지 못한 파일은 `unread[]`에 있으며 여기에는 없습니다.
+- 스키마 40 (추가): `findings[].fixUnverified`(D197)는 finding이 수정을 이름 붙였으나 레코드들이 밝힌
+  어떤 버전도 취약점의 모든 레코드를 해소하지 못할 때 `true`입니다. 그 수정으로 다시 스캔해도 다른 레코드나
+  같은 레코드의 다른 범위가 여전히 보고합니다. 그렇지 않으면 없습니다. `advisedFix`(스키마 32)는 이제
+  그런 모든 레코드가 해소되는 가장 낮은 버전이며, 전에는 없던 곳에서 하나를 이름 붙일 수 있습니다.
 
 ## provenance sidecar, status.json, `db status`
 

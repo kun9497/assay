@@ -206,11 +206,6 @@ it relied on:
   and empty for an entry the record does not label; `type` is empty). For the record's own
   word (Canonical's priority) `vector` is the word and `score` is 0: a word names a band and
   is no score. Both fields are in `suppressed[]` and `notApplicable[]` as well.
-- Schema 40 (additive): `findings[].fixUnverified` (D197), `true` when the finding names a fix
-  and no version its records state clears every record of the vulnerability: scanned again at
-  that fix, another record, or another range of the same one, still reports it. Absent
-  otherwise. `advisedFix` (schema 32) is now the lowest version every such record is cleared
-  at, and may name one where it named none.
 - Schema 37 (a changed meaning): on the Maven record of
   `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was
   always `not-read`, `archives` is still the number of Java archives the image holds (those
@@ -233,6 +228,11 @@ it relied on:
   `pom-properties-unreadable`, `nested-archive-unreadable`, `nested-archive-too-deep`; a
   consumer should pass over a word it does not know. Every record is already counted in
   `summary.notEvaluated`. A file that could not be read at all is in `unread[]` and not here.
+- Schema 40 (additive): `findings[].fixUnverified` (D197), `true` when the finding names a fix
+  and no version its records state clears every record of the vulnerability: scanned again at
+  that fix, another record, or another range of the same one, still reports it. Absent
+  otherwise. `advisedFix` (schema 32) is now the lowest version every such record is cleared
+  at, and may name one where it named none.
 
 ## The provenance sidecar, status.json and `db status`
 
