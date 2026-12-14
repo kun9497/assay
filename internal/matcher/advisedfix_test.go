@@ -1,6 +1,7 @@
 package matcher
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -64,8 +65,8 @@ func TestMatch_D185_AFindingAdvisesTheFixThatClearsEveryRecord(t *testing.T) {
 	// A grouped record still holds the version at the higher fix: the row
 	// names no version one of its own records says is affected.
 	f = matchP2R(t, lower, higher, p2r("GHSA-zzzz-zzzz-zzzz", "", false, "0.1.13"))
-	if f.AdvisedFix != "" || f.FixToUpgradeTo() != "0.1.10" {
-		t.Errorf("a record affected through 0.1.13: AdvisedFix %q, FixToUpgradeTo %q; want none and the displayed 0.1.10", f.AdvisedFix, f.FixToUpgradeTo())
+	if f.AdvisedFix != "" || f.FixToUpgradeTo() != "0.1.10" || !f.FixUnverified {
+		t.Errorf("a record affected through 0.1.13: AdvisedFix %q, FixToUpgradeTo %q, unverified %v; want none, the displayed 0.1.10, and said to be unverified", f.AdvisedFix, f.FixToUpgradeTo(), f.FixUnverified)
 	}
 	// One record alone: its fix, and nothing raised.
 	if f = matchP2R(t, lower); f.AdvisedFix != "" {
@@ -73,41 +74,142 @@ func TestMatch_D185_AFindingAdvisesTheFixThatClearsEveryRecord(t *testing.T) {
 	}
 }
 
-func TestRaisedFix(t *testing.T) {
+// rec is one npm record for path-to-regexp sharing CVE-2026-1 with every
+// other one built here, with the ranges given as [introduced, fixed) pairs;
+// a fixed of "" leaves the window open, and one beginning "<=" is a last
+// affected version.
+func rec(id string, rated bool, windows ...[2]string) advisory.Advisory {
+	a := advisory.Advisory{ID: id, Kind: advisory.KindVulnerability, Database: "GHSA", Aliases: []string{"CVE-2026-1"},
+		Affected: []advisory.Affected{{Ecosystem: "npm", Name: "path-to-regexp"}}}
+	for _, w := range windows {
+		ev := []advisory.Event{{Introduced: w[0]}}
+		switch {
+		case len(w[1]) > 2 && w[1][:2] == "<=":
+			ev = append(ev, advisory.Event{LastAffected: w[1][2:]})
+		case w[1] != "":
+			ev = append(ev, advisory.Event{Fixed: w[1]})
+		}
+		a.Affected[0].Ranges = append(a.Affected[0].Ranges, advisory.Range{Type: advisory.RangeSemver, Events: ev})
+	}
+	if rated {
+		a.Severity = []advisory.Severity{{Type: "CVSS_V3", Score: vecHigh}}
+	}
+	return a
+}
+
+// D197, the caller first, and the invariant itself: scanned again at the
+// version a finding says to upgrade to, the vulnerability is not reported,
+// or the finding said the fix was not verified. Each shape below named a
+// version before that a re-scan still reported, with nothing to say so
+// (Codex review 2026-12-14, R4), in whichever order the store returned the
+// records.
+func TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord(t *testing.T) {
+	listed := rec("GHSA-list-list-list", false)
+	listed.Affected[0].Versions = []string{"1.0.0", "1.2.0"}
+	for name, tc := range map[string]struct {
+		installed  string
+		recs       []advisory.Advisory
+		fixed      string // the displayed record's own fix
+		advised    string // AdvisedFix
+		unverified bool
+	}{
+		// The fleet shape: the displayed record's fix is a pre-release of
+		// the version another record's later window ends at.
+		"a later window of another record ends higher": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.3.0-0.20260112"}),
+				rec("GO-2026-0001", false, [2]string{"1.0.0", "1.0.2"}, [2]string{"1.1.0", "1.1.2"}, [2]string{"1.3.0-0", "1.3.0"})},
+			"1.3.0-0.20260112", "1.3.0", false},
+		// The record with the later window does not hold the installed
+		// version at all, so it is in no finding; it is asked all the same.
+		"a record that does not hold the installed version": {"1.0.5",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.3.0-0.20260112"}),
+				rec("GO-2026-0001", false, [2]string{"1.0.0", "1.0.2"}, [2]string{"1.3.0-0", "1.3.0"})},
+			"1.3.0-0.20260112", "1.3.0", false},
+		"a window re-introduced at the fix": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}),
+				rec("GHSA-wind-wind-wind", false, [2]string{"0", "1.2.0"}, [2]string{"1.2.0", "1.4.0"})},
+			"1.1.0", "1.4.0", false},
+		"a list of versions naming the higher fix": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), rec("GHSA-high-high-high", false, [2]string{"0", "1.2.0"}), listed},
+			"1.1.0", "", true},
+		"a record affected through the higher fix": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), rec("GHSA-high-high-high", false, [2]string{"0", "1.2.0"}),
+				rec("GHSA-last-last-last", false, [2]string{"0", "<=1.2.0"})},
+			"1.1.0", "", true},
+		"a record with no end": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), rec("GHSA-open-open-open", false, [2]string{"0", ""})},
+			"1.1.0", "", true},
+		// What already was right stays: the higher of two fixes, and
+		// nothing added when the displayed record has it.
+		"two fixes, the displayed one lower": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), rec("GHSA-high-high-high", false, [2]string{"0", "1.2.0"})},
+			"1.1.0", "1.2.0", false},
+		"two fixes, the displayed one higher": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.2.0"}), rec("GHSA-low0-low0-low0", false, [2]string{"0", "1.1.0"})},
+			"1.2.0", "", false},
+		"one record": {"1.0.0", []advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"})}, "1.1.0", "", false},
+		// A window below the installed version is no upgrade: its fix is
+		// not advised although no record holds it.
+		"a fix below the installed version": {"1.6.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"1.5.0", "1.7.0"}),
+				rec("GHSA-wind-wind-wind", false, [2]string{"1.0.0", "1.2.0"}, [2]string{"1.5.0", "1.8.0"})},
+			"1.7.0", "1.8.0", false},
+	} {
+		for _, reversed := range []bool{false, true} {
+			recs := append([]advisory.Advisory{}, tc.recs...)
+			if reversed {
+				slices.Reverse(recs)
+			}
+			st := fakeStore{covers: []string{"npm"}, byKey: map[string][]advisory.Advisory{"npm\x00path-to-regexp": recs}}
+			scan := func(v string) []Finding {
+				res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "path-to-regexp", Version: v, Type: "npm", Ecosystem: "npm"}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.Findings
+			}
+			fs := scan(tc.installed)
+			if len(fs) != 1 {
+				t.Fatalf("%s (reversed %v): %d findings, want one", name, reversed, len(fs))
+			}
+			f := fs[0]
+			if f.Evidence.Fixed != tc.fixed || f.AdvisedFix != tc.advised || f.FixUnverified != tc.unverified {
+				t.Errorf("%s (reversed %v): fixed %q, advised %q, unverified %v; want %q, %q, %v", name, reversed, f.Evidence.Fixed, f.AdvisedFix, f.FixUnverified, tc.fixed, tc.advised, tc.unverified)
+			}
+			if again := scan(f.FixToUpgradeTo()); len(again) != 0 && !f.FixUnverified {
+				t.Errorf("%s (reversed %v): scanned again at %s the finding is still reported (%s) and nothing said so", name, reversed, f.FixToUpgradeTo(), again[0].Advisory.ID)
+			}
+		}
+	}
+}
+
+// What the rule does not rest on.
+func TestSettleAdvice_Guards(t *testing.T) {
 	c, ok := version.For("npm")
 	if !ok {
 		t.Fatal("no npm comparer")
 	}
-	for _, tc := range []struct {
-		name, headline string
-		advice         []fixAdvice
-		want           string
-	}{
-		{"a higher fix in the group", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "1.2.0"}}, "1.2.0"},
-		{"the highest of three", "1.0.0", []fixAdvice{{fixed: "1.2.0"}, {fixed: "1.0.0"}, {fixed: "1.1.0"}}, "1.2.0"},
-		{"nothing higher", "1.2.0", []fixAdvice{{fixed: "1.2.0"}, {fixed: "1.0.0"}}, ""},
-		{"no headline fix is not given one", "", []fixAdvice{{}, {fixed: "1.2.0"}}, ""},
-		// A record that names neither a fix nor a last affected version
-		// holds the version with no stated end: nothing clears it.
-		{"a record with no end is cleared by nothing", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {}, {fixed: "1.2.0"}}, ""},
-		{"past a last affected version", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "1.2.0"}, {lastAffected: "1.1.9"}}, "1.2.0"},
-		{"at a last affected version", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "1.2.0"}, {lastAffected: "1.2.0"}}, ""},
-		{"below a last affected version", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "1.2.0"}, {lastAffected: "1.5.0"}}, ""},
-		{"a fix that cannot be read", "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "not a version"}}, ""},
-		{"a last affected that cannot be read", "1.0.0", []fixAdvice{{fixed: "1.2.0"}, {lastAffected: "not a version"}}, ""},
-	} {
-		if got := raisedFix(c, tc.headline, tc.advice); got != tc.want {
-			t.Errorf("%s: raisedFix = %q, want %q", tc.name, got, tc.want)
-		}
+	// No headline fix: the displayed record names nothing to upgrade to,
+	// and another record's fix is not put in its place, whatever the
+	// comparer makes of an empty string.
+	if got, un := settleAdvice(lexical{}, "", []fixAdvice{{}, {fixed: "1.2.0"}}, nil); got != "" || un {
+		t.Errorf("no headline: advised %q, unverified %v; want none, false", got, un)
 	}
-	if got := raisedFix(nil, "1.0.0", []fixAdvice{{fixed: "1.2.0"}}); got != "" {
-		t.Errorf("no comparer: %q, want none", got)
+	if got, un := settleAdvice(nil, "1.0.0", []fixAdvice{{fixed: "1.2.0"}}, nil); got != "" || un {
+		t.Errorf("no comparer: advised %q, unverified %v; want none, false", got, un)
+	}
+	// A fix the comparer cannot read is no candidate, and does not stop a
+	// readable one from being checked.
+	held := fixCheck{cmp: c, installed: "0.9.0", aff: advisory.Affected{Ranges: []advisory.Range{{Type: advisory.RangeSemver,
+		Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1.2.0"}}}}}}
+	if got, un := settleAdvice(c, "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "not a version"}}, []fixCheck{held}); got != "1.2.0" || un {
+		t.Errorf("an unreadable fix beside a readable one: advised %q, unverified %v; want 1.2.0, false", got, un)
 	}
 }
 
 // lexical orders any two strings and never fails, as some ecosystems'
-// comparers do: the guards in raisedFix must not rest on a comparer
-// refusing an empty version.
+// comparers do: the guards must not rest on a comparer refusing an empty
+// version.
 type lexical struct{}
 
 func (lexical) Compare(a, b string) (int, error) {
@@ -118,20 +220,6 @@ func (lexical) Compare(a, b string) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
-}
-
-func TestRaisedFix_GuardsThatDoNotRestOnTheComparer(t *testing.T) {
-	// No headline fix: the displayed record names nothing to upgrade to,
-	// and another record's fix is not put in its place.
-	if got := raisedFix(lexical{}, "", []fixAdvice{{}, {fixed: "1.2.0"}}); got != "" {
-		t.Errorf("no headline: raisedFix = %q, want none", got)
-	}
-	// One fix that cannot be read leaves the row as it was, even with a
-	// readable higher fix beside it: the unread one may be higher still.
-	c, _ := version.For("npm")
-	if got := raisedFix(c, "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "not a version"}, {fixed: "1.2.0"}}); got != "" {
-		t.Errorf("an unreadable fix beside a higher one: raisedFix = %q, want none", got)
-	}
 }
 
 // D185 review, the caller: a grouped record that holds the installed
@@ -150,8 +238,8 @@ func TestMatch_D185_ARecordWithNoEndIsNotSaidToBeCleared(t *testing.T) {
 		if len(f.Ratings) != 3 {
 			t.Fatalf("%s: %d ratings, want the third record grouped", name, len(f.Ratings))
 		}
-		if f.AdvisedFix != "" || f.FixToUpgradeTo() != "0.1.10" {
-			t.Errorf("%s: AdvisedFix %q, FixToUpgradeTo %q; want none raised", name, f.AdvisedFix, f.FixToUpgradeTo())
+		if f.AdvisedFix != "" || f.FixToUpgradeTo() != "0.1.10" || !f.FixUnverified {
+			t.Errorf("%s: AdvisedFix %q, FixToUpgradeTo %q, unverified %v; want none raised, and said to be unverified", name, f.AdvisedFix, f.FixToUpgradeTo(), f.FixUnverified)
 		}
 	}
 }
