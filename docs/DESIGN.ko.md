@@ -1184,7 +1184,7 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] MinimOS와 Echo (D92) — D88 템플릿이 그대로 통함(upstream을 통한 CVE, 조인
       변경 없음); Echo는 deb comparer, 커스텀 접미사 둘, 그리고 우연히 안전한 게
       아닌 "1" not-affected sentinel을 가져옴; reg.mini.dev/nginx는 15/15로 스캔됨
-- [x] 차등이 스스로 돎 (D93) — 매주, digest로 고정된 타깃을 당시 13개, 지금은 25개를
+- [x] 차등이 스스로 돎 (D93) — 매주, digest로 고정된 타깃을 당시 13개, 지금은 30개를
       발행된 아티팩트에 대고, 커밋된 floor로 판정(도구는 이제 `cmd/scandiff`에 있음,
       D105; stdlib만 사용); ratings 컬럼을 읽어서 죽어 있던 동의 둘을
       되살림(alma 0→106, oracle 0→37)
@@ -1605,7 +1605,7 @@ SUSE에서는 `--fail-on-unfixable`이 동작하지만 `=wont-fix`는 SUSE가 �
 
 정확성은 매 단계 **grype 및 trivy와의 대조 테스트**로 검증합니다 — D93부터는 매주
 일정으로 돌고, D105에서 trivy로 확장되었습니다(`scanner-diff.yml`: digest로 고정된
-타깃 26개, 발행된 아티팩트, 퇴보하면 걸리는 커밋된 floor; 그중 18개 타깃은 trivy와도
+타깃 30개, 발행된 아티팩트, 퇴보하면 걸리는 커밋된 floor; 그중 22개 타깃은 trivy와도
 비교합니다 — 나머지 8개는 trivy가 지원하지 않거나 아무것도 보고하지 않는 distro입니다. ubi10은 Red Hat 코퍼스
 재생성 뒤 2026-11-06에 추가했고 trivy 튜플 0으로 측정됐습니다). 데이터 소스가 다르므로
 완전한 일치는 기대하지 않지만, **큰 차이가 나면 우리 매처가 틀린 것입니다.**

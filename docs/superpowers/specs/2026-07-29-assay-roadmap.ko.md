@@ -9044,6 +9044,48 @@ digest로 고정한 ref 아래서는 그렇다는 경고와 함께 받아들이�
 **포기하는 것.** 하한 위의 부분 손실(ubi8n18이 npm 118개로 줄어드는 것)은 이 하한이 잡지 못한다; finding 하한과
 D117의 상한이 그 일부를 본다. 대상의 다이제스트가 바뀌면 하한은 사람이 다시 정한다.
 
+**2026-12-14 개정: 프로브되는 모든 생태계에 하한을 둔다 (Codex 리뷰, R8).** 이미지 스캔은 일곱 생태계를
+프로브하는데(`probedEcosystems`: npm, Go, PyPI, RubyGems, Packagist, NuGet, Maven), 하한이 있는 것은 npm과 Go뿐이었다:
+PyPI, RubyGems, Packagist, NuGet, Maven 패키지를 전부 잃은 후보가 두 모드 모두 통과했는데, 커밋된 대상 중 그것을 지닌 것이
+없었기 때문이다(bitnami-legacy-pg의 캡처에는 Maven 패키지 3개가 있었으나 하한이 없었다). 이제의 규칙: 프로브되는 모든
+생태계는 커밋된 대상 최소 하나에 `minApplicationPackages` 하한을 둔다. 이는
+`TestCommittedTargets_EveryProbedEcosystemHasAFloor`가 지키며, 이 테스트는 커밋된 파일을 읽어 아래 대상을 추가하기 전에는 그
+다섯 생태계에서 실패했다. bitnami-legacy-pg는 `Maven` 1을 얻는다(있음 여부 — 이 항목의 규칙에서 절반으로 나누기엔 너무 작은
+수에 쓰는 방식). digest로 고정된 대상 넷이 합류하며, 각각 2026-12-14에 `scandiff -capture` 실측(익명 pull, grype 0.116.1,
+trivy 0.74.0)으로 재고 기존 규칙으로 띠를 정했다: `minAgree`/`minFindings`는 D93의 85%, `maxFindings`는 2배(D177 이후
+정보용), `maxAssayOnlyFixed`는 D146의 max(2x, x + 25), `maxGrypeOnlyApp`은 D117의 2배, 애플리케이션 하한은 절반을 버림,
+허용치는 정확한 개수, 그리고 Alpine, Debian, Ubuntu 대상이 지니는 것처럼 같은 85% / 2배의 커밋된 trivy 블록.
+
+| 대상 | ref | 실측 (assay / grype / agree; trivy / agree) | 하한 |
+|---|---|---|---|
+| `fluentd` (RubyGems) | `mirror.gcr.io/fluent/fluentd@sha256:e9f2dc78e476d0368b2f9ab40e0ac0d6a29104075cefbb84dee54913f589b75d` (v1.16.5-1.0, Alpine 3.19) | 51 / 66 / 50; 50 / 50; RubyGems 31; assay-only fixed 1; notEvaluated 2, targetIncomplete 2 | minAgree 42, minFindings 43, maxFindings 102, maxAssayOnlyFixed 26, maxNotEvaluated 2, maxTargetIncomplete 2, RubyGems 15, trivy 42 / 42 / 100 |
+| `phpmyadmin` (Packagist) | `mirror.gcr.io/library/phpmyadmin@sha256:600514171e264a2d447a7c136f0b88a21e3211e195f38f8d4160eca6e7f02ce8` (5.2.1-fpm-alpine, Alpine 3.21) | 326 / 508 / 321; 341 / 326; Packagist 56, npm 1; assay-only fixed 5; grype-only `binary` 92 | minAgree 272, minFindings 277, maxFindings 652, maxAssayOnlyFixed 30, maxGrypeOnlyApp binary 184, Packagist 28, trivy 277 / 289 / 682 |
+| `mealie` (PyPI) | `ghcr.io/mealie-recipes/mealie@sha256:b56da41cf17850ede8557a60ff4041843b943fb473d6c9c1a020718490988e52` (v1.4.0, Debian 12) | 1,038 / 1,026 / 898; 917 / 917; PyPI 135, Go 1; assay-only fixed 131; grype-only `binary` 86 | minAgree 763, minFindings 882, maxFindings 2,076, maxAssayOnlyFixed 262, maxGrypeOnlyApp binary 172, PyPI 67, trivy 779 / 779 / 1,834 |
+| `kavita` (NuGet) | `ghcr.io/kareadita/kavita@sha256:bd163e1051da7d2d64b52485bca1f35860340766bde7a19d2adf226ab2e680c0` (0.8.0, Ubuntu 20.04) | 1,283 / 1,070 / 157; 1,230 / 1,230; NuGet 85; assay-only fixed 1,126; grype-only `binary` 137 | minAgree 133, minFindings 1,090, maxFindings 2,566, maxAssayOnlyFixed 2,252, maxGrypeOnlyApp binary 274, NuGet 42, trivy 1,045 / 1,045 / 2,460 |
+
+kavita의 수치는 NuGet 트리가 아니라 지원이 끝난 Ubuntu 20.04 쪽의 것이다: 1,279건의 finding 중 1,206건이 Ubuntu의
+것이고, assay-only fixed 튜플 1,126개 중 대략 1,074개(finding 단위 추정)가 거기에 있으며, 거기서 grype는 157개 튜플에,
+trivy는 1,230개에 일치한다. 그래도 같은 규칙으로 띠를 정했다; R8이 다루는 것에 대한 하한은 `NuGet` 42다. scandiff는 또한
+모든 모드에서, 대상의 캡처가 지니지만 대상이 하한을 두지 않은 프로브 생태계에 대해
+`info: target=<t> ecosystem=<eco> packages=<n> (not judged: no minApplicationPackages floor
+names it)`를 출력한다; 이는 위반하지 않으며 종료 코드를 바꾸지 않는다. 커밋된 파일에서는 phpmyadmin의 npm 1과 mealie의
+Go 1을 가리키는데, 둘 다 그 생태계가 다른 곳에서 지켜지므로 하한을 두지 않았다. 추가한 네 대상은 로컬 실행에 스캐너
+시간 272초를 더했다(assay / grype / trivy: fluentd 6.6 / 13.5 / 3.6초, phpmyadmin 19.3 / 21.3 / 7.3초, mealie 43.4 /
+27.4 / 15.7초, kavita 53.2 / 37.5 / 23.5초; 넷에 대한 scandiff 전체는 278초), 이미지는 합쳐서 grype가 보고한 이미지
+크기로 약 1.2 GB이며 도구마다 한 번씩 받았다.
+
+**검증함 (R8).** 기존 26개 대상에 새 넷을 더한 2026-12-14 캡처를 수정한 파일로 재생하면 두 모드 모두 30개 전부 `ok`이고,
+기존 26행은 직전 실행과 바이트까지 같다; stderr에서 달라진 것은 bitnami-legacy-pg의 Maven info 줄뿐이며, 그것은 하한이
+대신한다. 캡처 사본에서 한 생태계의 커버리지와 finding을 빼면(실행 기록과 상태는 다시 봉인) 두 모드 모두 종료 코드 1이
+되고 `minApplicationPackages.<eco>`가 이름으로 나온다: Maven(bitnami-legacy-pg, `want=>=1 got=0`), RubyGems(fluentd,
+15), Packagist(phpmyadmin, 28), PyPI(mealie, 67), NuGet(kavita, 42); Maven과 Packagist는 이것이 유일하게 걸리는 하한이다.
+
+**하지 않은 것 (R8).** 조인 결함 둘은 그대로 두었으므로 Maven과 PyPI 튜플의 일치는 낮게 나온다: grype는 Maven 패키지를
+artifactId만으로 부르고, grype는 PyPI 이름을 소문자로 바꾸는 반면 assay는 배포판의 대소문자를 유지한다. keycloak 대상(더 큰
+Maven 트리)은 추가하지 않았다. trivy 하한은 하룻밤의 측정에서 잘랐다; 하한이 후보의 필요보다 다른 스캐너의 피드를 더 따르는지
+보는 D145의 검토에는 새 대상이 아직 갖지 못한 야간 이력이 필요하다. 아직 25개 대상이라고 적힌 워크플로 주석
+(`scanner-diff.yml`)은 건드리지 않았다.
+
 ---
 
 ### D164 — finding의 JSON은 레코드의 related 식별자를 싣는다 (스키마 20)

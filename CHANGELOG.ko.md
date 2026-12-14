@@ -170,6 +170,12 @@
   `assay --help`도 함께 고쳤습니다.
 - `cmd/scandiff`가 grype의 `python` 타입을 인벤토리 대상으로 세고, `minApplicationPackages`에서
   `PyPI` 하한을 받습니다.
+- 스캐너 차등 비교가 이미지 스캔이 프로브하는 모든 생태계에 하한을 둡니다(D167 개정, R8):
+  digest로 고정된 대상 넷이 합류하며, `fluentd`(RubyGems 15), `phpmyadmin`(Packagist 28),
+  `mealie`(PyPI 67), `kavita`(NuGet 42)이고, `bitnami-legacy-pg`는 `Maven` 1을 얻습니다. 그
+  전에는 PyPI, RubyGems, Packagist, NuGet, Maven 패키지를 전부 잃은 후보가 두 모드 모두
+  통과했습니다. `scandiff`는 대상의 캡처가 지니지만 하한을 두지 않은 프로브 생태계를 가리키는
+  `info:` 줄을 출력하며, 위반하지는 않습니다.
 
 - 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
   됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴
