@@ -8,6 +8,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/matcher"
+	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/severity"
 )
 
@@ -159,6 +160,12 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	lines := []string{
 		fmt.Sprintf("package:  %s %s [%s]", f.Package.Name, f.Package.Version, f.Package.Ecosystem),
 	}
+	// Each file the package was read from. Two installs of one package with
+	// one advisory are two findings, and without this they printed as two
+	// identical blocks with nothing to say which file to fix (Codex review
+	// of 78af9b56, N-OUT-3). The JSON report has carried the same
+	// locations since D162; this is that list, worded.
+	lines = append(lines, locationLines(f.Package.Locations)...)
 	switch {
 	case f.MatchedName == "" || f.MatchedName == f.Package.Name:
 		lines = append(lines, fmt.Sprintf("matched:  %s (direct match)", f.Package.Name))
@@ -281,6 +288,16 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 			"upgrade:  no version is known to clear this finding; at %s another record of the same vulnerability, or another range of this one, still reports it",
 			ev.Fixed))
 	}
+	if f.Unfixable() {
+		// N-OUT-1 (Codex review of 78af9b56): the finding's own fix state,
+		// which the JSON states as fixState, the table in its FIXED IN cell
+		// and SARIF in its message. The range above says only that no fix
+		// was recorded, and "the vendor will never fix this" read the same
+		// as "no fix yet". The state word is the JSON's and the sentence is
+		// SARIF's, so the four renderers say one thing. A finding with a fix
+		// has the range and upgrade lines above, and gains nothing here.
+		lines = append(lines, fmt.Sprintf("fix:      %s: %s", f.FixState().String(), fixSentence(f)))
+	}
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"
@@ -294,6 +311,45 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	lines = append(lines, enrichmentLines(f.Enrichment)...)
 
 	_, err := fmt.Fprintln(w, strings.Join(lines, "\n")+"\n")
+	return err
+}
+
+// locationLines is one "location:" line per file a package was read from:
+// the path, and where the JSON report carries them the image layer, the
+// install path inside the file, and the OS package that owns the file.
+func locationLines(ls []pkgmeta.Location) []string {
+	var out []string
+	for _, l := range ls {
+		if l.Path == "" {
+			continue
+		}
+		line := "location: " + l.Path
+		if l.Install != "" {
+			line += " (installed at " + l.Install + ")"
+		}
+		if l.OwnedBy != nil {
+			line += " (owned by " + l.OwnedBy.Name + " " + l.OwnedBy.Version + ")"
+		}
+		if l.LayerDigest != "" {
+			line += " (layer " + l.LayerDigest + ")"
+		}
+		out = append(out, line)
+	}
+	return out
+}
+
+// ExplainEOLNote writes, for --explain, the end-of-life line the table
+// prints above its rows (D87), and nothing when the table would print none.
+// The explanation is about one finding and stdout is the explanation alone,
+// so the target-level fact goes to w, which the caller makes stderr. Without
+// it --explain under --fail-on-eol exited 1 on an end-of-life target and said
+// why nowhere (Codex review of 78af9b56, N-OUT-2).
+func ExplainEOLNote(w io.Writer, eol EOLStatus) error {
+	line, ok := terminalSafe(eol).Line()
+	if !ok {
+		return nil
+	}
+	_, err := fmt.Fprintln(w, "note: "+line)
 	return err
 }
 
