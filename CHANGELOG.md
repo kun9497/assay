@@ -332,7 +332,8 @@ All notable changes to this project are documented here. The format follows
   - In a directory scan, a `package-lock.json`, `packages.lock.json`, `Pipfile.lock`,
     `Cargo.lock`, `uv.lock` or `Gemfile.lock` that holds none of its format's package
     containers (`{}`, `null`, an empty file) is listed in `unread[]` with the reason. What
-    each tool writes for a project with no dependency still reads as empty.
+    each tool writes for a project with no dependency still reads as empty, including a
+    `Cargo.lock` that Cargo before 2017 wrote as a `[root]` table alone.
   - A NuGet version 3 `packages.lock.json` is listed unread with its own reason instead of
     being read as empty; reading that layout is not built.
   - `poetry.lock` with `package = []`, which Poetry writes for a project with no
@@ -340,7 +341,8 @@ All notable changes to this project are documented here. The format follows
   - An installed OS package record with no version (apk, dpkg, pacman, rpm) counts once as
     not evaluated and is not matched, where it had counted as evaluated with one incomplete
     check per advisory naming it (27 for one apk record), or as clean when no advisory
-    names it. It still owns its files.
+    names it. It still owns its files. The image scan names these records on stderr in one
+    line, up to ten names and then how many more; stdout is unchanged.
 
   No JSON field changed: counts move between `notEvaluated`, `unread[]` and
   `incompleteChecks`, and `packages[]` no longer lists a versionless OS record.

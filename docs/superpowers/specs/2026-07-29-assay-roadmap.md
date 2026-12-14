@@ -12388,7 +12388,8 @@ entry or a lockfile that parses and is not what its tool writes is no longer rea
 packages than it names, or as none. An entry that names no package is one package not
 evaluated. A directory lockfile that holds none of its format's package containers is unread
 (`Failed`) with the reason. An installed OS package record with no version is counted once as
-not evaluated and kept out of the matcher. No JSON field changed; the schema stays at 40.
+not evaluated, kept out of the matcher and named on stderr. No JSON field changed; the schema
+stays at 40.
 
 **Why.** Every one of these shapes scanned with nothing not evaluated. A deps.json library
 whose type was not package or runtimepack hit a `continue` with no count (`nugetdeps.go`), and
@@ -12422,13 +12423,17 @@ project with no dependency, and that shape still reads as empty:
 | `package-lock.json`, `npm-shrinkwrap.json` | not an object, or no non-null `packages` and no non-null `dependencies` | `packages: {}`; `lockfileVersion: 1` with no dependencies; a shrinkwrap with no `lockfileVersion` |
 | `packages.lock.json` | no `dependencies` object; a version 3 document, with its own reason | `{"version":1,"dependencies":{"net8.0":{}}}` |
 | `Pipfile.lock` | neither `default` nor `develop` is an object | pipenv's lock of an empty Pipfile |
-| `Cargo.lock`, `uv.lock` | no `[[package]]` and no top-level `version` | `version` alone |
+| `Cargo.lock` | no `[[package]]`, no top-level `version` and no `[root]` table | `version` alone; a pre-2017 `[root]` table alone, or with `[metadata]` |
+| `uv.lock` | no `[[package]]` and no top-level `version` | `version` alone |
 | `Gemfile.lock` | no GEM, GIT, PATH or PLUGIN SOURCE section | `GEM` with an empty `specs:` |
 
 The evidence for the right-hand column: npm 11.16.0 writes `packages` with a `""` root;
 NuGet.Client's `PackagesLockFileFormat.cs` always writes `dependencies` for versions 1 and 2
 and its reader refuses a file without it; pipenv's `project.py` writes every category,
-default and develop included; Cargo lists the root crate as a `[[package]]`; uv 0.9.26 writes
+default and develop included; Cargo lists the root crate as a `[[package]]`, and before 2017
+wrote it as a `[root]` table with no top-level `version`, so a crate of that era with no
+dependency locks to `[root]` alone (refused as not a Cargo.lock until the review of this
+branch; main had read it as empty); uv 0.9.26 writes
 `version`, `revision` and `requires-python` and no package for a workspace root with no
 member; bundler's `LockfileGenerator#add_sources` always includes the default rubygems
 source. `tomlblock.TopLevel` reads the assignments above the first table header. Poetry's
@@ -12441,7 +12446,12 @@ from the target and counted once in `skippedRecords`, which feeds `SkippedNoVers
 probes are still handed every record, so a bare record keeps owning its files. The filter
 builds a new slice, because rpm ownership indexes the package slice it would otherwise
 overwrite. dpkg's config-files and not-installed stanzas are still dropped by `Status` and not
-counted.
+counted. `catalogImage` names the dropped records on stderr in one line, in database order:
+`N installed package record(s) state no version and were not evaluated: <names>`, at most ten
+names and then `, and K more`, each name through `report.Text` because it is the image's own
+text. The JSON report does not name them (no field for it; the schema stays at 40), so stdout
+is unchanged. Before the line, the count said that something was passed over and nothing said
+what.
 
 **One read per manifest.** Every check above runs in the cataloger's `ParseBytes`, on the
 bytes `dirscan` read once (D196 revised); `Parse` is `os.ReadFile` followed by `ParseBytes`.
@@ -12466,20 +12476,22 @@ file is unread.
 
 **Not built.** NuGet's version 3 `packages.lock.json`, which NuGet.Client's development line
 writes with each target at the top level: on db37d0c3 such a file with a real package scanned
-clean, exit 0, and it is now refused with its own reason rather than read. A versionless OS
-record is not named in the JSON report; it had appeared in `skipped[]` once per advisory, and
-naming it would need a new field and a schema bump.
+clean, exit 0, and it is now refused with its own reason rather than read.
 
 **Tests.** `TestRun_ADeployedLibraryOfNoKnownTypeIsCounted`,
 `TestRun_AComposerEntryNamingNoPackageIsCounted` (image and directory),
-`TestRun_ALockfileNoToolWritesIsNotRead`, `TestRun_AnOSRecordWithNoVersionIsOneSkip` and
+`TestRun_ALockfileNoToolWritesIsNotRead` (with the `[root]` rows and a `[metadata]`-alone
+row that is still refused), `TestRun_AnOSRecordWithNoVersionIsOneSkip`,
+`TestRun_AnOSRecordWithNoVersionIsNamedOnStderr` and
 `TestRun_AnOSRecordWithNoVersionStillOwnsItsFiles` in `internal/scancmd`, each red on the
 db37d0c3 implementation except the rows that hold a twin, and unit tests in gemlock, nugetlock,
 pipfilelock and tomlblock. `gemlock`'s `TestParse_EmptyFileIsNotAnError` asserted the defect and
 is now `TestParse_EmptyFileIsNotAGemfileLock`. Thirty-seven mutations over eleven areas are all
 caught; four survived the first round (nugetlock's version 3 reason, a `Pipfile.lock` with `develop` alone,
 `TopLevel` reading past the first table, the probes handed only versioned records) and got the
-test that holds them.
+test that holds them. Six more, after the review of this branch, are caught too: the `[root]`
+check disabled, and the stderr line's call, its names, its escaping, its cap of ten and its
+remainder each removed.
 
 ## 6. Benchmarking notes
 
