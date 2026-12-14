@@ -189,6 +189,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An unrelated SBOM component could remove every finding of an Oracle Linux, Chainguard or
+  Wolfi package, with exit 0 (D195). Affects v0.20.0 to v0.21.2.** The matcher read any
+  architecture word as the name of the system's CPU, `all` and `any` included, and applied it
+  to the whole inventory. A Wolfi `zlib` with ten findings had none once a Debian `tzdata`
+  with `arch=all` was in the same SBOM: nothing skipped, exit 0 under
+  `--fail-on high --fail-on-incomplete`. Only a word that names a CPU counts now, and only
+  for packages under the same ecosystem key.
+  - Affected inputs are SBOMs where such a package states no CPU of its own (`noarch`, or a
+    purl with no `arch`) beside a component that carries an architecture word its records
+    do not name: `all`, `any`, or another CPU on a package of another distribution or
+    ecosystem. Image scans were not affected through application packages.
+  - Released binaries are affected for Oracle Linux with any database, and for Chainguard
+    and Wolfi with a database published since 2026-12-11. Until you upgrade, scan such an
+    SBOM one distribution at a time, or scan the image.
+  - After upgrading, re-scan those SBOMs: findings that were missing are reported, and a
+    gate that passed may fail.
+
 - **A USN is read as the notice for the scanned release alone (D172 revised). Ubuntu finding
   counts and bands change with no flag changed, once the database is one built after this
   release.** A USN covers several Ubuntu releases and its record lists every release's CVEs. A
