@@ -1142,7 +1142,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       `(devel)` main 모듈은 `targetIncomplete` 하나이며 `unversioned` 아래에 나열됨(스키마 31);
       OS 패키지의 바이너리는 그대로임
 - [ ] 링커 플래그에서 Go main 모듈의 버전 읽기 (D183, 보류) — Trivy는 읽음;
-      정밀도를 측정하지 않은 추론임
+      2026-12-11에 측정했고 만들지 않음: `(devel)` 바이너리 43개 중 16개에 닿으며, 읽은 제품
+      버전이 항상 모듈의 버전은 아님 (`docs/deferred-decisions.md`)
 - [ ] `pom.properties`가 없는 Java 아카이브 (D193) — 피어들처럼 매니페스트, 파일 이름, 해시로
       이름 지을지 결정; Maven Central에 대해 채점하면 Trivy는 50개 중 47개, Grype는 24개를 맞힘;
       그때까지 평가하지 않은 것으로 센다

@@ -142,10 +142,11 @@ D183 names an unowned Go binary whose main module says `(devel)` as `unversioned
 open whether to read the version from the `-ldflags -X ...=` settings the build recorded, as
 Trivy does. Measured on 2026-12-11; the answer is no for now.
 
-**The measurement.** Every Go ELF executable in 40 public images (44 were named; three minio
-tags and one OpenTelemetry collector tag could not be pulled), read with `debug/buildinfo`,
-with Trivy v0.74.0's own parser linked in beside a simple rule: an `-X` key whose last element
-is `version` or `ver`, with a value shaped like a version.
+**The measurement.** The Go ELF executables in 40 public images, `linux/amd64` (44 references
+were tried; three for minio and one for the OpenTelemetry collector could not be pulled):
+regular files with an executable bit, 4 KiB to 600 MiB, whose build info `debug/buildinfo`
+parses. Trivy v0.74.0's own parser was linked in beside a simple rule: an `-X` key whose last
+element is `version` or `ver`, with a value shaped like a version.
 
 | | Binaries |
 |---|---|
@@ -157,18 +158,21 @@ is `version` or `ver`, with a value shaped like a version.
 | `(devel)` with no `-ldflags` recorded (all 20 are `-trimpath` builds) | 20 |
 
 Trivy's parser names a version for the same 16 from the flags, and for 18 of the 43 in all.
-So the rule reaches 37% of what `unversioned` lists today, and a `-trimpath` build, which
-records no linker flags at all, is out of its reach by construction.
+So the rule reaches 37% of the sample's `(devel)` binaries, and a `-trimpath` build, which
+records no linker flags at all, is out of its reach by construction. Which of the 43 an OS
+package owns, and so which `unversioned` would list, was not checked.
 
 **Why 16 of 16 is not the precision.** The 16 values are the right product versions. The
 question the matcher asks is a different one, whether that string is the version of the Go
-module the advisory names, and the sample shows three ways it is not:
+module the advisory names. Whether each of the 16 modules is tagged at that version was not
+checked, and the sample shows three ways the two part:
 
 - **The product's version is not the module's.** prometheus 3.5.0 is released from a module
-  tagged v0.305.0. Its main version here is a pseudo-version, so it is outside the 43, and
-  Trivy reports it as 3.5.0 from the same flags. A range written in module versions and fixed
-  at any v0.3xx is past 3.5.0, so reading the flag turns a finding into a silent miss. docker
-  states 28.3.0 where the module is `v28.3.0+incompatible`. This is the product-version
+  tagged v0.305.0 (the tag's commit is the binary's `vcs.revision`). Its main version here is
+  a pseudo-version, so it is outside the 43 and a rule that fills only `(devel)` would not
+  touch it; Trivy, which reads the flag there too, reports 3.5.0. A range written in module
+  versions is fixed at some v0.3xx, every one of which is below 3.5.0, so a build read as
+  3.5.0 is past every fix and a finding becomes a silent miss. This is the product-version
   problem that withdrew D182 (the entry above), from the other side.
 - **One flag string carries several components' versions.** k3s records six `Version` keys in
   one `-ldflags` (k3s, cri-tools, containerd, the flannel plugin, kube-router, cri-dockerd), and
@@ -184,8 +188,8 @@ not checked.
 
 **What stays.** The binary is named under `unversioned` and counted as one `targetIncomplete`;
 its dependencies are matched as before. That is a statement a user can act on (stamp the
-version at build, or scan the project's `go.mod`), where a version taken from a flag would be a
-verdict that is quietly wrong for the most widely deployed binary in the sample.
+version at build, or scan the project's `go.mod`), where a version taken from a flag is a
+verdict resting on an equality nobody checked, and one that prometheus shows failing quietly.
 
 **Revisit when** a source maps a product's version to its module's version (the same trigger
 as the entry above), or a user asks for it with a binary whose main module is tagged at its
