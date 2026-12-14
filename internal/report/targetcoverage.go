@@ -401,7 +401,9 @@ func UnidentifiedArchiveLines(us []UnidentifiedArchive) []string {
 		if u.Entry != "" {
 			at += "!" + u.Entry
 		}
-		out = append(out, "  "+at+": "+unidentifiedReasonText(u.Reason))
+		// The path and the entry are the image's own text: printed
+		// through Text, as every other name a terminal is shown is.
+		out = append(out, "  "+Text(at)+": "+unidentifiedReasonText(u.Reason))
 	}
 	if len(us) > len(shown) {
 		out = append(out, fmt.Sprintf("  and %d more: --output json lists every one in unidentifiedArchives[]", len(us)-len(shown)))

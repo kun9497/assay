@@ -164,9 +164,9 @@ the matcher, to the JSON report (opt-in, JSON only, schema 38). Since D195 the
 architecture gate (QA L4, D184) takes a system's CPU only from words that name one
 (`cpuArch`) and only from packages under the same ecosystem key: an `arch=all` component
 of another distribution had dropped every scoped Oracle, Chainguard or Wolfi record. Since
-the same review a file named as a Java archive is read by its first bytes (an ELF is the Go
-reader's, anything else the Java reader's: mode 0755 in a bin directory had hidden a real
-jar), a hardlink under an npm root goes to the reader of its kind (`npmRootRulesLink`), and
+the same review a file named as a Java archive is read by its first bytes (an ELF with an
+execute bit is the Go reader's, and listed unread when it is no Go binary; anything else is
+the Java reader's: mode 0755 in a bin directory had hidden a real jar), a hardlink under an npm root goes to the reader of its kind (`npmRootRulesLink`), and
 since D196 `unidentifiedArchives[]` names each archive, nested archive or `pom.properties`
 the scan counted and could not name, with one of six reasons (schema 39). Findings
 can be waived through a

@@ -98,6 +98,11 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 			// With no execute bit the Go probe looks at no file, under
 			// this name or any other: the Java reader lists it.
 			probeLayerEntry{name: dir + "/godata.jar", body: bin},
+			// An executable that is no Go binary: an ELF launcher, say,
+			// with the archive appended. Listed, not dropped.
+			probeLayerEntry{name: dir + "/stub.jar", body: append([]byte("\x7fELF"), noise(2<<10)...), mode: 0o755},
+			// And one under the kilobyte the Go probe asks for.
+			probeLayerEntry{name: dir + "/tiny.jar", body: []byte("\x7fELF\x02\x01\x01"), mode: 0o755},
 		)
 		want = append(want,
 			"Maven org.example:padded@2.0 @ "+dir+"/padded.jar",
@@ -105,6 +110,8 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 			"Go go.etcd.io/bbolt @ "+dir+"/gotool.jar")
 		wantUnread = append(wantUnread,
 			dir+"/empty.jar: Java archive could not be read: it is empty",
+			dir+"/stub.jar: Java archive could not be read: it is an executable and not a Go binary, and was not read as an archive",
+			dir+"/tiny.jar: Java archive could not be read: it does not begin with a zip entry (a launch script or other data in front of the archive)",
 			dir+"/godata.jar: Java archive could not be read: it does not begin with a zip entry (a launch script or other data in front of the archive)",
 			dir+"/script.jar: Java archive could not be read: it does not begin with a zip entry (a launch script or other data in front of the archive)",
 			dir+"/cut.war: Java archive could not be read: it ends inside its end record (truncated)")
@@ -139,10 +146,10 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 		t.Errorf("unread =\n  %s\nwant\n  %s", strings.Join(unread, "\n  "), strings.Join(wantUnread, "\n  "))
 	}
 	for _, s := range scope {
-		// Six of the seven names in each of the eight directories are
+		// Eight of the nine names in each of the eight directories are
 		// counted as archives; the Go binary that was read is not one.
-		if s.Ecosystem == "Maven" && (s.Archives == nil || *s.Archives != 6*8 || s.State != "partial") {
-			t.Errorf("Maven record: %s, archives %v; want partial with 48", s.State, s.Archives)
+		if s.Ecosystem == "Maven" && (s.Archives == nil || *s.Archives != 8*8 || s.State != "partial") {
+			t.Errorf("Maven record: %s, archives %v; want partial with 64", s.State, s.Archives)
 		}
 	}
 }

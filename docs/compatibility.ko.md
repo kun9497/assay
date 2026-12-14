@@ -163,6 +163,13 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 39 (추가): `unidentifiedArchives[]`(D196)는 늘 있으며 없으면 비어 있습니다. 읽었으나 Maven
+  패키지로 이름 붙이지 못한 Java 아카이브, 중첩 아카이브, `pom.properties` 각각입니다. `path`는
+  아카이브이고, `entry`는 있을 때 그 안의 단위이며 중첩 단계를 `!`로 이어 붙입니다. `layerDigest`는
+  이미지일 때 있습니다. `reason`은 `no-pom-properties`, `pom-properties-incomplete`,
+  `pom-properties-invalid`, `pom-properties-unreadable`, `nested-archive-unreadable`,
+  `nested-archive-too-deep` 중 하나이며, 소비자는 모르는 단어를 지나쳐야 합니다. 모든 레코드는 이미
+  `summary.notEvaluated`에 세어져 있습니다. 아예 읽지 못한 파일은 `unread[]`에 있으며 여기에는 없습니다.
 - 스키마 38 (추가): `packages[]`(D194)는 스캔을 `--list-all-pkgs`로 실행했을 때만 있으며, 매처에 넘긴
   모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, purl, 그다음 레코드의 나머지 순으로 정렬해 담습니다.
   플래그를 주었는데 카탈로그된 것이 없으면 빈 배열로 있고, 플래그가 없으면 없습니다.

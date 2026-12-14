@@ -11800,7 +11800,9 @@ and each was a silent miss with exit 0 under `--fail-on high --fail-on-incomplet
   whole, as its neighbours are) and outside one (read as a stream, where it had been listed
   unread as a broken archive); everything else is the Java reader's, which lists what it
   cannot read. An ELF with no execute bit under an archive's name is listed unread, since
-  the Go probe looks at no file without one.
+  the Go probe looks at no file without one; so is one under a kilobyte, and so is an
+  executable the Go reader takes and finds is no Go binary (an ELF launcher with the archive
+  appended, say), which the first build of this change kept nothing of.
 - *A hardlink under an npm root was the npm rules'.* Those read a hardlinked `package.json`
   and nothing else, so hardlinked Python metadata, a hardlinked archive and a hardlinked
   Plug'n'Play loader under `usr/lib/node_modules` (or a moved root's directory) were dropped:
@@ -11939,7 +11941,7 @@ absent outside an image scan.
 
 | `reason` | What it means | What a user can do |
 |---|---|---|
-| `no-pom-properties` | The archive has no `META-INF/maven/**/pom.properties`. | Scan the project's build file or lockfile, or an SBOM from the build, which name it. |
+| `no-pom-properties` | The archive has no `META-INF/maven/**/pom.properties`. | Scan an SBOM the build produced (CycloneDX or SPDX), which names it. assay reads no `pom.xml` and no Gradle lockfile. |
 | `pom-properties-incomplete` | One lacks `groupId`, `artifactId` or `version`. | Fix the build that wrote it. |
 | `pom-properties-invalid` | One is not a properties file a JVM loads. | The same. |
 | `pom-properties-unreadable` | One could not be read: its size or checksum is not what the archive states, or it is over a limit. | Rebuild or replace the archive. |
@@ -11953,7 +11955,7 @@ moves no exit code. Not `skipped[]`: that holds cataloged packages the matcher c
 compare. An archive an OS package owns is in none of the three, as before.
 
 **Every kind of target.** An image, a directory and a single jar report theirs the same way.
-The jar reader records the unit and the reason at each of the eight places it had counted
+The jar reader records the unit and the reason at each of the ten places it had counted
 (`Unidentified`, `ParseNamed`, `StreamResult.Unidentified`), and both readers name the same
 units for every shape the agreement test holds.
 

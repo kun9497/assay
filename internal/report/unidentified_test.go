@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -38,5 +39,23 @@ func TestUnidentifiedArchiveLines(t *testing.T) {
 	want := []UnidentifiedArchive{{Path: "a.jar", Reason: "x"}, {Path: "a.jar", Entry: "y", Reason: "a"}, {Path: "a.jar", Entry: "y", Reason: "x"}, {Path: "a.jar", Entry: "z", Reason: "x"}, {Path: "b.jar", Reason: "x"}}
 	if got := sortedUnidentified(in); !reflect.DeepEqual(got, want) {
 		t.Errorf("order = %+v", got)
+	}
+}
+
+// A path or an entry name is the image's own text, and a terminal is shown
+// none of it raw: an archive named with an escape sequence does not get to
+// send one (branch review).
+func TestUnidentifiedArchiveLines_AreTerminalSafe(t *testing.T) {
+	esc := string(rune(27))
+	lines := UnidentifiedArchiveLines([]UnidentifiedArchive{{Path: "opt/x" + esc + "]0;PWNED" + string(rune(7)) + "evil.jar", Entry: "lib/y" + esc + "[31mRED.jar", Reason: "no-pom-properties"}})
+	for _, l := range lines {
+		for _, r := range l {
+			if r == 27 || r == 7 {
+				t.Fatalf("a control character reaches the terminal: %q", l)
+			}
+		}
+	}
+	if len(lines) != 2 || !strings.Contains(lines[1], "evil.jar") || !strings.Contains(lines[1], "RED.jar") {
+		t.Errorf("lines = %q, want the names kept, spelled safely", lines)
 	}
 }

@@ -1,6 +1,7 @@
 package scancmd
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -189,5 +190,46 @@ func TestRun_D196_ADirectoryAndAJarNameTheirsToo(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"unidentifiedArchives": []`) {
 		t.Errorf("the empty list is not in the document:\n%s", out.String())
+	}
+}
+
+// What the list leaves out and how it is ordered (branch review). An archive
+// an OS package installed is the OS inventory's, counted in osOwned and
+// named nowhere else. And the entries of one archive are listed in the
+// report's order, not in the order the archive's writer stored them.
+func TestRun_D196_OSOwnedIsLeftOutAndEntriesAreSorted(t *testing.T) {
+	plain := jarWith(t, "", "", "", map[string][]byte{"a/B.class": []byte("bytecode")})
+	// z before a, as a build tool may write them.
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"lib/z.jar", "lib/a.jar"} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(plain)
+	}
+	w, _ := zw.Create("META-INF/maven/g/app/pom.properties")
+	w.Write([]byte("groupId=g\nartifactId=app\nversion=1\n"))
+	zw.Close()
+
+	const apkDB = "P:busybox-binsh\nV:1.36.1-r15\nA:x86_64\no:busybox\n\n" +
+		"P:java-common\nV:1-r0\nA:x86_64\no:java-common\nF:usr/share/java\nR:owned.jar\n\n"
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseAlpine319)},
+		{name: apkDBPath, body: []byte(apkDB)},
+		{name: "usr/share/java/owned.jar", body: plain},
+		{name: "app/app.jar", body: buf.Bytes()},
+	})
+	var out, errOut bytes.Buffer
+	Run(context.Background(), d193DB(t), "docker-archive:"+tarPath, Options{Output: "json"}, &out, &errOut)
+	var doc unidDoc
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	want := []string{"app/app.jar | lib/a.jar | no-pom-properties", "app/app.jar | lib/z.jar | no-pom-properties"}
+	if got := doc.keys(); !reflect.DeepEqual(got, want) {
+		t.Errorf("unidentifiedArchives = %v, want %v: sorted, and without the archive java-common owns\n%s", got, want, errOut.String())
 	}
 }

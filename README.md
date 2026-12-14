@@ -178,9 +178,9 @@ as not evaluated, and `--fail-on-incomplete` exits 2. Every JSON report names th
 ]
 ```
 
-To have them evaluated, scan what does name them: the project's `pom.xml` or lockfile
-directory, or an SBOM your build produced. An archive that could not be read at all is in
-`unread[]` instead. The reasons are listed in [docs/compatibility.md](docs/compatibility.md).
+To have them evaluated, scan what does name them: an SBOM your build produced (CycloneDX or
+SPDX). assay does not read `pom.xml` or a Gradle lockfile. An archive that could not be read
+at all is in `unread[]` instead. The reasons are listed in [docs/compatibility.md](docs/compatibility.md).
 
 | Scan exit | CI verdict with these flags |
 |---|---|

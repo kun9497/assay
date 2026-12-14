@@ -1012,6 +1012,12 @@ func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 // else its build info is read from the stream. An ELF it does not take is
 // left to the Java reader, which lists it unread.
 //
+// An ELF it takes that turns out to be no Go binary is listed unread too
+// (notAnArchive). Kept by nobody, as the Go probe keeps nothing of any
+// other executable, a file named app.jar would be in no inventory and no
+// list: an ELF launcher with the archive appended to it is such a file, and
+// before this the Java reader had at least listed it (branch review).
+//
 // (Which of the two reads a bin directory's file changes no result the
 // tests can show: both read a current Go binary's build info, and the whole
 // read differs only for one built before Go 1.18, which no fixture here is.
@@ -1024,12 +1030,25 @@ func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, kee
 	if isBinDirChild(name) && h.Size <= source.MaxFileBytes {
 		b, err := io.ReadAll(io.LimitReader(r, source.MaxFileBytes+1))
 		if err != nil || int64(len(b)) > source.MaxFileBytes {
-			return nil, false, true
+			return notAnArchive(), true, true
+		}
+		if _, _, err := gobinary.ParseBytes(b, name, false); err != nil {
+			return notAnArchive(), true, true
 		}
 		return b, true, true
 	}
-	data, keep = goStreamRead(name, r)
+	if data, keep = goStreamRead(name, r); !keep {
+		return notAnArchive(), true, true
+	}
 	return data, keep, true
+}
+
+// notAnArchive is what is kept of an executable under an archive's name
+// that no reader could make anything of: the Java reader's own record of an
+// archive it could not read, so the file is counted and listed like one.
+func notAnArchive() []byte {
+	b, _ := json.Marshal(jar.StreamResult{Unreadable: "it is an executable and not a Go binary, and was not read as an archive"})
+	return append([]byte(jarTag), b...)
 }
 
 // goStreamRead is goDigest's reader.

@@ -142,6 +142,39 @@ assay scan "$IMAGE" --platform linux/amd64 --config none \
 `verified`여야 합니다. `artifact.digest`와 `artifact.signedBy`에서 DB와 서명 키를 확인할 수 있습니다.
 `--config none`은 체크아웃의 `.assay.yaml`이 탐지 결과를 면제하는 일을 방지합니다.
 
+**종료 코드 읽기.** `1`은 `--fail-on` 이상의 탐지가 있다는 뜻입니다. `2`는 스캔을 끝낼 수 없었거나 결과가
+불완전하다는 뜻이며 `1`보다 우선합니다. 종료 코드 2로 끝난 보고서에도 탐지 결과가 들어 있을 수 있으므로,
+단계가 실패해도 `assay-report.json`을 보관하세요.
+
+**스캔한 것 나열하기.** JSON 스캔에 `--list-all-pkgs`를 더하면 스캔이 매처에 넘긴 모든 패키지를, 탐지
+결과가 있든 없든 볼 수 있습니다.
+
+```sh
+assay scan "$IMAGE" --output json --list-all-pkgs > assay-report.json
+```
+
+그러면 `packages[]`에 패키지마다 이름, 버전, ecosystem, purl, 그리고 그것을 읽은 파일이 담깁니다. DB와 비교한
+인벤토리 그 자체이며 다른 것은 아닙니다. 스캔이 패키지로 식별하지 못한 파일은 들어 있지 않습니다. 이 플래그는
+탐지 결과도, 개수도, 종료 코드도 바꾸지 않으며, 플래그가 없으면 키가 없습니다.
+
+**스캔이 식별하지 못한 Java 아카이브.** `pom.properties`가 없는 아카이브는 어느 Maven 패키지인지 말해 주지
+않습니다. assay는 파일 이름에서 추측하지 않고, 그 아카이브를 평가하지 않은 것으로 세며,
+`--fail-on-incomplete`는 exit 2로 끝납니다. 모든 JSON 보고서는 `--list-all-pkgs`가 있든 없든
+`unidentifiedArchives[]`에 그것들을 이름 붙입니다.
+
+```json
+"unidentifiedArchives": [
+  {"path": "opt/keycloak/lib/lib/main/io.micrometer.micrometer-core-1.12.2.jar",
+   "reason": "no-pom-properties", "layerDigest": "sha256:..."},
+  {"path": "app/app.jar", "entry": "BOOT-INF/lib/plain.jar",
+   "reason": "no-pom-properties", "layerDigest": "sha256:..."}
+]
+```
+
+이것들이 평가되게 하려면 그것들에 이름을 대는 것을 스캔하세요. 빌드가 만든 SBOM(CycloneDX 또는
+SPDX)입니다. assay는 `pom.xml`이나 Gradle 락파일을 읽지 않습니다. 아예 읽지 못한 아카이브는 대신 `unread[]`에 있습니다. 이유의 목록은
+[docs/compatibility.ko.md](docs/compatibility.ko.md)에 있습니다.
+
 | 스캔 종료 코드 | 위 옵션을 적용한 CI 판정 |
 |---|---|
 | `0` | **통과.** 면제되지 않은 High·Critical 탐지와 불완전 평가가 없습니다. 더 낮은 등급의 취약점은 있을 수 있습니다. |
