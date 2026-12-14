@@ -1214,7 +1214,8 @@ exited 0 while 24 findings went unmentioned.
       binary's `(devel)` main module is one `targetIncomplete` and is listed under `unversioned`
       (schema 31); an OS package's binary is unchanged
 - [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
-      an inference whose precision is not measured
+      measured 2026-12-11 and not built: it reaches 16 of 43 `(devel)` binaries, and the
+      product version it reads is not always the module's (`docs/deferred-decisions.md`)
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then

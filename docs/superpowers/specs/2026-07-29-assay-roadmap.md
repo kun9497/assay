@@ -11032,6 +11032,14 @@ measurement that withdrew the Go range rule this same week was about product ver
 module versions. Deferred until its precision is measured on released binaries; this decision
 only makes the gap visible. JSON schema 31, additive.
 
+**Measured 2026-12-11, still not built.** Of 82 Go binaries in 40 public images, 43 state
+`(devel)`; 23 of those record `-ldflags`, and a rule over the `-X` keys names one version for
+16, every one the product's released version. The other 20 are `-trimpath` builds, which
+record no linker flags. The value is right and the use is not: prometheus 3.5.0 is module
+v0.305.0, k3s carries six components' versions in one flag string, and a fork's `-k3s1`
+suffix sorts before the release it is built from. The table, the hazards and the revisit
+trigger are in `docs/deferred-decisions.md`.
+
 ### D184 — a Chainguard or Wolfi record is held to the architecture its purl states
 
 **Decision (2026-12-11).** The OSV provider reads the `arch` qualifier of a Chainguard or

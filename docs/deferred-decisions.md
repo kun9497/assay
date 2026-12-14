@@ -136,6 +136,68 @@ record has and an older Go record lacks (cometbft `[0.34.28, 0.34.29)`, docker/d
 of its own, or a source appears that maps a module's product versions to its module versions.
 Until then a finding is cheaper than a miss.
 
+### A Go main module's version from linker flags — **measured, not built**
+
+D183 names an unowned Go binary whose main module says `(devel)` as `unversioned` and left
+open whether to read the version from the `-ldflags -X ...=` settings the build recorded, as
+Trivy does. Measured on 2026-12-11; the answer is no for now.
+
+**The measurement.** The Go ELF executables in 40 public images, `linux/amd64` (44 references
+were tried; three for minio and one for the OpenTelemetry collector could not be pulled):
+regular files with an executable bit, 4 KiB to 600 MiB, whose build info `debug/buildinfo`
+parses. Trivy v0.74.0's own parser was linked in beside a simple rule: an `-X` key whose last
+element is `version` or `ver`, with a value shaped like a version.
+
+| | Binaries |
+|---|---|
+| Go binaries read | 82 |
+| main module version is `(devel)` | 43 |
+| of those, `-ldflags` recorded | 23 |
+| of those, the simple rule names exactly one version | 16 |
+| of those, the version is the product's released version | 16 |
+| `(devel)` with no `-ldflags` recorded (all 20 are `-trimpath` builds) | 20 |
+
+Trivy's parser names a version for the same 16 from the flags, and for 18 of the 43 in all.
+So the rule reaches 37% of the sample's `(devel)` binaries, and a `-trimpath` build, which
+records no linker flags at all, is out of its reach by construction. Which of the 43 an OS
+package owns, and so which `unversioned` would list, was not checked.
+
+**Why 16 of 16 is not the precision.** The 16 values are the right product versions. The
+question the matcher asks is a different one, whether that string is the version of the Go
+module the advisory names. Whether each of the 16 modules is tagged at that version was not
+checked, and the sample shows three ways the two part:
+
+- **The product's version is not the module's.** prometheus 3.5.0 is released from a module
+  tagged v0.305.0 (the tag's commit is the binary's `vcs.revision`). Its main version here is
+  a pseudo-version, so it is outside the 43 and a rule that fills only `(devel)` would not
+  touch it; Trivy, which reads the flag there too, reports 3.5.0. A range written in module
+  versions is fixed at some v0.3xx, every one of which is below 3.5.0, so a build read as
+  3.5.0 is past every fix and a finding becomes a silent miss. This is the product-version
+  problem that withdrew D182 (the entry above), from the other side.
+- **One flag string carries several components' versions.** k3s records six `Version` keys in
+  one `-ldflags` (k3s, cri-tools, containerd, the flannel plugin, kube-router, cri-dockerd), and
+  its three binaries all carry the same string. Picking by key name gives a binary another
+  component's version; picking by the main module's path works for two of the three and has
+  nothing to go on for the third, which states no main module.
+- **A fork's suffix sorts as a pre-release.** `v2.0.5-k3s1` is before 2.0.5 in semver, so a
+  record fixed at 2.0.5 would report on a build that carries the fix.
+
+The sample is also well-run projects that stamp a version on purpose. It says nothing about
+binaries built by hand, and how the Go vulnerability database keys each of these modules was
+not checked.
+
+**What stays.** The binary is named under `unversioned` and counted as one `targetIncomplete`;
+its dependencies are matched as before. That is a statement a user can act on (stamp the
+version at build, or scan the project's `go.mod`), where a version taken from a flag is a
+verdict resting on an equality nobody checked, and one that prometheus shows failing quietly.
+
+**Revisit when** a source maps a product's version to its module's version (the same trigger
+as the entry above), or a user asks for it with a binary whose main module is tagged at its
+product version, in which case a rule scoped to keys under the main module's own path, refusing
+more than one candidate and any suffixed value, is the narrow form: it would have named 9 of
+the 43 here. Groundwork: the Go binary cataloger already parses the build settings, and reads
+`GOOS` and `GOARCH` from them (D181).
+
 ### Per-component SARIF results for cataloger skips
 
 D158 puts one aggregate `assay/not-evaluated` result per cataloger counter into SARIF:
