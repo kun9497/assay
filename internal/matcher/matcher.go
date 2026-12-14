@@ -36,9 +36,6 @@ type Finding struct {
 	// the same one. The fix stays as the displayed record's own statement;
 	// this says it is not the whole answer.
 	FixUnverified bool
-	// advice is each grouped record's own advice, kept only to compute
-	// AdvisedFix once the group is complete.
-	advice []fixAdvice
 	// Evidence is on the type, not in a log line, because explainability is
 	// goal #1 and anything left to logging effectively does not exist (D10).
 	Evidence version.Evidence
@@ -1390,12 +1387,10 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								self:               selfOf(a),
 								related:            relatedOf(a),
 								pkg:                pkgIndex,
-								advice:             []fixAdvice{{fixed: ev.Fixed, lastAffected: ev.LastAffected}},
 							})
 						} else {
 							f := &res.Findings[idx]
 							f.Ratings = append(f.Ratings, r)
-							f.advice = append(f.advice, fixAdvice{fixed: ev.Fixed, lastAffected: ev.LastAffected})
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
 							f.self = append(f.self, selfOf(a)...)
 							f.related = append(f.related[:len(f.related):len(f.related)], relatedOf(a)...)
@@ -1468,7 +1463,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// cannot order keeps the displayed record's fix.
 		for _, idx := range groupIndexes(group) {
 			if f := &res.Findings[idx]; len(f.Ratings) > 0 {
-				f.AdvisedFix, f.FixUnverified = settleAdvice(cmp, f.Evidence.Fixed, f.advice, checksFor(checks, group, idx))
+				f.AdvisedFix, f.FixUnverified = settleAdvice(cmp, f.Evidence.Fixed, checksFor(checks, group, idx))
 			}
 		}
 		// D181: a match set aside by platform is reported as not applicable
@@ -1726,7 +1721,6 @@ func groupsOf(group map[string]int, ids []string) []int {
 func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d, s := &findings[dst], &findings[src]
 	d.Ratings = append(d.Ratings, s.Ratings...)
-	d.advice = append(d.advice, s.advice...)
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
 	d.self = append(d.self, s.self...)
 	d.related = append(d.related[:len(d.related):len(d.related)], s.related...)

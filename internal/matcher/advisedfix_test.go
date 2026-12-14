@@ -148,6 +148,16 @@ func TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord(t *testing.T) {
 			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.2.0"}), rec("GHSA-low0-low0-low0", false, [2]string{"0", "1.1.0"})},
 			"1.2.0", "", false},
 		"one record": {"1.0.0", []advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"})}, "1.1.0", "", false},
+		// Two versions clear every record: the lower is the one to go to.
+		"the lowest version that clears": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}),
+				rec("GHSA-wind-wind-wind", false, [2]string{"0", "1.2.0"}, [2]string{"1.3.0", "1.4.0"})},
+			"1.1.0", "1.2.0", false},
+		// The displayed record names no fix: none is put in its place, and
+		// nothing is said to be unverified, because nothing was advised.
+		"the displayed record names no fix": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-open-open-open", true, [2]string{"0", ""}), rec("GHSA-high-high-high", false, [2]string{"0", "1.2.0"})},
+			"", "", false},
 		// A window below the installed version is no upgrade: its fix is
 		// not advised although no record holds it.
 		"a fix below the installed version": {"1.6.0",
@@ -176,6 +186,9 @@ func TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord(t *testing.T) {
 			if f.Evidence.Fixed != tc.fixed || f.AdvisedFix != tc.advised || f.FixUnverified != tc.unverified {
 				t.Errorf("%s (reversed %v): fixed %q, advised %q, unverified %v; want %q, %q, %v", name, reversed, f.Evidence.Fixed, f.AdvisedFix, f.FixUnverified, tc.fixed, tc.advised, tc.unverified)
 			}
+			if f.FixToUpgradeTo() == "" {
+				continue
+			}
 			if again := scan(f.FixToUpgradeTo()); len(again) != 0 && !f.FixUnverified {
 				t.Errorf("%s (reversed %v): scanned again at %s the finding is still reported (%s) and nothing said so", name, reversed, f.FixToUpgradeTo(), again[0].Advisory.ID)
 			}
@@ -192,18 +205,15 @@ func TestSettleAdvice_Guards(t *testing.T) {
 	// No headline fix: the displayed record names nothing to upgrade to,
 	// and another record's fix is not put in its place, whatever the
 	// comparer makes of an empty string.
-	if got, un := settleAdvice(lexical{}, "", []fixAdvice{{}, {fixed: "1.2.0"}}, nil); got != "" || un {
+	if got, un := settleAdvice(lexical{}, "", nil); got != "" || un {
 		t.Errorf("no headline: advised %q, unverified %v; want none, false", got, un)
 	}
-	if got, un := settleAdvice(nil, "1.0.0", []fixAdvice{{fixed: "1.2.0"}}, nil); got != "" || un {
+	if got, un := settleAdvice(nil, "1.0.0", nil); got != "" || un {
 		t.Errorf("no comparer: advised %q, unverified %v; want none, false", got, un)
 	}
-	// A fix the comparer cannot read is no candidate, and does not stop a
-	// readable one from being checked.
-	held := fixCheck{cmp: c, installed: "0.9.0", aff: advisory.Affected{Ranges: []advisory.Range{{Type: advisory.RangeSemver,
-		Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1.2.0"}}}}}}
-	if got, un := settleAdvice(c, "1.0.0", []fixAdvice{{fixed: "1.0.0"}, {fixed: "not a version"}}, []fixCheck{held}); got != "1.2.0" || un {
-		t.Errorf("an unreadable fix beside a readable one: advised %q, unverified %v; want 1.2.0, false", got, un)
+	// With nothing to hold it against, the headline stands.
+	if got, un := settleAdvice(c, "1.0.0", nil); got != "" || un {
+		t.Errorf("no checks: advised %q, unverified %v; want none, false", got, un)
 	}
 }
 
@@ -264,6 +274,32 @@ func TestMatch_D185_AnAbsorbedGroupKeepsItsAdvice(t *testing.T) {
 		f := matchP2R(t, order...)
 		if f.Evidence.Fixed != "0.1.10" || f.AdvisedFix != "0.1.13" {
 			t.Errorf("%s: displayed %s fixed %q, advised %q; want 0.1.10 raised to 0.1.13", name, f.Advisory.ID, f.Evidence.Fixed, f.AdvisedFix)
+		}
+	}
+}
+
+// The records asked are the ones that share an identifier with the finding:
+// another vulnerability of the same package, with no end, does not make
+// this one's fix unverified.
+func TestMatch_D197_AnotherVulnerabilityOfThePackageIsNotAsked(t *testing.T) {
+	other := rec("GHSA-othr-othr-othr", false, [2]string{"0", ""})
+	other.Aliases = []string{"CVE-2026-2"}
+	for _, recs := range [][]advisory.Advisory{
+		{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), other},
+		{other, rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"})},
+	} {
+		st := fakeStore{covers: []string{"npm"}, byKey: map[string][]advisory.Advisory{"npm\x00path-to-regexp": recs}}
+		res, err := New(st).Match(pkgmeta.Target{Packages: []pkgmeta.Package{{Name: "path-to-regexp", Version: "1.0.0", Type: "npm", Ecosystem: "npm"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Findings) != 2 {
+			t.Fatalf("%d findings, want the two vulnerabilities apart", len(res.Findings))
+		}
+		for _, f := range res.Findings {
+			if f.Advisory.ID == "GHSA-head-head-head" && (f.FixUnverified || f.AdvisedFix != "" || f.Evidence.Fixed != "1.1.0") {
+				t.Errorf("CVE-2026-1: fixed %q, advised %q, unverified %v; want 1.1.0 and nothing more", f.Evidence.Fixed, f.AdvisedFix, f.FixUnverified)
+			}
 		}
 	}
 }

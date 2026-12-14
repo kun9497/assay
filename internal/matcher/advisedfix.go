@@ -8,12 +8,6 @@ import (
 	"github.com/kun9497/assay/internal/version"
 )
 
-// fixAdvice is what one grouped record advises: the fix it names for the
-// installed version, and the last version it says is affected.
-type fixAdvice struct {
-	fixed, lastAffected string
-}
-
 // fixCheck is one entry the matcher judged for a package: the entry as it
 // was judged (after the per-version transforms), the comparer it was judged
 // with, the version it was judged at, and the identifiers of its record.
@@ -43,10 +37,10 @@ func checksFor(checks []fixCheck, group map[string]int, idx int) []fixCheck {
 //
 // headline is the displayed record's fix. A finding with none keeps none:
 // its displayed record says there is nothing to upgrade to, and a fix is
-// never invented beside that. Otherwise the candidates are the headline, the
-// fix each grouped record named, and every fixed bound the checked entries
-// state, taken in the comparer's order, lowest first, above the installed
-// version. The first one every check clears is the answer: "" when that is
+// never invented beside that. Otherwise the candidates are the headline and
+// every fixed bound the checked entries state (which holds each grouped
+// record's own fix), taken in the comparer's order, lowest first, above the
+// installed version. The first one every check clears is the answer: "" when that is
 // the headline, the version when it is another. When none clears, the fix
 // shown is not known to end the finding, and unverified says so; no version
 // is named in its place.
@@ -56,7 +50,7 @@ func checksFor(checks []fixCheck, group map[string]int, idx int) []fixCheck {
 // installed version at all was never asked: for fleet v4.75.0 the row named
 // 4.78.3-0.20260112221730-5c030e32a3a9 and a scan at that version still
 // reported the CVE, through the Go record's window ending at 4.78.3.
-func settleAdvice(c version.Comparer, headline string, advice []fixAdvice, checks []fixCheck) (advised string, unverified bool) {
+func settleAdvice(c version.Comparer, headline string, checks []fixCheck) (advised string, unverified bool) {
 	if headline == "" || c == nil {
 		return "", false
 	}
@@ -66,9 +60,6 @@ func settleAdvice(c version.Comparer, headline string, advice []fixAdvice, check
 			cands = append(cands, v)
 		}
 	}
-	for _, a := range advice {
-		add(a.fixed)
-	}
 	for _, k := range checks {
 		for _, r := range k.aff.Ranges {
 			for _, e := range r.Events {
@@ -76,8 +67,10 @@ func settleAdvice(c version.Comparer, headline string, advice []fixAdvice, check
 			}
 		}
 	}
-	// A candidate the comparer cannot place is not one to advise; the
-	// headline stays in whatever happens.
+	// A candidate the comparer cannot place is not one to advise, and is
+	// left out so the order below is an order. (clearsAll would refuse it
+	// too, by its comparison with the installed version, so a mutation
+	// keeping it survives; it is not left to that.)
 	usable := cands[:0:0]
 	for _, v := range cands {
 		if _, err := c.Compare(v, headline); err == nil {
