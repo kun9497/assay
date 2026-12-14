@@ -12138,7 +12138,10 @@ its parse.
 bytes the disk does not hold), `TestParse_ALockfileWhoseReadFailsIsAFailedUnread`,
 `TestParse_APnpmLockStoppedEarlyIsStillHashedWhole`, the `TestReadOpen_*` table and
 `TestArchiveConsistent`, `TestRun_D196_AJarTargetsHashIsTheParsedReadsOwn` and
-`TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2`. 21 mutations, all caught.
+`TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2`. 21 mutations, all caught. The
+buffer sizing is held by `TestParse_ALockfilesParserIsHandedABufferSizedFromStat`,
+`TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole` (a `Stat` that understates) and
+`TestReadWhole_SizesItsBufferFromStat`; 5 more mutations, the deleted call among them, all caught.
 
 ### D197 — a version is advised only if the matcher's own range test clears it
 

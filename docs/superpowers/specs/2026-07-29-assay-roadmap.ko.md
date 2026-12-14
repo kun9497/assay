@@ -11211,7 +11211,9 @@ JSON 필드는 바뀌지 않았으므로 스키마를 올리지 않습니다. �
 내줌), `TestParse_ALockfileWhoseReadFailsIsAFailedUnread`,
 `TestParse_APnpmLockStoppedEarlyIsStillHashedWhole`, `TestReadOpen_*` 표와 `TestArchiveConsistent`,
 `TestRun_D196_AJarTargetsHashIsTheParsedReadsOwn`, `TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2`입니다.
-변이 21개를 모두 잡았습니다.
+변이 21개를 모두 잡았습니다. 버퍼 크기는 `TestParse_ALockfilesParserIsHandedABufferSizedFromStat`,
+`TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole`(`Stat`이 실제보다 작게 말하는 경우),
+`TestReadWhole_SizesItsBufferFromStat`이 지킵니다. 호출을 지운 것을 포함한 변이 5개를 더 모두 잡았습니다.
 
 ### D197 — 버전은 매처 자신의 범위 판정이 해소할 때만 안내한다
 
