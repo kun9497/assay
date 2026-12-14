@@ -151,10 +151,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		exactNames[e] = true
 	}
 	for name, l := range links {
-		// D187 review: one of D187's records that is a hardlink under an npm
-		// root is nothing the npm rules read either. Left with them it was
-		// read by nobody and listed by nobody.
-		if !exactNames[name] && (!underAny(name, npminstalled.Roots) || (l.Hard && installedManifest(name) != "")) {
+		// A link under an npm root is the root rules' only when they read
+		// its kind (npmRootRulesLink). Every other hardlink there was read
+		// by nobody and listed by nobody: D187's review moved its own three
+		// records out, and Python metadata, an archive and a Plug'n'Play
+		// loader stayed behind (Codex review 2026-12-14, P1-2).
+		if !exactNames[name] && (!underAny(name, npminstalled.Roots) || !npmRootRulesLink(name, l)) {
 			wideLinks[name] = l
 			delete(links, name)
 		}
@@ -281,9 +283,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				linkedJars = append(linkedJars, name)
 				layerOf[name] = l.DiffID
 			}
-		case underMovedRoot(name) && installedManifest(name) == "":
-			// (D187's records are not the root rules' to read, there or
-			// anywhere: D187 review.)
+		case underMovedRoot(name) && npmRootRulesLink(name, l):
+			// (Only what the root rules read: Python metadata hardlinked
+			// into a moved root's directory was dropped here.)
 			// A moved root's physical directory is the root's: the root
 			// rules read a link there and report it at the root's name.
 			// (Reading it here as well changes no result -- the root's
@@ -1931,4 +1933,17 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 	if line := report.UnpackagedRuntimesLine(s); line != "" {
 		fmt.Fprintln(w, "note: "+report.Text(line))
 	}
+}
+
+// npmRootRulesLink reports whether a link under an npm root, or in a moved
+// root's physical directory, is one the npm root rules read: a symlink (a
+// package or scope directory, a manifest, a hop of a chain) or a hardlinked
+// package.json. Every other hardlink is the wide reader's at its own name,
+// wherever it stands.
+//
+// By kind first and place second, and in one function for both callers: the
+// test was a list of the kinds exempted from the root rules, patched once
+// per ecosystem, and each kind added to the image scan reopened the gap.
+func npmRootRulesLink(name string, l source.Link) bool {
+	return !l.Hard || path.Base(name) == "package.json"
 }
