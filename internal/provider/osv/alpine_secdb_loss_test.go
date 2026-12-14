@@ -124,7 +124,8 @@ func TestFetch_D190_ASeededBuildHoldsEachSecDBFileToTheSeedsRecord(t *testing.T)
 		records["ALPINE-"+cve+".json"] = alpineRecord(cve, "croc", "v3.21", fmt.Sprintf("1.%d-r0", i))
 	}
 	full := map[string]string{
-		"/v3.21/main.json":      secdbJSON(map[string]map[string][]string{"aom": main321, "libpng": {"1.6.59-r0": {"CVE-2026-46675"}}}),
+		// libpng's pair is written twice in one version's rows: one pair.
+		"/v3.21/main.json":      secdbJSON(map[string]map[string][]string{"aom": main321, "libpng": {"1.6.59-r0": {"CVE-2026-46675", "CVE-2026-46675 XSA-1"}}}),
 		"/v3.21/community.json": community(20),
 		"/v3.20/main.json":      main320,
 	}

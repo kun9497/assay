@@ -425,11 +425,6 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		if cur.EOLReleases == nil {
 			cur.EOLReleases = baseline.EOLReleases
 		}
-		// Not a reason to unpack on its own: a baseline that predates the
-		// annotation predates the record too, and holds nothing to compare.
-		if cur.SecDBFiles == nil {
-			cur.SecDBFiles = baseline.SecDBFiles
-		}
 	}
 
 	var why string
@@ -577,6 +572,10 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // whose seed was not the published artifact or that recorded nothing. A
 // published artifact without the record (nil) has nothing to compare. A
 // file the candidate read and the published one did not is not a loss.
+// A published manifest without the annotation is not unpacked for it, as the
+// others are: every database that holds the record was pushed by a binary
+// that writes the annotation, so a layer under a manifest without it holds
+// no record either.
 func secdbFileRegression(cur, incoming dbartifact.Meta) string {
 	var lost []string
 	for _, file := range sortedKeys(cur.SecDBFiles) {
