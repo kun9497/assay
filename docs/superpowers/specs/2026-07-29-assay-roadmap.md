@@ -9730,6 +9730,57 @@ earlier run. Likewise, reports copied without any metadata can only be read as l
 this floor; the finding floors and D117's ceiling see some of it. A floor is re-cut by hand when a
 target's digest moves.
 
+**Revised 2026-12-14: every probed ecosystem has a floor (Codex review, R8).** The image scan
+probes seven ecosystems (`probedEcosystems`: npm, Go, PyPI, RubyGems, Packagist, NuGet, Maven),
+and only npm and Go were floored: a candidate that lost every PyPI, RubyGems, Packagist, NuGet or
+Maven package passed both modes, because no committed target held one (bitnami-legacy-pg's capture
+held 3 Maven packages with no floor). The rule now: every probed ecosystem has a
+`minApplicationPackages` floor on at least one committed target, held by
+`TestCommittedTargets_EveryProbedEcosystemHasAFloor`, which loads the committed file and failed
+on those five before the targets below were added. bitnami-legacy-pg gains `Maven` 1 (presence,
+this entry's rule for a count too small to halve). Four digest-pinned targets join, each measured
+by a live `scandiff -capture` run on 2026-12-14 (anonymous pulls, grype 0.116.1, trivy 0.74.0)
+and banded by the existing rules: D93's 85% for `minAgree`/`minFindings` and 2x for
+`maxFindings` (information since D177), D146's max(2x, x + 25) for `maxAssayOnlyFixed`, D117's
+2x for `maxGrypeOnlyApp`, half rounded down for the application floor, the exact count for an
+allowance, and a committed trivy block at the same 85% / 2x, as the Alpine, Debian and Ubuntu
+targets carry:
+
+| target | ref | measured (assay / grype / agree; trivy / agree) | floors |
+|---|---|---|---|
+| `fluentd` (RubyGems) | `mirror.gcr.io/fluent/fluentd@sha256:e9f2dc78e476d0368b2f9ab40e0ac0d6a29104075cefbb84dee54913f589b75d` (v1.16.5-1.0, Alpine 3.19) | 51 / 66 / 50; 50 / 50; RubyGems 31; assay-only fixed 1; notEvaluated 2, targetIncomplete 2 | minAgree 42, minFindings 43, maxFindings 102, maxAssayOnlyFixed 26, maxNotEvaluated 2, maxTargetIncomplete 2, RubyGems 15, trivy 42 / 42 / 100 |
+| `phpmyadmin` (Packagist) | `mirror.gcr.io/library/phpmyadmin@sha256:600514171e264a2d447a7c136f0b88a21e3211e195f38f8d4160eca6e7f02ce8` (5.2.1-fpm-alpine, Alpine 3.21) | 326 / 508 / 321; 341 / 326; Packagist 56, npm 1; assay-only fixed 5; grype-only `binary` 92 | minAgree 272, minFindings 277, maxFindings 652, maxAssayOnlyFixed 30, maxGrypeOnlyApp binary 184, Packagist 28, trivy 277 / 289 / 682 |
+| `mealie` (PyPI) | `ghcr.io/mealie-recipes/mealie@sha256:b56da41cf17850ede8557a60ff4041843b943fb473d6c9c1a020718490988e52` (v1.4.0, Debian 12) | 1,038 / 1,026 / 898; 917 / 917; PyPI 135, Go 1; assay-only fixed 131; grype-only `binary` 86 | minAgree 763, minFindings 882, maxFindings 2,076, maxAssayOnlyFixed 262, maxGrypeOnlyApp binary 172, PyPI 67, trivy 779 / 779 / 1,834 |
+| `kavita` (NuGet) | `ghcr.io/kareadita/kavita@sha256:bd163e1051da7d2d64b52485bca1f35860340766bde7a19d2adf226ab2e680c0` (0.8.0, Ubuntu 20.04) | 1,283 / 1,070 / 157; 1,230 / 1,230; NuGet 85; assay-only fixed 1,126; grype-only `binary` 137 | minAgree 133, minFindings 1,090, maxFindings 2,566, maxAssayOnlyFixed 2,252, maxGrypeOnlyApp binary 274, NuGet 42, trivy 1,045 / 1,045 / 2,460 |
+
+kavita's numbers are its end-of-support Ubuntu 20.04 side's, not its NuGet tree's: 1,206 of its
+1,279 findings are Ubuntu's, and roughly 1,074 of the 1,126 assay-only fixed tuples (a finding-level
+estimate) sit there, where grype agrees on 157 tuples and trivy on 1,230. It is banded by the
+rules all the same; its floor on what R8 is about is `NuGet` 42. scandiff also prints, in every
+mode, `info: target=<t> ecosystem=<eco> packages=<n> (not judged: no minApplicationPackages floor
+names it)` for a probed ecosystem a target's capture holds that the target does not floor; it never
+breaches and never moves the exit code. On the committed file it names phpmyadmin's npm 1 and
+mealie's Go 1, left unfloored because each ecosystem is held elsewhere. The four targets added
+272 s of scanner time to a local run (assay / grype / trivy: fluentd 6.6 / 13.5 / 3.6 s,
+phpmyadmin 19.3 / 21.3 / 7.3 s, mealie 43.4 / 27.4 / 15.7 s, kavita 53.2 / 37.5 / 23.5 s; 278 s
+wall for scandiff over the four), on images of about 1.2 GB together by grype's reported image
+size, each pulled once per tool.
+
+**Verified (R8).** The 2026-12-14 capture of the 26 existing targets plus the four new ones
+replays `ok` on all 30 in both modes with the edited file, the 26 rows byte-identical to the run
+before it; the only change in stderr is the Maven info line on bitnami-legacy-pg, which the floor
+replaces. Removing one ecosystem's coverage and findings from a copy of the capture (run record
+and state re-sealed) gives exit 1 in both modes with `minApplicationPackages.<eco>` named, for
+Maven (bitnami-legacy-pg, `want=>=1 got=0`), RubyGems (fluentd, 15), Packagist (phpmyadmin, 28),
+PyPI (mealie, 67) and NuGet (kavita, 42); on Maven and Packagist it is the only floor that trips.
+
+**Not done (R8).** Two join defects stay as they are, so agreement on Maven and PyPI tuples is
+understated: grype names a Maven package by its artifactId alone, and grype lowercases PyPI names
+while assay keeps the distribution's case. No keycloak target (a larger Maven tree) was added.
+The trivy floors were cut from one night; D145's look at whether a floor tracks another scanner's
+feed more than the candidate's needs nightly history the new targets do not have yet. The
+workflow comments that still say 25 targets (`scanner-diff.yml`) were not touched.
+
 ---
 
 ### D164 — A finding's JSON carries the record's related ids (schema 20)
