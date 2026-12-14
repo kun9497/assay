@@ -69,11 +69,14 @@ func publishDBFrozen(t *testing.T, files map[string]int, frozen []string, epss, 
 // N-DB-1 through Push. The supplement is a few hundred records beside an
 // Alpine key's ten thousand, so a candidate that lost a secdb file passed
 // the per-key 20% guard; the per-file record the build writes is what the
-// guard holds it to now. Refused: a file not read, or one whose pairs fell
-// beyond the tolerance; published: one pair fewer, a file more, and a
-// published artifact that recorded nothing.
+// guard holds it to now. Refused: a file not read, or one whose packages
+// fell beyond the tolerance -- also under a key the candidate carries
+// frozen (D110), which is still served and still asked for; published: a
+// package fewer within 5%, a file more, and a published artifact that
+// recorded nothing. The counts are the packages v3.25's files named on
+// 2026-12-14.
 func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
-	published := map[string]int{"v3.25/main": 3797, "v3.25/community": 7664, "v3.3/community": 0}
+	published := map[string]int{"v3.25/main": 304, "v3.25/community": 523, "v3.3/community": 0}
 	with := func(file string, n int) map[string]int {
 		m := maps.Clone(published)
 		if n < 0 {
@@ -84,18 +87,21 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 		return m
 	}
 	for _, tc := range []struct {
-		name  string
-		files map[string]int
-		want  string // "" publishes
+		name   string
+		files  map[string]int
+		frozen []string
+		want   string // "" publishes
 	}{
-		{"the same files", published, ""},
-		{"a file within 5% fewer", with("v3.25/community", 7664-384), ""},
-		{"a file more", with("v3.26/main", 10), ""},
-		{"a file not read", with("v3.25/community", -1), "v3.25/community 7664 -> not read"},
-		{"a file emptied", with("v3.25/community", 0), "v3.25/community 7664 -> 0"},
-		{"a file beyond 5% fewer", with("v3.25/community", 7664-385), "v3.25/community 7664 -> 7279"},
-		{"the legitimately empty file not read", with("v3.3/community", -1), "v3.3/community 0 -> not read"},
-		{"no record at all (ALPINE_SECDB_ENABLE=0)", nil, "v3.25/community 7664 -> not read, v3.25/main 3797 -> not read, v3.3/community 0 -> not read"},
+		{"the same files", published, nil, ""},
+		{"a file within 5% fewer", with("v3.25/community", 523-27), nil, ""},
+		{"a file more", with("v3.26/main", 10), nil, ""},
+		{"a file not read", with("v3.25/community", -1), nil, "v3.25/community 523 -> not read"},
+		{"a file emptied", with("v3.25/community", 0), nil, "v3.25/community 523 -> 0"},
+		{"a file beyond 5% fewer", with("v3.25/community", 523-28), nil, "v3.25/community 523 -> 495"},
+		{"the legitimately empty file not read", with("v3.3/community", -1), nil, "v3.3/community 0 -> not read"},
+		{"no record at all (ALPINE_SECDB_ENABLE=0)", nil, nil, "v3.25/community 523 -> not read, v3.25/main 304 -> not read, v3.3/community 0 -> not read"},
+		{"the key frozen, its files not read", map[string]int{"v3.3/community": 0}, []string{"Alpine:v3.25"},
+			"v3.25/community 523 -> not read, v3.25/main 304 -> not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ref := liveRegistry(t)
@@ -108,7 +114,7 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 			}
 			out.Reset()
 			errOut.Reset()
-			code := Push(context.Background(), publishDB(t, tc.files, 100, 20), ref, false, &out, &errOut)
+			code := Push(context.Background(), publishDBFrozen(t, tc.files, tc.frozen, 100, 20), ref, false, &out, &errOut)
 			if tc.want == "" {
 				if code != 0 {
 					t.Errorf("Push = %d, want 0\n%s", code, errOut.String())
@@ -123,17 +129,17 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 			}
 		})
 	}
-	// A one-pair file emptied: inside the one-row allowance by arithmetic,
+	// A one-package file emptied: inside the one-row allowance by arithmetic,
 	// and a fall all the same, because a fall to zero always is.
-	t.Run("a one-pair file emptied", func(t *testing.T) {
+	t.Run("a one-package file emptied", func(t *testing.T) {
 		ref := liveRegistry(t)
 		var out, errOut bytes.Buffer
-		one := map[string]int{"v3.25/main": 3797, "v3.21/community": 1}
+		one := map[string]int{"v3.25/main": 304, "v3.21/community": 1}
 		if code := Push(context.Background(), publishDB(t, one, 100, 20), ref, false, &out, &errOut); code != 0 {
 			t.Fatalf("baseline = %d\n%s", code, errOut.String())
 		}
 		errOut.Reset()
-		code := Push(context.Background(), publishDB(t, map[string]int{"v3.25/main": 3797, "v3.21/community": 0}, 100, 20), ref, false, &out, &errOut)
+		code := Push(context.Background(), publishDB(t, map[string]int{"v3.25/main": 304, "v3.21/community": 0}, 100, 20), ref, false, &out, &errOut)
 		if code != 2 || !strings.Contains(errOut.String(), "v3.21/community 1 -> 0") {
 			t.Errorf("Push = %d, want 2 naming the emptied file\n%s", code, errOut.String())
 		}
@@ -153,47 +159,6 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 			t.Errorf("Push = %d, want 0\n%s", code, errOut.String())
 		}
 	})
-}
-
-// D110 through Push: a candidate that carries Alpine:v3.25 frozen did not
-// ask secdb for v3.25's files, so their absence is not compared; an Alpine
-// key frozen beside them does not excuse another release's lost file, and a
-// file the candidate did read under a frozen key is still held.
-func TestPush_D190_AFrozenKeysSecDBFilesAreNotCompared(t *testing.T) {
-	published := map[string]int{"v3.25/main": 3797, "v3.25/community": 7664, "v3.19/main": 2000}
-	for _, tc := range []struct {
-		name   string
-		files  map[string]int
-		frozen []string
-		want   string // "" publishes
-	}{
-		{"v3.25 frozen, its files not read", map[string]int{"v3.19/main": 2000}, []string{"Alpine:v3.25"}, ""},
-		{"v3.25 not frozen, its files not read", map[string]int{"v3.19/main": 2000}, nil,
-			"v3.25/community 7664 -> not read, v3.25/main 3797 -> not read"},
-		{"another key frozen", map[string]int{"v3.25/main": 3797, "v3.25/community": 7664}, []string{"Alpine:v3.25", "Debian:11"},
-			"v3.19/main 2000 -> not read"},
-		{"a file read under a frozen key still held", map[string]int{"v3.25/main": 3797, "v3.25/community": 10, "v3.19/main": 2000}, []string{"Alpine:v3.25"},
-			"v3.25/community 7664 -> 10"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ref := liveRegistry(t)
-			var out, errOut bytes.Buffer
-			if code := Push(context.Background(), publishDB(t, published, 100, 20), ref, false, &out, &errOut); code != 0 {
-				t.Fatalf("publishing the baseline = %d\n%s", code, errOut.String())
-			}
-			errOut.Reset()
-			code := Push(context.Background(), publishDBFrozen(t, tc.files, tc.frozen, 100, 20), ref, false, &out, &errOut)
-			if tc.want == "" {
-				if code != 0 {
-					t.Errorf("Push = %d, want 0\n%s", code, errOut.String())
-				}
-				return
-			}
-			if code != 2 || !strings.Contains(errOut.String(), tc.want) {
-				t.Errorf("Push = %d, want 2 naming %q\n%s", code, tc.want, errOut.String())
-			}
-		})
-	}
 }
 
 // N-DB-2 through Push: EPSS and KEV are re-fetched whole and may shrink, but

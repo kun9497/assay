@@ -96,21 +96,33 @@ func secdbFetch(t *testing.T, records, secdb map[string]string) (map[string][]st
 
 // R2, the record `db push` holds the next candidate to
 // (secdbFileRegression). Through Fetch: each file read is in
-// Provenance.SecDBFiles with its fix pairs, counted within that file -- a
-// pair repeated in one file once, a pair two files carry in each -- an
-// empty file at zero, and a file that answered 404 not at all; the progress
-// says how many were recorded. The build itself compares nothing: the 404
-// of a file is still "not published", and the loss is refused at push.
+// Provenance.SecDBFiles with the packages it names, counted within that
+// file -- a package listed twice in one file once, a package two files
+// carry in each -- an empty file at zero, and a file that answered 404 not
+// at all; the progress says how many were recorded. A package's history
+// trimmed to its newest version leaves the count where it was: secdb drops
+// old versions of a large package on its own (dotnet11-runtime, 11 versions
+// to 1, in the week to 2026-12-14), and a count of fix pairs would read
+// that as a loss. The build itself compares nothing: the 404 of a file is
+// still "not published", and the loss is refused at push.
 func TestFetch_D190_EachSecDBFileReadIsRecordedInProvenance(t *testing.T) {
 	records, main321 := alpineFixture(40)
 	// v3.20: main only, as v3.2 publishes no community file.
 	records["ALPINE-CVE-2026-0101.json"] = alpineRecord("CVE-2026-0101", "curl", "v3.20", "8.0.0-r0")
 	records["ALPINE-CVE-2026-0008.json"] = alpineRecord("CVE-2026-0008", "croc", "v3.21", "10.0.11-r0")
+	// aom with an older version beside its 40 pairs at 3.9.1-r0: the
+	// history a trim removes.
+	history := maps.Clone(main321)
+	history["3.9.0-r0"] = []string{"CVE-2024-1001", "CVE-2024-1002"}
+	const community = `{"distroversion":"v3.21","reponame":"community","packages":[` +
+		`{"pkg":{"name":"croc","secfixes":{"10.0.11-r0":["CVE-2026-0008"]}}},` +
+		`{"pkg":{"name":"libpng","secfixes":{"1.6.59-r0":["CVE-2026-46675"]}}},` +
+		// croc listed a second time: still one package of this file.
+		`{"pkg":{"name":"croc","secfixes":{"10.0.10-r0":["CVE-2026-0008"]}}}]}`
 	secdb := map[string]string{
-		// libpng's pair is written twice in one version's rows: one pair.
-		"/v3.21/main.json": secdbJSON(map[string]map[string][]string{"aom": main321, "libpng": {"1.6.59-r0": {"CVE-2026-46675", "CVE-2026-46675 XSA-1"}}}),
-		// libpng's pair again: counted in this file as well as in main's.
-		"/v3.21/community.json": secdbJSON(map[string]map[string][]string{"croc": {"10.0.11-r0": {"CVE-2026-0008"}}, "libpng": {"1.6.59-r0": {"CVE-2026-46675"}}}),
+		"/v3.21/main.json": secdbJSON(map[string]map[string][]string{"aom": history, "libpng": {"1.6.59-r0": {"CVE-2026-46675"}}}),
+		// libpng again: counted in this file as well as in main's.
+		"/v3.21/community.json": community,
 		"/v3.20/main.json":      secdbJSON(map[string]map[string][]string{"curl": {"8.0.0-r0": {"CVE-2026-0101"}}}),
 		// v3.20/community answers 404.
 	}
@@ -118,15 +130,25 @@ func TestFetch_D190_EachSecDBFileReadIsRecordedInProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, progress)
 	}
-	want := map[string]int{"v3.20/main": 1, "v3.21/main": 41, "v3.21/community": 2}
+	want := map[string]int{"v3.20/main": 1, "v3.21/main": 2, "v3.21/community": 2}
 	if !maps.Equal(prov.SecDBFiles, want) {
-		t.Errorf("SecDBFiles = %v, want %v", prov.SecDBFiles, want)
+		t.Errorf("SecDBFiles = %v, want %v (packages named per file)", prov.SecDBFiles, want)
 	}
 	if got["ALPINE-SECDB-CVE-2026-46675"] == nil {
 		t.Errorf("supplement missing: %v", got)
 	}
-	if !strings.Contains(progress, "osv: alpine secdb (D190): recorded 3 file(s) and their fix pairs for `db push` to hold the next build to") {
+	if !strings.Contains(progress, "osv: alpine secdb (D190): recorded 3 file(s) and the packages each names for `db push` to hold the next build to") {
 		t.Errorf("progress does not say what was recorded:\n%s", progress)
+	}
+
+	// aom's history trimmed to 3.9.1-r0: two pairs fewer, the same packages.
+	secdb["/v3.21/main.json"] = secdbJSON(map[string]map[string][]string{"aom": main321, "libpng": {"1.6.59-r0": {"CVE-2026-46675"}}})
+	_, prov, progress, err = secdbFetch(t, records, secdb)
+	if err != nil {
+		t.Fatalf("trimmed history: %v\n%s", err, progress)
+	}
+	if !maps.Equal(prov.SecDBFiles, want) {
+		t.Errorf("SecDBFiles = %v, want %v (a trimmed history names the same packages)", prov.SecDBFiles, want)
 	}
 
 	// An empty list (v3.3's community file) is a file, recorded at zero.
@@ -135,7 +157,7 @@ func TestFetch_D190_EachSecDBFileReadIsRecordedInProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty community file: %v\n%s", err, progress)
 	}
-	if want := map[string]int{"v3.20/main": 1, "v3.21/main": 41, "v3.21/community": 0}; !maps.Equal(prov.SecDBFiles, want) {
+	if want := map[string]int{"v3.20/main": 1, "v3.21/main": 2, "v3.21/community": 0}; !maps.Equal(prov.SecDBFiles, want) {
 		t.Errorf("SecDBFiles = %v, want %v (an empty file is recorded at zero)", prov.SecDBFiles, want)
 	}
 
@@ -145,7 +167,7 @@ func TestFetch_D190_EachSecDBFileReadIsRecordedInProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("community file 404: %v\n%s", err, progress)
 	}
-	if want := map[string]int{"v3.20/main": 1, "v3.21/main": 41}; !maps.Equal(prov.SecDBFiles, want) {
+	if want := map[string]int{"v3.20/main": 1, "v3.21/main": 2}; !maps.Equal(prov.SecDBFiles, want) {
 		t.Errorf("SecDBFiles = %v, want %v (a 404 is not recorded)", prov.SecDBFiles, want)
 	}
 }

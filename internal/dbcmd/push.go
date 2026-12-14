@@ -563,7 +563,7 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // secdbFileRegression refuses a candidate that lost an Alpine secdb file the
 // published artifact's build read (D190, revised 2026-12-14): one the
 // candidate's build did not read at all -- a 404, or ALPINE_SECDB_ENABLE=0 --
-// or one whose fix pairs fell by more than store.CountFell allows. The
+// or one that names fewer packages by more than store.CountFell allows. The
 // supplement is a few hundred records beside an Alpine key's ten thousand
 // (Alpine:v3.25: 198 of 10,049 on the 2026-12-14 artifact), so losing all of
 // it is inside advisoryRegression's 20% and passed every other guard; the
@@ -575,12 +575,19 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // read, the push refuses a loss). A
 // published artifact without the record (nil) has nothing to compare. A
 // file the candidate read and the published one did not is not a loss.
-// Nor is a file the candidate did not read of a release whose key
-// Alpine:<release> it carries frozen (D110): the archive stopped serving
-// that release, so the build did not ask secdb for it, and the key's records
-// are the seed's. A file the candidate read under a frozen key -- a key
-// frozen in part, whose records the upstream still publishes -- is compared
-// as any other.
+//
+// Packages, not fix pairs, are counted: secdb trims the history of one
+// large package on its own (dotnet11-runtime, 11 versions to 1, in the week
+// to 2026-12-14), and trimming qt6-qtwebengine, xen or firefox-esr that way
+// takes 6-9% of a file's pairs, past the tolerance on healthy data; the
+// packages a file names do not move on a trim and fall to none on every
+// loss this exists for.
+//
+// A key the candidate carries frozen (D110) is not excused. A key frozen at
+// entry level is still served and its secdb files still asked for, so an
+// exemption by key let a lost file through; a release the archive stops
+// covering is refused here once, until --force publishes it without that
+// release's files.
 // A published manifest without the annotation is not unpacked for it, as the
 // others are: every database that holds the record was pushed by a binary
 // that writes the annotation, so a layer under a manifest without it holds
@@ -590,10 +597,7 @@ func secdbFileRegression(cur, incoming dbartifact.Meta) string {
 	for _, file := range sortedKeys(cur.SecDBFiles) {
 		before := cur.SecDBFiles[file]
 		after, ok := incoming.SecDBFiles[file]
-		release, _, _ := strings.Cut(file, "/")
 		switch {
-		case !ok && incoming.FrozenKeys["Alpine:"+release]:
-			continue
 		case !ok:
 			lost = append(lost, fmt.Sprintf("%s %d -> not read", file, before))
 		case store.CountFell(before, after):
@@ -603,7 +607,7 @@ func secdbFileRegression(cur, incoming dbartifact.Meta) string {
 	if len(lost) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Alpine secdb files the published artifact's build read hold fewer fix pairs here, beyond a 5%% tolerance, "+
+	return fmt.Sprintf("Alpine secdb files the published artifact's build read name fewer packages here, beyond a 5%% tolerance, "+
 		"or were not read (ALPINE_SECDB_ENABLE=0, or a file secdb stopped serving): %s", strings.Join(lost, ", "))
 }
 
@@ -688,19 +692,12 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		}
 	}
 	var secdbFiles map[string]int
-	var frozen map[string]bool
 	for _, name := range sortedKeys(m.Providers) {
 		for file, n := range m.Providers[name].SecDBFiles {
 			if secdbFiles == nil {
 				secdbFiles = map[string]int{}
 			}
 			secdbFiles[file] = n
-		}
-		for key := range m.Providers[name].Frozen {
-			if frozen == nil {
-				frozen = map[string]bool{}
-			}
-			frozen[key] = true
 		}
 	}
 	renamed, err := renamedKeys(m.Providers)
@@ -721,7 +718,6 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		RatingsUntil:      ratingsUntil(m),
 		EOLReleases:       eolReleases(m.EOL),
 		SecDBFiles:        secdbFiles,
-		FrozenKeys:        frozen,
 	}, nil
 }
 

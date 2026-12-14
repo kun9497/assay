@@ -20,7 +20,7 @@ func TestSecDBFilesAnnotation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	files := map[string]int{"v3.25/community": 7664, "v3.3/community": 0}
+	files := map[string]int{"v3.25/community": 523, "v3.3/community": 0}
 	img, err := Pack(path, Meta{SchemaVersion: 9, SecDBFiles: files})
 	if err != nil {
 		t.Fatal(err)

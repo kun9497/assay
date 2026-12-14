@@ -290,9 +290,9 @@ type alpineSecDBStats struct {
 	malformed      int // tokens that begin as a CVE id and are not one
 	records        int // records emitted
 	asOf           time.Time
-	// perFile is each file read ("v3.25/community") and the fix pairs it
-	// held, counted within that file alone: the record Provenance.SecDBFiles
-	// carries to `db push`.
+	// perFile is each file read ("v3.25/community") and the distinct
+	// packages it names, counted within that file alone: the record
+	// Provenance.SecDBFiles carries to `db push`.
 	perFile map[string]int
 }
 
@@ -372,8 +372,16 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					s.asOf = when.UTC()
 				}
 			}
-			inFile := map[string]bool{}
-			s.perFile[file] = 0
+			// The packages the file names, each once, whatever their
+			// fixes: secdb trims a large package's history on its own
+			// (dotnet11-runtime, 11 versions to 1, in the week to
+			// 2026-12-14), which a count of fix pairs would read as a loss,
+			// while a file emptied, replaced or gone names none.
+			named := map[string]bool{}
+			for _, pk := range *f.Packages {
+				named[pk.Pkg.Name] = true
+			}
+			s.perFile[file] = len(named)
 			for _, pk := range *f.Packages {
 				// readAlpineSecDB has held every element to a pkg with a
 				// name and a non-empty secfixes object.
@@ -396,13 +404,6 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 								continue
 							}
 							t := alpineTriple(key, pk.Pkg.Name, id) + "\x00" + fixed
-							// Within the file, before the release-wide
-							// dedup: a pair main and community both carry
-							// is in each file's count.
-							if !inFile[t] {
-								inFile[t] = true
-								s.perFile[file]++
-							}
 							if seen[t] {
 								continue
 							}
@@ -543,9 +544,10 @@ func (s alpineSecDBStats) String() string {
 }
 
 // recordLine says how many files the per-file record holds: what `db push`
-// holds the next candidate's files to (Provenance.SecDBFiles).
+// holds the next candidate's files to (Provenance.SecDBFiles), by the
+// packages each names.
 func (s alpineSecDBStats) recordLine() string {
-	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and their fix pairs for `db push` to hold the next build to", len(s.perFile))
+	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and the packages each names for `db push` to hold the next build to", len(s.perFile))
 }
 
 // WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off

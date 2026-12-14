@@ -100,10 +100,11 @@ const (
 	// array, always written, "[]" for a database built without the catalog.
 	AnnotationEOLReleases = "dev.assay.eol-releases"
 	// AnnotationSecDBFiles is, per Alpine secdb file the build read
-	// ("v3.25/community"), the fix pairs it held (store.Provenance.SecDBFiles,
-	// D190 revised 2026-12-14): the record the publish guard holds a
-	// candidate's files to, so a supplement that lost a file is seen from the
-	// manifest. A JSON object, always written, "{}" for a database built with
+	// ("v3.25/community"), the distinct packages it named
+	// (store.Provenance.SecDBFiles, D190 revised 2026-12-14): the record the
+	// publish guard holds a candidate's files to, so a supplement that lost
+	// a file is seen from the manifest. A JSON object of file to package
+	// count, always written, "{}" for a database built with
 	// ALPINE_SECDB_ENABLE=0 or before the record existed.
 	AnnotationSecDBFiles = "dev.assay.secdb-files"
 )
@@ -164,17 +165,10 @@ type Meta struct {
 	// artifact published before the annotation existed.
 	EOLReleases []string
 	// SecDBFiles is every provider's Provenance.SecDBFiles, merged: each
-	// Alpine secdb file the build read and the fix pairs it held. Empty for a
-	// database that recorded none; nil only on an artifact published before
-	// the annotation existed.
+	// Alpine secdb file the build read and the distinct packages it named.
+	// Empty for a database that recorded none; nil only on an artifact
+	// published before the annotation existed.
 	SecDBFiles map[string]int
-	// FrozenKeys is every ecosystem key a provider of the build carried
-	// forward from its seed rather than fetched (store.Provenance.Frozen,
-	// D110). It describes the candidate only, as RatingWithdrawals does: the
-	// publish guard does not compare the secdb files of a frozen Alpine key,
-	// which the build did not ask secdb for. Derived from the database and
-	// never written as an annotation.
-	FrozenKeys map[string]bool
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
@@ -389,7 +383,7 @@ func MetaOf(img v1.Image) (Meta, error) {
 		}
 		for _, n := range m.SecDBFiles {
 			if n < 0 {
-				return Meta{}, fmt.Errorf("invalid secdb fix-pair count %d", n)
+				return Meta{}, fmt.Errorf("invalid secdb package count %d", n)
 			}
 		}
 	}

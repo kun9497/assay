@@ -8,8 +8,8 @@ import (
 )
 
 // CountFell's boundaries: ceil(5%) of before may go, at least one, and a
-// fall to zero is always a fall. 7,664 is v3.25's community file on
-// 2026-12-14 (tolerance 384).
+// fall to zero is always a fall. 523 is the packages v3.25's community
+// file named on 2026-12-14 (tolerance 27).
 func TestCountFell(t *testing.T) {
 	for _, tc := range []struct {
 		before, after int
@@ -27,9 +27,9 @@ func TestCountFell(t *testing.T) {
 		{20, 18, true},
 		{100, 95, false},
 		{100, 94, true},
-		{7664, 7664 - 384, false},
-		{7664, 7664 - 385, true},
-		{7664, 9000, false},
+		{523, 523 - 27, false},
+		{523, 523 - 28, true},
+		{523, 9000, false},
 		{426203, 1, true},
 		{5, -1, true},
 	} {
