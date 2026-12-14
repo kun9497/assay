@@ -136,6 +136,64 @@ record has and an older Go record lacks (cometbft `[0.34.28, 0.34.29)`, docker/d
 of its own, or a source appears that maps a module's product versions to its module versions.
 Until then a finding is cheaper than a miss.
 
+### A Go main module's version from linker flags — **measured, not built**
+
+D183 names an unowned Go binary whose main module says `(devel)` as `unversioned` and left
+open whether to read the version from the `-ldflags -X ...=` settings the build recorded, as
+Trivy does. Measured on 2026-12-11; the answer is no for now.
+
+**The measurement.** Every Go ELF executable in 40 public images (44 were named; three minio
+tags and one OpenTelemetry collector tag could not be pulled), read with `debug/buildinfo`,
+with Trivy v0.74.0's own parser linked in beside a simple rule: an `-X` key whose last element
+is `version` or `ver`, with a value shaped like a version.
+
+| | Binaries |
+|---|---|
+| Go binaries read | 82 |
+| main module version is `(devel)` | 43 |
+| of those, `-ldflags` recorded | 23 |
+| of those, the simple rule names exactly one version | 16 |
+| of those, the version is the product's released version | 16 |
+| `(devel)` with no `-ldflags` recorded (all 20 are `-trimpath` builds) | 20 |
+
+Trivy's parser names a version for the same 16 from the flags, and for 18 of the 43 in all.
+So the rule reaches 37% of what `unversioned` lists today, and a `-trimpath` build, which
+records no linker flags at all, is out of its reach by construction.
+
+**Why 16 of 16 is not the precision.** The 16 values are the right product versions. The
+question the matcher asks is a different one, whether that string is the version of the Go
+module the advisory names, and the sample shows three ways it is not:
+
+- **The product's version is not the module's.** prometheus 3.5.0 is released from a module
+  tagged v0.305.0. Its main version here is a pseudo-version, so it is outside the 43, and
+  Trivy reports it as 3.5.0 from the same flags. A range written in module versions and fixed
+  at any v0.3xx is past 3.5.0, so reading the flag turns a finding into a silent miss. docker
+  states 28.3.0 where the module is `v28.3.0+incompatible`. This is the product-version
+  problem that withdrew D182 (the entry above), from the other side.
+- **One flag string carries several components' versions.** k3s records six `Version` keys in
+  one `-ldflags` (k3s, cri-tools, containerd, the flannel plugin, kube-router, cri-dockerd), and
+  its three binaries all carry the same string. Picking by key name gives a binary another
+  component's version; picking by the main module's path works for two of the three and has
+  nothing to go on for the third, which states no main module.
+- **A fork's suffix sorts as a pre-release.** `v2.0.5-k3s1` is before 2.0.5 in semver, so a
+  record fixed at 2.0.5 would report on a build that carries the fix.
+
+The sample is also well-run projects that stamp a version on purpose. It says nothing about
+binaries built by hand, and how the Go vulnerability database keys each of these modules was
+not checked.
+
+**What stays.** The binary is named under `unversioned` and counted as one `targetIncomplete`;
+its dependencies are matched as before. That is a statement a user can act on (stamp the
+version at build, or scan the project's `go.mod`), where a version taken from a flag would be a
+verdict that is quietly wrong for the most widely deployed binary in the sample.
+
+**Revisit when** a source maps a product's version to its module's version (the same trigger
+as the entry above), or a user asks for it with a binary whose main module is tagged at its
+product version, in which case a rule scoped to keys under the main module's own path, refusing
+more than one candidate and any suffixed value, is the narrow form: it would have named 9 of
+the 43 here. Groundwork: the Go binary cataloger already parses the build settings, and reads
+`GOOS` and `GOARCH` from them (D181).
+
 ### Per-component SARIF results for cataloger skips
 
 D158 puts one aggregate `assay/not-evaluated` result per cataloger counter into SARIF:
