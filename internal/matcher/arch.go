@@ -43,43 +43,73 @@ func canonArch(a string) string {
 		return "x86_64"
 	case "arm64":
 		return "aarch64"
+	case "ppc64el":
+		return "ppc64le"
+	case "loong64":
+		return "loongarch64"
 	}
 	return a
 }
 
-// decisiveArch reports whether a package architecture names its system's:
-// every word except the ones a package of another system's architecture
-// also carries -- noarch, the source architectures, and the 32-bit x86
-// words an x86_64 system installs as multilib.
+// decisiveArch reports whether a package architecture names its system's.
+// Only a word known to name one CPU architecture does (D195): the test was
+// once "every word except noarch, the source words and 32-bit x86", which
+// read Debian's `all`, a purl's `any` and any string a generator invented as
+// the name of a CPU. One such package in an inventory then named the system,
+// and every entry scoped to a real architecture was skipped for every
+// package that did not state its own -- a Wolfi zlib lost all ten findings
+// to an unrelated `arch=all` component, with nothing reported as skipped.
+//
+// The 32-bit x86 words are left out on purpose: an x86_64 system installs
+// them as multilib, so they do not say which of the two the system is.
 func decisiveArch(a string) bool {
-	switch a {
-	case "", "noarch", "src", "nosrc", "i386", "i486", "i586", "i686", "athlon":
-		return false
-	}
-	return true
+	return cpuArch[a]
+}
+
+// cpuArch is the architecture words the package managers assay reads write
+// for one CPU family each: rpm's, dpkg's, apk's and pacman's spellings.
+// A word missing here costs at worst a finding the vendor states for another
+// architecture; a word wrongly here is the defect above.
+var cpuArch = map[string]bool{
+	"x86_64": true, "aarch64": true, // canonArch folds amd64 and arm64 into these
+	"armv5tel": true, "armv6l": true, "armv6hl": true, "armv7": true, "armv7l": true,
+	"armv7hl": true, "armv7hnl": true, "armv8l": true, "armhf": true, "armel": true, "armhfp": true,
+	"ppc": true, "ppc64": true, "ppc64le": true, "powerpc": true, // ppc64el and loong64 fold in canonArch
+	"s390": true, "s390x": true, "riscv64": true, "loongarch64": true,
+	"mips": true, "mipsel": true, "mips64": true, "mips64el": true, "mips64le": true,
+	"sparc": true, "sparc64": true, "ia64": true, "alpha": true,
 }
 
 func x86_32(a string) bool {
 	switch a {
-	case "i386", "i486", "i586", "i686", "athlon":
+	case "i386", "i486", "i586", "i686", "athlon", "x86":
 		return true
 	}
 	return false
 }
 
-// inventoryArch is the one system architecture the inventory's packages
-// name decisively, or "" when they name none or more than one.
-func inventoryArch(pkgs []pkgmeta.Package) string {
-	var found string
+// inventoryArches is, per ecosystem key, the one system architecture that
+// key's packages name decisively; a key whose packages name none, or more
+// than one, is absent.
+//
+// Per key, because a system is what one key describes (D195): an SBOM may
+// carry two distributions, or an OS and an application built elsewhere, and
+// the CPU one of them states says nothing about the other. Read across the
+// whole inventory, a Debian package decided a Wolfi package's architecture.
+func inventoryArches(pkgs []pkgmeta.Package) map[string]string {
+	found := map[string]string{}
+	mixed := map[string]bool{}
 	for _, p := range pkgs {
 		a := packageArch(p)
-		if !decisiveArch(a) {
+		if !decisiveArch(a) || mixed[p.Ecosystem] {
 			continue
 		}
-		if found != "" && found != a {
-			return ""
+		if prev, ok := found[p.Ecosystem]; ok && prev != a {
+			delete(found, p.Ecosystem)
+			mixed[p.Ecosystem] = true
+			continue
 		}
-		found = a
+		found[p.Ecosystem] = a
 	}
 	return found
 }
@@ -104,7 +134,7 @@ func archApplies(arches []string, a, sys string) bool {
 		return holds(sys)
 	case x86_32(a):
 		// A 32-bit x86 package is on a 32-bit x86 system or an x86_64 one.
-		return slices.ContainsFunc(arches, func(s string) bool { return x86_32(s) || s == "x86_64" })
+		return slices.ContainsFunc(arches, func(s string) bool { s = canonArch(s); return x86_32(s) || s == "x86_64" })
 	}
 	return true
 }

@@ -1,6 +1,7 @@
 package matcher
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -57,5 +58,88 @@ func TestCoalesceAffected_KeepsArchitecturesApart(t *testing.T) {
 	}
 	if got := coalesceAffected(in); len(got) != 2 {
 		t.Errorf("coalesced to %d entries, want 2", len(got))
+	}
+}
+
+// D195, the caller first. A package that does not state its own
+// architecture is judged by the system its own ecosystem key names, and by
+// nothing else in the inventory: not a package of another distribution, not
+// an application package, and not a word that names no CPU. Before, one
+// `arch=all` Debian component in an SBOM named the system "all" and a Wolfi
+// package beside it lost every record scoped to a real architecture, with
+// no skip reported and exit 0.
+func TestMatch_D195_AnotherSystemsArchitectureDecidesNothing(t *testing.T) {
+	rec := func(id, arch string) advisory.Advisory {
+		return advisory.Advisory{ID: id, Kind: advisory.KindVulnerability, Database: "CGA",
+			Affected: []advisory.Affected{{Ecosystem: "Wolfi", Name: "zlib", Arches: []string{arch},
+				Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1.3-r0"}}}}}}}
+	}
+	st := fakeStore{covers: []string{"Wolfi", "Debian:12", "npm", "Go"}, byKey: map[string][]advisory.Advisory{
+		"Wolfi\x00zlib": {rec("CGA-zlib-x86", "x86_64"), rec("CGA-zlib-arm", "aarch64")}}}
+	zlib := func(arch string) pkgmeta.Package {
+		return pkgmeta.Package{Name: "zlib", Version: "1.2.13-r0", Type: "apk", Ecosystem: "Wolfi", Arch: arch}
+	}
+	wolfi := func(name, arch string) pkgmeta.Package {
+		return pkgmeta.Package{Name: name, Version: "1-r0", Type: "apk", Ecosystem: "Wolfi", Arch: arch}
+	}
+	deb := func(arch string) pkgmeta.Package {
+		return pkgmeta.Package{Name: "tzdata", Version: "2025b-1", Type: "deb", Ecosystem: "Debian:12",
+			PURL: "pkg:deb/debian/tzdata@2025b-1?arch=" + arch + "&distro=debian-12"}
+	}
+	npm := pkgmeta.Package{Name: "left-pad", Version: "1.3.0", Type: "npm", Ecosystem: "npm", PURL: "pkg:npm/left-pad@1.3.0?arch=any"}
+	both := []string{"CGA-zlib-arm", "CGA-zlib-x86"}
+	for name, tc := range map[string]struct {
+		pkgs []pkgmeta.Package
+		want []string
+	}{
+		"alone, architecture unstated":           {[]pkgmeta.Package{zlib("")}, both},
+		"beside a Debian arch=all package":       {[]pkgmeta.Package{zlib(""), deb("all")}, both},
+		"beside an npm arch=any package":         {[]pkgmeta.Package{zlib(""), npm}, both},
+		"beside both":                            {[]pkgmeta.Package{deb("all"), npm, zlib("")}, both},
+		"beside a Debian arm64 package":          {[]pkgmeta.Package{zlib(""), deb("arm64")}, both},
+		"beside a Go binary built for arm64":     {[]pkgmeta.Package{zlib(""), {Name: "m", Version: "v1.0.0", Type: "go-module", Ecosystem: "Go", Arch: "arm64"}}, both},
+		"a word that names no CPU, same key":     {[]pkgmeta.Package{zlib(""), wolfi("busybox", "any")}, both},
+		"its own word that names no CPU":         {[]pkgmeta.Package{zlib("all")}, both},
+		"an invented word, same key":             {[]pkgmeta.Package{zlib(""), wolfi("busybox", "universal")}, both},
+		"noarch beside its own system's aarch64": {[]pkgmeta.Package{zlib("noarch"), wolfi("busybox", "aarch64")}, []string{"CGA-zlib-arm"}},
+		"unstated beside its own system's amd64": {[]pkgmeta.Package{zlib(""), wolfi("busybox", "amd64")}, []string{"CGA-zlib-x86"}},
+		"its own system's, with a Debian arm64":  {[]pkgmeta.Package{zlib(""), wolfi("busybox", "x86_64"), deb("arm64")}, []string{"CGA-zlib-x86"}},
+		"its own word against its system's":      {[]pkgmeta.Package{zlib("aarch64"), wolfi("busybox", "x86_64")}, []string{"CGA-zlib-arm"}},
+		"two systems under one key":              {[]pkgmeta.Package{zlib(""), wolfi("a", "x86_64"), wolfi("b", "aarch64"), wolfi("c", "x86_64")}, both},
+		"a CPU no record names":                  {[]pkgmeta.Package{zlib("s390x")}, nil},
+	} {
+		res, err := New(st).Match(pkgmeta.Target{Packages: tc.pkgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := findingIDs(res.Findings)
+		slices.Sort(got)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: judged by %v, want %v", name, got, tc.want)
+		}
+		for _, s := range res.Skipped {
+			if s.Package.Name == "zlib" {
+				t.Errorf("%s: zlib skipped (%s); it is evaluated", name, s.Reason)
+			}
+		}
+	}
+}
+
+// The words that name a CPU, and the ones that only look like they might.
+func TestDecisiveArch(t *testing.T) {
+	for _, a := range []string{"x86_64", "aarch64", "ppc64le", "s390x", "riscv64", "armv7", "armhf", "loongarch64"} {
+		if !decisiveArch(canonArch(a)) {
+			t.Errorf("%q names a CPU and is not decisive", a)
+		}
+	}
+	for a, want := range map[string]string{"amd64": "x86_64", "arm64": "aarch64", "ppc64el": "ppc64le", "loong64": "loongarch64"} {
+		if got := canonArch(a); got != want || !decisiveArch(got) {
+			t.Errorf("canonArch(%q) = %q, decisive %v; want %q, decisive", a, got, decisiveArch(got), want)
+		}
+	}
+	for _, a := range []string{"", "all", "any", "noarch", "src", "nosrc", "source", "(none)", "universal", "x86", "i386", "i686", "athlon", "unknown", "x86_64 "} {
+		if decisiveArch(a) {
+			t.Errorf("%q is read as the name of a CPU", a)
+		}
 	}
 }
