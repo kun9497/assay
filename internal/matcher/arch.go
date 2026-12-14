@@ -82,7 +82,7 @@ var cpuArch = map[string]bool{
 
 func x86_32(a string) bool {
 	switch a {
-	case "i386", "i486", "i586", "i686", "athlon", "x86":
+	case "i386", "i486", "i586", "i686", "athlon":
 		return true
 	}
 	return false
@@ -134,7 +134,7 @@ func archApplies(arches []string, a, sys string) bool {
 		return holds(sys)
 	case x86_32(a):
 		// A 32-bit x86 package is on a 32-bit x86 system or an x86_64 one.
-		return slices.ContainsFunc(arches, func(s string) bool { s = canonArch(s); return x86_32(s) || s == "x86_64" })
+		return slices.ContainsFunc(arches, func(s string) bool { return x86_32(s) || s == "x86_64" })
 	}
 	return true
 }
