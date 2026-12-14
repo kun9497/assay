@@ -138,7 +138,7 @@
   설치한 것이라 OS 인벤토리에 맡긴 매니페스트나 바이너리의 수이며, 0이어도 나옵니다. Go 레코드에는
   더 이상 `roots`가 없고, 상태가 `partial`일 수 있습니다. 빌드 정보를 읽지 못한 Go 바이너리는
   `unread[]`에 나열됩니다. Maven 레코드에는 `archives`가 생깁니다. 이미지 안의 jar, war, ear 파일 수이고,
-  이름으로만 세며 읽지 않습니다. npm 레코드에는 패키지를 읽을 수 없는 Yarn Plug'n'Play 로더(`.pnp.cjs`)가
+  이름으로만 세며 읽지 않습니다(스키마 37부터는 D193이 이를 읽습니다). npm 레코드에는 패키지를 읽을 수 없는 Yarn Plug'n'Play 로더(`.pnp.cjs`)가
   있을 때 `unreadable`이 생깁니다. npm 레코드의 `roots`는 더 이상 패키지를 읽는 위치가 아니라 심볼릭
   링크를 따라가는 위치입니다. PyPI와 Go 레코드에는 `roots`가 없습니다. `roots`를 스캔 범위의 한계로 읽던
   소비자는 `reach`를 먼저 읽어야 합니다. 범위가 바뀌면서 탐지 결과도 바뀝니다. 애플리케이션 패키지가
@@ -163,23 +163,20 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
-- 스키마 39 (추가): `unidentifiedArchives[]`(D196)는 늘 있으며 없으면 비어 있습니다. 읽었으나 Maven
-  패키지로 이름 붙이지 못한 Java 아카이브, 중첩 아카이브, `pom.properties` 각각입니다. `path`는
-  아카이브이고, `entry`는 있을 때 그 안의 단위이며 중첩 단계를 `!`로 이어 붙입니다. `layerDigest`는
-  이미지일 때 있습니다. `reason`은 `no-pom-properties`, `pom-properties-incomplete`,
-  `pom-properties-invalid`, `pom-properties-unreadable`, `nested-archive-unreadable`,
-  `nested-archive-too-deep` 중 하나이며, 소비자는 모르는 단어를 지나쳐야 합니다. 모든 레코드는 이미
-  `summary.notEvaluated`에 세어져 있습니다. 아예 읽지 못한 파일은 `unread[]`에 있으며 여기에는 없습니다.
-- 스키마 38 (추가): `packages[]`(D194)는 스캔을 `--list-all-pkgs`로 실행했을 때만 있으며, 매처에 넘긴
-  모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, purl, 그다음 레코드의 나머지 순으로 정렬해 담습니다.
-  플래그를 주었는데 카탈로그된 것이 없으면 빈 배열로 있고, 플래그가 없으면 없습니다.
-- 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
-  `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
-  수이며(D193 이후 읽은 것, OS 인벤토리에 맡긴 것, `unread[]`에 나열한 것), `unidentified`(새로 생김)는
-  Maven 신원을 주지 못한 아카이브와 항목의 수입니다: `pom.properties`가 없는 아카이브나 중첩 아카이브,
-  버전이 없거나 읽을 수 없는 `pom.properties`, 깊이나 크기 한도를 넘은 중첩 아카이브이며, 각각은 `summary.notEvaluated`와 `targetIncomplete`에서 하나로
-  셉니다. `reach`와 `osOwned`는 읽는 다른 생태계처럼 있습니다. 이미지 스캔의 `findings[]`는
-  `archive.jar!nested.jar`처럼 위치가 적힌 Maven 패키지를 지닐 수 있습니다.
+- 스키마 33 (추가): `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet` 레코드가
+  늘어납니다(D187부터 이미지 스캔이 읽으며, `state`와 `reach`는 npm과 PyPI 레코드와 같고,
+  `osOwned`는 앞의 둘에 있으며 레코드를 셉니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의
+  `findings[]`는 이 세 생태계의 패키지를 지닐 수 있습니다. 새 필드는 없습니다. 아는 생태계를
+  나열하는 리더는 모르던 넷을 보게 됩니다.
+- 스키마 34 (`fixState`로 분기하는 독자에게는 깨지는 변경): 다섯 번째 값 `undetermined`(D188)가
+  `findings[].fixState`와 `findings[].ratings[].fixState`에, 그리고 finding의 필드를 지니는
+  `suppressed[]`와 `notApplicable[]`에 생깁니다. 배포판이 패키지에 대해 기록해 두었지만 영향을
+  받는지는 말하지 않은 finding이며, 이것에는 `unfixable`이 true이고 `--fail-on <band>`를 건드리지
+  않습니다. `summary.undetermined`(추가)가 그 개수를 세며 0일 때도 있습니다.
+- 스키마 35 (추가적 변경): `inventoryScope.unpackagedRuntimes[]`(D191). OS 패키지가 설치하지 않은 채
+  이미지에 있는 Node.js, PHP, Python 인터프리터이며, 각각 `name`, `path`, 실행 파일이 밝히는 경우
+  `version`을 가집니다. 어떤 advisory와도 비교하지 않았습니다. 알아본 것이 없으면 없으며, 이는 이미지에
+  그런 런타임이 없다는 말이 아닙니다.
 - 스키마 36 (추가적 변경): `findings[].ratings[].vendorWord`(D192). 벡터가 아니라 벤더의 severity 단어가
   레이팅의 `severity`를 정했을 때 그 단어이며, 이때 `score`는 band가 서 있는 숫자로 벤더가 게시한 것이
   아닙니다. 그리고 NVD의 행만 지녔던 `ratings[].assessments[]`가 이제 레코드 자신이 각 항목을 누가
@@ -187,20 +184,23 @@
   `NVD`, `CNA`, `SELF`이고 레코드가 라벨을 붙이지 않은 항목은 비어 있으며, `type`은 비어
   있습니다). 레코드 자신의 단어(Canonical의 priority)는 `vector`가 그 단어이고 `score`는 0입니다. 단어는
   band를 가리킬 뿐 점수가 아닙니다. 두 필드 모두 `suppressed[]`와 `notApplicable[]`에도 있습니다.
-- 스키마 35 (추가적 변경): `inventoryScope.unpackagedRuntimes[]`(D191). OS 패키지가 설치하지 않은 채
-  이미지에 있는 Node.js, PHP, Python 인터프리터이며, 각각 `name`, `path`, 실행 파일이 밝히는 경우
-  `version`을 가집니다. 어떤 advisory와도 비교하지 않았습니다. 알아본 것이 없으면 없으며, 이는 이미지에
-  그런 런타임이 없다는 말이 아닙니다.
-- 스키마 34 (`fixState`로 분기하는 독자에게는 깨지는 변경): 다섯 번째 값 `undetermined`(D188)가
-  `findings[].fixState`와 `findings[].ratings[].fixState`에, 그리고 finding의 필드를 지니는
-  `suppressed[]`와 `notApplicable[]`에 생깁니다. 배포판이 패키지에 대해 기록해 두었지만 영향을
-  받는지는 말하지 않은 finding이며, 이것에는 `unfixable`이 true이고 `--fail-on <band>`를 건드리지
-  않습니다. `summary.undetermined`(추가)가 그 개수를 세며 0일 때도 있습니다.
-- 스키마 33 (추가): `inventoryScope.applicationScope`에 `RubyGems`, `Packagist`, `NuGet` 레코드가
-  늘어납니다(D187부터 이미지 스캔이 읽으며, `state`와 `reach`는 npm과 PyPI 레코드와 같고,
-  `osOwned`는 앞의 둘에 있으며 레코드를 셉니다). `crates.io` 레코드도 늘어나는데, 이것은 항상 `not-read`입니다. 이미지 스캔의
-  `findings[]`는 이 세 생태계의 패키지를 지닐 수 있습니다. 새 필드는 없습니다. 아는 생태계를
-  나열하는 리더는 모르던 넷을 보게 됩니다.
+- 스키마 37 (의미가 바뀜): `inventoryScope.applicationScope[]`의 Maven 레코드에서 `state`는 늘
+  `not-read`이던 것이 `read`, `none`, `partial` 가운데 하나이고, `archives`는 여전히 이미지에 있는 Java 아카이브의
+  수이며(D193 이후 읽은 것, OS 인벤토리에 맡긴 것, `unread[]`에 나열한 것), `unidentified`(새로 생김)는
+  Maven 신원을 주지 못한 아카이브와 항목의 수입니다: `pom.properties`가 없는 아카이브나 중첩 아카이브,
+  버전이 없거나 읽을 수 없는 `pom.properties`, 깊이나 크기 한도를 넘은 중첩 아카이브이며, 각각은 `summary.notEvaluated`와 `targetIncomplete`에서 하나로
+  셉니다. `reach`와 `osOwned`는 읽는 다른 생태계처럼 있습니다. 이미지 스캔의 `findings[]`는
+  `archive.jar!nested.jar`처럼 위치가 적힌 Maven 패키지를 지닐 수 있습니다.
+- 스키마 38 (추가): `packages[]`(D194)는 스캔을 `--list-all-pkgs`로 실행했을 때만 있으며, 매처에 넘긴
+  모든 패키지를 finding의 `package`와 같은 모양으로, ecosystem, 이름, 버전, purl, 그다음 레코드의 나머지 순으로 정렬해 담습니다.
+  플래그를 주었는데 카탈로그된 것이 없으면 빈 배열로 있고, 플래그가 없으면 없습니다.
+- 스키마 39 (추가): `unidentifiedArchives[]`(D196)는 늘 있으며 없으면 비어 있습니다. 읽었으나 Maven
+  패키지로 이름 붙이지 못한 Java 아카이브, 중첩 아카이브, `pom.properties` 각각입니다. `path`는
+  아카이브이고, `entry`는 있을 때 그 안의 단위이며 중첩 단계를 `!`로 이어 붙입니다. `layerDigest`는
+  이미지일 때 있습니다. `reason`은 `no-pom-properties`, `pom-properties-incomplete`,
+  `pom-properties-invalid`, `pom-properties-unreadable`, `nested-archive-unreadable`,
+  `nested-archive-too-deep` 중 하나이며, 소비자는 모르는 단어를 지나쳐야 합니다. 모든 레코드는 이미
+  `summary.notEvaluated`에 세어져 있습니다. 아예 읽지 못한 파일은 `unread[]`에 있으며 여기에는 없습니다.
 
 ## provenance sidecar, status.json, `db status`
 

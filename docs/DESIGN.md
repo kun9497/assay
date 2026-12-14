@@ -30,7 +30,7 @@ tuple by tuple — the same CVEs, not just the same count — and [the compariso
 classifies every family's divergence. Application packages installed inside an image are read
 wherever they are (D180, 2026-12-09): installed `package.json` files under any `node_modules`
 and an application's own `package.json` become npm packages, metadata in any
-`python3*/site-packages` becomes PyPI packages, and any executable carrying Go build info becomes
+`python3*/site-packages` or `dist-packages` becomes PyPI packages, and any executable carrying Go build info becomes
 Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
 Composer packages and NuGet packages are read from each ecosystem's own record of installation
 (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Since D193 Java archives are read
@@ -85,7 +85,8 @@ affect (the first three below); the rest hold for every scan and are stated only
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
   distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
   NuGet packages its records of installation name (D187), and the Maven packages a Java archive's
-  `pom.properties` names (D193). Rust crates, and a Java archive with no `pom.properties`, are not read; the
+  `pom.properties` names (D193). A Java archive with no `pom.properties` is read, counted not
+  evaluated and named in `unidentifiedArchives[]` (D196). Rust crates are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
   the rest. `dir:` scans go the other way — they prune `node_modules` (D26), because a checkout's

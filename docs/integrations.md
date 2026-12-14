@@ -65,12 +65,14 @@ their own gate rather than widening the first one.
 This gate covers the image's operating-system packages, plus the npm packages, Python
 distributions and Go binaries anywhere in the image (D180), and the Ruby gems, Composer packages
 and NuGet packages its records of installation name (D187), and the Maven packages a Java
-archive's `pom.properties` names (D193). Rust crates, a Java archive with no `pom.properties`, packages
-reached only through a symbolic link and a Yarn Plug'n'Play install are not inventoried by an image scan
+archive's `pom.properties` names (D193). Rust crates, packages reached only through a symbolic link
+(links are followed under `usr/lib/node_modules`, `usr/local/lib/node_modules` and
+`opt/app-root/src/node_modules` only) and a Yarn Plug'n'Play install are not inventoried by an image scan
 (D70, [deferred](deferred-decisions.md)), so a pass here says nothing about them — for those,
 gate the application's own lockfile or source directory (`assay scan dir:.`), its built binary
-or jar, or an SBOM of the image. The table says how many Java archives carry no Maven
-identity when any does; each is counted not evaluated. Every image
+or jar, or an SBOM of the image. A Java archive with no `pom.properties` is read and carries no
+Maven identity: the table says how many when any does, each is counted not evaluated, and the
+JSON names each in `unidentifiedArchives[]` (D196). Every image
 scan says this itself (D141): a `note:` line on stderr naming the paths it read and what it did
 not, and an `assay/inventory-scope` note in SARIF, so the code-scanning tab never shows an
 empty image scan without it.
