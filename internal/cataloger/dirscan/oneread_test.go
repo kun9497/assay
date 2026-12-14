@@ -415,3 +415,26 @@ func TestReadWhole_SizesItsBufferFromStat(t *testing.T) {
 		t.Errorf("hash = %s, want %s", got, hexSum(body))
 	}
 }
+
+// The caller's half of the sizing rule: what Parse hands a byte parser is the
+// buffer allocated once at the file's stated size plus one. A dispatch that
+// read with io.ReadAll again would hand over a buffer grown by append, whose
+// capacity is not this.
+func TestParse_ALockfilesParserIsHandedABufferSizedFromStat(t *testing.T) {
+	body := strings.Repeat("Django==3.2.12\n", 1000)
+	root := writeTree(t, map[string]string{"req/requirements.txt": body})
+	serve(t, map[string]func() *memFile{"req/requirements.txt": func() *memFile { return newMemFile([]byte(body)) }})
+	prev := byteParsers[KindRequirements]
+	gotLen, gotCap := -1, -1
+	byteParsers[KindRequirements] = func(full, rel string, data []byte) (parsed, error) {
+		gotLen, gotCap = len(data), cap(data)
+		return prev(full, rel, data)
+	}
+	t.Cleanup(func() { byteParsers[KindRequirements] = prev })
+	if _, _, _, err := Parse(root); err != nil {
+		t.Fatal(err)
+	}
+	if gotLen != len(body) || gotCap != len(body)+1 {
+		t.Errorf("parser got len %d cap %d, want len %d cap %d", gotLen, gotCap, len(body), len(body)+1)
+	}
+}
