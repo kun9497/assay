@@ -13,6 +13,7 @@ package gemlock
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 
@@ -41,6 +42,8 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		stats   cyclonedx.Stats
 		section string // the current unindented header: "GEM", "GIT", "PATH", ...
 		inSpecs bool   // whether "  specs:" has been seen since the last header
+		// sawSource is whether any source section's header was read.
+		sawSource bool
 	)
 
 	// Split in memory rather than through bufio.Scanner: a Scanner stops at
@@ -62,6 +65,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 			// current.
 			section = strings.TrimSpace(line)
 			inSpecs = false
+			if sourceSections[section] {
+				sawSource = true
+			}
 			continue
 		}
 
@@ -121,8 +127,22 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		})
 	}
 
+	if !sawSource {
+		// Bundler writes a source section for every source the Gemfile
+		// has, and for the default rubygems source when it names none, so
+		// a lockfile of a Gemfile with no gem still opens with "GEM" and an
+		// empty "specs:" (bundler/lockfile_generator.rb, add_sources, and
+		// SourceList#lock_sources, read 2026-12-14). A file without one --
+		// empty, PLATFORMS and DEPENDENCIES alone, or text that is not a
+		// Gemfile.lock -- had been read as a project with no gem, a clean
+		// scan (Codex review of db37d0c3, N-META-2).
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: no GEM, GIT, PATH or PLUGIN SOURCE section; not a Gemfile.lock", path)
+	}
 	return pkgs, stats, nil
 }
+
+// sourceSections are the unindented headers bundler writes a source under.
+var sourceSections = map[string]bool{"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true}
 
 // leadingSpaces counts the space characters at the start of line. Gemfile.lock
 // is bundler's own output and is always space-indented, never tabs.

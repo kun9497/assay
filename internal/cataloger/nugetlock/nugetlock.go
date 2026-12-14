@@ -23,7 +23,10 @@ import (
 // lockDoc is the part of packages.lock.json this parser reads. "version" is
 // the lockfile schema version, not a package's, and is not declared here.
 type lockDoc struct {
-	Dependencies map[string]map[string]entry `json:"dependencies"`
+	Version json.RawMessage `json:"version"`
+	// Dependencies is a pointer so a document without the member, or with a
+	// null one, is told from one whose object is empty.
+	Dependencies *map[string]map[string]entry `json:"dependencies"`
 }
 
 // entry is one resolved dependency under one framework. Resolved is absent
@@ -58,6 +61,21 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		// satisfy a naive substring check while dropping which file failed.
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", path, err)
 	}
+	// NuGet writes "dependencies" in every version 1 and 2 lockfile, one
+	// object per target framework (NuGet.Client, PackagesLockFileFormat.cs,
+	// read 2026-12-14), and its own reader refuses one without it. `{}`,
+	// `null` and a null "dependencies" are not a lockfile of a project with
+	// no package; read as empty they were a clean scan (Codex review of
+	// db37d0c3, N-META-1). A version 3 lockfile puts each target at the top
+	// level instead, a layout this reader does not read: refused with that
+	// reason rather than read as empty.
+	if doc.Dependencies == nil {
+		if v := strings.TrimSpace(string(doc.Version)); v != "" && v != "null" && v != "1" && v != "2" {
+			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: lockfile version %s keeps its targets outside a dependencies object, a layout this reader does not read", path, v)
+		}
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: the document has no dependencies object", path)
+	}
+	dependencies := *doc.Dependencies
 
 	var (
 		pkgs  []pkgmeta.Package
@@ -84,9 +102,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 	// Frameworks in sorted order, then each framework's package names in
 	// sorted order, so the returned slice does not vary between runs of the
 	// same file - a map range here would reach the report.
-	for _, framework := range sortedFrameworks(doc.Dependencies) {
-		for _, name := range sortedNames(doc.Dependencies[framework]) {
-			e := doc.Dependencies[framework][name]
+	for _, framework := range sortedFrameworks(dependencies) {
+		for _, name := range sortedNames(dependencies[framework]) {
+			e := dependencies[framework][name]
 
 			if e.Resolved == "" {
 				// A "Project" reference (or any other entry NuGet writes

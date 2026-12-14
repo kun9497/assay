@@ -165,10 +165,11 @@ func toPackage(f map[string]string, ecosystem, path string) (pkgmeta.Package, bo
 	// in that state — its stanzas carry no Status field at all — and treating
 	// absence as "not installed" would report those images as having no
 	// packages, which is a clean verdict for a scan that checked nothing.
-	// dpkg writes no Version for a not-installed stanza. Emitted empty rather
-	// than dropped or invented: the matcher already reports a package with no
-	// usable version as unevaluable, and that is a loud answer where dropping
-	// it would be a silent one.
+	// dpkg writes no Version for a not-installed stanza, which the Status
+	// test above has already dropped. An installed stanza with no Version is
+	// emitted empty rather than dropped or invented: the image scan counts
+	// it as one package not evaluated (N-META-6), a loud answer where
+	// dropping it would be a silent one.
 	version := f["version"]
 
 	p := pkgmeta.Package{

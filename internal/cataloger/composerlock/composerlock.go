@@ -112,8 +112,15 @@ func catalog(sections [][]entry, path string) ([]pkgmeta.Package, cyclonedx.Stat
 	for _, section := range sections {
 		for _, e := range section {
 			if e.Name == "" {
-				// No name at all names no component - nothing to count,
-				// the same treatment npm's own "" project-root key gets.
+				// An element that is not an object naming a package: null,
+				// {}, an entry with no name. Composer lists only packages
+				// in these arrays -- the project itself is never one of
+				// them, unlike npm's "" root key -- so a nameless element
+				// is a package whose identity is lost. Counted (D36): it
+				// had been passed over, and a document of nothing else read
+				// as a clean install (Codex review of db37d0c3, N-META-4).
+				stats.Components++
+				stats.SkippedNoVersion++
 				continue
 			}
 

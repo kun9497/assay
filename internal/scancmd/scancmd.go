@@ -1594,8 +1594,40 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
-	t, stats, scope, err := catalogFromImage(ctx, ref, img)
+	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img)
+	if note := bareRecordsNote(bare); note != "" {
+		fmt.Fprintln(stderr, note)
+	}
 	return t, stats, scope, rec, img.Platform.OuterIndexDigests, img.Credentials.Source, img.Unresolved(), err
+}
+
+// maxBareRecordNames bounds how many versionless records bareRecordsNote
+// names; the rest are counted, so an image of thousands stays one line.
+const maxBareRecordNames = 10
+
+// bareRecordsNote is the stderr line naming the installed package records
+// that state no version (N-META-6), or "" when there are none. The count
+// reaches the summary as not evaluated; without the names an operator knows
+// that something was passed over and not what. Each name is the image's own
+// text, so it goes through report.Text before it reaches a terminal.
+func bareRecordsNote(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	shown := names
+	if len(shown) > maxBareRecordNames {
+		shown = shown[:maxBareRecordNames]
+	}
+	safe := make([]string, len(shown))
+	for i, n := range shown {
+		safe[i] = report.Text(n)
+	}
+	line := fmt.Sprintf("%d installed package record(s) state no version and were not evaluated: %s",
+		len(names), strings.Join(safe, ", "))
+	if more := len(names) - len(shown); more > 0 {
+		line += fmt.Sprintf(", and %d more", more)
+	}
+	return line
 }
 
 // The package databases an image can carry, as catalogFromImage names the one
@@ -1777,10 +1809,19 @@ func reportPlatform(ref string, c source.PlatformChoice, stderr io.Writer) *repo
 // stops at the next tar entry of whichever pass it is in, and its error comes
 // back unchanged for Run to name.
 func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgmeta.Target, cyclonedx.Stats, report.InventoryScopeRecord, error) {
+	t, stats, scope, _, err := catalogImageInventory(ctx, ref, img)
+	return t, stats, scope, err
+}
+
+// catalogImageInventory is catalogFromImage, and also returns the names of
+// the installed package records that state no version, in database order,
+// for catalogImage to name on stderr (N-META-6). catalogFromImage is the
+// form the cataloging tests drive; it has no stderr to name them on.
+func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, bare []string, _ error) {
 	wantPaths := append([]string{osReleasePath, osReleaseFallbackPath, dpkgDBPath}, apkDBPaths...)
 	files, err := img.Files(ctx, append(wantPaths, rpmDBPaths()...))
 	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 	// rpm and apk detection is cheap (map lookups against the single-shot
 	// Files() result above), computed here rather than just before the
@@ -1798,11 +1839,11 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	if files[dpkgDBPath].Data == nil {
 		statusD, statusDLinks, err = img.FilesUnder(ctx, dpkgStatusDir)
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
 	}
 	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 
 	var (
@@ -1821,7 +1862,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	if ok {
 		d, err := osrelease.Parse(bytes.NewReader(f.Data))
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", osReleaseAt, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", osReleaseAt, err)
 		}
 		target.Distro = &d
 		if eco, err := d.Ecosystem(); err == nil {
@@ -1844,7 +1885,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// itself.
 		isCleanStart, err := apkdb.HasPackage(bytes.NewReader(apkFound.Data), cleanStartMarkerPackage)
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("probe %s for CleanStart marker: %w", apkPath, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("probe %s for CleanStart marker: %w", apkPath, err)
 		}
 		if isCleanStart {
 			d := pkgmeta.Distro{ID: "cleanstart"}
@@ -1868,7 +1909,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	if prefer == formatALPM || (!hasAPK && files[dpkgDBPath].Data == nil && len(statusD) == 0 && !hasRPM) {
 		pacmanFiles, pacmanLinks, err = img.FilesNamed(ctx, pacmanLocalDir, "desc")
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
 	}
 
@@ -1960,7 +2001,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	case dbAPK:
 		p, err := apkdb.Parse(bytes.NewReader(apkFound.Data), osEco)
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", apkPath, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", apkPath, err)
 		}
 		// QA 2026-12-02 F8: located at the path the database was read from.
 		// apkdb.Parse sees a reader, not a path, and spelled every package
@@ -1973,7 +2014,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// D162: the database's own F:/R: lines say which package put
 		// each file there.
 		if err := owned.fromAPK(apkFound.Data, p, apkFound.DiffID); err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s file list: %w", apkPath, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s file list: %w", apkPath, err)
 		}
 	case dbDpkg:
 		// QA 2026-12-03 L1: dpkg's journal, applied over status as dpkg
@@ -1982,7 +2023,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		f := files[dpkgDBPath]
 		journal, journalLinks, err := img.FilesUnder(ctx, dpkgUpdatesDir)
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
 		updates := make([]dpkgdb.File, 0, len(journal))
 		for name, u := range journal {
@@ -1990,7 +2031,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		}
 		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, osEco)
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
 		}
 		pkgs, diffID = res.Packages, f.DiffID
 		// A journal dpkg would refuse, or a link where an entry should be,
@@ -2018,7 +2059,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			f := statusD[name]
 			p, err := dpkgdb.ParseStanza(bytes.NewReader(f.Data), osEco, name)
 			if err != nil {
-				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", name, err)
+				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", name, err)
 			}
 			setLayer(p, f.DiffID)
 			pkgs = append(pkgs, p...)
@@ -2076,7 +2117,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			res, err = rpmdb.ReadSQLite(f.Data, rpmFound.walSize, osEco, path)
 		}
 		if err != nil {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
 		// A4: a source lookup compares the SRPM's EVR, which needs the whole
 		// database (the source's epoch is its installed main package's), so it
@@ -2098,7 +2139,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			f := pacmanFiles[name]
 			p, err := pacmandb.ParseDesc(bytes.NewReader(f.Data), osEco, name)
 			if err != nil {
-				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf("parse %s: %w", name, err)
+				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", name, err)
 			}
 			setLayer(p, f.DiffID)
 			pkgs = append(pkgs, p...)
@@ -2122,7 +2163,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		// missed the relocated directory would find nothing — and without this
 		// error, "nothing" is a clean image.
 		if target.Distro != nil && rpmFamilies[target.Distro.ID] {
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf(
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf(
 				"%s reports itself as %q, an RPM distribution, but none of %v holds an rpm "+
 					"database; this result cannot be trusted%s",
 				ref, target.Distro.ID, rpmDBPaths(), unresolvedNote(img))
@@ -2139,6 +2180,31 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 				"and an rpm database under %v)%s",
 			ref, apkDBPaths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir, rpmDBDirs, unresolvedNote(img))
 	}
+	// An installed-package record with no version is a component this scan
+	// cannot place in any range: counted once, as a skip (D36), the way an
+	// SBOM component with no version is. Handed to the matcher, it was
+	// counted evaluated and failed one check per advisory of its name -- an
+	// apk record with no V: line was "1 evaluated, 27 checks incomplete"
+	// (Codex review of db37d0c3, N-META-6). After the database switch, so
+	// that the file ownership read from the record stays, and after the
+	// no-database test, which is about the database and not its versions.
+	// A dpkg stanza whose files are gone (config-files, not-installed)
+	// never reaches here: dpkgdb drops it by its Status, and it is not
+	// counted. A new slice, not pkgs[:0]: the rpm ownership above indexes
+	// the backend's own Packages, which shares pkgs' array. The probes
+	// below are handed every record, versioned or not, because a record
+	// with no version still owns its files.
+	allOS := pkgs
+	var versioned []pkgmeta.Package
+	for _, p := range pkgs {
+		if p.Version == "" {
+			skippedRecords++
+			bare = append(bare, p.Name)
+			continue
+		}
+		versioned = append(versioned, p)
+	}
+	pkgs = versioned
 	// A single-file database (apk, dpkg status, rpm) came from one layer,
 	// recorded here on every package it listed; the per-file databases
 	// above have already recorded their own layer on each package.
@@ -2174,7 +2240,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	}
 	exactFiles, err := img.Files(ctx, exact)
 	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 	if f, ok := exactFiles[dpkgdb.DiversionsPath]; use == dbDpkg && ok {
 		owned.fromDiversions(f.Data)
@@ -2200,7 +2266,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	// /opt/bitnami simply does not exist in them.
 	bitnamiPkgs, bitnamiSkipped, bitnamiScope, err := catalogBitnami(ctx, img, exactFiles)
 	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 	target.Packages = append(target.Packages, bitnamiPkgs...)
 	skippedRecords += bitnamiSkipped
@@ -2209,9 +2275,9 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	// Bitnami halves for D99's reason. An installed package.json the npm
 	// probe could not turn into a package is a component whose version is
 	// unknown (D36) and is counted with the damaged headers below.
-	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, pkgs)
+	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, allOS)
 	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 	target.Packages = append(target.Packages, appPkgs...)
 	skippedRecords += appStats.SkippedNoVersion
@@ -2232,7 +2298,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 			// for, and a reader told only of the database goes looking for
 			// one in an image that was never going to have it (a static
 			// binary on scratch): say the other half found nothing too.
-			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, fmt.Errorf(
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf(
 				"%w; and none of the application packages an image scan reads "+
 					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), "+
 					"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image",
@@ -2255,7 +2321,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		default:
 			link, err := danglingOSDatabase(ctx, img)
 			if err != nil {
-				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
+				return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 			}
 			if link != "" {
 				why = link + " is a link whose target is not in the image"
@@ -2293,7 +2359,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 		Cataloged:        len(target.Packages),
 		Components:       len(target.Packages) + skippedRecords,
 		SkippedNoVersion: skippedRecords,
-	}, scope, nil
+	}, scope, bare, nil
 }
 
 // danglingOSDatabase returns the first OS package database path that is a

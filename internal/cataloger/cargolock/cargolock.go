@@ -54,6 +54,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		// is not a shorter inventory.
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := checkFormat(data, blocks, path); err != nil {
+		return nil, cyclonedx.Stats{}, nil, err
+	}
 	for _, b := range blocks {
 		stats.Components++
 		if b.Name == "" || b.Version == "" {
@@ -103,4 +106,56 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 	}
 
 	return pkgs, stats, skipped, nil
+}
+
+// checkFormat refuses a file with no [[package]] block, no top-level
+// version and no [root] table: an empty file, or text that is not a
+// Cargo.lock. Cargo lists the root crate itself, so a lockfile of a crate
+// with no dependency still holds one block, and the formats since Rust 1.53
+// open with `version = N`. Cargo before 2017 wrote the root crate as a
+// [root] table instead, with no top-level version, so a crate of that era
+// with no dependency locks to [root] alone (and an optional [metadata]); the
+// table is the format's marker, and the file is read as the empty lock main
+// read it as. A file of a marker alone is left as it is read: whether Cargo
+// writes one for a workspace with no member is not established. Read as
+// empty, an empty Cargo.lock had been a clean scan (Codex review of
+// db37d0c3, N-META-2).
+func checkFormat(data []byte, blocks []tomlblock.Block, path string) error {
+	if len(blocks) > 0 {
+		return nil
+	}
+	top, err := tomlblock.TopLevel(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if _, ok := top["version"]; ok {
+		return nil
+	}
+	root, err := hasRootTable(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if root {
+		return nil
+	}
+	return fmt.Errorf("parse %s: no [[package]] block, no lockfile version and no [root] table; not a Cargo.lock", path)
+}
+
+// hasRootTable reports whether the file holds a plain [root] table header,
+// the pre-2017 layout's root crate. Scan has already accepted every header
+// in the file, so each one names.
+func hasRootTable(data []byte) (bool, error) {
+	lines, err := tomlblock.Lines(data)
+	if err != nil {
+		return false, err
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "[") {
+			continue
+		}
+		if key, array, ok := tomlblock.Header(line); ok && !array && key == "root" {
+			return true, nil
+		}
+	}
+	return false, nil
 }

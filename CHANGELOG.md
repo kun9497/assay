@@ -345,6 +345,29 @@ All notable changes to this project are documented here. The format follows
   unidentified unit with none counted not evaluated, exit 0 under `--fail-on-incomplete`.
   `target.manifests[].sha256` and a jar target's `target.sha256` are now the hash of the bytes
   that were parsed. No JSON field changed.
+- **A manifest that holds no package its tool would write is no longer read as a clean one
+  (D200). A scan that was exit 0 can now be exit 2 under `--fail-on-incomplete`.** Each of
+  these had scanned with nothing not evaluated:
+  - A deps.json library the runtime target deploys whose type is missing, empty, null or not
+    one the .NET SDK writes, and a Composer `packages` entry that names no package (in
+    `installed.json` or `composer.lock`), are each one package not evaluated.
+  - In a directory scan, a `package-lock.json`, `packages.lock.json`, `Pipfile.lock`,
+    `Cargo.lock`, `uv.lock` or `Gemfile.lock` that holds none of its format's package
+    containers (`{}`, `null`, an empty file) is listed in `unread[]` with the reason. What
+    each tool writes for a project with no dependency still reads as empty, including a
+    `Cargo.lock` that Cargo before 2017 wrote as a `[root]` table alone.
+  - A NuGet version 3 `packages.lock.json` is listed unread with its own reason instead of
+    being read as empty; reading that layout is not built.
+  - `poetry.lock` with `package = []`, which Poetry writes for a project with no
+    dependency, is read as an empty lock. It had been refused.
+  - An installed OS package record with no version (apk, dpkg, pacman, rpm) counts once as
+    not evaluated and is not matched, where it had counted as evaluated with one incomplete
+    check per advisory naming it (27 for one apk record), or as clean when no advisory
+    names it. It still owns its files. The image scan names these records on stderr in one
+    line, up to ten names and then how many more; stdout is unchanged.
+
+  No JSON field changed: counts move between `notEvaluated`, `unread[]` and
+  `incompleteChecks`, and `packages[]` no longer lists a versionless OS record.
 
 ### Security
 

@@ -195,6 +195,10 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
+	if err := checkContainer(StripBOM(data), path); err != nil {
+		return nil, cyclonedx.Stats{}, nil, err
+	}
+
 	var (
 		pkgs    []pkgmeta.Package
 		stats   cyclonedx.Stats
@@ -207,6 +211,36 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		catalogDependencies(doc.Dependencies, path, &pkgs, &stats, &skipped)
 	}
 	return pkgs, stats, skipped, nil
+}
+
+// checkContainer refuses a document that parses and is not a lockfile npm
+// writes: one that is not an object (`null`), or that names neither of the
+// two lists a lockfile's packages are in. npm 7 and later write "packages"
+// for every project, with the root "" entry in it when there is no
+// dependency (npm 11.16.0, generated 2026-12-14). What stays empty is the
+// shape an older npm wrote for no dependency: lockfileVersion 1 with no
+// "dependencies" (npm 5 and 6), and an npm-shrinkwrap.json with no
+// lockfileVersion at all, which npm before 5 wrote. Read as empty, `{}`,
+// `null` and `{"lockfileVersion":3}` were a clean scan of an inventory no
+// one had listed (Codex review of db37d0c3, N-META-1).
+func checkContainer(data []byte, path string) error {
+	var shape map[string]json.RawMessage
+	if err := json.Unmarshal(data, &shape); err != nil || shape == nil {
+		return fmt.Errorf("parse %s: the document is not a lockfile object", path)
+	}
+	for _, key := range []string{"packages", "dependencies"} {
+		if raw, ok := shape[key]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return nil
+		}
+	}
+	version, hasVersion := shape["lockfileVersion"]
+	if hasVersion && string(bytes.TrimSpace(version)) == "1" {
+		return nil
+	}
+	if !hasVersion && filepath.Base(path) == "npm-shrinkwrap.json" {
+		return nil
+	}
+	return fmt.Errorf("parse %s: the document names neither a packages nor a dependencies object", path)
 }
 
 // catalogPackages walks the v2/v3 "packages" object in sorted key order, so

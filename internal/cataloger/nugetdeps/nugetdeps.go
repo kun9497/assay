@@ -46,6 +46,21 @@ type assets struct {
 	Native         map[string]json.RawMessage `json:"native"`
 }
 
+// notPackageTypes are the library types a deps.json can carry that are not
+// a NuGet package and name nothing an advisory is written against. The SDK
+// writes "project", "reference" and "referenceassembly" itself
+// (dotnet/sdk, Microsoft.NET.Build.Tasks/DependencyContextBuilder.cs, read
+// 2026-12-14), and copies "package" or "project" from the assets file;
+// "msbuildproject" is the project.json-era CLI's spelling of a csproj
+// reference. "package" and "runtimepack" are read. Any other value, or none,
+// is not a type the format defines, and is counted where it is deployed.
+var notPackageTypes = map[string]bool{
+	"project":           true,
+	"reference":         true,
+	"referenceassembly": true,
+	"msbuildproject":    true,
+}
+
 // runtimePackPrefix is what the SDK puts before the id of a runtime pack: a
 // self-contained application carries the .NET runtime itself, as the
 // package `Microsoft.NETCore.App.Runtime.<rid>`, and names it
@@ -73,7 +88,9 @@ const runtimePackPrefix = "runtimepack."
 //     author called it, and a version of 1.0.0 is the SDK's default.
 //
 // A key that is not "<id>/<version>" with both halves is counted in
-// SkippedNoVersion (D36).
+// SkippedNoVersion (D36), and so is a library the runtime target deploys --
+// or any library, where no runtime target places it -- whose type is
+// missing, empty or not one notPackageTypes, "package" or "runtimepack".
 func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	var d doc
 	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}), &d); err != nil {
@@ -108,11 +125,24 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 		seen = map[string][]string{}
 	)
 	for _, k := range keys {
-		typ := strings.ToLower(libraries[k].Type)
-		if typ != "package" && typ != "runtimepack" {
+		if a, listed := target[k]; listed && len(a.Runtime) == 0 && len(a.RuntimeTargets) == 0 && len(a.Native) == 0 {
+			// Compile-only, whatever its type says: nothing of it is in
+			// the image.
 			continue
 		}
-		if a, listed := target[k]; listed && len(a.Runtime) == 0 && len(a.RuntimeTargets) == 0 && len(a.Native) == 0 {
+		typ := strings.ToLower(libraries[k].Type)
+		if notPackageTypes[typ] {
+			continue
+		}
+		if typ != "package" && typ != "runtimepack" {
+			// Deployed (or not placed by a runtime target, the rule above)
+			// and of no type the format defines: `null`, `{}`, a missing
+			// or an unknown type. Whether it is a package is the one thing
+			// the entry exists to say, and it does not say it; passed over,
+			// a library the application runs with was gone without a count
+			// (Codex review of db37d0c3, N-META-4).
+			stats.Components++
+			stats.SkippedNoVersion++
 			continue
 		}
 		i := strings.LastIndex(k, "/")

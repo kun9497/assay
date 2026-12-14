@@ -28,15 +28,46 @@ func TestParse_MissingFile(t *testing.T) {
 	}
 }
 
-func TestParse_EmptyFileIsNotAnError(t *testing.T) {
-	path := write(t, "")
-
-	pkgs, stats, err := Parse(path)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
+// An empty file is not a Gemfile.lock of a project with no gem: bundler
+// writes a source section for that, below. This test said the opposite
+// until the Codex review of db37d0c3 (N-META-2): it held the empty file as
+// an empty inventory, which is the clean scan of nothing that review found.
+func TestParse_EmptyFileIsNotAGemfileLock(t *testing.T) {
+	for name, body := range map[string]string{
+		"empty":                      "",
+		"not a lockfile":             "hello world\nnot a lockfile\n",
+		"platforms and dependencies": "PLATFORMS\n  ruby\n\nDEPENDENCIES\n  rack\n\nBUNDLED WITH\n   2.4.10\n",
+	} {
+		path := write(t, body)
+		_, _, err := Parse(path)
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "no GEM, GIT, PATH or PLUGIN SOURCE section") {
+			t.Errorf("%s: err = %v, want the no-source-section refusal naming %s", name, err, path)
+		}
 	}
-	if len(pkgs) != 0 || stats.Components != 0 {
-		t.Errorf("pkgs = %+v, stats = %+v; want nothing", pkgs, stats)
+}
+
+// What bundler writes for a Gemfile with no gem -- with the default source
+// and with a named one -- and a lockfile whose only source is a path or a
+// git checkout, are lockfiles: read, and empty where they lock nothing.
+func TestParse_ALockfileOfNoGemIsEmpty(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body       string
+		components int
+	}{
+		"default source": {"GEM\n  specs:\n\nPLATFORMS\n  x86_64-linux\n\nDEPENDENCIES\n\nBUNDLED WITH\n   2.5.6\n", 0},
+		"named remote":   {"GEM\n  remote: https://rubygems.org/\n  specs:\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n\nBUNDLED WITH\n   2.4.10\n", 0},
+		"path only":      {"PATH\n  remote: .\n  specs:\n    mygem (0.1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  mygem!\n", 1},
+		"git only":       {"GIT\n  remote: https://example.invalid/x.git\n  revision: abc\n  specs:\n    forked (1.0.0)\n\nDEPENDENCIES\n  forked!\n", 1},
+		"plugin source":  {"PLUGIN SOURCE\n  remote: https://example.invalid\n  type: custom\n  specs:\n\nDEPENDENCIES\n", 0},
+	} {
+		pkgs, stats, err := Parse(write(t, tc.body))
+		if err != nil {
+			t.Errorf("%s: Parse: %v", name, err)
+			continue
+		}
+		if len(pkgs) != 0 || stats.Components != tc.components {
+			t.Errorf("%s: pkgs = %+v, stats = %+v; want no package and %d component(s)", name, pkgs, stats, tc.components)
+		}
 	}
 }
 

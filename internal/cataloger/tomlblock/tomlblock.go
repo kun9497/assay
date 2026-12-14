@@ -170,3 +170,29 @@ func stringField(line, key string) (string, bool) {
 	}
 	return v, true
 }
+
+// TopLevel returns the assignments above a file's first table header -- a
+// lockfile's own preamble, `version = 3` -- keyed by name, each value
+// trimmed and verbatim. It is how a reader tells a file of its format that
+// locks nothing from a file that is not of its format at all, which Scan's
+// block list alone cannot: both have no block.
+func TopLevel(data []byte) (map[string]string, error) {
+	lines, err := Lines(data)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, line := range lines {
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		eq := strings.Index(line, "=")
+		if eq < 0 {
+			continue
+		}
+		if key := strings.TrimSpace(line[:eq]); key != "" {
+			out[key] = strings.TrimSpace(line[eq+1:])
+		}
+	}
+	return out, nil
+}

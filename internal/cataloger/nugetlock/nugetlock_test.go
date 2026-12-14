@@ -163,3 +163,22 @@ func TestParse_EcosystemAndPURL(t *testing.T) {
 		t.Errorf("PURL = %q, want pkg:nuget/eco-fixture@3.2.1", p.PURL)
 	}
 }
+
+// N-META-1: a document with no dependencies object is refused, and one of
+// version 3 -- targets at the top level -- says that its layout is the
+// reason, not that it is empty.
+func TestParse_NoDependenciesObjectIsRefusedWithItsReason(t *testing.T) {
+	for body, want := range map[string]string{
+		`{}`:                                "no dependencies object",
+		`null`:                              "no dependencies object",
+		`{"version":1,"dependencies":null}`: "no dependencies object",
+		`{"version":2}`:                     "no dependencies object",
+		`{"version":3,"net8.0":{"framework":"net8.0","dependencies":{}}}`: "lockfile version 3 keeps its targets outside a dependencies object",
+	} {
+		path := write(t, body)
+		_, _, err := Parse(path)
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), path) {
+			t.Errorf("%s: err = %v, want %q naming %s", body, err, want, path)
+		}
+	}
+}

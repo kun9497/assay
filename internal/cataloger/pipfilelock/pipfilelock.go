@@ -88,6 +88,16 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		seen = map[string]bool{}
 	)
 
+	// pipenv writes every category its Pipfile declares, default and develop
+	// always, each an object even when it is empty (pipenv/project.py,
+	// get_or_create_lockfile, read 2026-12-14). A document with neither is
+	// not a Pipfile.lock of a project with no package: `{}`, `null` and
+	// null categories had been read as one, a clean scan (Codex review of
+	// db37d0c3, N-META-1).
+	if !isObject(doc["default"]) && !isObject(doc["develop"]) {
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: the document has neither a default nor a develop object", path)
+	}
+
 	// Each category in sorted key order, so the returned slice does not vary
 	// between runs of the same file - a map range here would reach the
 	// report.
@@ -184,4 +194,10 @@ func sortedKeys(m map[string]entry) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// isObject reports whether raw is a JSON object, empty or not.
+func isObject(raw json.RawMessage) bool {
+	s := strings.TrimSpace(string(raw))
+	return strings.HasPrefix(s, "{")
 }
