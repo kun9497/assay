@@ -11304,6 +11304,70 @@ AlmaLinux, Oracle)과 파생 계열(Debian, Ubuntu, SLE, Leap)에서는 "purl에
 잡았습니다. 기존 픽스처 하나는 운영체제 id를 시험하려고 deb를 Azure Linux 아래에 놓았는데, 이제 그
 배포판이 쓰는 형식을 씁니다.
 
+### D199 — 프로바이더의 문서는 그 URL에 설정된 릴리스에 맞는지 확인한다
+
+**결정 (2026-12-14, 두 번째 Codex 리뷰의 N-DB-3, N-DB-4, N-DB-5에 대한 것).** Photon, Amazon Linux,
+Azure Linux는 문서를 그것을 받아 온 URL에 설정된 릴리스로 키를 정합니다. 이제 레코드 하나라도 다른 릴리스를
+이름 대는 문서는 파일별 0건 가드처럼 파일을 이름 대며 `db build`를 실패시킵니다. 릴리스를 이름 대지 않는
+레코드는 거부하지 않고 프로바이더의 요약 줄에서 셉니다. JSON 필드는 바뀌지 않습니다.
+
+**이유.** 설정된 릴리스와 문서가 스스로 밝히는 릴리스를 대조하는 것이 없었습니다. `cve_data_photon4.0.json`에서
+제공된 Photon 5의 행은 `PHOTON-CVE-2024-0002`를 수정 `8.5.0-1.ph5`와 함께 `Photon OS:4` 아래에 저장했습니다.
+AL2 미러 목록 뒤의 AL2023 updateinfo는 `ALAS2023-2026-0001`을 `Amazon Linux:2` 아래에 저장했습니다.
+CBL-Mariner 2.0 URL의 Azure Linux 3 OVAL은 `AZURELINUX-2-97575`를 수정 `0:1.8.11-1.azl3`와 함께
+`Azure Linux:2` 아래에 저장했습니다. 모두 종료 코드 0으로 빌드되었습니다. `db build`에는 URL을 바꾸는 옵션이
+없으므로 가짜 서버로 프로바이더의 `Fetch`를 통해 재현했고, 실제로 일어난 사례는 보지 못했습니다.
+
+**문서는 레코드마다 자기 릴리스를 밝힙니다** (2026-12-14 실제 피드에서 파일마다 한 번 내려받아 측정):
+
+- Photon: 태그가 있는 Fixed `res_ver`는 모두 자기 파일의 `.phN`으로 끝납니다. 301,876행이며(3.0 / 4.0 / 5.0이
+  각각 5,605 / 70,976 / 225,295), 다른 메이저를 이름 대는 행은 없습니다. 네 행에는 태그가 없습니다. 4.0과
+  5.0 파일 양쪽의 CVE-2024-4453에 대한 `gstreamer-plugins-base`와 `-devel` 1.22.7-2입니다. Not Affected
+  행 32,101개는 모두 `res_ver`가 "NA"입니다.
+- Amazon Linux: 모든 ALAS id는 네임스페이스에 자기 저장소의 릴리스를 이름 댑니다. 저장소 63개(AL2 코어,
+  updateinfo가 있는 extras 토픽 59개(그중 13개는 비어 있음), AL2023 코어, NVIDIA, kernel-livepatch)의
+  업데이트 7,618개 가운데 7,618개입니다. ALAS2가 ALAS2023의 접두사이므로 "ALAS" 뒤의 숫자는 통째로 읽습니다.
+  숫자 없는 "ALAS-"는 Amazon Linux 1입니다.
+- Azure Linux: 모든 `<evr>`은 자기 파일의 dist 태그로 끝납니다. `.azl3`은 11,302개 가운데 11,302개, `.cm2`는
+  5,535개 가운데 5,535개입니다. 접두사가 아니라 숫자를 비교합니다. 이름이 바뀌면서 접두사가 바뀌었을 뿐
+  릴리스는 바뀌지 않았기 때문입니다.
+
+**규칙.** Photon의 `checkDistTags`는 행을 처리하기 전에, 쓸 수 있는 `res_ver`를 가진 모든 Fixed 행의 끝
+`.ph([0-9]+)`를 파일 버전의 메이저와 대조합니다. Amazon의 `checkReleaseNamespaces`는 업데이트를 변환하기 전에
+updateinfo 하나의 모든 업데이트 id를 설정된 릴리스와 대조하며, extras 오류는 토픽의 미러 목록도 이름 댑니다.
+Azure Linux의 `parseOVAL`은 0건 정의 가드 다음에 모든 `rpminfo_state` `<evr>`의 끝 `.(cm|azl)([0-9]+)`를
+대조하며, 오류는 이제 파일의 URL을 이름 댑니다. 엇나간 레코드만 버리지 않고 문서를 거부합니다. 일부가 다른
+릴리스의 것인 파일은 나머지 레코드가 빠짐없다고 믿을 수 있는 파일이 아니기 때문입니다. 카운터는 새로
+생겼습니다. `UntaggedFixed`(Photon, 실제 4), `UnnamespacedIDs`(Amazon, 실제 0), `UntaggedEVR`(Azure Linux,
+실제 0)이며 0이어도 모두 출력합니다.
+
+**그대로인 것.** 끝의 태그만 읽습니다. 버전 안의 태그는 버전의 일부입니다. Azure의 kata-containers 빌드는
+`0:3.2.0.azl4-1.azl3`와 `0:3.2.0.azl2-1.cm2`를 담고, Azure Linux 3 빌드 하나는 `0:2023.05.07-1.cm2.azl3`를
+담습니다. AL2023 NVIDIA의 패키지 릴리스 575개 가운데 353개에는 `.amzn` 태그가 없으므로 Amazon의 `.amzn`
+태그는 쓰지 않습니다. Photon의 Not Affected 행은 저장되지 않으므로 읽지 않습니다. Amazon의 빈 id는 여전히
+id 없음 건너뛰기에 맡깁니다. 파일별 0건 가드는 바뀌지 않았습니다.
+
+**측정.** 새 코드로 실제 업스트림을 가져왔을 때 거부된 것은 없었고, 개수는 공개 데이터베이스의 `db status`와
+같았습니다. Photon 레코드 20,417개(`Photon OS:3` 3,494, `:4` 9,026, `:5` 15,074), Amazon Linux 7,618개
+(`Amazon Linux:2` 4,242, `:2023` 3,376), Azure Linux 16,502개(`Azure Linux:2` 5,268, `:3` 11,234)입니다.
+스캔 경로는 건드리지 않았습니다. 대상 83개를 db37d0c3 바이너리와 이 바이너리로 공개 데이터베이스에 대해
+스캔했을 때 stdout과 stderr가 바이트 단위로 같았고 종료 코드도 같았습니다.
+
+**만들지 않은 것.** 릴리스 번호를 담지 않는 Azure Linux의 플랫폼 이름이나 생성기 이름에 대한 검사입니다.
+다루지 않는 것: 맞는 릴리스의 문서가 오래되었거나 일부만 제공되는 경우이며, 이것은 이 규칙이 아니라 push
+가드가 맡습니다.
+
+**테스트.** `TestFetch_AMajorsFileThatNamesAnotherMajorIsRefused`(Photon),
+`TestFetch_AnUpdateinfoThatNamesAnotherReleaseIsRefused`(Amazon Linux, 하위 테스트 넷: AL2 코어의 AL2023,
+AL2023의 AL2, AL2의 AL1, AL2 extras 토픽의 AL2023), `TestFetch_AnOVALFileThatNamesAnotherReleaseIsRefused`
+(Azure Linux, 하위 테스트 셋)는 수정 전 코드에서 실패했습니다. `TestFetch_RealDistTagShapesAreAccepted`(Photon과
+Azure Linux), `TestFetch_RealALASNamespacesAreAccepted`, `TestFetch_AnIDWithNoALASNamespaceIsCounted`가 실제
+형태를 붙들고, 읽는 함수는 `TestDistTagMajor`, `TestALASRelease`, `TestDistTagRelease`가 붙듭니다. 결함의
+형태였던 기존 픽스처는 이제 자기 릴리스를 밝힙니다. Photon 5.0 파일의 BDSA 행은 `.ph4`였고, 두 URL에서
+제공되는 Azure Linux 문서 네 개는 `.azl3`였습니다. 변이 스물세 개를 모두 잡았습니다. 첫 회차에서 둘이
+살아남았고(Photon의 Not Affected 행을 읽는 것, Amazon의 빈 id를 건너뛰지 않는 것) 테스트에 행을 추가해
+막았습니다.
+
 ## 6. 벤치마킹 노트
 
 기존 도구에서 가져온 설계 요소와, 남겨둔 것.

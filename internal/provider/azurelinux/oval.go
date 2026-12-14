@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,6 +47,25 @@ var recognizedSeverityWords = map[string]bool{
 	"High":     true,
 	"Medium":   true,
 	"Low":      true,
+}
+
+// distTagPattern is the dist tag an <evr> value ends in: ".azl3" for Azure
+// Linux 3, ".cm2" for CBL-Mariner 2.0. Trailing only, because a tag inside
+// the version is part of the version: kata-containers builds carry other
+// releases' tags there (0:3.2.0.azl4-1.azl3, 0:3.2.0.azl2-1.cm2; 26 such
+// values on 2026-12-14), and one Azure Linux 3 build carries both
+// (0:2023.05.07-1.cm2.azl3). The number is compared, not the prefix: the
+// rename moved the prefix, not the release.
+var distTagPattern = regexp.MustCompile(`\.(?:cm|azl)([0-9]+)$`)
+
+// distTagRelease returns the release an <evr> value's trailing dist tag
+// names, and false when it carries none.
+func distTagRelease(evr string) (string, bool) {
+	m := distTagPattern.FindStringSubmatch(strings.TrimSpace(evr))
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
 }
 
 // rawDefinitionXML is the subset of one <definition> this provider reads.
@@ -150,6 +170,7 @@ type stats struct {
 	UnrecognizedSeverity     int // a severity word outside recognizedSeverityWords (0 measured)
 	NestedCriteria           int // a <criteria> found nested inside another (0 measured, see rawCriteria's own comment)
 	StampedNotFixed          int // fix-less ranges stamped FixState = NotFixed from patchable=false (D52)
+	UntaggedEVR              int // <evr> values with no trailing .cmN/.azlN, so not held to the file's release (0 measured)
 }
 
 func (s stats) String() string {
@@ -158,12 +179,13 @@ func (s stats) String() string {
 			"%d with no CVE reference, %d with no advisory id, %d with no resolvable package, "+
 			"%d with mismatched package names across criteria, %d with no usable fixed/last-affected bound; "+
 			"%d range(s) stamped not-fixed from the vendor's own patchable=false; "+
-			"%d unrecognized operation(s), %d unrecognized severity word(s), %d nested criteria node(s)",
+			"%d unrecognized operation(s), %d unrecognized severity word(s), %d nested criteria node(s); "+
+			"%d <evr> value(s) carried no .cmN/.azlN dist tag, so their file's release could not be checked against them",
 		s.Definitions, s.Advisories, s.SkippedBadDoc, s.SkippedNotApplicable,
 		s.SkippedNoCVE, s.SkippedNoAdvisoryID, s.SkippedNoPackage,
 		s.SkippedMixedPackageNames, s.SkippedNoUsableBound,
 		s.StampedNotFixed,
-		s.UnrecognizedOperation, s.UnrecognizedSeverity, s.NestedCriteria)
+		s.UnrecognizedOperation, s.UnrecognizedSeverity, s.NestedCriteria, s.UntaggedEVR)
 }
 
 // parseOVAL streams r (one release's OVAL document) and returns every
@@ -184,6 +206,16 @@ func parseOVAL(release string, r io.Reader, st *stats) ([]advisory.Advisory, tim
 	objects := map[string]string{} // id -> name
 	states := map[string]rawState{}
 	var asOf time.Time
+	// N-DB-5: the release comes from the URL the file was fetched from.
+	// The file says it too -- every <evr> ends in its release's dist tag,
+	// 11,302 of 11,302 in azurelinux-3.0-oval.xml and 5,535 of 5,535 in
+	// cbl-mariner-2.0-oval.xml on 2026-12-14 -- so one value naming another
+	// release means the file is not the one asked for, and it is refused
+	// rather than keyed by the URL. Every state is read, not only those a
+	// definition kept: the question is what the document is, not what this
+	// provider will store from it.
+	otherRelease := 0
+	var firstOther, firstOtherRelease string
 
 	for {
 		tok, err := dec.Token()
@@ -225,6 +257,16 @@ func parseOVAL(release string, r io.Reader, st *stats) ([]advisory.Advisory, tim
 				continue
 			}
 			states[raw.ID] = raw
+			if raw.EVR != nil {
+				if got, ok := distTagRelease(raw.EVR.Text); !ok {
+					st.UntaggedEVR++
+				} else if got != release {
+					if otherRelease == 0 {
+						firstOther, firstOtherRelease = strings.TrimSpace(raw.EVR.Text), got
+					}
+					otherRelease++
+				}
+			}
 		case "generator":
 			var raw rawGenerator
 			if err := dec.DecodeElement(&raw, &se); err != nil {
@@ -244,6 +286,13 @@ func parseOVAL(release string, r io.Reader, st *stats) ([]advisory.Advisory, tim
 		return nil, time.Time{}, fmt.Errorf(
 			"OVAL stream for Azure Linux:%s carries zero <definition> elements; "+
 				"the feed's shape may have changed", release)
+	}
+
+	if otherRelease > 0 {
+		return nil, time.Time{}, fmt.Errorf(
+			"%d <evr> value(s) carry another release's dist tag (first: %s names Azure Linux %s); "+
+				"the file is not Azure Linux:%s's, and keying it by the URL would store another release's fixes",
+			otherRelease, firstOther, firstOtherRelease, release)
 	}
 
 	out := make([]advisory.Advisory, 0, len(rawDefs))

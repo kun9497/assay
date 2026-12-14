@@ -296,7 +296,7 @@ func TestFetch_FixedWinsOverNotAffected(t *testing.T) {
 func TestFetch_BDSARecordsAreDroppedNotEmitted(t *testing.T) {
 	srv := photonServer(t, map[string][]rawRow{
 		"5.0": {
-			{CVEID: "BDSA-2025-0719", Pkg: "krb5", ResVer: "1.17-15.ph4", Status: "Fixed"},
+			{CVEID: "BDSA-2025-0719", Pkg: "krb5", ResVer: "1.17-15.ph5", Status: "Fixed"},
 			{CVEID: "CVE-2026-99999", Pkg: "curl", ResVer: "8.4.0-2.ph5", Status: "Fixed"},
 		},
 	}, nil)
@@ -427,7 +427,7 @@ func TestFetch_MissingLastModifiedFallsBackAndWarns(t *testing.T) {
 // rather than silently produce an empty-but-successful database.
 func TestFetch_ZeroAdvisoriesAcrossAllMajorsErrors(t *testing.T) {
 	srv := photonServer(t, map[string][]rawRow{
-		"5.0": {{CVEID: "BDSA-2025-0719", Pkg: "krb5", ResVer: "1.17-15.ph4", Status: "Fixed"}},
+		"5.0": {{CVEID: "BDSA-2025-0719", Pkg: "krb5", ResVer: "1.17-15.ph5", Status: "Fixed"}},
 	}, nil)
 	defer srv.Close()
 

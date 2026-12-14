@@ -309,6 +309,12 @@ All notable changes to this project are documented here. The format follows
   `docs/integrations.md` still said an image scan does not read Python packages. It reads them
   (D178, and in any python3 site-packages or dist-packages directory since D180, above), as
   the scan's own note says. Wording only.
+- `db build` refuses a Photon, Amazon Linux or Azure Linux document that names another release
+  than the one its URL was configured for, and names the file (D199). That is a Photon file with
+  another major's `.phN` builds, an updateinfo whose ALAS id names another Amazon Linux release,
+  or an OVAL file whose `<evr>` ends in another release's `.cmN`/`.azlN`. Such a document had
+  been stored under the configured key at exit 0. Records that name no release are counted on
+  each provider's summary line (N-DB-3, N-DB-4, N-DB-5).
 
 ### Security
 

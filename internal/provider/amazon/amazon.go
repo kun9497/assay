@@ -467,6 +467,12 @@ func (p *Provider) fetchRepo(ctx context.Context, r Repo, emit func(advisory.Adv
 		return 0, time.Time{}, fmt.Errorf("decode updateinfo: %w", err)
 	}
 
+	// N-DB-4: the release is the one configured for this repository, so the
+	// document is held to what its own ids say before anything is keyed by it.
+	if err := checkReleaseNamespaces(doc.Updates, r, mirror+href, st); err != nil {
+		return 0, time.Time{}, err
+	}
+
 	var asOf time.Time
 	kept := 0
 	for _, u := range doc.Updates {
@@ -590,6 +596,9 @@ type stats struct {
 	// fold. Printed even at zero, so a build log says the rule ran and found
 	// nothing rather than leaving its absence to be inferred.
 	ExtrasClosedTopics int
+	// UnnamespacedIDs is the updates checkReleaseNamespaces could not hold
+	// to a release because their id has no ALAS namespace (0 measured).
+	UnnamespacedIDs int
 }
 
 func (s stats) String() string {
@@ -597,9 +606,10 @@ func (s stats) String() string {
 		"%d updates -> %d advisories, %d package entries; skipped %d non-security, "+
 			"%d with no id, %d with no packages; %d advisories carried no recognized severity word; "+
 			"extras: %d topics enumerated, %d with zero advisories, %d advisories ingested, "+
-			"%d closed (no advisory in over %d days; not counted toward the data date)",
+			"%d closed (no advisory in over %d days; not counted toward the data date); "+
+			"%d update id(s) named no ALAS release, so their repository's release could not be checked against them",
 		s.Updates, s.Advisories, s.Packages,
 		s.SkippedNonSecurity, s.SkippedNoID, s.SkippedNoPackages, s.UnrecognizedSeverity,
 		s.ExtrasTopics, s.ExtrasZeroAdvisoryTopics, s.ExtrasAdvisories,
-		s.ExtrasClosedTopics, int(closedAfter.Hours()/24))
+		s.ExtrasClosedTopics, int(closedAfter.Hours()/24), s.UnnamespacedIDs)
 }
