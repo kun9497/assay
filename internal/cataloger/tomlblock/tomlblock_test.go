@@ -90,3 +90,21 @@ version = "3.0.0"
 		t.Errorf("blocks[2] = %+v, want third", blocks[2])
 	}
 }
+
+// TopLevel reads the preamble only: an assignment under a table is that
+// table's, and a file this cannot follow is an error, not an empty preamble.
+func TestTopLevel_ReadsThePreambleOnly(t *testing.T) {
+	top, err := TopLevel([]byte("# c\nversion = 4\nrevision = 3 # r\n\n[metadata]\nname = \"x\"\n[[package]]\nsource = \"y\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(top) != 2 || top["version"] != "4" || top["revision"] != "3" {
+		t.Errorf("TopLevel = %v, want version 4 and revision 3 alone", top)
+	}
+	if top, err := TopLevel([]byte("[metadata]\nversion = 1\n")); err != nil || len(top) != 0 {
+		t.Errorf("a version under a table: TopLevel = %v, %v; want nothing", top, err)
+	}
+	if _, err := TopLevel([]byte("version = \"4\n")); err == nil {
+		t.Error("an unclosed string: err = nil, want the Lines error")
+	}
+}

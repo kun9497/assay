@@ -246,3 +246,21 @@ func TestParse_ACategoryThatIsNotAnObjectIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the file and the category", err)
 	}
 }
+
+// N-META-1: either of pipenv's two categories makes the document a lock;
+// neither, or both null, does not.
+func TestParse_EitherCategoryMakesALock(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"default":{}}`:                  true,
+		`{"develop":{}}`:                  true,
+		`{"default":null,"develop":{}}`:   true,
+		`{"_meta":{},"docs":{}}`:          false,
+		`{"default":null,"develop":null}`: false,
+		`{"default":"x","develop":[]}`:    false,
+	} {
+		_, _, err := Parse(write(t, body))
+		if (err == nil) != ok {
+			t.Errorf("%s: err = %v, want readable %v", body, err, ok)
+		}
+	}
+}
