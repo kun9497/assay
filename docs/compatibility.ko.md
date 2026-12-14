@@ -163,6 +163,10 @@
   `evidence.fixed`보다 높을 때만 있습니다. "무엇으로 올릴지"는 이것을 먼저 읽고, 없으면
   `evidence.fixed`를 읽습니다. `evidence`와 `ratings[]`는 여전히 각 레코드가 말하는 것을 말합니다.
   finding의 필드를 지니는 `suppressed[]`와 `notApplicable[]`에도 있습니다.
+- 스키마 40 (추가): `findings[].fixUnverified`(D197)는 finding이 수정을 이름 붙였으나 레코드들이 밝힌
+  어떤 버전도 취약점의 모든 레코드를 해소하지 못할 때 `true`입니다. 그 수정으로 다시 스캔해도 다른 레코드나
+  같은 레코드의 다른 범위가 여전히 보고합니다. 그렇지 않으면 없습니다. `advisedFix`(스키마 32)는 이제
+  그런 모든 레코드가 해소되는 가장 낮은 버전이며, 전에는 없던 곳에서 하나를 이름 붙일 수 있습니다.
 - 스키마 39 (추가): `unidentifiedArchives[]`(D196)는 늘 있으며 없으면 비어 있습니다. 읽었으나 Maven
   패키지로 이름 붙이지 못한 Java 아카이브, 중첩 아카이브, `pom.properties` 각각입니다. `path`는
   아카이브이고, `entry`는 있을 때 그 안의 단위이며 중첩 단계를 `!`로 이어 붙입니다. `layerDigest`는

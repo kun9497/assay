@@ -60,6 +60,13 @@
 
 ### Added
 
+- **finding은 보여 주는 수정이 해소한다고 알려지지 않았을 때 그렇게 말합니다(D197). JSON
+  `schemaVersion` 40, 추가적 변경.** 안내되는 수정은 이제 취약점의 모든 레코드에 대해, 설치된 버전을 판정한
+  범위 판정으로 검사됩니다. 다른 레코드가 보여 준 버전을 여전히 보고하면 finding은 `fixUnverified: true`를
+  담고, `--explain`과 SARIF가 그렇게 말하며, 표는 개수와 함께 한 줄을 찍습니다. `advisedFix`는, 레코드들이
+  하나를 밝힐 때, 모든 레코드가 해소되는 가장 낮은 버전을 이름 붙입니다. `github.com/fleetdm/fleet/v4`
+  v4.75.0과 CVE-2026-23517에서는 4.78.3이며, 행은 그 사전 릴리스 버전을 보였고 다시 스캔하면 여전히
+  보고되었습니다. 밴드, 개수, 종료 코드는 바뀌지 않습니다.
 - **보고서는 식별하지 못한 Java 아카이브를 하나씩, 이유와 함께 이름 붙입니다(D196). JSON
   `schemaVersion` 39, 추가적 변경.** `unidentifiedArchives[]`는 읽었으나 Maven 패키지로 이름 붙이지
   못한 아카이브, 중첩 아카이브, `pom.properties`마다 레코드 하나를 담습니다: `path`, `entry`(아카이브
@@ -191,6 +198,11 @@
   않습니다.
 
 ### Fixed
+
+- **SARIF는 더 이상 Debian이 판단하지 않은 finding을 "affected"라고 부르지 않습니다(D188, D197).**
+  메시지는 `<id> affects <package>`라고 한 뒤 배포판이 패키지가 영향받는지 판단하지 않았다고
+  말했습니다. 이제 `<id> is recorded for <package>`라고 합니다. 레벨, `fixState`, 지문은 바뀌지
+  않습니다.
 
 - **관련 없는 SBOM 컴포넌트 하나가 Oracle Linux, Chainguard, Wolfi 패키지의 finding을 모두 없애고
   exit 0을 낼 수 있었습니다(D195). v0.20.0부터 v0.21.2까지 해당합니다.** 매처는 `all`, `any`를 포함해
