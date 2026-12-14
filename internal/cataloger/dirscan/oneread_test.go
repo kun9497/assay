@@ -365,3 +365,53 @@ func TestParse_APnpmLockStoppedEarlyIsStillHashedWhole(t *testing.T) {
 		t.Errorf("Unusable = %+v; the fixture's second document did not stop the decoder, so it tests nothing", mf.Unusable)
 	}
 }
+
+// A whole-read lockfile is read into a buffer sized once from the open file's
+// Stat, as os.ReadFile sizes its own; io.ReadAll over the hash grew by append
+// and peaked about 1.5x higher on a 286 MiB requirements.txt. A Stat that
+// understates is only an estimate: a file that grows past it is still read
+// whole, and hashed whole, from the one open. The package that proves it sits
+// past the stated size, so a read held to the estimate cannot reach it.
+func TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole(t *testing.T) {
+	body := strings.Repeat("# padding past the stated size and the 512-byte floor\n", 64) + "Django==3.2.12\n"
+	root := writeTree(t, map[string]string{"req/requirements.txt": "the bytes on disk are not this manifest\n"})
+	serve(t, map[string]func() *memFile{"req/requirements.txt": func() *memFile {
+		f := newMemFile([]byte(body))
+		f.stats = []memInfo{{size: 16, mod: time.Unix(1700000000, 0)}}
+		return f
+	}})
+	target, _, mf, err := Parse(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mf.Unread) != 0 || len(mf.Read) != 1 {
+		t.Fatalf("Read = %+v, Unread = %+v; want the lockfile read", mf.Read, mf.Unread)
+	}
+	if mf.Read[0].SHA256 != hexSum([]byte(body)) {
+		t.Errorf("SHA256 = %s, want the whole served file's %s", mf.Read[0].SHA256, hexSum([]byte(body)))
+	}
+	if len(target.Packages) != 1 || !strings.EqualFold(target.Packages[0].Name, "django") {
+		t.Errorf("packages = %+v, want django from past the stated size", target.Packages)
+	}
+}
+
+// The buffer is allocated once at the stated size plus the byte that reads
+// EOF, so a file whose Stat is right is never copied to grow it. A read that
+// ignored Stat would start small and finish with a capacity that is not this.
+func TestReadWhole_SizesItsBufferFromStat(t *testing.T) {
+	body := bytes.Repeat([]byte("Django==3.2.12\n"), 1000)
+	h := sha256.New()
+	data, err := readWhole(newMemFile(body), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, body) {
+		t.Fatalf("read %d bytes, want the file's %d", len(data), len(body))
+	}
+	if cap(data) != len(body)+1 {
+		t.Errorf("cap = %d, want %d: the stated size plus one, allocated once", cap(data), len(body)+1)
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != hexSum(body) {
+		t.Errorf("hash = %s, want %s", got, hexSum(body))
+	}
+}

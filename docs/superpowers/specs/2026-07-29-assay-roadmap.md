@@ -12099,8 +12099,12 @@ three with `notEvaluated` 1, an empty list and exit 2.
 file: packages, counts, the unidentified list and the hash.
 
 - A lockfile is read whole through the hash and parsed from those bytes; each cataloger gains
-  a `ParseBytes`, and its `Parse` reads the file and calls it. A pnpm lockfile is decoded as it
-  streams through the hash, and whatever the decoder left unread is drained into it.
+  a `ParseBytes`, and its `Parse` reads the file and calls it. The buffer is sized once from
+  the open file's `Stat`, as `os.ReadFile` sizes its own (`readWhole`); the stated size is an
+  estimate, and a file that grows past it is still read and hashed whole. The first cut read
+  with `io.ReadAll` over a `TeeReader`, which grows by append and peaked about 1.5x higher than
+  `os.ReadFile` on a 286 MiB `requirements.txt` (the second review). A pnpm lockfile is decoded
+  as it streams through the hash, and whatever the decoder left unread is drained into it.
 - A Java archive is parsed at offsets and hashed on the same handle (`jar.ReadOpen`, one
   `Archive`). Its size and modification time are taken before the parse and after the hash,
   and the bytes hashed must equal the size; the hash reads at most one byte past it. Any

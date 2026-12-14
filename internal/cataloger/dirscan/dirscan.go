@@ -415,7 +415,8 @@ func openError(k Kind, full string, err error) error {
 // reported with a list from one version, a count from another and the hash
 // of a third, and a jar's unidentified unit was named with nothing counted
 // not evaluated, exit 0 under --fail-on-incomplete. A lockfile is read whole
-// through the hash, as its cataloger read it whole; a pnpm lockfile is
+// through the hash, as its cataloger read it whole, into a buffer sized once
+// from its Stat (readWhole); a pnpm lockfile is
 // decoded as it streams through the hash, as before; a Java archive is parsed
 // at offsets and hashed on the same handle, held to its size and
 // modification time (jar.ReadOpen).
@@ -479,9 +480,9 @@ func parseManifest(root string, m Manifest) (parsed, *Unread) {
 	}
 
 	h := sha256.New()
-	in := io.TeeReader(f, h)
 
 	if m.Kind == KindPnpmLock {
+		in := io.TeeReader(f, h)
 		// D103: gopkg.in/yaml.v3 is already a direct dependency (the ignore
 		// file, D102), so reading pnpm's YAML lockfile is no longer the new
 		// dependency walk.go's Kind comment used to weigh against reading it
@@ -502,7 +503,7 @@ func parseManifest(root string, m Manifest) (parsed, *Unread) {
 			})}, nil
 	}
 
-	data, err := io.ReadAll(in)
+	data, err := readWhole(f, h)
 	if err != nil {
 		return fail(openError(m.Kind, full, err))
 	}
@@ -512,6 +513,44 @@ func parseManifest(root string, m Manifest) (parsed, *Unread) {
 	}
 	r.sha256 = hex.EncodeToString(h.Sum(nil))
 	return r, nil
+}
+
+// readWhole reads an open manifest to EOF, writing every byte it reads into
+// h, and returns those bytes. The buffer is sized once from the file's Stat,
+// as os.ReadFile sizes its own: io.ReadAll grows by append from 512 bytes and
+// peaked about 1.5x os.ReadFile's footprint on a 286 MiB requirements.txt.
+// The stated size is an estimate, not a limit. A file that grew after Stat is
+// still read to EOF and hashed whole, growing the buffer only then, so the
+// parse and the hash both stay of everything the one open served.
+func readWhole(f manifestFile, h io.Writer) ([]byte, error) {
+	var size int
+	if info, err := f.Stat(); err == nil {
+		if s := info.Size(); s > 0 && int64(int(s)) == s {
+			size = int(s)
+		}
+	}
+	// One byte past the stated size, so a file that holds exactly that many
+	// reaches EOF without the buffer growing.
+	size++
+	if size < 512 {
+		size = 512
+	}
+	data := make([]byte, 0, size)
+	for {
+		n, err := f.Read(data[len(data):cap(data)])
+		h.Write(data[len(data) : len(data)+n])
+		data = data[:len(data)+n]
+		if err != nil {
+			if err == io.EOF {
+				return data, nil
+			}
+			return nil, err
+		}
+		if len(data) >= cap(data) {
+			d := append(data[:cap(data)], 0)
+			data = d[:len(data)]
+		}
+	}
 }
 
 // relocate overwrites every package's location with relPath, the manifest's
