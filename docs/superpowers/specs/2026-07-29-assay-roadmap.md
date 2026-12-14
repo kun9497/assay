@@ -11669,6 +11669,17 @@ deferred entry's counts left seven tuples out and mixed two populations.
 ratings their scorers; until one runs, the third correction is what a reader sees. It is an
 operator's step on the publishing workflow and has not been run.
 
+**Run 2026-12-14.** `db-backfill.yml` with `since_days=120`, `until_days=0` (run 49182383213;
+the nightly workflow's own window is fixed at three days, so it is not the path). NVD returned
+120,027 CVEs modified since 2026-08-16, 105,766 of them rated and 14,261 without a score; no
+stored rating was withdrawn (`NVD: 0 stored rating(s) withdrawn`), so `db push` had no drop to
+admit. The artifact (`sha256:4f6cea0ac9ab...`, NVD 419,925 ratings) was signed and verified
+under `9b71ca8e11cf3bcf`. Scanned against it, `debian:12` names a scorer on 194 of its 247 NVD
+ratings and `ubuntu:22.04` on 141 of 155; against a local database a few days older, 41 of 244
+and 114 of 219. That older database differs by more than this build, so the pair shows the
+direction and not the build's exact effect. What still names no scorer is a CVE NVD has not
+modified in the 120 days, and it gains one when NVD next returns it.
+
 **Not measured.** Which other OSV sources label their severity entries: the field is read
 wherever it appears, and only Ubuntu's records were looked at. The database's growth from
 the kept labels.
