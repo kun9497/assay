@@ -345,7 +345,7 @@ func (failingFile) Close() error                      { return nil }
 // recorded digest is of the whole file the decode read from, not of whatever
 // prefix the decoder's buffer happened to reach.
 func TestParse_APnpmLockStoppedEarlyIsStillHashedWhole(t *testing.T) {
-	body := pnpmCallerFixture + "---\n" + "key: [unclosed\n" + strings.Repeat("# padding past any read buffer\n", 1<<13)
+	body := pnpmCallerFixture + "---\n" + "a: b: c\n" + strings.Repeat("# padding past any read buffer\n", 1<<13)
 	root := writeTree(t, map[string]string{"pnpm/pnpm-lock.yaml": body})
 	_, _, mf, err := Parse(root)
 	if err != nil {
