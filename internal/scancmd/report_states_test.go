@@ -252,3 +252,61 @@ func TestRun_SARIFSuppressedResultSaysItIsWaived(t *testing.T) {
 		}
 	}
 }
+
+// An SBOM names no file a component was read from, and the JSON report says
+// so with the placeholder location path "sbom". --explain worded that
+// placeholder as "location: sbom", a file nobody can open. It prints no
+// location line for it; a component whose SBOM does name a path (syft's
+// location property) still gets its line.
+func TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder(t *testing.T) {
+	db := buildMatrixDB(t, []matrixAdv{
+		{id: "GHSA-loc-none", pkg: "nopath", vectors: []string{vecCritical}, unfixable: true},
+		{id: "GHSA-loc-path", pkg: "withpath", vectors: []string{vecCritical}, unfixable: true},
+	})
+	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[` +
+		`{"type":"library","name":"nopath","version":"1.0.0","purl":"pkg:golang/example.com/nopath@1.0.0"},` +
+		`{"type":"library","name":"withpath","version":"1.0.0","purl":"pkg:golang/example.com/withpath@1.0.0",` +
+		`"properties":[{"name":"syft:location:0:path","value":"/app/go.mod"}]}]}`
+	sbom := filepath.Join(t.TempDir(), "s.cdx.json")
+	if err := os.WriteFile(sbom, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// The JSON's own mark for "no file": the placeholder path, alone.
+	var out, errOut bytes.Buffer
+	Run(context.Background(), db, sbom, Options{Output: "json"}, &out, &errOut)
+	var rep struct {
+		Findings []struct {
+			Advisory struct{ ID string } `json:"advisory"`
+			Package  struct {
+				Locations []map[string]any `json:"locations"`
+			} `json:"package"`
+		} `json:"findings"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("%v\n%s", err, errOut.String())
+	}
+	locs := map[string][]map[string]any{}
+	for _, f := range rep.Findings {
+		locs[f.Advisory.ID] = f.Package.Locations
+	}
+	if want := []map[string]any{{"path": "sbom"}}; !reflect.DeepEqual(locs["GHSA-loc-none"], want) {
+		t.Fatalf("the JSON marks a pathless component as %v, want %v: the test no longer holds the placeholder", locs["GHSA-loc-none"], want)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	Run(context.Background(), db, sbom, Options{Explain: "GHSA-loc-none"}, &out, &errOut)
+	if !strings.Contains(out.String(), "package:  example.com/nopath 1.0.0") {
+		t.Fatalf("no explanation:\n%s\n%s", out.String(), errOut.String())
+	}
+	if strings.Contains(out.String(), "location:") {
+		t.Errorf("--explain names the SBOM placeholder as a location:\n%s", out.String())
+	}
+
+	out.Reset()
+	Run(context.Background(), db, sbom, Options{Explain: "GHSA-loc-path"}, &out, &errOut)
+	if !strings.Contains(out.String(), "\nlocation: /app/go.mod\n") {
+		t.Errorf("a component whose SBOM names its file lost the location line:\n%s", out.String())
+	}
+}

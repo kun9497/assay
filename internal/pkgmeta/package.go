@@ -159,6 +159,12 @@ type SourcePackage struct {
 	Version string
 }
 
+// SBOMLocation is the Path an SBOM cataloger gives a component its document
+// names no file for: the location is the SBOM itself, not a file in the
+// target. The JSON report writes it as is (locations[].path "sbom"); --explain
+// prints no location line for it, because it is not a file anyone can open.
+const SBOMLocation = "sbom"
+
 type Location struct {
 	Path        string
 	LayerDigest string // empty outside image scans

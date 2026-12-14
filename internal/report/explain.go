@@ -317,10 +317,12 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 // locationLines is one "location:" line per file a package was read from:
 // the path, and where the JSON report carries them the image layer, the
 // install path inside the file, and the OS package that owns the file.
+// An SBOM component's placeholder path is no file, and gets no line: it read
+// "location: sbom" before.
 func locationLines(ls []pkgmeta.Location) []string {
 	var out []string
 	for _, l := range ls {
-		if l.Path == "" {
+		if l.Path == "" || l.Path == pkgmeta.SBOMLocation {
 			continue
 		}
 		line := "location: " + l.Path

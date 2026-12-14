@@ -1380,7 +1380,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		name = p.Namespace + sep + p.Name
 	}
 
-	loc := pkgmeta.Location{Path: "sbom"}
+	loc := pkgmeta.Location{Path: pkgmeta.SBOMLocation}
 	if path := propValue(c, "syft:location:0:path"); path != "" {
 		loc.Path = path
 	}

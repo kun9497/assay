@@ -13,12 +13,13 @@ import (
 )
 
 // The location fields a directory scan never sets, worded on --explain's
-// location line; a location with no path says nothing.
+// location line; a location with no path, or the SBOM placeholder, says nothing.
 func TestLocationLines(t *testing.T) {
 	got := locationLines([]pkgmeta.Location{
 		{Path: "usr/lib/node_modules/npm/package-lock.json", Install: "node_modules/alias", LayerDigest: "sha256:aa",
 			OwnedBy: &pkgmeta.Owner{Name: "nodejs", Version: "20.1-r0"}},
 		{},
+		{Path: pkgmeta.SBOMLocation},
 		{Path: "b.jar"},
 	})
 	want := []string{
