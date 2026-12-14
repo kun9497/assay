@@ -57,8 +57,8 @@ ships no os-release) —
 across three rpmdb backends: BerkeleyDB, SQLite and ndb (D44, D76). Bitnami app layers
 catalog from their /opt/bitnami SPDX markers alongside the base distro (D99, dual
 inventory). A weekly digest-pinned
-scanner differential gates regressions in CI (D93: 26 targets vs grype, the last two the
-first end-of-support ones, D114; D105 added trivy on the 18 targets trivy supports — the
+scanner differential gates regressions in CI (D93: 30 targets vs grype, two of them the
+first end-of-support ones, D114; D105 added trivy on the 22 targets trivy supports — the
 tool is `cmd/scandiff`, floors in `.github/scanner-diff-targets.json`; since D161 the same
 weekly run also measures precision and recall against committed ground truth — `cmd/truthset`,
 labels in `testdata/groundtruth/labels.json` with their upstream statement, Wilson intervals

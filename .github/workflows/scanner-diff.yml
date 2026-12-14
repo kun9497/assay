@@ -1,6 +1,6 @@
 # D93: the assay-vs-grype comparison that caught D90, running weekly instead
 # of by hand; extended by D105 to a second comparison scanner, trivy. It
-# scans the same 25 targets with assay and grype (every target), plus trivy
+# scans the same 30 targets with assay and grype (every target), plus trivy
 # where a target's entry opts in, reduces each side to (package, CVE)
 # tuples, and judges the result against the committed floors in
 # .github/scanner-diff-targets.json -- see cmd/scandiff's own top-of-file
@@ -48,7 +48,7 @@ permissions:
 jobs:
   diff:
     runs-on: ubuntu-latest
-    # 25 targets, each an image pull plus two scans (three for the 18 that
+    # 30 targets, each an image pull plus two scans (three for the 22 that
     # carry a trivy block, D105). Measured locally at a few minutes per
     # target on a cold cache; a hosted runner, Docker Hub anonymous rate
     # limits (mitigated by mirror.gcr.io, but not eliminated), and now a

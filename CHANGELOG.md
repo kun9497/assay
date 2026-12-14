@@ -191,6 +191,12 @@ All notable changes to this project are documented here. The format follows
   scope, and `assay --help` with them.
 - `cmd/scandiff` counts grype's `python` type as inventoried and accepts a `PyPI` floor in
   `minApplicationPackages`.
+- The scanner differential floors every ecosystem the image scan probes (D167 revised, R8):
+  four digest-pinned targets join, `fluentd` (RubyGems 15), `phpmyadmin` (Packagist 28),
+  `mealie` (PyPI 67) and `kavita` (NuGet 42), and `bitnami-legacy-pg` gains `Maven` 1. Before
+  it, a candidate that lost every PyPI, RubyGems, Packagist, NuGet or Maven package passed both
+  modes. `scandiff` prints an `info:` line naming a probed ecosystem a target's capture holds
+  and does not floor; it never breaches.
 
 - Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
   ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
