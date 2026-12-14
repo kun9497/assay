@@ -374,6 +374,17 @@ func TestSARIF_FixStateReachesTheDocument(t *testing.T) {
 			if !strings.Contains(msg, tt.wantInMsg) {
 				t.Errorf("message = %q, want it to contain %q", msg, tt.wantInMsg)
 			}
+			// R5: the message does not call an undetermined finding
+			// affected and then say nobody knows; nor does the rule's
+			// description when the record has no summary of its own.
+			bare := res.Findings[0]
+			bare.Advisory.Summary = ""
+			desc := descriptionOf(bare)
+			affects := strings.Contains(msg, "CVE-2026-9 affects curl 1.0.0") && desc == "CVE-2026-9 affects curl."
+			neutral := strings.Contains(msg, "CVE-2026-9 is recorded for curl 1.0.0") && desc == "CVE-2026-9 is recorded for curl."
+			if undetermined := tt.state == advisory.FixStateUndetermined; affects == undetermined || neutral != undetermined {
+				t.Errorf("message %q, description %q: affects %v, neutral %v for state %s", msg, desc, affects, neutral, tt.wantProp)
+			}
 			// The help text must not leave the blank grype leaves.
 			help := rule["help"].(map[string]any)["text"].(string)
 			if strings.Contains(help, "Fix: \n") {
