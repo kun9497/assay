@@ -123,6 +123,21 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 			}
 		})
 	}
+	// A one-pair file emptied: inside the one-row allowance by arithmetic,
+	// and a fall all the same, because a fall to zero always is.
+	t.Run("a one-pair file emptied", func(t *testing.T) {
+		ref := liveRegistry(t)
+		var out, errOut bytes.Buffer
+		one := map[string]int{"v3.25/main": 3797, "v3.21/community": 1}
+		if code := Push(context.Background(), publishDB(t, one, 100, 20), ref, false, &out, &errOut); code != 0 {
+			t.Fatalf("baseline = %d\n%s", code, errOut.String())
+		}
+		errOut.Reset()
+		code := Push(context.Background(), publishDB(t, map[string]int{"v3.25/main": 3797, "v3.21/community": 0}, 100, 20), ref, false, &out, &errOut)
+		if code != 2 || !strings.Contains(errOut.String(), "v3.21/community 1 -> 0") {
+			t.Errorf("Push = %d, want 2 naming the emptied file\n%s", code, errOut.String())
+		}
+	})
 	// A published artifact that recorded nothing (before the record, or
 	// built with the supplement off) has nothing to compare.
 	t.Run("nothing recorded on the published side", func(t *testing.T) {
