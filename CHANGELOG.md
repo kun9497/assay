@@ -316,6 +316,25 @@ All notable changes to this project are documented here. The format follows
   been stored under the configured key at exit 0. Records that name no release are counted on
   each provider's summary line (N-DB-3, N-DB-4, N-DB-5).
 
+- **`db push` no longer publishes a database that lost an Alpine secdb file, or almost all of
+  its EPSS or KEV ratings, and `db build` refuses a malformed secdb file (D190 revised).**
+  Replaying the 2026-12-14 data with v3.25's community file replaced by `"packages":[null]`, or
+  answering 404, built without an error with 142 supplement records instead of 192, and the
+  publish guard let it through: the lost rows were under 2% of Alpine:v3.25's advisories. EPSS
+  426,203 to 1 and KEV 1,826 to 1 passed too.
+  - `db build` fails, naming the file and `ALPINE_SECDB_ENABLE=0`, when a secdb file's
+    `packages` list holds a null, an empty object, a `pkg` with no name or no `secfixes`, or a
+    version with no identifier, or when one of its objects repeats a key.
+  - Each file read and its fix-pair count is recorded in the database metadata
+    (`providers.osv.secdb_files`) and in the artifact annotation `dev.assay.secdb-files`.
+    `db push` refuses a candidate that did not read a file the published build read, or whose
+    pairs in it fell by more than 5% (any fall to zero), unless `--force` is given. The files of
+    an Alpine key the candidate carries frozen (D110) are not compared.
+  - `db push` refuses an EPSS or KEV count more than 5% below the published one.
+  - `db build` does not compare its files with its seed's, so a lost file stops the publish and
+    not the build. The JSON scan report, `db status --output json` and `schemaVersion` are
+    unchanged.
+
 ### Security
 
 - `golang.org/x/net` 0.56.0 → 0.57.0 and `golang.org/x/text` 0.38.0 → 0.40.0, for GO-2026-5026

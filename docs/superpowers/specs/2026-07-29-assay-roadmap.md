@@ -11629,6 +11629,62 @@ printed and not folded into the Alpine keys' data-as-of, which stays the OSV arc
 added like the rest, as both peers report them, and stay unrated. Nothing was reported to
 OSV.
 
+**Revised again 2026-12-14 (second Codex review, R2, N-DB-1, N-DB-2).** The first revision held
+a file to its release, repository and envelope, and not the elements of its `packages` list.
+`null`, `{}`, `{"pkg":null}` and `"secfixes":null` each read as a package without fixes; a
+second `"packages"` member replaced the first, because encoding/json keeps the last of a
+repeated key; and a 404 for a file secdb used to serve was counted "not published", like v3.2's
+community file, which has never existed. Replaying the 2026-12-14 archive and its 47 files with
+only v3.25's community file replaced by `"packages":[null]`, or answering 404, built green with
+142 supplement records instead of 192 (v3.25's supplement rows 198 to 73). `db push` would have
+published it: the lost rows are under 2% of Alpine:v3.25's 10,049 advisories, inside the per-key
+guard's fifth. EPSS 426,203 to 1 and KEV 1,826 to 1 passed too, because a snapshot source that
+was present at all had no floor.
+
+1. *An element of `packages` is a package with fixes*: an object holding a `pkg` object with a
+   non-empty name and a non-empty `secfixes` object, each version naming an identifier. All
+   10,451 elements of the 47 files measured on 2026-12-14 have that shape. A file is read whole,
+   bounded at 64 MiB; the largest measured is 187,113 bytes.
+2. *No object repeats a key*, checked by a token walk: case-insensitively for the file, an
+   element and its `pkg`, as encoding/json matches a key to a field, and exactly for `secfixes`
+   versions, which decode into a map. Either failure stops the build, naming the file and
+   `ALPINE_SECDB_ENABLE=0`.
+3. *Each file read is recorded.* `Provenance.SecDBFiles` holds each file and its fix pairs,
+   counted within that file (additive Meta JSON, no schema bump). A file served empty is
+   recorded at zero, a 404 not at all. The build prints how many files it recorded.
+4. *`db push` holds the candidate to the published record.* The annotation
+   `dev.assay.secdb-files` is always written. A candidate that did not read a file the published
+   build read, or whose pairs in it fell by more than ceil(5%) (`store.CountFell`; any fall to
+   zero), is refused unless `--force` is given. A file the candidate did not read, of a release
+   whose key `Alpine:<release>` the candidate carries frozen (D110), is not compared: the archive
+   stopped serving that release, the build did not ask secdb for it, and the key's records are
+   the seed's. The 5% is measured: between the 2026-12-07 and 2026-12-14 copies, v3.25's
+   community file lost 95 pairs (dotnet11-runtime's history trimmed from 11 versions to 1) and
+   gained 103, the largest removal seen at 1.2% of 7,656, and no file's count fell net.
+5. *EPSS and KEV may still shrink at push, by no more than ceil(5%).* Across the 12 published
+   artifacts kept from 2026-10-29 to 2026-12-14, EPSS went 396,966 to 426,203 and KEV 1,762 to
+   1,826 without falling once.
+
+The build does not compare its files with its seed's. A first version of this revision did: a
+seeded build failed when a file the seed's build read answered 404 or lost more than 5% of its
+pairs. That left the operator one remedy, `ALPINE_SECDB_ENABLE=0`, which takes every supplement
+record out of that night's database. The push guard has the documented override, `--force`, and
+is where an upstream change that is real gets accepted. It is D157's division: the build fails
+on what it cannot read, and the push refuses a loss.
+
+What stays: v3.2's community file still builds as not published, and so does a 404 for a file an
+earlier build read, since the build has no baseline to tell the two apart; v3.3's empty list
+builds and is recorded at zero. The per-release zero-pair and one-fifth-absent guards, and every
+earlier push guard, are unchanged. The first revision's "not built" is now built for a file that
+is gone and for a fall beyond 5%; a smaller shrink still passes. The JSON scan report,
+`db status --output json` and `schemaVersion` are unchanged.
+
+Not built: a `db build` that is not pushed does not see a lost file
+(`docs/deferred-decisions.md`). A key the build stopped covering without freezing it (D110's
+retired keys) is not excused, so its files are refused as not read until `--force`. The record
+is not carried forward with a frozen key, so once a candidate that froze a key is published, that
+release's files are no longer compared. The tolerance is one constant for both uses.
+
 ### D191 — an image scan names the language runtimes no OS package installed
 
 **Decision (2026-12-11, the owner's: disclose only, for now).** An image scan lists the

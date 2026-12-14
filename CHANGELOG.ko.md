@@ -302,6 +302,22 @@
   OVAL 파일이 그렇습니다. 이런 문서는 종료 코드 0으로 설정된 키 아래에 저장되었습니다. 릴리스를 이름
   대지 않는 레코드는 프로바이더마다 요약 줄에서 셉니다(N-DB-3, N-DB-4, N-DB-5).
 
+- **`db push`가 Alpine secdb 파일을 잃었거나 EPSS나 KEV 등급을 거의 모두 잃은 데이터베이스를 더는
+  게시하지 않고, `db build`는 형식이 잘못된 secdb 파일을 거부합니다(D190 개정).** 2026-12-14 데이터를
+  다시 돌리면서 v3.25의 community 파일을 `"packages":[null]`로 바꾸거나 404로 답하게 하면, 보충 레코드
+  192개 대신 142개로 오류 없이 빌드되었고 게시 가드도 통과시켰습니다. 잃은 행은 Alpine:v3.25 권고의 2%
+  미만이었습니다. EPSS 426,203개에서 1개, KEV 1,826개에서 1개도 통과했습니다.
+  - secdb 파일의 `packages` 목록에 null, 빈 객체, 이름이나 `secfixes`가 없는 `pkg`, 식별자가 없는
+    버전이 있거나, 그 객체 중 하나가 키를 반복하면 `db build`가 파일과 `ALPINE_SECDB_ENABLE=0`을
+    이름 붙이며 실패합니다.
+  - 읽은 파일마다 fix 쌍의 수를 데이터베이스 메타데이터(`providers.osv.secdb_files`)와 아티팩트 주석
+    `dev.assay.secdb-files`에 기록합니다. `db push`는 게시된 빌드가 읽은 파일을 후보가 읽지 않았거나,
+    그 파일의 쌍이 5%보다 많이 줄었으면(0으로 떨어지면 언제나) `--force`가 없는 한 거부합니다. 후보가
+    동결해 가져오는(D110) Alpine 키의 파일은 비교하지 않습니다.
+  - `db push`는 게시된 것보다 5%보다 많이 적은 EPSS나 KEV 수를 거부합니다.
+  - `db build`는 자기 파일을 시드의 것과 비교하지 않으므로, 잃은 파일은 빌드가 아니라 게시를 멈춥니다.
+    JSON 스캔 보고서, `db status --output json`, `schemaVersion`은 바뀌지 않았습니다.
+
 ### Security
 
 - `golang.org/x/net` 0.56.0 → 0.57.0, `golang.org/x/text` 0.38.0 → 0.40.0. GO-2026-5026(`x/net/idna`가
