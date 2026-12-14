@@ -95,7 +95,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		return nil, cyclonedx.Stats{}, nil, err
 	}
 	defer f.Close()
+	return ParseReader(path, f)
+}
 
+// ParseReader is Parse over a reader the caller opened. It decodes as it
+// reads, as Parse does; a directory scan hands it the file through a hash, so
+// the digest it records is of the bytes this parsed (the D196 follow-up).
+func ParseReader(path string, r io.Reader) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	var (
 		pkgs        []pkgmeta.Package
 		stats       cyclonedx.Stats
@@ -105,7 +111,7 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		haveVersion bool
 	)
 
-	dec := yaml.NewDecoder(f)
+	dec := yaml.NewDecoder(r)
 	for docIndex := 0; ; docIndex++ {
 		var doc yaml.Node
 		err := dec.Decode(&doc)

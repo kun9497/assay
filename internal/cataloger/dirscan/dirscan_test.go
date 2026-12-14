@@ -249,7 +249,8 @@ func TestParse_GoModLocationIsAlsoTheManifestsOwnRelativePath(t *testing.T) {
 // exercises the switch's default branch directly, without touching walk.go.
 func TestParse_UnhandledKindBecomesUnreadNotSilent(t *testing.T) {
 	m := Manifest{Path: "mystery.lock", Kind: Kind("mystery-manifest")}
-	pkgs, stats, _, u := parseManifest("irrelevant-root", m)
+	r, u := parseManifest("irrelevant-root", m)
+	pkgs, stats := r.pkgs, r.stats
 	if pkgs != nil {
 		t.Errorf("packages = %v, want nil for a Kind with no parser", pkgs)
 	}

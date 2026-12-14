@@ -123,33 +123,96 @@ const (
 // ParseNamed is Parse with each counted skip named: one Unidentified per
 // unit of the returned Stats.SkippedNoVersion, in the order they were met.
 func ParseNamed(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Unidentified, error) {
-	pkgs, stats, unid, err := parseNamed(path)
+	a, err := ReadArchive(path)
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, err
 	}
-	return pkgs, stats, unid, nil
+	return a.Packages, a.Stats, a.Unidentified, nil
 }
 
-func parseNamed(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Unidentified, error) {
+// Archive is everything one read of a Java archive states: its packages, its
+// counts, the units it could not name, and the SHA-256 of the bytes those
+// came from. One value, because until the D196 follow-up a directory scan
+// took the three from three reads of the file (the packages and counts, then
+// the names, then the hash), and a jar replaced during the scan was reported
+// with one unidentified unit, none not evaluated and exit 0 under
+// --fail-on-incomplete -- the list from one file, the count from another.
+type Archive struct {
+	Packages     []pkgmeta.Package
+	Stats        cyclonedx.Stats
+	Unidentified []Unidentified
+	// SHA256 is the hex digest of the file's bytes, taken on the handle the
+	// archive was parsed from, between two looks at that handle's size and
+	// modification time that agreed.
+	SHA256 string
+}
+
+// Consistent reports an archive whose list of unidentified units is not its
+// count of them. parser.skip makes the two in one step, so this holds for
+// anything ReadOpen returns; it is checked where an archive reaches a report,
+// because a list that disagrees with its own count is the one shape a reader
+// cannot tell from a correct one.
+func (a Archive) Consistent() error {
+	if len(a.Unidentified) != a.Stats.SkippedNoVersion {
+		return fmt.Errorf("%d unit(s) counted as unidentified but %d named", a.Stats.SkippedNoVersion, len(a.Unidentified))
+	}
+	return nil
+}
+
+// File is what ReadOpen reads an archive from: an open file, read at offsets
+// for its central directory and entries and once from the start for its hash.
+// *os.File is one; a test substitutes a file whose contents move.
+type File interface {
+	io.ReaderAt
+	io.ReadSeeker
+	Stat() (os.FileInfo, error)
+}
+
+// ChangedError is an archive that changed while it was being read: its size
+// or modification time when the read ended was not what it was when the read
+// began, or the hash read a different number of bytes than the file held.
+// Nothing of such a read is returned -- the packages and the hash could be of
+// two different files -- and the caller reports the archive unread.
+type ChangedError struct{ Path string }
+
+func (e *ChangedError) Error() string {
+	return fmt.Sprintf("%s changed while it was being read", e.Path)
+}
+
+// ReadArchive opens path and reads it once with ReadOpen.
+func ReadArchive(path string) (Archive, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
+		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
-	info, err := f.Stat()
+	return ReadOpen(f, path)
+}
+
+// ReadOpen reads the archive f holds; path is what it is called in every
+// location and error. The parse reads the central directory and the entries
+// at their offsets, so it does not pass over every byte, and the hash is a
+// sequential read of the same handle from the start: two passes over one open
+// file, never a second open. The file's size and modification time are taken
+// before the first and after the second, and a change between them is a
+// ChangedError -- the one change this cannot see is a rewrite that keeps both,
+// which no filesystem write does short of resetting the time on purpose.
+func ReadOpen(f File, path string) (Archive, error) {
+	before, err := f.Stat()
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
+		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
-	if info.Size() > source.MaxFileBytes {
-		return nil, cyclonedx.Stats{}, nil, source.FileLimitError(path)
+	size := before.Size()
+	if size > source.MaxFileBytes {
+		return Archive{}, source.FileLimitError(path)
 	}
 	// source.OpenZip, not zip.NewReader: archive/zip believes the first end
 	// record it meets in the last 64 KiB, and a truncated jar whose last entry
 	// is a stored nested jar opened as that nested jar -- the application
 	// itself missing, exit 0 (QA 2026-12-04 L6).
-	zr, err := source.OpenZip(f, info.Size())
+	zr, err := source.OpenZip(f, size)
 	if err != nil {
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("open %s: %w", path, err)
+		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
 
 	p := newParser(path)
@@ -159,22 +222,36 @@ func parseNamed(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Unidentified
 		// other refusal here exists to avoid (D112's own reasoning for exit 2
 		// over a skip), and the caller already treats a Parse error as the
 		// whole archive unread.
-		return nil, cyclonedx.Stats{}, nil, err
+		return Archive{}, err
 	}
+
+	// The hash is always taken now, not only when the archive named a
+	// package: it is the manifest's provenance record (D120) as well as the
+	// packages' digest, and a failure to take it is an error rather than an
+	// empty digest -- it is the same handle the parse just read.
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return Archive{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return Archive{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	after, err := f.Stat()
+	if err != nil {
+		return Archive{}, fmt.Errorf("read %s: %w", path, err)
+	}
+	if n != size || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
+		return Archive{}, &ChangedError{Path: path}
+	}
+	sum := hex.EncodeToString(h.Sum(nil))
 
 	sortPackages(p.pkgs)
 	// QA 2026-12-03 L3: the jar's own packages carry the jar's hash, so a
 	// VEX statement scoped to one build's bytes reaches that build only. A
 	// nested archive's packages carry none: their bytes are not the file's.
-	if len(p.pkgs) > 0 {
-		if _, err := f.Seek(0, io.SeekStart); err == nil {
-			h := sha256.New()
-			if _, err := io.Copy(h, f); err == nil {
-				stampDigest(p.pkgs, path, hex.EncodeToString(h.Sum(nil)))
-			}
-		}
-	}
-	return p.pkgs, p.stats, p.unid, nil
+	stampDigest(p.pkgs, path, sum)
+	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sum}, nil
 }
 
 // skip counts one unit the reader could not name and records which: at is

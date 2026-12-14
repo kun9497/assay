@@ -103,7 +103,13 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []Unusable, error) {
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: %w", filepath.Base(path), err)
 	}
+	return ParseBytes(path, data)
+}
 
+// ParseBytes is Parse over bytes the caller has already read. A directory
+// scan reads each manifest once and records the hash of the bytes it parsed,
+// rather than parsing one read and hashing another (the D196 follow-up).
+func ParseBytes(path string, data []byte) (pkgmeta.Target, cyclonedx.Stats, []Unusable, error) {
 	text, err := decode(data)
 	if err != nil {
 		// A file pip would not read as written either. Reported unread rather

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kun9497/assay/internal/cataloger/jar"
 	"github.com/kun9497/assay/internal/ignore"
 	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/source"
@@ -373,8 +374,15 @@ func credentialName(s source.CredentialSource) string {
 	return string(s)
 }
 
-// fileSHA256 hashes a file target (a Go binary, a jar) by streaming it. ""
-// when it cannot be read, which the parser reading it will report.
+// readJarTarget is the one read a jar target gets (the D196 follow-up): its
+// packages, counts, unidentified units and target.sha256 together. A
+// variable so a test can stand in a read that saw the file change.
+var readJarTarget = jar.ReadArchive
+
+// fileSHA256 hashes a file target by streaming it: a Go binary before its
+// parse, and a jar only when its read refused it, so the sidecar of that
+// exit-2 run still identifies the file. "" when it cannot be read, which the
+// parser reading it will report.
 func fileSHA256(path string) string {
 	f, err := os.Open(path)
 	if err != nil {

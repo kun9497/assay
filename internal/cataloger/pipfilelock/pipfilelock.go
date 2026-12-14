@@ -64,7 +64,13 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 		// os.ReadFile's error already carries the full path.
 		return nil, cyclonedx.Stats{}, err
 	}
+	return ParseBytes(path, data)
+}
 
+// ParseBytes is Parse over bytes the caller has already read. A directory
+// scan reads each manifest once and records the hash of the bytes it parsed,
+// rather than parsing one read and hashing another (the D196 follow-up).
+func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 	var doc lockDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		// encoding/json's error carries no file identity, so the real path is
