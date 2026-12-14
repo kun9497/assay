@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +56,32 @@ func TestRun_AManifestWithoutItsPackageListIsNotAnEmptyInstall(t *testing.T) {
 		}
 		if code != wantCode || doc.Summary.NotEvaluated != tc.notEval {
 			t.Errorf("%s: exit %d, %d not evaluated; want %d, %d\n%s", name, code, doc.Summary.NotEvaluated, wantCode, tc.notEval, errOut.String())
+		}
+	}
+}
+
+// The same rule for a composer.lock in a directory scan: one without the
+// packages list is a manifest that was not read, listed as such, and not a
+// project with no dependency.
+func TestRun_AComposerLockWithoutItsPackageListIsNotRead(t *testing.T) {
+	for body, want := range map[string]int{
+		`{"packages":[],"packages-dev":[]}`: 0,
+		`{"packages":[]}`:                   0,
+		`{}`:                                2,
+		`{"packages":null}`:                 2,
+		`{"packages-dev":[]}`:               2,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "composer.lock"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := Run(context.Background(), d187DB(t), "dir:"+dir, Options{Output: "json", FailOnIncomplete: true}, &out, &errOut)
+		if code != want {
+			t.Errorf("%s: exit %d, want %d\n%s", body, code, want, errOut.String())
+		}
+		if listed := strings.Contains(out.String(), `"path": "composer.lock"`) && strings.Contains(out.String(), "the document has no packages list"); listed != (want == 2) {
+			t.Errorf("%s: unread lists the lockfile with its reason = %v, want %v\n%s", body, listed, want == 2, out.String())
 		}
 	}
 }
