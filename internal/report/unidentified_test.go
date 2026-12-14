@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -57,5 +58,25 @@ func TestUnidentifiedArchiveLines_AreTerminalSafe(t *testing.T) {
 	}
 	if len(lines) != 2 || !strings.Contains(lines[1], "evil.jar") || !strings.Contains(lines[1], "RED.jar") {
 		t.Errorf("lines = %q, want the names kept, spelled safely", lines)
+	}
+}
+
+// Two units with one entry string are ordered by their levels, whichever
+// order they arrive in, and entryPath is written exactly when entry is (R5).
+func TestUnidentified_EntryPathOrdersAndIsWrittenWithEntry(t *testing.T) {
+	split := UnidentifiedArchive{Path: "a.jar", Entry: "x.jar!y.jar", EntryPath: []string{"x.jar", "y.jar"}, Reason: "no-pom-properties"}
+	whole := UnidentifiedArchive{Path: "a.jar", Entry: "x.jar!y.jar", EntryPath: []string{"x.jar!y.jar"}, Reason: "no-pom-properties"}
+	for _, in := range [][]UnidentifiedArchive{{split, whole}, {whole, split}} {
+		if got := sortedUnidentified(in); !reflect.DeepEqual(got, []UnidentifiedArchive{split, whole}) {
+			t.Errorf("order of %+v = %+v", in, got)
+		}
+	}
+	b, err := json.Marshal([]UnidentifiedArchive{{Path: "a.jar", Reason: "no-pom-properties"}, whole})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"path":"a.jar","reason":"no-pom-properties"},{"path":"a.jar","entry":"x.jar!y.jar","entryPath":["x.jar!y.jar"],"reason":"no-pom-properties"}]`
+	if string(b) != want {
+		t.Errorf("JSON = %s\nwant   %s", b, want)
 	}
 }

@@ -115,7 +115,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		results = append(results, sarifResult{
 			RuleID:       id,
 			Level:        sarifLevel(f.Severity),
-			Message:      sarifText{Text: findingMessage(f, target)},
+			Message:      sarifText{Text: suppressedMessage(s, target)},
 			Suppressions: &[]sarifSuppression{{Kind: "external", Justification: s.Reason}},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
@@ -649,23 +649,7 @@ func findingMessage(f matcher.Finding, target string) string {
 		// Security-tab reader sees only this message, so it says so here.
 		fmt.Fprintf(&b, " (%s)", frozenSentence(f.Package.Ecosystem, frozenDate(f)))
 	}
-	if len(f.Waived) > 0 {
-		// D171: a Security-tab reader sees only this message, so it says
-		// which of the CVEs this result bundles a waiver has exonerated and
-		// that the result stands for the rest.
-		cves := make([]string, 0, len(f.Waived))
-		for _, wv := range f.Waived {
-			cves = append(cves, wv.CVE)
-		}
-		// QA 2026-12-03 I6: "the rest" only when there is one. A result
-		// whose every CVE was waived one by one is a suppressed result, and
-		// its message had told the reader it still stood for others.
-		if f.FullyWaived() {
-			fmt.Fprintf(&b, " (waived: %s; every CVE it bundles is waived)", strings.Join(cves, ", "))
-		} else {
-			fmt.Fprintf(&b, " (waived: %s; reported for the other CVEs it bundles)", strings.Join(cves, ", "))
-		}
-	}
+	b.WriteString(waivedClause(f))
 	switch f.FixState() {
 	case advisory.FixStateFixed:
 		if fix := f.FixToUpgradeTo(); fix != "" && f.FixUnverified {
@@ -683,6 +667,58 @@ func findingMessage(f matcher.Finding, target string) string {
 		b.WriteString(". The distribution has not determined whether the package is affected.")
 	default:
 		b.WriteString(". No source records a version that fixes this.")
+	}
+	return b.String()
+}
+
+// waivedClause is D171's parenthesis: which of the CVEs a result bundles a
+// waiver has exonerated, and whether it stands for the rest. A
+// Security-tab reader sees only the message, so it says so there. Empty
+// when nothing was waived by CVE.
+func waivedClause(f matcher.Finding) string {
+	if len(f.Waived) == 0 {
+		return ""
+	}
+	cves := make([]string, 0, len(f.Waived))
+	for _, wv := range f.Waived {
+		cves = append(cves, wv.CVE)
+	}
+	// QA 2026-12-03 I6: "the rest" only when there is one. A result whose
+	// every CVE was waived one by one is a suppressed result, and its
+	// message had told the reader it still stood for others.
+	if f.FullyWaived() {
+		return fmt.Sprintf(" (waived: %s; every CVE it bundles is waived)", strings.Join(cves, ", "))
+	}
+	return fmt.Sprintf(" (waived: %s; reported for the other CVEs it bundles)", strings.Join(cves, ", "))
+}
+
+// suppressedMessage is a suppressed result's message: the advisory, the
+// package and the target, then that it is suppressed, by which mechanism
+// and why. findingMessage's verb and fix sentence are left out: a VEX
+// not_affected statement says the package is NOT affected, and the message
+// had opened "<id> affects <pkg>" and closed "Fixed in X." against the
+// justification beside it (Codex review of 78af9b56, N-OUT-5). An ignore
+// rule's waiver says nothing about the package either way, and the rule's
+// help text, which the result shares with the unsuppressed one, still
+// carries the fix.
+func suppressedMessage(s matcher.Suppressed, target string) string {
+	f := s.Finding
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s for %s %s", f.Advisory.ID, f.Package.Name, f.Package.Version)
+	if f.MatchedName != "" && f.MatchedName != f.Package.Name {
+		if f.MatchedViaProvides {
+			fmt.Fprintf(&b, " (matched through apk provides %s)", f.MatchedName)
+		} else {
+			fmt.Fprintf(&b, " (matched through source package %s)", f.MatchedName)
+		}
+	}
+	if target != "" {
+		fmt.Fprintf(&b, " in %s", target)
+	}
+	b.WriteString(waivedClause(f))
+	fmt.Fprintf(&b, " is suppressed by %s and not counted toward the verdict: %s", suppressionSource(s), s.Reason)
+	if !strings.HasSuffix(s.Reason, ".") {
+		b.WriteString(".")
 	}
 	return b.String()
 }

@@ -11582,6 +11582,92 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 더한 변이 여섯 개도 잡습니다. `[root]` 검사를 끈 것, 그리고 stderr 줄의 호출, 이름, 이스케이프, 열 개
 상한, 나머지 개수를 각각 지운 것입니다.
 
+### D201 — 렌더러는 JSON이 밝히는 것을 밝힌다
+
+**결정 (2026-12-14, db37d0c3에 대한 Codex 리뷰의 R4~R6과 78af9b56 리뷰의 N-OUT-1, -2, -3, -5에 대한
+것).** `--explain`, 표, SARIF가 JSON 보고서가 이미 담고 있는 것을 이제 말합니다. finding의 수정 상태, 대상의
+지원 종료 줄, 패키지를 읽은 파일 하나하나, 그리고 억제된 결과가 억제되었다는 사실입니다. `entry`는 항목
+이름에 들어갈 수 있는 문자로 단계를 이어 붙이므로, `unidentifiedArchives[]`에 중첩 단계마다 요소 하나를 갖는
+`entryPath`가 생깁니다. JSON 스키마 41, 추가적 변경입니다. 문서 두 곳을 바로잡았습니다. 결함 일곱 가운데 넷은
+리뷰보다 오래되었고, R4와 R5는 그렇지 않습니다.
+
+**이유.** 렌더러마다 JSON이 구별하던 상태를 하나씩 버리고 있었습니다.
+
+- `--explain`은 수정 상태를 찍지 않았습니다. Red Hat이 고치지 않겠다고 표시한 finding, 아직 수정이 나오지
+  않은 finding, 어떤 소스도 수정을 기록하지 않은 finding, 판정되지 않은 finding이 모두 "fixed -"와 "with no
+  fixed version recorded"로 읽혔습니다. JSON `fixState`, 표의 FIXED IN 칸, SARIF는 이들을 구별했습니다. rhel9
+  SBOM에서 REDHAT-CVE-2021-45078(wont-fix)과 REDHAT-CVE-2025-11082(not-fixed)는 둘 다 exit 1이었고 어느 쪽인지
+  말하지 않았습니다.
+- `--fail-on-eol`을 준 `--explain`은 지원이 끝난 대상에서 exit 1로 끝나면서 어느 스트림에도 이유를 밝히지
+  않았습니다. Debian 11 SBOM에서 게이트가 있으면 exit 1, 없으면 0이었고, stderr에는 `scanned` 줄만
+  있었습니다.
+- 권고 하나에 걸린 한 패키지의 설치 두 개가 똑같은 `--explain` 블록 두 개와 똑같은 표 행 두 개로
+  찍혔습니다(`a!b/app.jar`와 `plain/app.jar`의 commons-text 1.9). 어느 파일을 고쳐야 하는지 알려 주는 것이
+  없었습니다.
+- VEX `not_affected` 진술이나 무시 규칙이 억제한 SARIF 결과는 패키지가 영향을 받지 않는다는 근거 옆에서
+  "<id> affects <pkg> ... Fixed in X."라고 읽혔습니다.
+- `unidentifiedArchives[].entry`는 중첩 단계를 `!`로 이어 붙이는데, zip 항목 이름에도 이 문자가 들어갈 수
+  있습니다. `a.jar!b.jar`라는 이름의 항목과 중첩된 `a.jar` 안의 `b.jar`가 둘 다 `a.jar!b.jar`로 읽혔습니다.
+  entry-bang 레이아웃에서 레코드 네 개 중 두 개가 똑같았습니다.
+- README의 `--list-all-pkgs` 예시는 게이트 없는 단독 명령이었습니다. 그 위의 CI 명령 대신 복사하면 exit 1과
+  exit 2가 0이 되었습니다(보관된 이미지 둘, 두 언어 모두).
+- 비교 페이지와 운영 범위 페이지, 워크플로 주석 두 곳이 대상 26개, 그중 trivy 18개(또는 25개)라고 적고
+  있었습니다. `.github/scanner-diff-targets.json`에는 30개가 있고 그중 22개가 trivy를 돌립니다.
+
+**규칙.**
+
+1. 수정이 없는 finding은 `--explain`에 `fix: <fixState>: <sentence>`를 담습니다. JSON의 단어와 SARIF의
+   문장입니다. 수정이 있는 finding에는 줄이 생기지 않습니다.
+2. 표가 찍는 지원 종료 줄(D87)은, 표가 그것을 찍을 때마다 게이트와 상관없이 `note: EOL: ...`로 stderr에
+   갑니다(`report.ExplainEOLNote`). stdout에는 설명만 남습니다.
+3. `--explain`은 파일마다 `location:` 줄 하나를 찍고, JSON의 `locations[]`가 담고 있으면 설치 경로, 소유자,
+   레이어를 붙입니다. 문서가 파일을 이름 붙이지 않은 SBOM 컴포넌트는 자리 표시 경로 `sbom`을 가지며
+   (`pkgmeta.SBOMLocation`, JSON이 쓰는 경로), 아무도 열 수 없는 경로이므로 줄을 얻지 않습니다. 표는 열을
+   그대로 두고 위치를 찍지 않으며(D162), 아래에 몇 행이 다른 행을 그대로 되풀이하는지
+   말합니다. 그 행들은 위치나 아키텍처처럼 표가 찍지 않는 것만 다른 발견이며, `--explain`과
+   `--output json`이 서로 구별합니다. 칸에 개수를 붙이는 방법은 택하지 않았습니다. PACKAGE나 ADVISORY 열이 넓어지고, 행을 합치면 표의
+   행 수가 `summary.findings`와 달라지기 때문입니다. 패키지가 아키텍처를 밝히면 `--explain`은 패키지 줄
+   다음에 `arch:` 줄을 찍습니다(`pkgmeta.Package.Arch`: 패키지 데이터베이스의 값, 또는 SBOM purl의 `arch`
+   한정자). 안내 문구의 첫 문장 "the same package and advisory at more than one location"은 SBOM이 `arch=amd64`와
+   `arch=i386`으로 나열한 deb 하나에 대해 틀렸습니다. 두 발견을 구별할 위치가 없었고, `--explain` 블록도
+   같았습니다(이 항목의 리뷰, 2026-12-14).
+4. 억제된 SARIF 결과의 메시지는 권고, 패키지(D8/D95 연결 포함), 대상을 이름 붙이고, D171의 waived 절을
+   유지하며, "is suppressed by <vex|ignore-file> and not counted toward the verdict: <reason>"이라고 말합니다.
+   수정은 이름 붙이지 않습니다. ruleId, level, locations, partialFingerprints, `suppressions[]`는 바이트 단위로
+   같습니다. 리뷰어의 npm SBOM으로 비교했고, 억제된 결과 두 개의 `message.text`만 다릅니다.
+5. jar 리더는 중첩 단계를 위치 문자열에서 되살리지 않고 목록으로 재귀를 따라 내려보내며, 보고서는 이를
+   `entryPath`로 씁니다. `entry`가 있을 때에만 있습니다. 목록은 항목 문자열 다음으로 단계를 기준으로 정렬하므로,
+   그런 두 단위가 아카이브에 저장된 순서대로 정렬되지 않습니다.
+6. README의 `--list-all-pkgs` 예시는 그 페이지의 CI 명령에 플래그를 더한 것이므로 게이트가 남습니다. 비교
+   페이지, 운영 범위 페이지, 워크플로 주석은 대상 30개, 그중 trivy 22개라고 적습니다. 다른 곳의 날짜가 붙은
+   개수는 기록으로 남겨 둡니다.
+
+**측정.** 리뷰어의 입력에서 각 결함은 db37d0c3 바이너리로 재현되었고 이 바이너리로는 사라졌으며, 종료 코드는
+바뀌지 않았습니다. 이전 리뷰 세트의 OCI 레이아웃 82개를 두 바이너리로 JSON, 표, SARIF로 스캔한 결과 종료
+코드는 그대로였고(0이 36개, 1이 24개, 2가 22개), 차이는 `schemaVersion` 40에서 41로 바뀐 것뿐입니다. 그
+레이아웃 가운데 중첩된 식별 불가 항목이나 되풀이되는 행을 가진 것은 없습니다.
+
+**그대로인 것.** `entry`는 전과 같습니다. 패키지 위치(`locations[].path`, `archive.jar!nested.jar`)는 바뀌지
+않습니다. 표의 열, 그리고 이어 붙인 `entry`를 여전히 찍는 표와 SARIF의 식별 불가 줄도 그대로입니다. SARIF의
+요약 알림도 그대로입니다.
+
+**만들지 않은 것.** 패키지 위치의 구조화된 중첩 형식. 같은 모호함이 거기 남아 있습니다. `a.jar!b.jar`라는
+이름의 항목 안의 Maven 패키지와 `a.jar` 안의 `b.jar`에 있는 패키지는 위치 문자열 하나를 함께 가지며, 매처의
+위치 키, VEX 경로 범위, SARIF의 위치가 모두 그 문자열을 읽으므로 두 설치가 하나로 다뤄질 수 있습니다. 고치려면
+`pkgmeta.Location`에 단계를 두고 스트림 리더의 JSON 전달, 매처의 키, JSON 보고서, SARIF를 거쳐야 하며, 두 번째
+스키마 변경이 됩니다. 그 밖에 만들지 않은 것은 표의 요약 줄이 담는 억제 개수를 SARIF 요약 알림에 넣는 것,
+그리고 억제된 결과 메시지의 D108 교차 매핑 절과 D110 동결 절입니다.
+
+**테스트.** `internal/scancmd`의 `TestRun_UnidentifiedEntryPathTellsNestingFromAName`(이미지, 디렉터리, jar
+대상), `TestRun_ExplainStatesTheFixState`, `TestRun_ExplainSaysTheTargetIsEndOfLife`,
+`TestRun_TwoInstallsOfOnePackageAreToldApart`, `TestRun_SARIFSuppressedResultSaysItIsWaived`,
+`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder`, `TestRun_ExplainTellsTwoArchitecturesApart`(CycloneDX
+SBOM 하나에 `arch=amd64`와 `arch=i386`으로 있는 zlib1g)이며, 각각 고치기 전 코드에서 빨갛습니다. 그리고 `jar`와
+`report`의 단위 테스트입니다. 변이 스물세 개 가운데 스물둘을 잡고, 하나는 진짜 동치입니다(`below`가 제자리에
+덧붙이는 것: 순회는 깊이 우선이고 `skip`은 기록하는 단계를 복사합니다). 코드에 그렇게 적었습니다. 기존 기대값
+가운데 바뀐 것은 `schemaVersion` 고정값 40에서 41과 골든 파일, 그리고 되풀이 행 안내
+문구의 기대값뿐입니다.
+
 ## 6. 벤치마킹 노트
 
 기존 도구에서 가져온 설계 요소와, 남겨둔 것.

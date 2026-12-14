@@ -159,6 +159,12 @@ type SourcePackage struct {
 	Version string
 }
 
+// SBOMLocation is the Path an SBOM cataloger gives a component its document
+// names no file for: the location is the SBOM itself, not a file in the
+// target. The JSON report writes it as is (locations[].path "sbom"); --explain
+// prints no location line for it, because it is not a file anyone can open.
+const SBOMLocation = "sbom"
+
 type Location struct {
 	Path        string
 	LayerDigest string // empty outside image scans
@@ -167,8 +173,9 @@ type Location struct {
 	// package-lock.json that recorded it. The package's Name is its registry
 	// identity (what advisories are written against); this is the one place
 	// the install name survives. The JSON report carries it as
-	// locations[].install and the matcher's location key orders on it; the
-	// table, --explain and SARIF print no locations at all today. Empty when
+	// locations[].install and the matcher's location key orders on it;
+	// --explain prints it on the package's location line, and the table and
+	// SARIF print none of it. Empty when
 	// the file at Path is the package itself.
 	Install string
 	// OwnedBy is the OS package whose file list names Path (D162): the RPM,

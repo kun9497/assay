@@ -734,7 +734,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenUnidentified += res.Stats.SkippedNoVersion
 		for _, u := range res.Unidentified {
 			mavenUnidentifiedList = append(mavenUnidentifiedList, report.UnidentifiedArchive{
-				Path: p, Entry: u.Entry, Reason: u.Reason, LayerDigest: layerOf[p]})
+				Path: p, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, LayerDigest: layerOf[p]})
 		}
 	}
 	sort.Strings(linkedJars)

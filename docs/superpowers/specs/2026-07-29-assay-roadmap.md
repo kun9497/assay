@@ -12562,6 +12562,104 @@ test that holds them. Six more, after the review of this branch, are caught too:
 check disabled, and the stderr line's call, its names, its escaping, its cap of ten and its
 remainder each removed.
 
+### D201 — the renderers state what the JSON states
+
+**Decision (2026-12-14, on the Codex review of db37d0c3, R4 to R6, and the review of 78af9b56,
+N-OUT-1, -2, -3 and -5).** `--explain`, the table and SARIF now say what the JSON report already
+carries: a finding's fix state, the target's end-of-life line, each file a package was read
+from, and that a suppressed result is suppressed. `unidentifiedArchives[]` gains `entryPath`, one
+element per nesting level, because `entry` joins the levels with a character an entry's name may
+hold. JSON schema 41, additive. Two documents are corrected. Four of the seven defects are older
+than the review; R4 and R5 are not.
+
+**Why.** Each renderer had dropped a state the JSON told apart.
+
+- `--explain` printed no fix state. A finding Red Hat marks will-not-fix, one with no fix
+  published yet, one no source records a fix for and an undetermined one all read "fixed -" and
+  "with no fixed version recorded", while JSON `fixState`, the table's FIXED IN cell and SARIF
+  told them apart. On the rhel9 SBOM, REDHAT-CVE-2021-45078 (wont-fix) and REDHAT-CVE-2025-11082
+  (not-fixed) both exited 1 and neither said which.
+- `--explain` with `--fail-on-eol` exited 1 on an end-of-life target and named no reason on
+  either stream. On a Debian 11 SBOM it exited 1 with the gate and 0 without, and stderr held
+  only the `scanned` line.
+- Two installs of one package with one advisory printed as two identical `--explain` blocks and
+  two identical table rows (commons-text 1.9 in `a!b/app.jar` and in `plain/app.jar`), with
+  nothing to say which file to fix.
+- A SARIF result suppressed by a VEX `not_affected` statement or an ignore rule read "<id>
+  affects <pkg> ... Fixed in X." beside a justification saying the package is not affected.
+- `unidentifiedArchives[].entry` joins nesting levels with `!`, which a zip entry's name may
+  itself contain. An entry named `a.jar!b.jar` and a `b.jar` inside a nested `a.jar` both read
+  `a.jar!b.jar`: in the entry-bang layout two of the four records were identical.
+- The README's `--list-all-pkgs` example was a bare command. Copied over the CI command above
+  it, it turned exit 1 and exit 2 into 0 (two archived images, in both languages).
+- The comparison and operating-envelope pages and two workflow comments said 26 targets, 18 of
+  them with trivy (or 25). `.github/scanner-diff-targets.json` holds 30, 22 with trivy.
+
+**The rule.**
+
+1. A finding with no fix carries `fix: <fixState>: <sentence>` on `--explain`: the JSON's word
+   and SARIF's sentence. A fixed finding gains no line.
+2. The end-of-life line the table prints (D87) goes to stderr as `note: EOL: ...` whenever the
+   table would print it, gate or not (`report.ExplainEOLNote`). stdout stays the explanation
+   alone.
+3. `--explain` prints one `location:` line per file, with the install path, the owner and the
+   layer where JSON's `locations[]` holds them. An SBOM component whose document names no file
+   carries the placeholder path `sbom` (`pkgmeta.SBOMLocation`, the path the JSON writes) and
+   gets no line, because no one can open it. The table keeps its columns and prints no locations
+   (D162), and says beneath it how many rows repeat another exactly: findings that differ only
+   in what the table does not print, such as location or architecture, which `--explain` and
+   `--output json` tell apart. A count suffix in a cell was not taken: it widens the PACKAGE or ADVISORY column, and
+   collapsing the rows would make the table's row count differ from `summary.findings`.
+   `--explain` prints an `arch:` line after the package line when the package states an
+   architecture (`pkgmeta.Package.Arch`: the package database's, or an SBOM purl's `arch`
+   qualifier). The first wording of the note, "the same package and advisory at more than one
+   location", was false for one deb an SBOM lists at `arch=amd64` and `arch=i386`: no location
+   tells those two apart, and their `--explain` blocks were identical (review of this entry,
+   2026-12-14).
+4. A suppressed SARIF result's message names the advisory, the package (with the D8/D95 join)
+   and the target, keeps D171's waived clause, and says it "is suppressed by <vex|ignore-file>
+   and not counted toward the verdict: <reason>". It names no fix. ruleId, level, locations,
+   partialFingerprints and `suppressions[]` are byte-identical, diffed on the reviewer's npm
+   SBOM: the two suppressed results' `message.text` are the only difference.
+5. The jar reader carries the nesting levels down its recursion as a list instead of recovering
+   them from the location string, and the report writes them as `entryPath`, present exactly
+   when `entry` is. The list orders by the levels after the entry string, so two such units no
+   longer sort by the order the archive stored them.
+6. The README's `--list-all-pkgs` example is the page's CI command with the flag added, so its
+   gates stay. The comparison and operating-envelope pages and the workflow comments give 30
+   targets, 22 with trivy; dated counts elsewhere are left as history.
+
+**Measured.** On the reviewer's inputs each defect reproduced with the db37d0c3 binary and is
+gone with this one, with unchanged exit codes. 82 OCI layouts from earlier review sets scanned
+to JSON, the table and SARIF with both binaries: exit codes unchanged (36 at 0, 24 at 1, 22 at
+2), and the only difference is `schemaVersion` 40 to 41. None of those layouts holds a nested
+unidentified entry or a repeated row.
+
+**What stays.** `entry` as it was. Package locations (`locations[].path`,
+`archive.jar!nested.jar`) are unchanged. The table's columns, and the table and SARIF
+unidentified lines, which still print the joined `entry`. SARIF's summary notification.
+
+**Not built.** A structured nesting form for package locations. The same ambiguity remains
+there: a Maven package in an entry named `a.jar!b.jar` and one in `b.jar` inside `a.jar` carry
+one location string, which the matcher's location key, VEX path scoping and SARIF's location
+all read, so the two installs may be treated as one. A fix needs the levels on
+`pkgmeta.Location`, through the stream reader's JSON hand-off, the matcher's key, the JSON
+report and SARIF: a second schema change. Also not built: a suppressed count in SARIF's summary
+notification, which the table's summary line carries; and the D108 cross-mapped and D110 frozen
+clauses in a suppressed result's message.
+
+**Tests.** `TestRun_UnidentifiedEntryPathTellsNestingFromAName` (image, directory and jar
+targets), `TestRun_ExplainStatesTheFixState`, `TestRun_ExplainSaysTheTargetIsEndOfLife`,
+`TestRun_TwoInstallsOfOnePackageAreToldApart`, `TestRun_SARIFSuppressedResultSaysItIsWaived`,
+`TestRun_ExplainPrintsNoLocationForTheSBOMPlaceholder` and
+`TestRun_ExplainTellsTwoArchitecturesApart` (zlib1g at `arch=amd64` and `arch=i386` in one
+CycloneDX SBOM) in `internal/scancmd`, each red on the code before it, and unit tests in `jar`
+and `report`. Twenty-three mutations: twenty-two caught,
+and one true equivalent (`below` appending in place: the walk is depth-first and `skip` copies
+the levels it records), said so in the code. Only the `schemaVersion` pins changed among
+existing expectations, 40 to 41, and the golden file, and the expected wording of the repeated-row
+note.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

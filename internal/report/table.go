@@ -212,6 +212,13 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		// owed to every frozen key in the coverage whether or not any row
 		// earned it (D111), so both are printed after this switch.
 		noFix := map[advisory.FixState]bool{}
+		// repeats counts rows identical to one already written: one package
+		// and advisory at two locations is two findings, and the table,
+		// which prints no locations (D162), showed them as two rows nothing
+		// told apart (Codex review of 78af9b56, N-OUT-3). The columns stay;
+		// a line below says so and where the locations are.
+		written := map[string]bool{}
+		repeats := 0
 		for _, f := range res.Findings {
 			fixed := f.FixToUpgradeTo()
 			if fixed == "" {
@@ -283,9 +290,14 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 					}
 				}
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				name, f.Package.Version, fixed, ecosystemCell(f),
 				advisoryID, sev, aliases)
+			if written[row] {
+				repeats++
+			}
+			written[row] = true
+			io.WriteString(tw, row)
 			bands = append(bands, f.Severity)
 		}
 		if err := tw.Flush(); err != nil {
@@ -307,6 +319,18 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		}
 		if disagreement {
 			fmt.Fprintf(w, "%s sources disagree on severity; see --explain <id> for the detail\n", disagreementMarker)
+		}
+		if repeats > 0 {
+			verb := "row repeats"
+			if repeats != 1 {
+				verb = "rows repeat"
+			}
+			// Worded as what is true of every repeat: the rows are findings
+			// that differ only in columns the table lacks. "The same package
+			// at more than one location" was false for one deb listed at two
+			// architectures in an SBOM, which has no location at all.
+			fmt.Fprintf(w, "%d %s another row exactly: findings that differ only in what the table does not print, "+
+				"such as location or architecture; --explain <id> or --output json tells them apart\n", repeats, verb)
 		}
 		if len(enrichedBy) > 0 {
 			// Sorted, so two runs over one result agree even though the order

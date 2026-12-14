@@ -681,7 +681,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		prov.Target.SHA256 = a.SHA256
 		for _, u := range a.Unidentified {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
 		inventory, cat = pkgmeta.Target{Packages: a.Packages}, a.Stats
@@ -698,7 +698,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		inventory, cat, manifests = t, stats, mf
 		for _, u := range mf.UnidentifiedArchives {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
 		}
 		for _, m := range mf.Read {
 			prov.Target.Manifests = append(prov.Target.Manifests,
@@ -968,6 +968,11 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 				"warning: %d package(s) not evaluated and %d check(s) incomplete - this scan is NOT complete\n",
 				sum.NotEvaluated, sum.IncompleteChecks)
 		}
+		// D87's line, which every other renderer shows whether or not
+		// --fail-on-eol was given, on stderr for the reason the warning
+		// above is: the target's state, said beside the one finding. Under
+		// the gate it is the reason for the exit code (N-OUT-2).
+		report.ExplainEOLNote(stderr, eolStatus)
 	case opts.Output == "json":
 		sum, err = report.JSON(stdout, res, cat, manifests.Unread, eolStatus, cov)
 		if err != nil {

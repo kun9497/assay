@@ -358,6 +358,12 @@ type UnidentifiedArchive struct {
 	// Entry is the unit inside the archive, nesting levels joined by "!";
 	// absent when the unit is the archive itself.
 	Entry string `json:"entry,omitempty"`
+	// EntryPath (schema 41) is Entry one element per nesting level, each
+	// the entry's name verbatim; present exactly when Entry is. Entry
+	// cannot be split back into its levels, because "!" is a legal
+	// character in a zip entry's name: an entry named "a.jar!b.jar" and a
+	// b.jar inside a nested a.jar both read "a.jar!b.jar" there.
+	EntryPath []string `json:"entryPath,omitempty"`
 	// Reason is why: one of the jar reader's reason words.
 	Reason string `json:"reason"`
 	// LayerDigest is the image layer the archive is in; absent outside an
@@ -411,7 +417,10 @@ func UnidentifiedArchiveLines(us []UnidentifiedArchive) []string {
 	return out
 }
 
-// sortedUnidentified is the list in report order: by path, entry, reason.
+// sortedUnidentified is the list in report order: by path, entry, entry
+// path level by level, reason. Two units with one entry string and
+// different levels are told apart by the levels, so their order does not
+// depend on the order the archive stored them in.
 func sortedUnidentified(us []UnidentifiedArchive) []UnidentifiedArchive {
 	out := append([]UnidentifiedArchive{}, us...)
 	sort.Slice(out, func(i, j int) bool {
@@ -421,6 +430,9 @@ func sortedUnidentified(us []UnidentifiedArchive) []UnidentifiedArchive {
 		}
 		if a.Entry != b.Entry {
 			return a.Entry < b.Entry
+		}
+		if c := slices.Compare(a.EntryPath, b.EntryPath); c != 0 {
+			return c < 0
 		}
 		return a.Reason < b.Reason
 	})

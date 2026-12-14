@@ -2850,6 +2850,16 @@ replaced in between is reported with one file's packages and the other's hash. N
 detects a rewrite that keeps the size and restores the modification time. **Revisit when** a
 Go binary target's hash is used to tie a report to bytes, or the shape is reported.
 
+**A nested Maven package's location cannot tell nesting from a name.** Since D201
+`unidentifiedArchives[]` carries `entryPath`, but a package's `locations[].path` still joins
+the levels with `!` (`archive.jar!nested.jar`), and `!` is a legal character in a zip entry's
+name. A Maven package in an entry named `a.jar!b.jar` and one in `b.jar` inside a nested
+`a.jar` carry one location string; the matcher's location key, VEX path scoping and SARIF's
+location all read that string, so the two installs may be treated as one. A fix needs the
+levels on `pkgmeta.Location`, carried through the stream reader's JSON hand-off, the matcher's
+key, the JSON report and SARIF, and a schema change. **Revisit when** an archive with `!` in an
+entry name is reported, or a VEX path statement is written against a nested jar.
+
 ---
 
 ## Assumptions

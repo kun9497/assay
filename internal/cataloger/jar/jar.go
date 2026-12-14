@@ -99,6 +99,12 @@ type Unidentified struct {
 	// Entry is the unit inside it, each nesting level joined by the
 	// location separator; empty when the unit is the archive itself.
 	Entry string
+	// EntryPath is Entry one element per nesting level, each the entry's
+	// name as the archive at that level spells it; nil exactly when Entry
+	// is empty. Entry alone is ambiguous: a zip entry may itself be named
+	// "a.jar!b.jar", which joins to the string a b.jar nested inside a.jar
+	// does (Codex review of db37d0c3, R5).
+	EntryPath []string
 	// Reason is one of the Reason constants.
 	Reason string
 }
@@ -216,7 +222,7 @@ func ReadOpen(f File, path string) (Archive, error) {
 	}
 
 	p := newParser(path)
-	if err := p.parseArchive(zr, path, 0); err != nil {
+	if err := p.parseArchive(zr, path, nil, 0); err != nil {
 		// The budget ran out. Nothing of what was read is returned: a
 		// partial inventory of an archive is the silent-partial shape every
 		// other refusal here exists to avoid (D112's own reasoning for exit 2
@@ -257,13 +263,29 @@ func ReadOpen(f File, path string) (Archive, error) {
 	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sum}, nil
 }
 
-// skip counts one unit the reader could not name and records which: at is
-// the unit's location, the archive's path or that path, the separator and
-// the entry.
-func (p *parser) skip(at, reason string) {
+// skip counts one unit the reader could not name and records which: levels
+// is the unit's entry name at each nesting level below the archive, empty
+// for the archive itself. The levels are carried down the recursion rather
+// than recovered from the location string, which cannot be split: the
+// separator is a legal character in an entry's name.
+func (p *parser) skip(levels []string, reason string) {
 	p.stats.SkippedNoVersion++
-	entry := strings.TrimPrefix(strings.TrimPrefix(at, p.path), jarLocationSeparator)
-	p.unid = append(p.unid, Unidentified{Path: p.path, Entry: entry, Reason: reason})
+	u := Unidentified{Path: p.path, Reason: reason}
+	if len(levels) > 0 {
+		u.Entry = strings.Join(levels, jarLocationSeparator)
+		u.EntryPath = append([]string(nil), levels...)
+	}
+	p.unid = append(p.unid, u)
+}
+
+// below is levels with name added as the next level down, in a slice of
+// its own: a sibling's levels never share the backing array. Appending to
+// levels in place is an equivalent mutation today (verified): the walk is
+// depth-first, so a sibling overwrites a shared slot only after the entry
+// before it is finished, and skip copies the levels it records. The copy
+// is kept so that equivalence does not rest on the order of the walk.
+func below(levels []string, name string) []string {
+	return append(append(make([]string, 0, len(levels)+1), levels...), name)
 }
 
 // parser is the state of one Parse call: what it has found, and how much it
@@ -315,17 +337,20 @@ func (e *budgetError) Unwrap() error { return e.err }
 // discovered in, so recursion and skip accounting stay deterministic on their
 // own before that sort ever runs.
 //
+// levels is the same path as location, one entry name per level below the
+// archive Parse opened (nil at the top): what an unidentified unit is named by.
+//
 // The only error returned is the budget's; it stops the walk at the entry
 // that spent the last of it, at whatever depth, and is returned unwrapped
 // up to Parse.
-func (p *parser) parseArchive(zr *zip.Reader, location string, depth int) error {
+func (p *parser) parseArchive(zr *zip.Reader, location string, levels []string, depth int) error {
 	sawPomProperties := false
 
 	for _, f := range zr.File {
 		switch {
 		case isPomProperties(f.Name):
 			sawPomProperties = true
-			if err := p.addComponent(f, location); err != nil {
+			if err := p.addComponent(f, location, levels); err != nil {
 				return err
 			}
 
@@ -335,7 +360,7 @@ func (p *parser) parseArchive(zr *zip.Reader, location string, depth int) error 
 			// falls out naturally here, since this switch processes every
 			// entry regardless of whether this call ever sets
 			// sawPomProperties.
-			if err := p.recurseIntoNested(f, location, depth); err != nil {
+			if err := p.recurseIntoNested(f, location, levels, depth); err != nil {
 				return err
 			}
 		}
@@ -348,7 +373,7 @@ func (p *parser) parseArchive(zr *zip.Reader, location string, depth int) error 
 		// out to hold nothing recognizable must look different in Stats from
 		// one that was never opened.
 		p.stats.Components++
-		p.skip(location, ReasonNoPomProperties)
+		p.skip(levels, ReasonNoPomProperties)
 	}
 	return nil
 }
@@ -368,7 +393,7 @@ func (p *parser) parseArchive(zr *zip.Reader, location string, depth int) error 
 // "sawPomProperties == false" skip if it turns out to hold none) — counting
 // the entry a second time here would double it against what its contents
 // already contribute.
-func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) error {
+func (p *parser) recurseIntoNested(f *zip.File, location string, levels []string, depth int) error {
 	if depth+1 > maxNestedDepth {
 		// f.Name is one level past maxNestedDepth from location — named in
 		// this comment rather than in Stats because cyclonedx.Stats (D70's
@@ -376,7 +401,7 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		// the count itself is what reaches the report. (Since D196 the
 		// entry is named beside the count: parser.skip.)
 		p.stats.Components++
-		p.skip(location+jarLocationSeparator+f.Name, ReasonNestedTooDeep)
+		p.skip(below(levels, f.Name), ReasonNestedTooDeep)
 		return nil
 	}
 
@@ -392,17 +417,17 @@ func (p *parser) recurseIntoNested(f *zip.File, location string, depth int) erro
 		// treatment as a nested archive with no pom.properties, because from
 		// here nothing more can be said about what it contains.
 		p.stats.Components++
-		p.skip(location+jarLocationSeparator+f.Name, ReasonNestedUnreadable)
+		p.skip(below(levels, f.Name), ReasonNestedUnreadable)
 		return nil
 	}
 
-	return p.nestedFrom(data, f.Name, location, depth)
+	return p.nestedFrom(data, f.Name, location, levels, depth)
 }
 
 // nestedFrom reads a nested archive from its bytes, already bounded and
 // charged by whoever read them. Shared with the stream reader (D193), so a
 // nested jar is judged by one rule whichever way the outer one was read.
-func (p *parser) nestedFrom(data []byte, name, location string, depth int) error {
+func (p *parser) nestedFrom(data []byte, name, location string, levels []string, depth int) error {
 	// The same wholeness check as the outer archive: a damaged nested jar
 	// whose own last entry is a stored jar would otherwise be read as that
 	// one, and its own identity lost without a count.
@@ -410,17 +435,17 @@ func (p *parser) nestedFrom(data []byte, name, location string, depth int) error
 	if err != nil {
 		// name ends .jar or .war but is not actually a readable, whole zip.
 		p.stats.Components++
-		p.skip(location+jarLocationSeparator+name, ReasonNestedUnreadable)
+		p.skip(below(levels, name), ReasonNestedUnreadable)
 		return nil
 	}
 
-	return p.parseArchive(nested, location+jarLocationSeparator+name, depth+1)
+	return p.parseArchive(nested, location+jarLocationSeparator+name, below(levels, name), depth+1)
 }
 
 // addComponent reads one META-INF/maven/*/*/pom.properties entry and, if it
 // carries all three required keys, appends the Maven component it names.
 // Only the budget's error is returned; every other failure is a counted skip.
-func (p *parser) addComponent(f *zip.File, location string) error {
+func (p *parser) addComponent(f *zip.File, location string, levels []string) error {
 	p.stats.Components++
 
 	data, err := p.readEntry(f, location)
@@ -432,18 +457,18 @@ func (p *parser) addComponent(f *zip.File, location string) error {
 		// Unreadable or larger than the cap: the identity cannot be trusted,
 		// so this is a skip rather than a guess — the same rule a missing key
 		// gets below.
-		p.skip(location+jarLocationSeparator+f.Name, ReasonPomUnreadable)
+		p.skip(below(levels, f.Name), ReasonPomUnreadable)
 		return nil
 	}
 
-	p.componentFrom(data, location, f.Name)
+	p.componentFrom(data, location, levels, f.Name)
 	return nil
 }
 
 // componentFrom is addComponent after the read: the identity one
 // pom.properties' bytes state, or a counted skip. The caller has counted
 // the component. Shared with the stream reader (D193).
-func (p *parser) componentFrom(data []byte, location, entry string) {
+func (p *parser) componentFrom(data []byte, location string, levels []string, entry string) {
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -452,7 +477,7 @@ func (p *parser) componentFrom(data []byte, location, entry string) {
 		// refused file returns a nil map, so the missing-key skip below
 		// counts it the same. It is kept so the refusal does not rest on
 		// that. Since D196 it also says which of the two it was.)
-		p.skip(location+jarLocationSeparator+entry, ReasonPomInvalid)
+		p.skip(below(levels, entry), ReasonPomInvalid)
 		return
 	}
 	groupID := props["groupId"]
@@ -462,7 +487,7 @@ func (p *parser) componentFrom(data []byte, location, entry string) {
 		// D70: never partially guess an identity from two of the three keys.
 		// A pom.properties missing one is counted and skipped, not patched
 		// with a fabricated value.
-		p.skip(location+jarLocationSeparator+entry, ReasonPomIncomplete)
+		p.skip(below(levels, entry), ReasonPomIncomplete)
 		return
 	}
 

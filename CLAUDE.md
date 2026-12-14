@@ -178,7 +178,21 @@ the scan counted and could not name, with one of six reasons (schema 39). Since 
 advised fix is the lowest version the matcher's own range test clears against every entry
 of every record sharing an identifier with the finding (`settleAdvice`, `fixCheck`), and a
 finding whose shown fix no such version backs carries `FixUnverified` (`fixUnverified`,
-schema 40); a notice's rows merge order-free (`coalesceAffected`). Findings
+schema 40); a notice's rows merge order-free (`coalesceAffected`); a Go finding whose advice
+is kept to its own release line while the record still holds that version is marked the same
+way. Since the second Codex review (2026-12-14): a directory or jar scan reads each manifest
+once, packages, counts, names and hash from one handle, and a jar that changes while read is
+unread (D196 revised, `jar.ReadOpen`); `db build` refuses a malformed Alpine secdb entry and
+records the packages each secdb file names, and `db push` refuses a candidate that lost such
+a file or more than 5% of its EPSS or KEV ratings (D190 revised, `store.CountFell`, push
+only: the operator's override is the remedy for a real upstream change); a Photon, Amazon or
+Azure Linux document that names another release than its URL's fails the build (D199); a
+lockfile holding none of its format's containers is unread, a `deps.json` library of no
+known type or a Composer entry naming nothing is counted, and an OS record with no version
+is one skip named on stderr (D200); `--explain` states the fix state, the EOL line, each
+location and the architecture, a suppressed SARIF result says it is suppressed, and
+`unidentifiedArchives[].entryPath` gives an entry one element per nesting level (D201,
+schema 41). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

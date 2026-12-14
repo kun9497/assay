@@ -609,7 +609,7 @@ const (
 // exactly that reason — SPDX has no trustworthy per-component fallback the
 // way CycloneDX's component.Version field is.
 func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
-	loc := []pkgmeta.Location{{Path: "sbom"}}
+	loc := []pkgmeta.Location{{Path: pkgmeta.SBOMLocation}}
 
 	switch p.Type {
 	case "apk", "rpm", "deb", "alpm":
