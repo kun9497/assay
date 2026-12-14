@@ -11649,18 +11649,30 @@ was present at all had no floor.
    element and its `pkg`, as encoding/json matches a key to a field, and exactly for `secfixes`
    versions, which decode into a map. Either failure stops the build, naming the file and
    `ALPINE_SECDB_ENABLE=0`.
-3. *Each file read is recorded.* `Provenance.SecDBFiles` holds each file and its fix pairs,
-   counted within that file (additive Meta JSON, no schema bump). A file served empty is
-   recorded at zero, a 404 not at all. The build prints how many files it recorded.
+3. *Each file read is recorded.* `Provenance.SecDBFiles` holds each file and the distinct
+   packages it names, counted within that file (additive Meta JSON, no schema bump; the JSON key
+   `secdb_files` and the annotation name are unchanged, and their values are package counts). A
+   file served empty is recorded at zero, a 404 not at all. The build prints how many files it
+   recorded.
 4. *`db push` holds the candidate to the published record.* The annotation
    `dev.assay.secdb-files` is always written. A candidate that did not read a file the published
-   build read, or whose pairs in it fell by more than ceil(5%) (`store.CountFell`; any fall to
-   zero), is refused unless `--force` is given. A file the candidate did not read, of a release
-   whose key `Alpine:<release>` the candidate carries frozen (D110), is not compared: the archive
-   stopped serving that release, the build did not ask secdb for it, and the key's records are
-   the seed's. The 5% is measured: between the 2026-12-07 and 2026-12-14 copies, v3.25's
-   community file lost 95 pairs (dotnet11-runtime's history trimmed from 11 versions to 1) and
-   gained 103, the largest removal seen at 1.2% of 7,656, and no file's count fell net.
+   build read, or that names fewer packages in it by more than ceil(5%) (`store.CountFell`; any
+   fall to zero), is refused unless `--force` is given. A key the candidate carries frozen (D110)
+   is not excused. A key frozen at entry level is still served and its secdb files are still
+   asked for, and the first version of this revision, which exempted a frozen key's files, let
+   such a lost file through.
+
+   Packages are counted, not fix pairs, which the first version counted. secdb trims the history
+   of one large package on its own: between the 2026-12-07 and 2026-12-14 copies,
+   dotnet11-runtime went from 11 versions to 1. Trimming qt6-qtwebengine, xen or firefox-esr that
+   way takes 6-9% of a real file's pairs, past the tolerance, so the nightly would have been
+   refused on healthy data. A trim leaves the packages a file names where they were, and every
+   loss this guard is for (`"packages":[null]`, a file emptied or replaced, a 404) takes them to
+   none. Measured on 2026-12-14, the 47 files name 10,451 packages, v3.25's main and community
+   files 304 and 523. Between the 2026-12-07 and 2026-12-14 copies, v3.25's community file went
+   from 521 to 523 packages and the other three files with a copy from then (v3.25/main and
+   v3.19's two) did not change; across the 47 files with hours between copies, no package left a
+   file.
 5. *EPSS and KEV may still shrink at push, by no more than ceil(5%).* Across the 12 published
    artifacts kept from 2026-10-29 to 2026-12-14, EPSS went 396,966 to 426,203 and KEV 1,762 to
    1,826 without falling once.
@@ -11676,14 +11688,15 @@ What stays: v3.2's community file still builds as not published, and so does a 4
 earlier build read, since the build has no baseline to tell the two apart; v3.3's empty list
 builds and is recorded at zero. The per-release zero-pair and one-fifth-absent guards, and every
 earlier push guard, are unchanged. The first revision's "not built" is now built for a file that
-is gone and for a fall beyond 5%; a smaller shrink still passes. The JSON scan report,
-`db status --output json` and `schemaVersion` are unchanged.
+is gone and for a file that names more than 5% fewer packages; a smaller fall still passes. The
+JSON scan report, `db status --output json` and `schemaVersion` are unchanged.
 
 Not built: a `db build` that is not pushed does not see a lost file
-(`docs/deferred-decisions.md`). A key the build stopped covering without freezing it (D110's
-retired keys) is not excused, so its files are refused as not read until `--force`. The record
-is not carried forward with a frozen key, so once a candidate that froze a key is published, that
-release's files are no longer compared. The tolerance is one constant for both uses.
+(`docs/deferred-decisions.md`). A release the OSV archive stops covering, whether its key is
+carried frozen (D110) or retired, is refused once at push, its files reported as not read, until
+the operator publishes with `--force`; the published record then no longer holds those files,
+and they are not compared again. A file that keeps naming its packages and loses part of their
+fixes is not seen. The tolerance is one constant for both uses.
 
 ### D191 — an image scan names the language runtimes no OS package installed
 

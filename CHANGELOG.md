@@ -325,11 +325,14 @@ All notable changes to this project are documented here. The format follows
   - `db build` fails, naming the file and `ALPINE_SECDB_ENABLE=0`, when a secdb file's
     `packages` list holds a null, an empty object, a `pkg` with no name or no `secfixes`, or a
     version with no identifier, or when one of its objects repeats a key.
-  - Each file read and its fix-pair count is recorded in the database metadata
+  - Each file read and the number of packages it names is recorded in the database metadata
     (`providers.osv.secdb_files`) and in the artifact annotation `dev.assay.secdb-files`.
-    `db push` refuses a candidate that did not read a file the published build read, or whose
-    pairs in it fell by more than 5% (any fall to zero), unless `--force` is given. The files of
-    an Alpine key the candidate carries frozen (D110) are not compared.
+    `db push` refuses a candidate that did not read a file the published build read, or that
+    names more than 5% fewer packages in it (any fall to zero), unless `--force` is given.
+    Packages are counted rather than fix pairs because Alpine trims one large package's history
+    on its own, which takes 6-9% of a file's pairs. An Alpine key the candidate carries frozen
+    (D110) is held like any other, so a release the OSV archive stops covering is refused once
+    until `--force`.
   - `db push` refuses an EPSS or KEV count more than 5% below the published one.
   - `db build` does not compare its files with its seed's, so a lost file stops the publish and
     not the build. The JSON scan report, `db status --output json` and `schemaVersion` are
