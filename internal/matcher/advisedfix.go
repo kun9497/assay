@@ -17,8 +17,9 @@ type fixCheck struct {
 	aff       advisory.Affected
 	installed string
 	// lineFix is, for a Go record, the fix of the installed version's own
-	// release line where that is what the record advises (C8): the union
-	// the check holds still covers it, and it is clear all the same.
+	// release line where that is what the record advises (C8). The union
+	// the check holds still covers that version: the advice is kept to
+	// the line, and said to be unverified (settleAdvice).
 	lineFix string
 }
 
@@ -60,6 +61,20 @@ func checksByFinding(checks []fixCheck, group map[string]int) map[int][]fixCheck
 func settleAdvice(c version.Comparer, headline string, checks []fixCheck) (advised string, unverified bool) {
 	if headline == "" || c == nil {
 		return "", false
+	}
+	// C8: a Go record's advice is the fix on the installed version's own
+	// release line, and no other line's fix is put over it. But the record
+	// still holds that version, through the entry of another line, and a
+	// scan at it reports the same vulnerability again: cometbft 0.38.16
+	// was shown 0.38.17 with nothing beside it, and at 0.38.17 the finding
+	// was still there (second Codex review, 2026-12-14). The line's fix
+	// stays the advice and is said to be unverified. (lineFix is set only
+	// where the line's fix is not the record's own, which is where the
+	// record holds it: there is no case of it clearing to test for.)
+	for _, k := range checks {
+		if k.lineFix != "" {
+			return "", true
+		}
 	}
 	cands := []string{headline}
 	add := func(v string) {
@@ -105,9 +120,6 @@ func clearsAll(v string, checks []fixCheck) bool {
 	for _, k := range checks {
 		if n, err := k.cmp.Compare(v, k.installed); err != nil || n <= 0 {
 			return false
-		}
-		if k.lineFix != "" && v == k.lineFix {
-			continue
 		}
 		if hit, _, _, err := version.AffectsVersion(k.cmp, v, k.aff); err != nil || hit {
 			return false
