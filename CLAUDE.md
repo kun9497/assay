@@ -160,7 +160,10 @@ packages in Java archives from the layer stream (`jar.ReadStream`: forward over 
 headers, held to the central directory, nested archives by `Parse`'s rules); an archive with
 no `pom.properties` is counted not evaluated, one that cannot be read forward is listed
 unread (schema 37). Since D194 `--list-all-pkgs` adds `packages[]`, the inventory handed to
-the matcher, to the JSON report (opt-in, JSON only, schema 38). Findings
+the matcher, to the JSON report (opt-in, JSON only, schema 38). Since D195 the
+architecture gate (QA L4, D184) takes a system's CPU only from words that name one
+(`cpuArch`) and only from packages under the same ecosystem key: an `arch=all` component
+of another distribution had dropped every scoped Oracle, Chainguard or Wolfi record. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

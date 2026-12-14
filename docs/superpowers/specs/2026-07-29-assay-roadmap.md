@@ -11525,6 +11525,21 @@ two are matched by release, package name and CVE, and were any of the three spel
 differently every pair would look absent and the whole feed would be stored twice. Today
 0.6% are absent.
 
+**Revised 2026-12-14: a file is held to what it says it is (Codex review, R7).** A body that
+parsed was taken for the file. `null`, `{}` and `{"packages": null}` read as an empty file,
+a document whose `distroversion` was `v3.25` served at `/v3.21/` was stored as v3.21's fixes,
+and bytes after the document were ignored: each built without error, the supplement gone or
+another release's. A file must now be one JSON document with nothing after it, carry a
+`packages` list, and name the release and repository it was asked for; and each release the
+archive covers must yield at least one fix pair, where a release's only file answering 404
+had been "not published" and nothing more. Measured on the live feed the same day: 48
+requests for the 24 covered releases, 47 files, every one naming its own release and
+repository, one a legitimate empty list (v3.3 `community`), one not published (v3.2
+`community`), and no release without a pair. No upstream was seen serving a wrong file; this
+is the build refusing one if it does. Not built: `db push` does not compare a release's
+supplement with the published artifact's, so a supplement that shrinks without emptying is
+not caught there (its per-key guard allows a fifth).
+
 **What a reader sees.** A finding under an `ALPINE-SECDB-` id, whose summary says where it
 came from. Most are unrated at first, because NVD has no record of a reserved id either:
 under D17 they are reported, counted, and trip `--fail-on-unknown` and not `--fail-on <band>`.
@@ -11808,6 +11823,76 @@ uploaded.
 
 **Not built.** A CycloneDX or SPDX writer. That is a second output contract (spec version,
 bom-ref, how a skipped component is stated) and would be a rendering of the same array.
+
+### D195 — a system's architecture is read from CPU words, under its own ecosystem key
+
+**Decision (2026-12-14).** The matcher's architecture gate (QA 2026-12-03 L4, D184) takes a
+package's system architecture from two things only: the package's own architecture word,
+when that word names a CPU, and otherwise the one CPU the other packages under the same
+ecosystem key name. A word that names no CPU decides nothing, and a package under another
+key decides nothing. Where neither says, every architecture's record applies, as before.
+
+**Why.** Found by the Codex review of 2026-12-14 and reproduced. An SBOM holding a Wolfi
+`zlib` 1.2.13-r0 reported ten findings (four critical) and exit 1. Adding one unrelated
+component, Debian's `tzdata` with `arch=all`, left zlib with none: two of two components
+evaluated, nothing skipped, exit 0 under `--fail-on high --fail-on-incomplete`. An npm
+component with `arch=any` did the same. Two rules made it:
+
+- *Every word but a short list was a CPU.* `decisiveArch` excluded `noarch`, the source
+  words and 32-bit x86, and read anything else as the name of the system's CPU: `all`,
+  `any`, or whatever a generator wrote.
+- *One architecture for the whole inventory.* The first such word named the system for every
+  package, whatever distribution or ecosystem it belonged to. A record scoped to `x86_64` or
+  `aarch64` was then skipped for each package that did not state its own.
+
+The skip is silent by design, since a record for another architecture is inapplicable and
+not unevaluable. That is sound only while the architecture is known, and here it was
+guessed.
+
+**The rule.** `cpuArch` lists the words rpm, dpkg, apk and pacman write for one CPU family;
+`amd64`, `arm64`, `ppc64el` and `loong64` are read as their other spelling. The 32-bit x86
+words stay out of the list, because an x86_64 system installs them as multilib (the L4
+rule, unchanged). `inventoryArches` keeps one architecture per ecosystem key, and none for
+a key whose packages name two.
+
+**Reach, measured on the published database (sha256:4f6cea0a..., 2026-12-14).** Three
+families store an architecture scope, each on every entry: Chainguard (1,460,199 entries),
+Wolfi (352,054) and Oracle Linux (113,527). No other family's findings can be affected. An
+image scan was not affected through application packages: no application cataloger writes a
+package architecture. The inputs that were affected are SBOMs in which an Oracle,
+Chainguard or Wolfi package states no CPU of its own (`noarch`, or a purl with no `arch`)
+beside any component, of another key or its own, carrying a word the old rule took for a
+CPU and its records do not name: an Oracle Linux 9 `kernel-doc` went from 105 findings to
+none beside the same `tzdata`, and a Wolfi `zlib` lost its ten beside a Wolfi `busybox`
+written with `arch=all`. A package whose own word is such a word lost its findings alone.
+
+**Released versions.** The gate shipped in v0.20.0, so v0.20.0 to v0.21.2 have this defect
+for Oracle Linux with any database, and for Chainguard and Wolfi with a database published
+since 2026-12-11, when D184's scopes first reached the artifact. A binary older than
+v0.20.0 has no gate and applies every architecture's record. Until the fixed release, such
+an SBOM is scanned one distribution at a time, or the image is scanned in place of its SBOM.
+
+**Gives up, stated.** A package whose word is a CPU this list does not hold is treated as
+unstated and keeps every architecture's record: at worst a finding the vendor states for
+another architecture. An image whose OS packages name no CPU at all (every one `noarch`)
+keeps both architectures' records, although the scan knows the platform it pulled (D119);
+using the platform as the fallback was not built. A key naming two CPUs, as a merged SBOM
+of two images does, keeps both. A package the scan does not judge (a contradictory purl,
+conflicting OS evidence) names no system, and a purl stating `arch` twice states none.
+
+**Tests.** `TestMatch_D195_AnotherSystemsArchitectureDecidesNothing` drives `Match` over
+twenty inventories, `TestMatch_D195_AnotherReleaseIsAnotherSystem` holds the key against
+the distribution's family, and `TestDecisiveArch` holds the word list. Seventeen mutations
+at first: fifteen caught, and the two survivors were rules this change had added without a
+need, which were removed.
+
+**What the branch review changed.** The first build let a package the scan refuses to judge
+still name its key's system: a purl stating `arch` twice put its first value there, and a
+neighbour lost half its findings, a different half on the other order. The tests could not
+tell the ecosystem key from the package format or from the distribution's family, since
+every other-system row differed in all three. The text said an older binary does not avoid
+the defect, which is true only from v0.20.0, and described the affected inputs as mixed
+ones only.
 
 ## 6. Benchmarking notes
 
