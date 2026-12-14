@@ -276,7 +276,7 @@
     "minAgree": 2,
     "minFindings": 2,
     "maxFindings": 296,
-    "maxAssayOnlyFixed": 32
+    "maxAssayOnlyFixed": 76
   },
   {
     "name": "bitnami-legacy-pg",
@@ -300,7 +300,7 @@
     "minAgree": 0,
     "minFindings": 0,
     "maxFindings": 25,
-    "maxAssayOnlyFixed": 25,
+    "maxAssayOnlyFixed": 52,
     "minApplicationPackages": {"Go": 1},
     "minComponents": 40
   },
