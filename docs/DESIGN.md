@@ -1222,6 +1222,9 @@ exited 0 while 24 findings went unmentioned.
 - [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
       measured 2026-12-11 and not built: it reaches 16 of 43 `(devel)` binaries, and the
       product version it reads is not always the module's (`docs/deferred-decisions.md`)
+- [x] A provider's document is held to the release its URL was configured for (D199) — Photon,
+      Amazon Linux and Azure Linux refuse a file one of whose records names another release;
+      a record that names no release is counted
 - [x] An advised fix is one the range test clears against every record of the vulnerability
       (D197) — `fixUnverified` where none is, schema 40; a USN's rows merge in any order; SARIF
       does not call an undetermined finding affected

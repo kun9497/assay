@@ -12249,6 +12249,79 @@ and by the qualifier, in CycloneDX and SPDX, under both strict gates and none;
 One existing fixture placed a deb under Azure Linux to test operating-system ids; it now
 uses the format its distribution uses.
 
+### D199 — a provider's document is held to the release its URL was configured for
+
+**Decision (2026-12-14, on the second Codex review, N-DB-3, N-DB-4 and N-DB-5).** Photon,
+Amazon Linux and Azure Linux key a document by the release configured for the URL it came
+from. A document one of whose records names another release now fails `db build`, with the
+file named, as the per-file zero guards do. A record that names no release is counted on the
+provider's summary line, not refused. No JSON field changes.
+
+**Why.** Nothing compared the configured release with what the document says it is. Photon
+5's rows served at `cve_data_photon4.0.json` stored `PHOTON-CVE-2024-0002` under
+`Photon OS:4` with the fix `8.5.0-1.ph5`. AL2023's updateinfo behind the AL2 mirror list
+stored `ALAS2023-2026-0001` under `Amazon Linux:2`. The Azure Linux 3 OVAL at the
+CBL-Mariner 2.0 URL stored `AZURELINUX-2-97575` under `Azure Linux:2` with the fix
+`0:1.8.11-1.azl3`. Each built at exit 0. These were reproduced with fake servers through the
+providers' `Fetch`, because `db build` takes no URL override; no real occurrence was seen.
+
+**Each document states its release on every record** (measured on the live feeds on
+2026-12-14, one download per file):
+
+- Photon: every tagged Fixed `res_ver` ends in its file's `.phN`. That is 301,876 rows
+  (5,605 / 70,976 / 225,295 for 3.0 / 4.0 / 5.0), none naming another major. Four rows carry
+  no tag: `gstreamer-plugins-base` and `-devel` 1.22.7-2 for CVE-2024-4453, in both the 4.0
+  and 5.0 files. All 32,101 Not Affected rows have `res_ver` "NA".
+- Amazon Linux: every ALAS id names its repository's release in its namespace, 7,618 of
+  7,618 updates across 63 repositories (AL2 core, 59 extras topics with an updateinfo, 13 of
+  them empty, and AL2023 core, NVIDIA and kernel-livepatch). The digits after "ALAS" are read
+  whole, because ALAS2 is a prefix of ALAS2023; a bare "ALAS-" is Amazon Linux 1.
+- Azure Linux: every `<evr>` ends in its file's dist tag, 11,302 of 11,302 `.azl3` and 5,535
+  of 5,535 `.cm2`. The number is compared, not the prefix: the rename moved the prefix, not
+  the release.
+
+**The rule.** Photon's `checkDistTags` holds every Fixed row with a usable `res_ver` to its
+trailing `.ph([0-9]+)` against the major of the file's version, before the rows are
+processed. Amazon's `checkReleaseNamespaces` holds every update id of one updateinfo to the
+configured release before any update is converted; an extras error also names the topic's
+mirror list. Azure Linux's `parseOVAL` holds every `rpminfo_state` `<evr>` to its trailing
+`.(cm|azl)([0-9]+)`, after the zero-definitions guard, and the error now names the file's
+URL. The document is refused rather than the stray records dropped: a file that is partly
+another release's is not one whose remaining records can be trusted to be complete. The
+counters are new: `UntaggedFixed` (Photon, 4 live), `UnnamespacedIDs` (Amazon, 0 live) and
+`UntaggedEVR` (Azure Linux, 0 live), each printed even at zero.
+
+**What stays.** Only the trailing tag is read. A tag inside a version is part of the
+version: Azure's kata-containers builds carry `0:3.2.0.azl4-1.azl3` and
+`0:3.2.0.azl2-1.cm2`, and one Azure Linux 3 build carries `0:2023.05.07-1.cm2.azl3`.
+Amazon's `.amzn` tag is not used, because 353 of AL2023 NVIDIA's 575 package releases carry
+none. Photon's Not Affected rows are not read, because they are never stored. An empty
+Amazon id is still left to the no-id skip. The per-file zero guards are unchanged.
+
+**Measured.** Through the new code, a fetch of the live upstream refused nothing, and the
+counts equal the published database's `db status`: Photon 20,417 records (`Photon OS:3`
+3,494, `:4` 9,026, `:5` 15,074), Amazon Linux 7,618 (`Amazon Linux:2` 4,242, `:2023`
+3,376), Azure Linux 16,502 (`Azure Linux:2` 5,268, `:3` 11,234). The scan path is untouched:
+83 targets scanned with the db37d0c3 binary and with this one against the published database
+gave byte-identical stdout and stderr and the same exit codes.
+
+**Not built.** A check on Azure Linux's platform or generator names, which carry no release
+number. Not covered: a document of the right release served stale or partial, which is the
+push guards' concern, not this rule's.
+
+**Tests.** `TestFetch_AMajorsFileThatNamesAnotherMajorIsRefused` (Photon),
+`TestFetch_AnUpdateinfoThatNamesAnotherReleaseIsRefused` (Amazon Linux, four subtests: AL2023
+at AL2 core, AL2 at AL2023, AL1 at AL2, AL2023 at an AL2 extras topic) and
+`TestFetch_AnOVALFileThatNamesAnotherReleaseIsRefused` (Azure Linux, three subtests) were red
+on the code before the fix. `TestFetch_RealDistTagShapesAreAccepted` (Photon and Azure
+Linux), `TestFetch_RealALASNamespacesAreAccepted` and
+`TestFetch_AnIDWithNoALASNamespaceIsCounted` hold the real shapes, with `TestDistTagMajor`,
+`TestALASRelease` and `TestDistTagRelease` for the readers. Existing fixtures that were the
+defect's shape now state their own release: a Photon 5.0 file's BDSA row read `.ph4`, and
+four Azure Linux documents served at both URLs read `.azl3`. Twenty-three mutations, all
+caught; two survived the first round (Photon's Not Affected rows read, Amazon's empty id not
+skipped) and were closed by rows added to the tests.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

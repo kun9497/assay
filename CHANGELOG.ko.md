@@ -296,6 +296,11 @@
   스캔이 Python 패키지를 읽지 않는다고 적고 있었습니다. 이미지 스캔은 이를 읽으며(D178, 그리고
   D180(위) 이후 어떤 python3 site-packages나 dist-packages 디렉터리에서든), 스캔의 안내문도 그렇게
   말합니다. 문구만 바뀌었습니다.
+- `db build`는 URL에 설정된 릴리스가 아닌 다른 릴리스를 이름 대는 Photon, Amazon Linux, Azure Linux
+  문서를 거부하고 그 파일을 이름 댑니다(D199). 다른 메이저의 `.phN` 빌드를 담은 Photon 파일, ALAS id가
+  다른 Amazon Linux 릴리스를 이름 대는 updateinfo, `<evr>`이 다른 릴리스의 `.cmN`/`.azlN`으로 끝나는
+  OVAL 파일이 그렇습니다. 이런 문서는 종료 코드 0으로 설정된 키 아래에 저장되었습니다. 릴리스를 이름
+  대지 않는 레코드는 프로바이더마다 요약 줄에서 셉니다(N-DB-3, N-DB-4, N-DB-5).
 
 ### Security
 
