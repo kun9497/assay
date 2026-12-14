@@ -266,3 +266,21 @@ func TestSecDBRepeatedKey(t *testing.T) {
 		t.Error("foldKey does not fold as bytes.EqualFold")
 	}
 }
+
+// A body over the bound is refused, not read in part.
+func TestFetch_D190_AnOversizedSecDBFileFailsTheBuild(t *testing.T) {
+	records, main321 := alpineFixture(10)
+	good := secdbJSON(map[string]map[string][]string{"aom": main321})
+	defer func(n int) { maxSecDBFileBytes = n }(maxSecDBFileBytes)
+	maxSecDBFileBytes = len(good) - 1
+	srv, _ := alpineServer(t, records, map[string]string{"/v3.21/main.json": good})
+	p := New([]string{"Alpine"}, srv.URL).WithAlpineSecDB(true)
+	p.alpineSecDBURL = srv.URL
+	if _, _, err := alpineFetch(t, p); err == nil || !strings.Contains(err.Error(), "/v3.21/main.json: the document is larger than") {
+		t.Errorf("err = %v, want the oversized file refused", err)
+	}
+	maxSecDBFileBytes = len(good)
+	if _, _, err := alpineFetch(t, p); err != nil {
+		t.Errorf("a file at the bound: %v", err)
+	}
+}

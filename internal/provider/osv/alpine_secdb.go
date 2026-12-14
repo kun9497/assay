@@ -131,8 +131,9 @@ type alpineSecDBItem struct {
 }
 
 // maxSecDBFileBytes bounds one secdb file read into memory. The largest
-// measured on 2026-12-14 is v3.25's community file at 187,113 bytes.
-const maxSecDBFileBytes = 64 << 20
+// measured on 2026-12-14 is v3.25's community file at 187,113 bytes. A
+// variable so a test can lower it.
+var maxSecDBFileBytes = 64 << 20
 
 // readAlpineSecDB decodes one secdb file and holds it to what was asked
 // for. A body that parses is not yet the file: measured on 2026-12-14, all
@@ -155,7 +156,7 @@ func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error)
 	// Read whole, bounded, because the document is walked twice: once
 	// decoded and once token by token for repeated keys, which the decoder
 	// cannot see.
-	data, err := io.ReadAll(io.LimitReader(r, maxSecDBFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(r, int64(maxSecDBFileBytes)+1))
 	if err != nil {
 		return f, err
 	}
