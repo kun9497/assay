@@ -279,7 +279,11 @@ func (p *parser) skip(levels []string, reason string) {
 }
 
 // below is levels with name added as the next level down, in a slice of
-// its own: a sibling's levels never share the backing array.
+// its own: a sibling's levels never share the backing array. Appending to
+// levels in place is an equivalent mutation today (verified): the walk is
+// depth-first, so a sibling overwrites a shared slot only after the entry
+// before it is finished, and skip copies the levels it records. The copy
+// is kept so that equivalence does not rest on the order of the walk.
 func below(levels []string, name string) []string {
 	return append(append(make([]string, 0, len(levels)+1), levels...), name)
 }
