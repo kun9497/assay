@@ -120,7 +120,7 @@ func TestRenderers_D197_SayAFixIsNotVerified(t *testing.T) {
 	if _, err := Table(&table, res, onePkg, nil, EOLStatus{}, Coverage{}, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "1 finding(s) name a fix that another record of the same vulnerability still reports at that version: upgrading to it may not clear them"; !strings.Contains(table.String(), want) {
+	if want := "1 finding(s) name a fix that another record of the same vulnerability, or another range of the same record, still reports at that version: upgrading to it may not clear them (JSON `fixUnverified` marks each)\n"; !strings.Contains(table.String(), want) {
 		t.Errorf("table lacks %q:\n%s", want, table.String())
 	}
 
@@ -129,8 +129,8 @@ func TestRenderers_D197_SayAFixIsNotVerified(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(sarif.String(), "Fixed in 0.1.10.") ||
-		!strings.Contains(sarif.String(), "GHSA-9wv6-86v2-598j names 0.1.10 as the fix; another record of the same vulnerability still reports that version.") ||
-		!strings.Contains(sarif.String(), "upgrade to 0.1.10 (another record of the same vulnerability still reports that version)") {
+		!strings.Contains(sarif.String(), "GHSA-9wv6-86v2-598j names 0.1.10 as the fix; another record of the same vulnerability, or another range of this one, still reports that version.") ||
+		!strings.Contains(sarif.String(), "upgrade to 0.1.10 (another record of the same vulnerability, or another range of this one, still reports that version)") {
 		t.Errorf("SARIF states the fix without the caveat:\n%s", sarif.String())
 	}
 

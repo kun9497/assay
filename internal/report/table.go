@@ -493,8 +493,8 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// D197: a fix the table shows that is not known to end its finding.
 	// One line with the count, never colored; --explain says which record.
 	if n := countFixUnverified(res.Findings); n > 0 {
-		fmt.Fprintf(w, "%d finding(s) name a fix that another record of the same vulnerability still reports at that version: "+
-			"upgrading to it may not clear them (`--explain <id>` shows the record; JSON `fixUnverified`)\n", n)
+		fmt.Fprintf(w, "%d finding(s) name a fix that another record of the same vulnerability, or another range of the same record, still reports at that version: "+
+			"upgrading to it may not clear them (JSON `fixUnverified` marks each)\n", n)
 	}
 	if line := unreadArchivesLine(cov.InventoryScope); line != "" {
 		fmt.Fprintln(w, line)

@@ -66,8 +66,8 @@ All notable changes to this project are documented here. The format follows
 
 - **A finding says when the fix it shows is not known to clear it (D197). JSON
   `schemaVersion` 40, additive.** The advised fix is now checked against every record of the
-  vulnerability, by the range test that judged the installed version. Where another record
-  still reports the version shown, the finding carries `fixUnverified: true`; `--explain`
+  vulnerability, by the range test that judged the installed version. Where another record,
+  or another range of the same one, still reports the version shown, the finding carries `fixUnverified: true`; `--explain`
   and SARIF say so, and the table prints one line with the count. `advisedFix` names the
   lowest version every record is cleared at, where the records state one: for
   `github.com/fleetdm/fleet/v4` v4.75.0 and CVE-2026-23517 that is 4.78.3, where the row had

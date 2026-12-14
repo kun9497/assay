@@ -60,6 +60,13 @@ func TestMatch_D175_ABuildIsJudgedByItsOwnMinorsFix(t *testing.T) {
 			var got []string
 			for _, f := range res.Findings {
 				fix := f.Evidence.Fixed
+				// D197 holds the advice against the entry as it was
+				// judged, its own minor's fixes alone: held against the
+				// untransformed entry, a build of el10_2 was advised
+				// el10_3's fix again.
+				if !tc.open && (f.AdvisedFix != "" || f.FixUnverified) {
+					t.Errorf("%s: AdvisedFix %q, unverified %v; want the minor's own fix and nothing more", tc.installed, f.AdvisedFix, f.FixUnverified)
+				}
 				if fix == "" {
 					fix = "-"
 				}

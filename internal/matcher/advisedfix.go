@@ -16,16 +16,23 @@ type fixCheck struct {
 	cmp       version.Comparer
 	aff       advisory.Affected
 	installed string
+	// lineFix is, for a Go record, the fix of the installed version's own
+	// release line where that is what the record advises (C8): the union
+	// the check holds still covers it, and it is clear all the same.
+	lineFix string
 }
 
-// checksFor is the checks of the records that share an identifier with the
-// finding at idx: the grouped ones, and the ones that did not hold the
-// installed version and so are in no finding.
-func checksFor(checks []fixCheck, group map[string]int, idx int) []fixCheck {
-	var out []fixCheck
+// checksByFinding sorts a package's checks under each finding whose records
+// they share an identifier with: the grouped records' entries, and those of
+// records that did not hold the installed version and so are in no finding.
+// One pass over the checks: asked per finding, a package with ten thousand
+// advisories (a kernel) paid for every pair, and its scan took six times as
+// long for the same answer (branch review).
+func checksByFinding(checks []fixCheck, group map[string]int) map[int][]fixCheck {
+	out := map[int][]fixCheck{}
 	for _, c := range checks {
-		if slices.Contains(groupsOf(group, c.ids), idx) {
-			out = append(out, c)
+		for _, idx := range groupsOf(group, c.ids) {
+			out[idx] = append(out[idx], c)
 		}
 	}
 	return out
@@ -98,6 +105,9 @@ func clearsAll(v string, checks []fixCheck) bool {
 	for _, k := range checks {
 		if n, err := k.cmp.Compare(v, k.installed); err != nil || n <= 0 {
 			return false
+		}
+		if k.lineFix != "" && v == k.lineFix {
+			continue
 		}
 		if hit, _, _, err := version.AffectsVersion(k.cmp, v, k.aff); err != nil || hit {
 			return false

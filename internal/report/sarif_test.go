@@ -394,6 +394,23 @@ func TestSARIF_FixStateReachesTheDocument(t *testing.T) {
 	}
 }
 
+// R5's boundary (D188): a finding one record calls undetermined and another
+// calls affected is affected, and its message says so. Only a finding whose
+// own state is undetermined takes the neutral verb.
+func TestFindingVerb_AMixedFindingIsStillAffected(t *testing.T) {
+	f := findingFixture("CVE-2026-9", "curl", severity.High, 7.0, "", advisory.FixStateUndetermined)
+	if got := findingVerb(f); got != "is recorded for" {
+		t.Errorf("undetermined alone: %q", got)
+	}
+	f.Ratings = append(f.Ratings, matcher.Rating{Database: "GHSA", AdvisoryID: "GHSA-x", Severity: severity.High, FixState: advisory.FixStateNotFixed})
+	if f.FixState() == advisory.FixStateUndetermined {
+		t.Fatal("the fixture means a finding that is not undetermined as a whole")
+	}
+	if got := findingVerb(f); got != "affects" {
+		t.Errorf("an undetermined record beside one that calls the package affected: %q, want affects", got)
+	}
+}
+
 // TestSARIF_FingerprintIsStableAcrossAnUpgrade. A fingerprint keyed on the
 // version would close every alert and open an identical one the moment a
 // package moved, on a vulnerability that is still unfixed.

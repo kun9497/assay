@@ -12041,8 +12041,8 @@ twice, in both store orders, and holds exactly that.
 (`last_affected`), or a list of versions naming it, leaves no version that clears. Before,
 the row showed the displayed record's fix as if it ended the finding. Now the JSON carries
 `fixUnverified: true`, `--explain` says no version is known to clear the finding, SARIF
-says the record names the fix and another record still reports that version, and the table
-prints one line with the count. The fix column, `ratings[].fixed`, `unfixable` and every
+says the record names the fix and another record, or another range of the same one, still
+reports that version, and the table prints one line with the count. The fix column, `ratings[].fixed`, `unfixable` and every
 gate are unchanged.
 
 **Measured.** fleet v4.75.0 and v4.75.2 now advise 4.78.3, and at 4.78.3 the CVE is gone.
@@ -12063,10 +12063,23 @@ affected." It now reads "`<id>` is recorded for `<pkg>` ...", and so does the ru
 description when the record has no summary. Level, `fixState` and fingerprints are
 unchanged (D188).
 
+**What the branch review changed.** The first build undid C8: a Go record's entries are held
+as one union, which still covers the installed release line's own fix, so cometbft 0.38.16
+was advised 1.0.1 again; the line's fix is now taken as clear by the check that holds the
+union (`fixCheck.lineFix`). It asked only the entry of a record that matched first: entries
+kept apart by architecture after it were never held against the advice, so an Oracle
+package with no `arch` was shown the aarch64 fix and still reported at it; every applicable
+entry of the record is a check now, and the advice is the version both are cleared at. It
+sorted a package's checks under each finding by asking every pair, and a Debian kernel's
+10,580 findings took six times as long for the same answer; one pass now. The table, SARIF
+and CHANGELOG said "another record" where the nine measured cases are another range of the
+same record. And nothing held that the check uses the entry and the version as they were
+judged: a source version, a RHEL minor's own fixes, a skipped record.
+
 **Not built.** Among entries of one record kept apart by architecture, the first that holds
-the installed version still sets the displayed fix when the package's architecture is
-unknown (an Oracle package with no `arch`); the check above flags a fix another entry still
-holds, and does not choose between them. `--explain` still does not state a no-fix or
+the installed version still sets the displayed row when the package's architecture is
+unknown; the advice beside it is now the version every such entry is cleared at.
+`--explain` still does not state a no-fix or
 won't-fix state or an end-of-life status, and a SARIF result waived by VEX still says
 "affects"; both are older than this review and are listed in its report.
 

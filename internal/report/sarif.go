@@ -668,7 +668,7 @@ func findingMessage(f matcher.Finding, target string) string {
 	case advisory.FixStateFixed:
 		if fix := f.FixToUpgradeTo(); fix != "" && f.FixUnverified {
 			// D197: one record's fix, and not known to end the finding.
-			fmt.Fprintf(&b, ". %s names %s as the fix; another record of the same vulnerability still reports that version.", f.Advisory.ID, fix)
+			fmt.Fprintf(&b, ". %s names %s as the fix; another record of the same vulnerability, or another range of this one, still reports that version.", f.Advisory.ID, fix)
 		} else if fix != "" {
 			fmt.Fprintf(&b, ". Fixed in %s.", fix)
 		}
@@ -772,7 +772,7 @@ func fixSentence(f matcher.Finding) string {
 	switch f.FixState() {
 	case advisory.FixStateFixed:
 		if fix := f.FixToUpgradeTo(); fix != "" && f.FixUnverified {
-			return "upgrade to " + fix + " (another record of the same vulnerability still reports that version)"
+			return "upgrade to " + fix + " (another record of the same vulnerability, or another range of this one, still reports that version)"
 		} else if fix != "" {
 			return "upgrade to " + fix
 		}

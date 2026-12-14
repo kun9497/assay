@@ -148,6 +148,11 @@ func TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord(t *testing.T) {
 			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.2.0"}), rec("GHSA-low0-low0-low0", false, [2]string{"0", "1.1.0"})},
 			"1.2.0", "", false},
 		"one record": {"1.0.0", []advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"})}, "1.1.0", "", false},
+		// A record that could not be judged is a skip, and nothing to
+		// hold a fix against.
+		"a record with a fix that cannot be read": {"1.0.0",
+			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}), rec("GHSA-badf-badf-badf", false, [2]string{"0", "not a version"})},
+			"1.1.0", "", false},
 		// Two versions clear every record: the lower is the one to go to.
 		"the lowest version that clears": {"1.0.0",
 			[]advisory.Advisory{rec("GHSA-head-head-head", true, [2]string{"0", "1.1.0"}),
