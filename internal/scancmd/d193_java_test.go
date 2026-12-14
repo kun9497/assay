@@ -208,8 +208,8 @@ func TestProbes_D193_Archives(t *testing.T) {
 		{name: "app/empty.jar"},
 		// A hardlink entry is seen and not read at that name.
 		{name: "app/link.jar", link: "app/a.jar", hard: true},
-		// In a bin directory an executable named .jar is the Go probe's
-		// (D180); one with no execute bit is an archive like any other.
+		// In a bin directory too, with an execute bit or without: the
+		// reader is chosen from the file's first bytes, not from its mode.
 		{name: "usr/bin/tool.jar", mode: 0o755, body: lib},
 		{name: "usr/bin/data.jar", body: jarWith(t, "org.example", "data", "4.0", nil)},
 	})}}
@@ -236,6 +236,7 @@ func TestProbes_D193_Archives(t *testing.T) {
 		"org.example:data@4.0 @ usr/bin/data.jar sha256:one",
 		"org.example:ear@3.0 @ app/b.ear sha256:one",
 		"org.example:lib@1.0 @ app/a.jar sha256:one",
+		"org.example:lib@1.0 @ usr/bin/tool.jar sha256:one",
 		"org.example:plugin@2.0 @ app/plugin.HPI sha256:one",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -259,11 +260,10 @@ func TestProbes_D193_Archives(t *testing.T) {
 		t.Errorf("unread =\n  %s\nwant\n  %s", strings.Join(unread, "\n  "), strings.Join(wantUnread, "\n  "))
 	}
 	for _, s := range scope {
-		// Every archive the image holds but the executable in the bin
-		// directory: the three read, the four unread, and the one in
-		// usr/bin with no execute bit.
-		if s.Ecosystem == "Maven" && (s.State != "partial" || s.Archives == nil || *s.Archives != 8) {
-			t.Errorf("Maven record = %+v (archives %d), want partial with 8 archives", s, *s.Archives)
+		// Every archive the image holds: the three read, the four unread,
+		// and the two in usr/bin, with and without an execute bit.
+		if s.Ecosystem == "Maven" && (s.State != "partial" || s.Archives == nil || *s.Archives != 9) {
+			t.Errorf("Maven record = %+v (archives %d), want partial with 9 archives", s, *s.Archives)
 		}
 	}
 }

@@ -2,6 +2,7 @@ package scancmd
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -838,7 +839,7 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // name no rule here matches. catalogApplicationProbes reads those at their
 // own names afterwards.
 func wideCandidate(name string, h *tar.Header) bool {
-	if isPnpLoader(name) || javaArchiveHere(name, h) {
+	if isPnpLoader(name) || javaArchiveHere(name) {
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont, tar.TypeLink:
 			return true
@@ -879,26 +880,19 @@ func wideCandidate(name string, h *tar.Header) bool {
 // here reads them.
 const pnpLoader = ".pnp.cjs"
 
-// javaArchiveHere says whether the entry is read as a Java archive: any
-// file with an archive's name, except an executable directly in a bin
-// directory, where a name ending .jar may be a Go binary and the Go probe
-// is owed its look, as before D193 (D180). Until the D193 review every
-// direct child of a bin directory was left out, and a jar in /usr/bin with
-// no execute bit was neither read nor counted: the record said the image
-// held no Java.
-func javaArchiveHere(name string, h *tar.Header) bool {
-	if !source.IsJavaArchiveName(name) {
-		return false
-	}
-	if h.Typeflag != tar.TypeLink && h.Mode&0o111 != 0 {
-		d := path.Dir(name)
-		for _, dir := range goBinDirs {
-			if d == dir {
-				return false
-			}
-		}
-	}
-	return true
+// javaArchiveHere says whether the entry is taken as a Java archive: any
+// file with an archive's name, whatever its mode, its size or the directory
+// it stands in. What reads it is decided from its first bytes
+// (probeDigest), never from its header.
+//
+// D193 left an executable directly in a bin directory to the Go probe by
+// its header alone, because a name ending .jar there may be a Go binary
+// (D180). The Go probe keeps nothing of a file that is no ELF, so a real
+// archive at /usr/local/bin/tool.jar with mode 0755 was read by nobody and
+// listed by nobody: a critical finding became exit 0 on a chmod (Codex
+// review 2026-12-14, P1-3).
+func javaArchiveHere(name string) bool {
+	return source.IsJavaArchiveName(name)
 }
 
 // presenceOnly names what the pass takes by its name alone (D180): a
@@ -920,9 +914,20 @@ const jarTag = "assay-jar\x00"
 // Maven identities (D193), an executable for its Go build info (D180 stage
 // 2). Neither is held.
 func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if javaArchiveHere(name, h) {
+	if javaArchiveHere(name) {
 		return func(r io.Reader) ([]byte, bool) {
-			b, err := json.Marshal(jar.ReadStream(r, name))
+			// The first bytes say which reader the file is for: an ELF
+			// executable with an archive's name is the Go reader's (D180:
+			// a Go binary named tool.jar), and everything else the Java
+			// reader's, which lists what it cannot read. Peek consumes
+			// nothing, so either reader starts at the file's first byte.
+			br := bufio.NewReaderSize(r, 512)
+			if head, _ := br.Peek(4); isELF(head) {
+				if b, keep, taken := goNamedAsArchive(name, h, br); taken {
+					return b, keep
+				}
+			}
+			b, err := json.Marshal(jar.ReadStream(br, name))
 			if err != nil {
 				return nil, false
 			}
@@ -986,33 +991,59 @@ func goStreamCandidate(name string, h *tar.Header) bool {
 // size. An executable that is not a Go binary keeps nothing, as one the
 // sniff declines; a Go binary the reader cannot finish keeps the reason.
 func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if wideManifestName(name) || isPnpLoader(name) || javaArchiveHere(name, h) || isOwnershipList(name) || !goStreamCandidate(name, h) {
+	if wideManifestName(name) || isPnpLoader(name) || javaArchiveHere(name) || isOwnershipList(name) || !goStreamCandidate(name, h) {
 		return nil
 	}
-	return func(r io.Reader) ([]byte, bool) {
-		// D191: a file named as a runtime is watched as it is read, for the
-		// ELF magic and the version its bytes state.
-		var scan *runtimeScan
-		if kind := runtimeKind(name); kind != "" {
-			scan = &runtimeScan{kind: kind}
-			r = io.TeeReader(r, scan)
-		}
-		vers, mod, err := gobinary.ReadStream(r)
-		switch {
-		case err == nil:
-			return []byte(goInfoTag + vers + "\x00" + mod), true
-		case errors.Is(err, gobinary.ErrNotStreamable):
-			return []byte(goUnreadTag + err.Error()), true
-		}
-		if scan != nil {
-			// The Go reader stops where it can tell; the version may be
-			// anywhere in the file.
-			if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
-				return []byte(runtimeTag + scan.result()), true
-			}
-		}
-		return nil, false
+	return func(r io.Reader) ([]byte, bool) { return goStreamRead(name, r) }
+}
+
+// goNamedAsArchive reads an ELF file whose name is a Java archive's as the
+// Go probe reads any executable, and reports whether it took the file. It
+// takes one the Go probe would have taken under another name: an execute
+// bit and at least a kilobyte. Directly in a bin directory and within the
+// per-file limit it is read whole, as the rooted match reads its
+// neighbours (which also reads a binary built before Go 1.18); anywhere
+// else its build info is read from the stream. An ELF it does not take is
+// left to the Java reader, which lists it unread.
+func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, keep, taken bool) {
+	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
+		return nil, false, false
 	}
+	if isBinDirChild(name) && h.Size <= source.MaxFileBytes {
+		b, err := io.ReadAll(io.LimitReader(r, source.MaxFileBytes+1))
+		if err != nil || int64(len(b)) > source.MaxFileBytes {
+			return nil, false, true
+		}
+		return b, true, true
+	}
+	data, keep = goStreamRead(name, r)
+	return data, keep, true
+}
+
+// goStreamRead is goDigest's reader.
+func goStreamRead(name string, r io.Reader) ([]byte, bool) {
+	// D191: a file named as a runtime is watched as it is read, for the
+	// ELF magic and the version its bytes state.
+	var scan *runtimeScan
+	if kind := runtimeKind(name); kind != "" {
+		scan = &runtimeScan{kind: kind}
+		r = io.TeeReader(r, scan)
+	}
+	vers, mod, err := gobinary.ReadStream(r)
+	switch {
+	case err == nil:
+		return []byte(goInfoTag + vers + "\x00" + mod), true
+	case errors.Is(err, gobinary.ErrNotStreamable):
+		return []byte(goUnreadTag + err.Error()), true
+	}
+	if scan != nil {
+		// The Go reader stops where it can tell; the version may be
+		// anywhere in the file.
+		if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
+			return []byte(runtimeTag + scan.result()), true
+		}
+	}
+	return nil, false
 }
 
 // wideManifestName is wideCandidate's name half.
