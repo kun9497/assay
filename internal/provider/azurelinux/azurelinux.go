@@ -196,7 +196,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		f.Close()
 		os.Remove(f.Name())
 		if err != nil {
-			return store.Provenance{}, fmt.Errorf("azurelinux: %w", err)
+			return store.Provenance{}, fmt.Errorf("azurelinux: %s: %w", fam.url, err)
 		}
 		// The same D20 guard every other distro provider in this codebase
 		// ends its own fetch loop on: a file that parsed real <definition>

@@ -38,6 +38,69 @@ type row struct {
 // (searched, not anchored) free-text extraction.
 var cveIDPattern = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 
+// distTagPattern is the ".phN" dist tag a Fixed res_ver ends in. Trailing
+// only: the tag is the last thing in the release, and a "phN" anywhere
+// earlier in the string is part of the version, not a statement of which
+// major built it (none is measured in Photon's files; Azure Linux's kata
+// builds carry exactly that shape, 0:3.2.0.azl4-1.azl3).
+var distTagPattern = regexp.MustCompile(`\.ph([0-9]+)$`)
+
+// distTagMajor returns the major a res_ver's trailing dist tag names, and
+// false when it carries none.
+func distTagMajor(resVer string) (string, bool) {
+	m := distTagPattern.FindStringSubmatch(resVer)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
+}
+
+// checkDistTags holds one major's file to its own rows (N-DB-3). The feed
+// has no release field anywhere: a file is Photon N's only because of the
+// URL it was fetched from, and Fetch keys every row by that. The rows do say
+// which major built the fix -- every Fixed res_ver ends ".phN" -- and on the
+// live files of 2026-12-14 all 301,876 tagged Fixed rows named their own
+// file's major (5,605 / 70,976 / 225,295 for 3.0 / 4.0 / 5.0), so one row
+// naming another major means the file is not the one asked for: a mirror or
+// a BaseURL answering with another major's file, which would otherwise put
+// that major's fixed builds under this key at exit 0. It is refused, as the
+// per-major zero guard refuses an empty file, rather than the stray rows
+// dropped: a file that is partly another major's is not one whose remaining
+// rows can be trusted to be complete.
+//
+// A Fixed row with no tag states no major and is counted, not refused: four
+// are real (gstreamer-plugins-base and -devel 1.22.7-2, CVE-2024-4453, in
+// both the 4.0 and 5.0 files). Not Affected rows carry res_ver "NA" and
+// are not read.
+func checkDistTags(rows []row, maj Major, url string, st *stats) error {
+	want, _, _ := strings.Cut(maj.Version, ".")
+	other := 0
+	var first row
+	var firstMajor string
+	for _, r := range rows {
+		if r.Status != "Fixed" || r.ResVer == "" || r.ResVer == "NA" {
+			continue
+		}
+		got, ok := distTagMajor(r.ResVer)
+		if !ok {
+			st.UntaggedFixed++
+			continue
+		}
+		if got != want {
+			if other == 0 {
+				first, firstMajor = r, got
+			}
+			other++
+		}
+	}
+	if other > 0 {
+		return fmt.Errorf("%s: %d Fixed row(s) carry another major's dist tag (first: %s %s %s names Photon %s); "+
+			"the file is not Photon %s's, and keying it by the URL would store another release's fixes",
+			url, other, first.CVEID, first.Pkg, first.ResVer, firstMajor, want)
+	}
+	return nil
+}
+
 // idClass is which of Photon's three cve_id shapes one row carries.
 type idClass int
 
@@ -376,7 +439,10 @@ type stats struct {
 	NotAffectedRows       int
 	FixedWinsConflicts    int
 	MultiFixedVersionKeys int
-	Advisories            int
+	// UntaggedFixed is the Fixed rows checkDistTags could not hold to a
+	// major because their res_ver ends in no ".phN" (4 measured).
+	UntaggedFixed int
+	Advisories    int
 }
 
 func (s stats) String() string {
@@ -386,8 +452,9 @@ func (s stats) String() string {
 			"%d with a garbled/sentinel id, %d with no package name, %d Fixed rows with no usable res_ver; "+
 			"%d row(s) carried a status other than Fixed/Not Affected; "+
 			"%d (cve,pkg,major) key(s) carried both Fixed and Not-Affected rows (Fixed won); "+
-			"%d key(s) carried more than one distinct fixed version",
+			"%d key(s) carried more than one distinct fixed version; "+
+			"%d Fixed row(s) carried no .phN dist tag, so their file's major could not be checked against them",
 		s.Records, s.Advisories, s.FixedRows, s.NotAffectedRows,
 		s.BDSADropped, s.SentinelDropped, s.SkippedNoPackage, s.SkippedUnusableFixed,
-		s.UnrecognizedStatus, s.FixedWinsConflicts, s.MultiFixedVersionKeys)
+		s.UnrecognizedStatus, s.FixedWinsConflicts, s.MultiFixedVersionKeys, s.UntaggedFixed)
 }

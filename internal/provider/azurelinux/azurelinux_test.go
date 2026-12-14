@@ -15,6 +15,11 @@ import (
 // serveDoc starts an httptest server that always serves body -- the same
 // no-fixture-file shape oval_test.go's ovalBuilder produces, since (unlike
 // oracle's bzip2 archive) these files need no compression step at all.
+//
+// A test that serves one document at both URLs uses a fixed version with no
+// dist tag ("0:1.0-1"), which states no release: since N-DB-5 a value
+// tagged .azl3 at the CBL-Mariner 2.0 URL is refused as another release's
+// file (release_test.go).
 func serveDoc(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -114,7 +119,7 @@ func TestFetch_DownloadsBothFilesAndEmits(t *testing.T) {
 func TestFetch_PrintsSummary(t *testing.T) {
 	o := &ovalBuilder{}
 	doc := o.doc("2026-08-27T13:07:55.105138033Z",
-		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", o.fixedCriterion("foo", "0:1.0-1.azl3")))
+		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", o.fixedCriterion("foo", "0:1.0-1")))
 	srv := serveDoc(t, doc)
 	defer srv.Close()
 
@@ -139,7 +144,7 @@ func zeroAdvisoriesDoc() string {
 	o := &ovalBuilder{}
 	return o.doc("2026-08-27T13:07:55.105138033Z",
 		definitionXML("1", "gone", "CVE-2026-1", "Not Applicable", "Medium",
-			o.lastAffectedCriterion("foo", "0:1.0-1.azl3")))
+			o.lastAffectedCriterion("foo", "0:1.0-1")))
 }
 
 // TestFetch_EitherFileYieldingZeroAdvisoriesIsAnError proves the D20
@@ -149,7 +154,7 @@ func zeroAdvisoriesDoc() string {
 func TestFetch_EitherFileYieldingZeroAdvisoriesIsAnError(t *testing.T) {
 	goodBuilder := &ovalBuilder{}
 	goodDoc := goodBuilder.doc("2026-08-27T13:07:55.105138033Z",
-		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", goodBuilder.fixedCriterion("foo", "0:1.0-1.azl3")))
+		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", goodBuilder.fixedCriterion("foo", "0:1.0-1")))
 
 	for _, tt := range []struct {
 		name          string
@@ -173,6 +178,11 @@ func TestFetch_EitherFileYieldingZeroAdvisoriesIsAnError(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.wantErrSubstr) {
 				t.Errorf("error %q does not name %q", err, tt.wantErrSubstr)
+			}
+			// The release check's refusal names the key too; this is the
+			// zero guard's own.
+			if !strings.Contains(err.Error(), "yielded no advisories") {
+				t.Errorf("error %q is not the zero-advisories guard", err)
 			}
 		})
 	}
@@ -205,7 +215,7 @@ func TestFetch_LeavesNoSpoolFileBehind(t *testing.T) {
 	}
 	o := &ovalBuilder{}
 	doc := o.doc("2026-08-27T13:07:55.105138033Z",
-		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", o.fixedCriterion("foo", "0:1.0-1.azl3")))
+		definitionXML("1", "foo fix", "CVE-2026-1", "", "Medium", o.fixedCriterion("foo", "0:1.0-1")))
 	srv := serveDoc(t, doc)
 	defer srv.Close()
 

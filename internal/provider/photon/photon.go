@@ -198,6 +198,11 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 				"using the local clock instead, so this run's freshness reading may overstate "+
 				"how current the data is (not observed against the live feed as of 2026-08-26)\n", url)
 		}
+		// N-DB-3: the major comes from the URL asked for, so the file is
+		// held to what its own rows say before anything is keyed by it.
+		if err := checkDistTags(rows, maj, url, &st); err != nil {
+			return store.Provenance{}, fmt.Errorf("photon: %s: %w", maj.Ecosystem, err)
+		}
 		byMajor[i] = processMajor(rows, &st)
 		majorEco[i] = maj.Ecosystem
 		sources = append(sources, url)

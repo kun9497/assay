@@ -116,6 +116,74 @@ func databaseOf(id string) string {
 	return id[:i]
 }
 
+// alasRelease reads the Amazon Linux release an ALAS id's namespace names:
+// the digits that follow "ALAS" ("ALAS2-2018-939", "ALAS2KERNEL-5.10-2022-001"
+// and "ALAS2GOLANG1.19-2023-001" name 2; "ALAS2023-2023-001" and
+// "ALAS2023NVIDIA-2025-001" name 2023), and "1" for Amazon Linux 1's bare
+// "ALAS-" namespace. The digits are read whole rather than the namespace
+// prefix-matched, because ALAS2 is a prefix of ALAS2023. An id that does
+// not start with an ALAS namespace names no release (false).
+func alasRelease(id string) (string, bool) {
+	rest, ok := strings.CutPrefix(id, "ALAS")
+	if !ok {
+		return "", false
+	}
+	n := 0
+	for n < len(rest) && rest[n] >= '0' && rest[n] <= '9' {
+		n++
+	}
+	if n > 0 {
+		return rest[:n], true
+	}
+	if strings.HasPrefix(rest, "-") {
+		return "1", true
+	}
+	return "", false
+}
+
+// checkReleaseNamespaces holds one repository's updateinfo to its own ids
+// (N-DB-4). Nothing in the document's structure says which release it is
+// for: a repository is Amazon Linux N's only because it is configured so,
+// and convertUpdate keys every package by that. The ids do say it -- on the
+// live repositories of 2026-12-14, all 7,618 updates across AL2 core, 45
+// AL2 extras topics with an updateinfo, and AL2023 core, NVIDIA and
+// kernel-livepatch named their repository's release -- so one id naming
+// another release means the document is not the one configured: a mirror
+// list answering with another release's repository would otherwise put
+// its fixes under this key at exit 0. It is refused, as a core repository
+// with no advisories is, rather than the stray updates dropped.
+//
+// The .amznN tag in a package's release is not used: 353 of AL2023
+// NVIDIA's fixed versions carry none (libnvidia-container 1.17.4-1). An id
+// with no ALAS namespace names no release and is counted, not refused.
+func checkReleaseNamespaces(ups []xmlUpdate, repo Repo, url string, st *stats) error {
+	want := strings.TrimPrefix(repo.Ecosystem, "Amazon Linux:")
+	other := 0
+	var first, firstRelease string
+	for _, u := range ups {
+		if u.ID == "" {
+			continue
+		}
+		got, ok := alasRelease(u.ID)
+		if !ok {
+			st.UnnamespacedIDs++
+			continue
+		}
+		if got != want {
+			if other == 0 {
+				first, firstRelease = u.ID, got
+			}
+			other++
+		}
+	}
+	if other > 0 {
+		return fmt.Errorf("%s: %d update(s) name another release (first: %s names Amazon Linux %s); "+
+			"the document is not %s's, and keying it by the configured repository would store another release's fixes",
+			url, other, first, firstRelease, repo.Ecosystem)
+	}
+	return nil
+}
+
 // severityWordCanon maps every casing Amazon Linux's feed uses to the
 // canonical spelling severity.vendorSeverityWords keys on (D72's convention,
 // extended here). AL2 spells all four words lowercase, AL2023 capitalizes
