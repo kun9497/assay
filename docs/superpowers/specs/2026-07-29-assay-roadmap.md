@@ -12006,6 +12006,77 @@ and exit codes unchanged with and without `--list-all-pkgs` and both strict gate
 SARIF), `TestRun_D196_ADirectoryAndAJarNameTheirsToo`, `TestUnidentified_EachCountedSkipIsNamed`
 and the reader-agreement helper. 23 mutations, all caught.
 
+### D197 — a version is advised only if the matcher's own range test clears it
+
+**Decision (2026-12-14, on the Codex review, R4; R5 and R6 with it).** The fix a finding
+advises (`AdvisedFix`, D185) is held against every entry of every record that shares an
+identifier with the finding, by the same range test that judged the installed version. The
+lowest version those records state that no entry holds is the advice. When none clears, the
+finding says so (`FixUnverified`, JSON `fixUnverified`), and no version is named in place
+of the displayed record's fix. JSON schema 40, additive.
+
+**Why.** D185 compared the records' fix strings. A record with a later window, a list of
+versions, or one that did not hold the installed version at all was never asked. With the
+published database, `github.com/fleetdm/fleet/v4` v4.75.0 and CVE-2026-23517 showed
+`4.78.3-0.20260112221730-5c030e32a3a9`, the GHSA record's fix, with no advised fix. Scanned
+at that version the CVE was still reported, through the Go record's window `[4.78.0, 4.78.3)`.
+At v4.75.2 the Go record did not hold the installed version, so it was in no finding and
+said nothing. Synthetic records showed the advised fix itself wrong for a re-introduced
+window and for a list of versions.
+
+**The rule.** Every entry the matcher judges for a package without an error is kept for the
+package, the ones that did not hold the installed version included, with the comparer and
+the per-version transforms it was judged with (`fixCheck`). For a finding, the candidates
+are its displayed fix and every `fixed` bound of the entries that share an identifier with
+it, above the installed version, lowest first. The first that no entry holds is the answer:
+nothing added when that is the displayed fix, `AdvisedFix` when it is another. A finding
+whose displayed record names no fix keeps none (D185, unchanged).
+
+**The invariant, and the test of it.** Scanned again at the version a finding says to
+upgrade to, the vulnerability is not reported, or the finding said the fix was unverified.
+`TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord` scans each of twelve shapes
+twice, in both store orders, and holds exactly that.
+
+**Unverified.** A record with no stated end, one affected through the candidate
+(`last_affected`), or a list of versions naming it, leaves no version that clears. Before,
+the row showed the displayed record's fix as if it ended the finding. Now the JSON carries
+`fixUnverified: true`, `--explain` says no version is known to clear the finding, SARIF
+says the record names the fix and another record still reports that version, and the table
+prints one line with the count. The fix column, `ratings[].fixed`, `unfixable` and every
+gate are unchanged.
+
+**Measured.** fleet v4.75.0 and v4.75.2 now advise 4.78.3, and at 4.78.3 the CVE is gone.
+On six images with the published database (debian 12.5, ubuntu jammy, ubi9-minimal,
+traefik 2.11, verdaccio 5.30, bci-base 15.6; 2,411 findings), nine findings are unverified,
+all SUSE's "released and still affected" shape (D163), which is what that shape means.
+
+**R6: a notice's rows merge whatever their order.** Two rows of one USN for one package
+under one key kept the first row's CVE list and dropped the second's, so the identifiers,
+the rating joined on them and the band turned on the order the rows were stored in. The
+merge is now the union of the lists, scoped only if every row is. All 6,633 USNs of the
+published database were checked (the review checked five LTS keys, 4,896): none has two
+such rows, so no published result changes.
+
+**R5: SARIF does not call an undetermined finding affected.** The message read
+"`<id>` affects `<pkg>` ... The distribution has not determined whether the package is
+affected." It now reads "`<id>` is recorded for `<pkg>` ...", and so does the rule's
+description when the record has no summary. Level, `fixState` and fingerprints are
+unchanged (D188).
+
+**Not built.** Among entries of one record kept apart by architecture, the first that holds
+the installed version still sets the displayed fix when the package's architecture is
+unknown (an Oracle package with no `arch`); the check above flags a fix another entry still
+holds, and does not choose between them. `--explain` still does not state a no-fix or
+won't-fix state or an end-of-life status, and a SARIF result waived by VEX still says
+"affects"; both are older than this review and are listed in its report.
+
+**Tests.** The matcher tests above, `TestMatch_D197_AnotherVulnerabilityOfThePackageIsNotAsked`,
+`TestMatch_ANoticesRowsAreMergedWhateverTheirOrder`, `TestRenderers_D197_SayAFixIsNotVerified`
+and the extended `TestSARIF_FixStateReachesTheDocument`. Fifteen mutations on the matcher:
+ten caught at first; three survivors were rows the test lacked and were added; one was a
+rule that changed nothing and was removed; one is a guard a later check repeats, said so in
+the code.
+
 ## 6. Benchmarking notes
 
 Design elements taken from existing tools, and what was left behind.

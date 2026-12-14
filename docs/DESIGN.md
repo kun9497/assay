@@ -1218,6 +1218,9 @@ exited 0 while 24 findings went unmentioned.
 - [ ] Reading a Go main module's version from linker flags (D183, deferred) — Trivy does;
       measured 2026-12-11 and not built: it reaches 16 of 43 `(devel)` binaries, and the
       product version it reads is not always the module's (`docs/deferred-decisions.md`)
+- [x] An advised fix is one the range test clears against every record of the vulnerability
+      (D197) — `fixUnverified` where none is, schema 40; a USN's rows merge in any order; SARIF
+      does not call an undetermined finding affected
 - [x] Each Java archive the scan could not identify is named with its reason (D196) —
       `unidentifiedArchives[]`, schema 39; the strict gate still exits 2 on one
 - [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm

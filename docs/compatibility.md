@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 39 |
+| `report` | `assay scan --output json` | `schemaVersion` | 40 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -183,6 +183,11 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 40 (additive): `findings[].fixUnverified` (D197), `true` when the finding names a fix
+  and no version its records state clears every record of the vulnerability: scanned again at
+  that fix, another record, or another range of the same one, still reports it. Absent
+  otherwise. `advisedFix` (schema 32) is now the lowest version every such record is cleared
+  at, and may name one where it named none.
 - Schema 39 (additive): `unidentifiedArchives[]` (D196), always present, empty when there is
   none: each Java archive, nested archive or `pom.properties` that was read and could not be
   named as a Maven package. `path` is the archive; `entry`, when present, is the unit inside
