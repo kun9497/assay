@@ -143,3 +143,52 @@ func TestParse_CompatibleOSIDs(t *testing.T) {
 		}
 	}
 }
+
+// A listing folded into another keeps the system only when both were under
+// the same one (D195 revised): under two, the merged package is on neither
+// for certain.
+func TestKeepEvidence_TwoSystemsAreNoSystem(t *testing.T) {
+	kept := pkgmeta.Package{Name: "a", System: "/0"}
+	keepEvidence(&kept, pkgmeta.Package{Name: "a", System: "/0"})
+	if kept.System != "/0" {
+		t.Errorf("same system twice: %q", kept.System)
+	}
+	keepEvidence(&kept, pkgmeta.Package{Name: "a", System: "/1"})
+	if kept.System != pkgmeta.SystemUnknown {
+		t.Errorf("two systems: %q, want SystemUnknown", kept.System)
+	}
+}
+
+// Each operating-system component with children is a system of its own,
+// two declarations of one release included; packages beside a declaration
+// at the document's level are the document's one system.
+func TestParse_SystemsAreTheOperatingSystemNodes(t *testing.T) {
+	const doc = `{"bomFormat":"CycloneDX","components":[
+ {"type":"operating-system","name":"ol","version":"9","components":[{"type":"library","purl":"pkg:rpm/oracle/a@1?distro=ol-9"}]},
+ {"type":"operating-system","name":"ol","version":"9","components":[{"type":"library","purl":"pkg:rpm/oracle/b@1?distro=ol-9"},
+   {"type":"application","name":"app","components":[{"type":"library","purl":"pkg:rpm/oracle/c@1?distro=ol-9"}]}]},
+ {"type":"library","purl":"pkg:npm/d@1"}]}`
+	target, _, err := Parse(strings.NewReader(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sys := map[string]string{}
+	for _, p := range target.Packages {
+		sys[p.Name] = p.System
+	}
+	if sys["a"] == "" || sys["b"] == "" || sys["a"] == sys["b"] || sys["c"] != sys["b"] || sys["d"] != "" {
+		t.Errorf("systems = %v; want a and b under two different ones, c with b, d under the document's", sys)
+	}
+	const flat = `{"bomFormat":"CycloneDX","components":[
+ {"type":"operating-system","name":"ol","version":"9"},
+ {"type":"library","purl":"pkg:rpm/oracle/a@1?distro=ol-9"},{"type":"library","purl":"pkg:rpm/oracle/b@1?distro=ol-9"}]}`
+	target, _, err = Parse(strings.NewReader(flat))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range target.Packages {
+		if p.System != "" {
+			t.Errorf("flat document: %s under system %q, want the document's own", p.Name, p.System)
+		}
+	}
+}
