@@ -12153,6 +12153,65 @@ and exit codes unchanged with and without `--list-all-pkgs` and both strict gate
 SARIF), `TestRun_D196_ADirectoryAndAJarNameTheirsToo`, `TestUnidentified_EachCountedSkipIsNamed`
 and the reader-agreement helper. 23 mutations, all caught.
 
+**Revised 2026-12-14, the same day: one read per archive (second Codex review).** The three
+reads were a regression of D196's own build. A directory scan took an archive's packages and
+counts from `jar.Parse`, filled the names of its unidentified units by a second read
+(`jar.ParseNamed`) whose error was dropped, and hashed the file for
+`target.manifests[].sha256` in a third (D120's). Every lockfile had the second half of the
+same shape, parsed by its cataloger's read and hashed by another, and a jar target hashed the
+file in a read of its own before parsing it. With a 24 MiB jar replaced during the scan, 6 of
+28 timed runs reported a list and a count from different files: three with one
+`unidentifiedArchives` record, `notEvaluated` 0 and exit 0 under `--fail-on-incomplete`,
+three with `notEvaluated` 1, an empty list and exit 2.
+
+**The rule.** A manifest is opened once, and everything recorded of it comes from that open
+file: packages, counts, the unidentified list and the hash.
+
+- A lockfile is read whole through the hash and parsed from those bytes; each cataloger gains
+  a `ParseBytes`, and its `Parse` reads the file and calls it. The buffer is sized once from
+  the open file's `Stat`, as `os.ReadFile` sizes its own (`readWhole`); the stated size is an
+  estimate, and a file that grows past it is still read and hashed whole. The first cut read
+  with `io.ReadAll` over a `TeeReader`, which grows by append and peaked about 1.5x higher than
+  `os.ReadFile` on a 286 MiB `requirements.txt` (the second review). A pnpm lockfile is decoded
+  as it streams through the hash, and whatever the decoder left unread is drained into it.
+- A Java archive is parsed at offsets and hashed on the same handle (`jar.ReadOpen`, one
+  `Archive`). Its size and modification time are taken before the parse and after the hash,
+  and the bytes hashed must equal the size; the hash reads at most one byte past it. Any
+  difference is `jar.ChangedError`, "changed while it was being read": the archive is listed
+  in `unread[]` as failed and contributes nothing, exit 2. A failure to take the hash is an
+  error, where it had left the digest empty.
+- An archive whose unidentified list is not its count (`Archive.Consistent`) is unread the
+  same way in a directory, and exit 2 for a jar target.
+- A jar target's `target.sha256` is the read's own hash. A refused jar's sidecar still
+  carries the file's hash, except after `ChangedError`, when it carries none: any hash would
+  name one of two files.
+
+With the same script after the change, 0 of 28 runs were inconsistent: each run replaced
+mid-scan ended exit 2, either on "changed while it was being read" or on a zip error when the
+replacement was already in place, and each run that finished first agreed with itself.
+
+**What stays.** Static scans: 89 targets (application layouts, keycloak, a Spring Boot image,
+two built directories and three single jars) gave JSON reports identical apart from the tool
+version, `manifests[].sha256` included. The per-file limit, the parse budget, and no limit on
+lockfiles, which were unbounded and still are. No JSON field changed, so no schema bump. The
+image path is untouched: `jar.ReadStream` already hashed the stream it parsed.
+
+**Not built.** A rewrite that keeps the size and restores the modification time is not seen;
+no ordinary write does that. A Go-binary target still hashes the file in a read separate from
+its parse.
+
+**Tests.** `TestParse_AJarIsOpenedOnceAndEverythingRecordedIsOfThatRead`,
+`TestParse_AJarThatChangesWhileReadIsAFailedUnread`,
+`TestParse_AnArchiveWhoseListIsNotItsCountIsAFailedUnread`,
+`TestParse_EveryLockfileIsHashedFromTheBytesItsParserRead` (all 14 lockfile fixtures, served
+bytes the disk does not hold), `TestParse_ALockfileWhoseReadFailsIsAFailedUnread`,
+`TestParse_APnpmLockStoppedEarlyIsStillHashedWhole`, the `TestReadOpen_*` table and
+`TestArchiveConsistent`, `TestRun_D196_AJarTargetsHashIsTheParsedReadsOwn` and
+`TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2`. 21 mutations, all caught. The
+buffer sizing is held by `TestParse_ALockfilesParserIsHandedABufferSizedFromStat`,
+`TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole` (a `Stat` that understates) and
+`TestReadWhole_SizesItsBufferFromStat`; 5 more mutations, the deleted call among them, all caught.
+
 ### D197 — a version is advised only if the matcher's own range test clears it
 
 **Decision (2026-12-14, on the Codex review, R4; R5 and R6 with it).** The fix a finding

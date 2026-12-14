@@ -654,18 +654,37 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// dirscan dispatches to) - wrapped here the same way dirscan.Parse's
 		// own callers never see, since a jar scan has exactly one manifest
 		// and no merge to do.
-		prov.Target.SHA256 = fileSHA256(path)
-		pkgs, stats, unid, err := jar.ParseNamed(path)
+		//
+		// One read (the D196 follow-up): the packages, the counts, the
+		// unidentified list and target.sha256 are all of the bytes
+		// jar.ReadArchive parsed, where the hash used to be a read of its own
+		// before the parse and the two could describe two files.
+		a, err := readJarTarget(path)
+		if err == nil {
+			if cerr := a.Consistent(); cerr != nil {
+				// Named as dirscan names it; Consistent's own text has no path.
+				err = fmt.Errorf("%s: %w", path, cerr)
+			}
+		}
 		if err != nil {
-			// jar.Parse's own error already names path.
+			// The run stops at exit 2. The sidecar still identifies the file
+			// that was refused, as it did before the parse took the hash --
+			// unless the refusal is that the file changed while it was read,
+			// when any hash would name one of two files and say which neither.
+			var changed *jar.ChangedError
+			if !errors.As(err, &changed) {
+				prov.Target.SHA256 = fileSHA256(path)
+			}
+			// jar's own error already names path.
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 2
 		}
-		for _, u := range unid {
+		prov.Target.SHA256 = a.SHA256
+		for _, u := range a.Unidentified {
 			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, Reason: u.Reason})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
-		inventory, cat = pkgmeta.Target{Packages: pkgs}, stats
+		inventory, cat = pkgmeta.Target{Packages: a.Packages}, a.Stats
 
 	case source.TargetDirectory:
 		t, stats, mf, err := dirscan.Parse(path)

@@ -320,6 +320,13 @@
   - `db build`는 자기 파일을 시드의 것과 비교하지 않으므로, 잃은 파일은 빌드가 아니라 게시를 멈춥니다.
     JSON 스캔 보고서, `db status --output json`, `schemaVersion`은 바뀌지 않았습니다.
 
+- 디렉터리나 jar 스캔이 Java 아카이브의 식별하지 못한 목록을 한 번의 읽기에서, 그 개수나 해시를
+  다른 읽기에서 보고하지 않습니다(D196 수정). 매니페스트마다 한 번 읽으며, 읽는 도중에 바뀐 jar는
+  어긋나게 보고하지 않고 `unread[]`에 나열합니다(exit 2). 24 MiB jar를 스캔 도중에 바꾸자, 시간을
+  맞춘 28회 중 3회가 식별하지 못한 단위를 이름 붙이고도 평가하지 않은 것을 하나도 세지 않아
+  `--fail-on-incomplete`에서 exit 0이었습니다. `target.manifests[].sha256`과 jar 대상의
+  `target.sha256`은 이제 파싱한 바이트의 해시입니다. JSON 필드는 바뀌지 않았습니다.
+
 ### Security
 
 - `golang.org/x/net` 0.56.0 → 0.57.0, `golang.org/x/text` 0.38.0 → 0.40.0. GO-2026-5026(`x/net/idna`가
