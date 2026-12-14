@@ -163,7 +163,13 @@ unread (schema 37). Since D194 `--list-all-pkgs` adds `packages[]`, the inventor
 the matcher, to the JSON report (opt-in, JSON only, schema 38). Since D195 the
 architecture gate (QA L4, D184) takes a system's CPU only from words that name one
 (`cpuArch`) and only from packages under the same ecosystem key: an `arch=all` component
-of another distribution had dropped every scoped Oracle, Chainguard or Wolfi record. Since
+of another distribution had dropped every scoped Oracle, Chainguard or Wolfi record; the
+system is the ecosystem key AND `Package.System`, the operating-system component a CycloneDX
+package is listed under, since two Oracle 9 nodes in one SBOM had shared a CPU. Since D198
+`pkgmeta.ResolveDistroPURL` refuses a key whose advisories are written for another package
+format than the purl's (`heldToItsFormat`, the format read from `version.For`): a deb under
+an Alpine declaration is `OSConflict`, not evaluated, where it had been keyed Alpine and
+counted clean. Since
 the same review a file named as a Java archive is read by its first bytes (an ELF with an
 execute bit is the Go reader's, and listed unread when it is no Go binary; anything else is
 the Java reader's: mode 0755 in a bin directory had hidden a real jar), a hardlink under an npm root goes to the reader of its kind (`npmRootRulesLink`), and

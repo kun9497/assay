@@ -11939,6 +11939,8 @@ package's system architecture from two things only: the package's own architectu
 when that word names a CPU, and otherwise the one CPU the other packages under the same
 ecosystem key name. A word that names no CPU decides nothing, and a package under another
 key decides nothing. Where neither says, every architecture's record applies, as before.
+("Under the same ecosystem key" became "on the same system" the same day: see the revision
+below.)
 
 **Why.** Found by the Codex review of 2026-12-14 and reproduced. An SBOM holding a Wolfi
 `zlib` 1.2.13-r0 reported ten findings (four critical) and exit 1. Adding one unrelated
