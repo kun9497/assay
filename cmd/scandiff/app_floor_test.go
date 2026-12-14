@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -146,6 +147,84 @@ func TestLoadTargets_ApplicationPackagesValidated(t *testing.T) {
 			t.Errorf("%s parsed as %v", tc.body, targets[0].MinApplicationPackages)
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
+		}
+	}
+}
+
+// R8: a probed ecosystem the capture holds and the target floors nowhere is
+// named on an info line with its count, through run, in both modes -- and the
+// exit code is the one the same capture gets without that row, whether the
+// target otherwise holds (0) or breaches (1). A floored key, a non-probed key
+// and a probed key whose rows sum to 0 print nothing; rows of one key sum.
+func TestRun_UnflooredApplicationEcosystemIsInfo(t *testing.T) {
+	doc := func(coverage string) []byte {
+		return []byte(`{"schemaVersion":20,"findings":[],"summary":{"components":0,"notEvaluated":0,"incompleteChecks":0,"targetIncomplete":0,"findings":0},"coverage":` + coverage + `}`)
+	}
+	const base = `{"ecosystem":"npm","packages":118},{"ecosystem":"Red Hat:8","packages":289},{"ecosystem":"Maven","packages":0}`
+	const extra = `,{"ecosystem":"PyPI","packages":100},{"ecosystem":"PyPI","packages":35},{"ecosystem":"NuGet","packages":85}`
+	wantLines := []string{
+		"info: target=app ecosystem=NuGet packages=85 (not judged: no minApplicationPackages floor names it)",
+		"info: target=app ecosystem=PyPI packages=135 (not judged: no minApplicationPackages floor names it)",
+	}
+	for _, tc := range []struct {
+		name   string
+		target Target
+		code   int
+	}{
+		{"holds", Target{Name: "app", Ref: "unused", MaxFindings: 50, MinApplicationPackages: map[string]int{"npm": 118}}, exitOK},
+		{"breaches", Target{Name: "app", Ref: "unused", MaxFindings: 50, MinApplicationPackages: map[string]int{"npm": 119}}, exitFindings},
+	} {
+		for _, mode := range []bool{false, true} {
+			without, plain := runOfflineMode(t, tc.target, doc(`[`+base+`]`), mode)
+			with, stderr := runOfflineMode(t, tc.target, doc(`[`+base+extra+`]`), mode)
+			if without != tc.code || with != tc.code {
+				t.Errorf("%s regressions-only=%v: exit %d without the unfloored rows and %d with them, want %d both\n%s", tc.name, mode, without, with, tc.code, stderr)
+			}
+			if strings.Contains(plain, "ecosystem=") {
+				t.Errorf("%s regressions-only=%v: info line with no unfloored ecosystem:\n%s", tc.name, mode, plain)
+			}
+			for _, w := range wantLines {
+				if !strings.Contains(stderr, w) {
+					t.Errorf("%s regressions-only=%v: stderr lacks %q:\n%s", tc.name, mode, w, stderr)
+				}
+			}
+			if strings.Index(stderr, wantLines[0]) > strings.Index(stderr, wantLines[1]) {
+				t.Errorf("%s regressions-only=%v: info lines out of order:\n%s", tc.name, mode, stderr)
+			}
+			for _, never := range []string{"ecosystem=npm", "ecosystem=Maven", "ecosystem=Red Hat", "breach: target=app floor=minApplicationPackages.PyPI", "breach: target=app floor=minApplicationPackages.NuGet"} {
+				if strings.Contains(stderr, never) {
+					t.Errorf("%s regressions-only=%v: stderr carries %q:\n%s", tc.name, mode, never, stderr)
+				}
+			}
+		}
+	}
+}
+
+// R8 (Codex review, 2026-12-14): every ecosystem an image scan probes is held
+// by a minApplicationPackages floor on at least one committed target, so a
+// candidate that stops producing one ecosystem's packages altogether fails the
+// gate instead of passing on the targets that happen to carry none. A new
+// probed ecosystem added to probedEcosystems without a target to hold it turns
+// this red.
+func TestCommittedTargets_EveryProbedEcosystemHasAFloor(t *testing.T) {
+	targets, err := loadTargets("../../.github/scanner-diff-targets.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[string][]string{}
+	for _, tg := range targets {
+		for eco := range tg.MinApplicationPackages {
+			held[eco] = append(held[eco], tg.Name)
+		}
+	}
+	ecos := make([]string, 0, len(probedEcosystems))
+	for eco := range probedEcosystems {
+		ecos = append(ecos, eco)
+	}
+	sort.Strings(ecos)
+	for _, eco := range ecos {
+		if len(held[eco]) == 0 {
+			t.Errorf("no committed target carries a minApplicationPackages floor for %s; add a digest-pinned target whose image holds %s packages", eco, eco)
 		}
 	}
 }
