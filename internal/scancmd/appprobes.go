@@ -706,6 +706,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// back, or is a hardlink entry, is listed unread: its packages are not
 	// in this inventory, and the strict gate says so.
 	mavenOSOwned, mavenUnread, mavenUnidentified := 0, 0, 0
+	var mavenUnidentifiedList []report.UnidentifiedArchive
 	for _, p := range sortedNames(jars) {
 		res := jars[p]
 		if _, ok := owned.lookup(p, layerOf[p]); ok {
@@ -725,6 +726,10 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, res.Packages...)
 		addStats(&stats, res.Stats)
 		mavenUnidentified += res.Stats.SkippedNoVersion
+		for _, u := range res.Unidentified {
+			mavenUnidentifiedList = append(mavenUnidentifiedList, report.UnidentifiedArchive{
+				Path: p, Entry: u.Entry, Reason: u.Reason, LayerDigest: layerOf[p]})
+		}
 	}
 	sort.Strings(linkedJars)
 	for _, p := range linkedJars {
@@ -740,7 +745,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenState = report.ScopePartial
 	}
 	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Maven", State: mavenState, Reach: report.ReachImage,
-		OSOwned: &mavenOSOwned, Archives: &javaArchives, Unidentified: &mavenUnidentified})
+		OSOwned: &mavenOSOwned, Archives: &javaArchives, Unidentified: &mavenUnidentified,
+		UnidentifiedList: mavenUnidentifiedList})
 
 	for _, eco := range applicationEcosystemsNotRead {
 		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead})

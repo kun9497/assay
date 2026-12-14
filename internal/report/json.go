@@ -73,7 +73,7 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 38
+const schemaVersion = 39
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -112,8 +112,14 @@ type Document struct {
 	// rather than omitted, so "every manifest was read" and "this document
 	// predates the field" do not look alike. Only Failed entries appear; a
 	// deliberate parser limit is not the target's incompleteness.
-	Unread  []UnreadRecord `json:"unread"`
-	Summary Summary        `json:"summary"`
+	Unread []UnreadRecord `json:"unread"`
+	// UnidentifiedArchives (schema 39, D196) names each Java archive,
+	// nested archive or pom.properties that was read and could not be named
+	// as a Maven package, with the reason. They are already counted in
+	// summary.notEvaluated; this is which ones. Present and empty when
+	// there is none, on Unread's shape.
+	UnidentifiedArchives []UnidentifiedArchive `json:"unidentifiedArchives"`
+	Summary              Summary               `json:"summary"`
 	// EOL is the scanned target's distro end-of-life status (D87), nil when
 	// there is no answer — see EOLRecord's own doc comment for the three
 	// reasons and why nil, not a zero-value object, is what "no answer"
@@ -570,20 +576,21 @@ func JSON(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan
 	sum := Summarize(res, cat, unread, cov)
 
 	doc := Document{
-		SchemaVersion:  schemaVersion,
-		Findings:       make([]FindingRecord, 0, len(res.Findings)),
-		Skipped:        make([]SkippedRecord, 0, len(res.Skipped)),
-		Suppressed:     make([]SuppressedRecord, 0, len(res.Suppressed)),
-		NotApplicable:  make([]NotApplicableRecord, 0, len(res.NotApplicable)),
-		Unread:         unreadRecords(unread),
-		Summary:        sum,
-		EOL:            eol.Record(),
-		Coverage:       cov.records(),
-		Distro:         cov.Distro,
-		InventoryScope: cov.InventoryScope,
-		Packages:       listIf(cov),
-		Image:          cov.Image,
-		Provenance:     cov.Provenance,
+		SchemaVersion:        schemaVersion,
+		Findings:             make([]FindingRecord, 0, len(res.Findings)),
+		Skipped:              make([]SkippedRecord, 0, len(res.Skipped)),
+		Suppressed:           make([]SuppressedRecord, 0, len(res.Suppressed)),
+		NotApplicable:        make([]NotApplicableRecord, 0, len(res.NotApplicable)),
+		Unread:               unreadRecords(unread),
+		UnidentifiedArchives: sortedUnidentified(cov.UnidentifiedArchives),
+		Summary:              sum,
+		EOL:                  eol.Record(),
+		Coverage:             cov.records(),
+		Distro:               cov.Distro,
+		InventoryScope:       cov.InventoryScope,
+		Packages:             listIf(cov),
+		Image:                cov.Image,
+		Provenance:           cov.Provenance,
 	}
 	doc.AssessmentScope = cov.AssessmentScope()
 	for _, f := range res.Findings {

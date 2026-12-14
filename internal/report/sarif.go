@@ -177,7 +177,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	//
 	// warning for what the target can fix (no purl, no version: both count
 	// toward targetIncomplete, D36), note for assay's own coverage.
-	if skips := catalogSkips(cat); len(skips) > 0 {
+	if skips := catalogSkips(cat, cov); len(skips) > 0 {
 		if len(res.Skipped) == 0 {
 			rules = append(rules, notEvaluatedRule())
 		}
@@ -1039,11 +1039,15 @@ type catalogSkip struct {
 
 // catalogSkips is D158's one entry per nonzero cataloger counter, worded as
 // the table words them.
-func catalogSkips(cat cyclonedx.Stats) []catalogSkip {
+func catalogSkips(cat cyclonedx.Stats, cov Coverage) []catalogSkip {
 	var out []catalogSkip
 	if cat.SkippedNoVersion > 0 {
-		out = append(out, catalogSkip{"no-version", "warning",
-			fmt.Sprintf("%d package(s) with no version to compare were not evaluated", cat.SkippedNoVersion)})
+		text := fmt.Sprintf("%d package(s) with no version to compare were not evaluated", cat.SkippedNoVersion)
+		// D196: the archives among them are named, as the table names them.
+		if lines := UnidentifiedArchiveLines(sortedUnidentified(cov.UnidentifiedArchives)); len(lines) > 0 {
+			text += ". " + strings.Join(lines, "\n")
+		}
+		out = append(out, catalogSkip{"no-version", "warning", text})
 	}
 	if cat.SkippedNoPURL > 0 {
 		out = append(out, catalogSkip{"no-purl", "warning",
@@ -1136,7 +1140,7 @@ const noTargetLocationNote = "The results about the scanned target as a whole ca
 // that such results have no location; a run with none of them has nothing to
 // warn about.
 func SARIFHasTargetResults(cat cyclonedx.Stats, cov Coverage) bool {
-	return len(catalogSkips(cat)) > 0 || len(frozenCoverage(cov)) > 0 || inventoryScopeResult(cov) || len(cov.AssessmentScope()) > 0
+	return len(catalogSkips(cat, cov)) > 0 || len(frozenCoverage(cov)) > 0 || inventoryScopeResult(cov) || len(cov.AssessmentScope()) > 0
 }
 
 // inventoryScopeResult reports whether the run carries the D141 result.

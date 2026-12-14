@@ -493,6 +493,10 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	if line := unreadArchivesLine(cov.InventoryScope); line != "" {
 		fmt.Fprintln(w, line)
 	}
+	// D196: which ones, for an image, a directory or a jar alike.
+	for _, line := range UnidentifiedArchiveLines(sortedUnidentified(cov.UnidentifiedArchives)) {
+		fmt.Fprintln(w, line)
+	}
 	// D191, for the same reason: a runtime nothing judged is not a clean
 	// result. The path and version are the image's own text.
 	if line := UnpackagedRuntimesLine(cov.InventoryScope); line != "" {

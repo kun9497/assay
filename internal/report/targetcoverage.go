@@ -11,6 +11,7 @@ import (
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/store"
 	"github.com/kun9497/assay/internal/version"
+	"sort"
 )
 
 // The four states a scanned ecosystem key can be in (D111). Each reuses a
@@ -188,8 +189,13 @@ type ApplicationScopeRecord struct {
 	// archives, nested ones included, carry no pom.properties this could
 	// take an identity from. Each is one counted skip in the summary: the
 	// archive is there and nothing in it was compared with an advisory.
-	Unidentified *int     `json:"unidentified,omitempty"`
-	Unreadable   []string `json:"unreadable,omitempty"`
+	Unidentified *int `json:"unidentified,omitempty"`
+	// UnidentifiedList carries what Unidentified counts from the probes to
+	// the scan, which reports it as the document's unidentifiedArchives[]
+	// (D196). Not part of this record's JSON: a directory or jar scan has
+	// the same list and no scope record to hold it.
+	UnidentifiedList []UnidentifiedArchive `json:"-"`
+	Unreadable       []string              `json:"unreadable,omitempty"`
 	// Unversioned (schema 31, D183) names, on the Go record, the binaries
 	// no OS package owns whose main module states no version, as
 	// "path (module)": the program itself was compared with no advisory,
@@ -341,6 +347,84 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 	return joinAnd(reads), joinAnd(misses)
 }
 
+// UnidentifiedArchive is one unit a Java archive holds that could not be
+// named as a Maven package (schema 39, D196). It was read; what it is could
+// not be told, so it was compared with no advisory. An archive that could
+// not be READ is in unread[] instead, and never here.
+type UnidentifiedArchive struct {
+	// Path is the archive: a path in the image, relative to the scanned
+	// directory, or the jar the scan was given.
+	Path string `json:"path"`
+	// Entry is the unit inside the archive, nesting levels joined by "!";
+	// absent when the unit is the archive itself.
+	Entry string `json:"entry,omitempty"`
+	// Reason is why: one of the jar reader's reason words.
+	Reason string `json:"reason"`
+	// LayerDigest is the image layer the archive is in; absent outside an
+	// image scan.
+	LayerDigest string `json:"layerDigest,omitempty"`
+}
+
+// unidentifiedReasonText words a reason for a person.
+func unidentifiedReasonText(reason string) string {
+	switch reason {
+	case "no-pom-properties":
+		return "no pom.properties, so the archive does not say which Maven package it is"
+	case "pom-properties-unreadable":
+		return "its pom.properties could not be read"
+	case "pom-properties-invalid":
+		return "its pom.properties is not a properties file a JVM loads"
+	case "pom-properties-incomplete":
+		return "its pom.properties lacks groupId, artifactId or version"
+	case "nested-archive-unreadable":
+		return "a nested archive that could not be read"
+	case "nested-archive-too-deep":
+		return "a nested archive below the depth that is read"
+	}
+	return reason
+}
+
+// UnidentifiedArchiveLines is the text renderers' list of them: a heading
+// and up to ten, one a line, with the count of the rest. The JSON report
+// holds every one. Nil when there is none.
+func UnidentifiedArchiveLines(us []UnidentifiedArchive) []string {
+	if len(us) == 0 {
+		return nil
+	}
+	out := []string{fmt.Sprintf("Java archives or entries with no Maven identity (%d), compared with no advisory:", len(us))}
+	shown := us
+	if len(shown) > 10 {
+		shown = shown[:10]
+	}
+	for _, u := range shown {
+		at := u.Path
+		if u.Entry != "" {
+			at += "!" + u.Entry
+		}
+		out = append(out, "  "+at+": "+unidentifiedReasonText(u.Reason))
+	}
+	if len(us) > len(shown) {
+		out = append(out, fmt.Sprintf("  and %d more: --output json lists every one in unidentifiedArchives[]", len(us)-len(shown)))
+	}
+	return out
+}
+
+// sortedUnidentified is the list in report order: by path, entry, reason.
+func sortedUnidentified(us []UnidentifiedArchive) []UnidentifiedArchive {
+	out := append([]UnidentifiedArchive{}, us...)
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Path != b.Path {
+			return a.Path < b.Path
+		}
+		if a.Entry != b.Entry {
+			return a.Entry < b.Entry
+		}
+		return a.Reason < b.Reason
+	})
+	return out
+}
+
 // unreadArchivesLine is the table's line for the Java archives an image
 // holds and the scan did not read, "" when the record counts none.
 func unreadArchivesLine(s *InventoryScopeRecord) string {
@@ -399,6 +483,10 @@ type Coverage struct {
 	Keys           []CoverageRecord
 	Distro         *DistroRecord
 	InventoryScope *InventoryScopeRecord
+	// UnidentifiedArchives (D196) names each Java archive, nested archive
+	// or pom.properties the scan counted and could not name as a Maven
+	// package: what cat.SkippedNoVersion counts for archives, by path.
+	UnidentifiedArchives []UnidentifiedArchive
 	// NothingRead is a directory scan in which no manifest could be read: it
 	// exits 2, and Summary cannot tell it from an empty directory.
 	NothingRead bool
