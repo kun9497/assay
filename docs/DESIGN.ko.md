@@ -28,7 +28,7 @@ Fedora의 Bodhi; SUSE의 CSAF VEX; Photon, Arch, Azure Linux 자체 피드까지
 것이 아니라 CVE 집합이 같습니다 — [비교 문서](comparison.ko.md)가 계열별 차이를 모두
 분류합니다. 이미지 안에 설치된 애플리케이션 패키지는 어디에 있든 읽습니다(D180,
 2026-12-09): 어떤 `node_modules` 아래의 설치된 `package.json`과 애플리케이션 자신의
-`package.json`은 npm 패키지가 되고, 어떤 `python3*/site-packages`의 메타데이터는 PyPI 패키지가
+`package.json`은 npm 패키지가 되고, 어떤 `python3*/site-packages`나 `dist-packages`의 메타데이터는 PyPI 패키지가
 되며, Go 빌드 정보를 가진 모든 실행 파일은 Go 패키지가 되어 Bitnami 자체의 `/opt/bitnami`
 마커(D99)와 나란히 놓입니다. D187부터는 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 각 생태계가
 설치를 기록하는 곳(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`)에서 읽습니다.
@@ -80,7 +80,8 @@ this result cannot be trusted").
 - **이미지 안의 애플리케이션 패키지**(D70, D160과 D180으로 개정). 이미지 스캔은 운영체제 패키지,
   Bitnami의 `/opt/bitnami` 마커, 그리고 이미지 어디에 있든 npm 패키지, Python 배포본, Go 바이너리를
   검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도, Java 아카이브의 `pom.properties`가 이름 붙이는 Maven 패키지도 검사합니다(D187, D193).
-  Rust crate와 `pom.properties`가 없는 Java 아카이브는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
+  `pom.properties`가 없는 Java 아카이브는 읽되 평가하지 않은 것으로 세고 `unidentifiedArchives[]`에
+  이름을 밝힙니다(D196). Rust crate는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
   노트와 SARIF 결과가 그것을 반복합니다. 나머지는 애플리케이션의 lockfile, 디렉터리, 바이너리, 또는
   이미지의 SBOM을 스캔하십시오. `dir:` 스캔은 반대로 갑니다 — `node_modules`를 잘라냅니다(D26). 체크아웃의
   설치 트리는 선언된 의존성이 아니기 때문이고, 이미지에는 선호할 lockfile이 없으므로 프로브는 설치된 것을
@@ -1192,7 +1193,7 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] MinimOS와 Echo (D92) — D88 템플릿이 그대로 통함(upstream을 통한 CVE, 조인
       변경 없음); Echo는 deb comparer, 커스텀 접미사 둘, 그리고 우연히 안전한 게
       아닌 "1" not-affected sentinel을 가져옴; reg.mini.dev/nginx는 15/15로 스캔됨
-- [x] 차등이 스스로 돎 (D93) — 매주, digest로 고정된 타깃을 당시 13개, 지금은 25개를
+- [x] 차등이 스스로 돎 (D93) — 매주, digest로 고정된 타깃을 당시 13개, 지금은 30개를
       발행된 아티팩트에 대고, 커밋된 floor로 판정(도구는 이제 `cmd/scandiff`에 있음,
       D105; stdlib만 사용); ratings 컬럼을 읽어서 죽어 있던 동의 둘을
       되살림(alma 0→106, oracle 0→37)
@@ -1613,7 +1614,7 @@ SUSE에서는 `--fail-on-unfixable`이 동작하지만 `=wont-fix`는 SUSE가 �
 
 정확성은 매 단계 **grype 및 trivy와의 대조 테스트**로 검증합니다 — D93부터는 매주
 일정으로 돌고, D105에서 trivy로 확장되었습니다(`scanner-diff.yml`: digest로 고정된
-타깃 26개, 발행된 아티팩트, 퇴보하면 걸리는 커밋된 floor; 그중 18개 타깃은 trivy와도
+타깃 30개, 발행된 아티팩트, 퇴보하면 걸리는 커밋된 floor; 그중 22개 타깃은 trivy와도
 비교합니다 — 나머지 8개는 trivy가 지원하지 않거나 아무것도 보고하지 않는 distro입니다. ubi10은 Red Hat 코퍼스
 재생성 뒤 2026-11-06에 추가했고 trivy 튜플 0으로 측정됐습니다). 데이터 소스가 다르므로
 완전한 일치는 기대하지 않지만, **큰 차이가 나면 우리 매처가 틀린 것입니다.**

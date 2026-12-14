@@ -161,6 +161,42 @@ func judgeApplicationPackages(t Target, coverage []assayCoverage) []breach {
 	return out
 }
 
+// unflooredApplicationPackages names, as info lines, the probed ecosystems
+// whose packages a target's capture holds and whose count no
+// minApplicationPackages key of that target floors (R8, 2026-12-14). D167's
+// floor guards only the keys a target names, so a capture that starts
+// carrying another ecosystem -- the probe reading something new, or an image
+// that gained a tree -- was silent until a human read coverage[] by hand.
+// Information, never a breach, in every mode: a count nothing floors cannot
+// regress against anything, and seeding a floor stays a human's decision,
+// made from the number this line prints. Ecosystems are sorted for
+// byte-stable stderr, rows of one key are summed as the floor sums them, and
+// a key whose rows sum to 0 says nothing.
+func unflooredApplicationPackages(t Target, coverage []assayCoverage) []string {
+	counts := map[string]int{}
+	for _, c := range coverage {
+		if !probedEcosystems[c.Ecosystem] {
+			continue
+		}
+		if _, floored := t.MinApplicationPackages[c.Ecosystem]; floored {
+			continue
+		}
+		counts[c.Ecosystem] += c.Packages
+	}
+	ecos := make([]string, 0, len(counts))
+	for e, n := range counts {
+		if n > 0 {
+			ecos = append(ecos, e)
+		}
+	}
+	sort.Strings(ecos)
+	out := make([]string, 0, len(ecos))
+	for _, e := range ecos {
+		out = append(out, fmt.Sprintf("info: target=%s ecosystem=%s packages=%d (not judged: no minApplicationPackages floor names it)", t.Name, e, counts[e]))
+	}
+	return out
+}
+
 // judgeTrivy is judge's D105 counterpart for the optional trivy comparison.
 // It is a separate function rather than a parameterized call into judge:
 // there is no notEvaluated counterpart (trivy carries no such concept), and

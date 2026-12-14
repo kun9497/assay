@@ -30,7 +30,7 @@ tuple by tuple — the same CVEs, not just the same count — and [the compariso
 classifies every family's divergence. Application packages installed inside an image are read
 wherever they are (D180, 2026-12-09): installed `package.json` files under any `node_modules`
 and an application's own `package.json` become npm packages, metadata in any
-`python3*/site-packages` becomes PyPI packages, and any executable carrying Go build info becomes
+`python3*/site-packages` or `dist-packages` becomes PyPI packages, and any executable carrying Go build info becomes
 Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
 Composer packages and NuGet packages are read from each ecosystem's own record of installation
 (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Since D193 Java archives are read
@@ -85,7 +85,8 @@ affect (the first three below); the rest hold for every scan and are stated only
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
   distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
   NuGet packages its records of installation name (D187), and the Maven packages a Java archive's
-  `pom.properties` names (D193). Rust crates, and a Java archive with no `pom.properties`, are not read; the
+  `pom.properties` names (D193). A Java archive with no `pom.properties` is read, counted not
+  evaluated and named in `unidentifiedArchives[]` (D196). Rust crates are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
   the rest. `dir:` scans go the other way — they prune `node_modules` (D26), because a checkout's
@@ -1265,7 +1266,7 @@ exited 0 while 24 findings went unmentioned.
 - [x] MinimOS and Echo (D92) — the D88 template held (CVE via upstream, no join
       changes); Echo brought a deb comparer, two custom suffixes and a "1" not-affected
       sentinel that is not safe by accident; reg.mini.dev/nginx scans 15/15
-- [x] The differential runs itself (D93) — weekly, 13 digest-pinned targets then, 26
+- [x] The differential runs itself (D93) — weekly, 13 digest-pinned targets then, 30
       today, against the published artifact, judged by committed floors (the tool now
       lives at `cmd/scandiff`, D105; stdlib-only); reading the ratings column revived two
       dead agreements (alma 0→106, oracle 0→37)
@@ -1709,9 +1710,9 @@ access → add the repository with Write*. Pushes carry `org.opencontainers.imag
 package created by the workflow links itself; one created by hand before that does not.
 
 Correctness is checked by **differential testing against grype and trivy** at every stage —
-since D93 on a weekly schedule, extended to trivy in D105 (`scanner-diff.yml`: 25
+since D93 on a weekly schedule, extended to trivy in D105 (`scanner-diff.yml`: 30
 digest-pinned targets, the published artifact, committed floors that trip on regression;
-18 targets also compare against trivy — the other 8 are distros trivy does not support, or
+22 targets also compare against trivy — the other 8 are distros trivy does not support, or
 reports nothing for: ubi10, added 2026-11-06 after Red Hat's corpus regeneration, measured 0 trivy tuples).
 Exact agreement is not expected — the data sources differ — but a large divergence means
 the matcher is wrong.

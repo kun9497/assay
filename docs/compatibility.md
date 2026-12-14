@@ -153,7 +153,7 @@ it relied on:
   records gain `osOwned`, the number of manifests or binaries left to the OS inventory because an
   OS package installed them, present when zero. The Go record no longer carries `roots`, and its
   state can be `partial`: a Go binary whose build info could not be read is listed in `unread[]`. The Maven record gains `archives`, the number of jar, war and ear files in the image;
-  they are counted by name and not read. The npm record gains `unreadable`, the Yarn Plug'n'Play
+  they are counted by name and not read (until schema 37, where D193 reads them). The npm record gains `unreadable`, the Yarn Plug'n'Play
   loaders (`.pnp.cjs`) whose packages are not read, when there is one. On the npm record `roots`
   no longer means where packages are read: it is where symbolic links are followed. The PyPI
   and Go records no longer carry `roots`. A consumer that read `roots` as the limit of what was scanned
@@ -183,23 +183,34 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 33 (additive): `inventoryScope.applicationScope` gains records for `RubyGems`,
+  `Packagist` and `NuGet` (read by an image scan since D187; `state` and `reach` as on the npm
+  and PyPI records, `osOwned` on the first two, counting records) and for `crates.io`, which is always `not-read`. An image
+  scan's `findings[]` can carry packages of those three ecosystems. No field is new; a reader
+  that lists the ecosystems it knows sees four it did not.
+- Schema 34 (breaking for a reader that switches on `fixState`): a fifth value,
+  `undetermined` (D188), on `findings[].fixState` and `findings[].ratings[].fixState`, and in
+  `suppressed[]` and `notApplicable[]`, which carry a finding's fields. It is a finding the
+  distribution has recorded against the package without saying whether it is affected;
+  `unfixable` is true for it, and it does not trip `--fail-on <band>`. `summary.undetermined`
+  (additive) counts them and is present at zero.
+- Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
+  Python interpreters an image holds that no OS package installed, each with `name`, `path`
+  and, where the executable states one, `version`. They were compared with no advisory.
+  Absent when none was recognised, which does not say the image has no such runtime.
+- Schema 36 (additive): `findings[].ratings[].vendorWord` (D192), the vendor's severity word
+  when that word, and no CVSS vector, set the rating's `severity`; `score` is then the number
+  the band stands at, which the vendor did not publish. And `ratings[].assessments[]`, which
+  only NVD's rows carried, now appears on a matched record's rating too where the record
+  itself says who wrote each entry (Ubuntu's: `scorer` is `NVD`, `CNA` or `SELF`, as written,
+  and empty for an entry the record does not label; `type` is empty). For the record's own
+  word (Canonical's priority) `vector` is the word and `score` is 0: a word names a band and
+  is no score. Both fields are in `suppressed[]` and `notApplicable[]` as well.
 - Schema 40 (additive): `findings[].fixUnverified` (D197), `true` when the finding names a fix
   and no version its records state clears every record of the vulnerability: scanned again at
   that fix, another record, or another range of the same one, still reports it. Absent
   otherwise. `advisedFix` (schema 32) is now the lowest version every such record is cleared
   at, and may name one where it named none.
-- Schema 39 (additive): `unidentifiedArchives[]` (D196), always present, empty when there is
-  none: each Java archive, nested archive or `pom.properties` that was read and could not be
-  named as a Maven package. `path` is the archive; `entry`, when present, is the unit inside
-  it, nesting levels joined by `!`; `layerDigest` is present for an image. `reason` is one of
-  `no-pom-properties`, `pom-properties-incomplete`, `pom-properties-invalid`,
-  `pom-properties-unreadable`, `nested-archive-unreadable`, `nested-archive-too-deep`; a
-  consumer should pass over a word it does not know. Every record is already counted in
-  `summary.notEvaluated`. A file that could not be read at all is in `unread[]` and not here.
-- Schema 38 (additive): `packages[]` (D194), present only when the scan was run with
-  `--list-all-pkgs`: every package handed to the matcher, in the shape of a finding's
-  `package`, ordered by ecosystem, name, version, purl and then the rest of the record. Present and empty when the
-  flag was given and nothing was cataloged; absent without the flag.
 - Schema 37 (a changed meaning): on the Maven record of
   `inventoryScope.applicationScope[]`, `state` is `read`, `none` or `partial` where it was
   always `not-read`, `archives` is still the number of Java archives the image holds (those
@@ -210,29 +221,18 @@ it relied on:
   `summary.notEvaluated` and `targetIncomplete`. `reach` and
   `osOwned` are present as on the other read ecosystems. An image scan's `findings[]` can
   carry Maven packages, located as `archive.jar!nested.jar`.
-- Schema 36 (additive): `findings[].ratings[].vendorWord` (D192), the vendor's severity word
-  when that word, and no CVSS vector, set the rating's `severity`; `score` is then the number
-  the band stands at, which the vendor did not publish. And `ratings[].assessments[]`, which
-  only NVD's rows carried, now appears on a matched record's rating too where the record
-  itself says who wrote each entry (Ubuntu's: `scorer` is `NVD`, `CNA` or `SELF`, as written,
-  and empty for an entry the record does not label; `type` is empty). For the record's own
-  word (Canonical's priority) `vector` is the word and `score` is 0: a word names a band and
-  is no score. Both fields are in `suppressed[]` and `notApplicable[]` as well.
-- Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
-  Python interpreters an image holds that no OS package installed, each with `name`, `path`
-  and, where the executable states one, `version`. They were compared with no advisory.
-  Absent when none was recognised, which does not say the image has no such runtime.
-- Schema 34 (breaking for a reader that switches on `fixState`): a fifth value,
-  `undetermined` (D188), on `findings[].fixState` and `findings[].ratings[].fixState`, and in
-  `suppressed[]` and `notApplicable[]`, which carry a finding's fields. It is a finding the
-  distribution has recorded against the package without saying whether it is affected;
-  `unfixable` is true for it, and it does not trip `--fail-on <band>`. `summary.undetermined`
-  (additive) counts them and is present at zero.
-- Schema 33 (additive): `inventoryScope.applicationScope` gains records for `RubyGems`,
-  `Packagist` and `NuGet` (read by an image scan since D187; `state` and `reach` as on the npm
-  and PyPI records, `osOwned` on the first two, counting records) and for `crates.io`, which is always `not-read`. An image
-  scan's `findings[]` can carry packages of those three ecosystems. No field is new; a reader
-  that lists the ecosystems it knows sees four it did not.
+- Schema 38 (additive): `packages[]` (D194), present only when the scan was run with
+  `--list-all-pkgs`: every package handed to the matcher, in the shape of a finding's
+  `package`, ordered by ecosystem, name, version, purl and then the rest of the record. Present and empty when the
+  flag was given and nothing was cataloged; absent without the flag.
+- Schema 39 (additive): `unidentifiedArchives[]` (D196), always present, empty when there is
+  none: each Java archive, nested archive or `pom.properties` that was read and could not be
+  named as a Maven package. `path` is the archive; `entry`, when present, is the unit inside
+  it, nesting levels joined by `!`; `layerDigest` is present for an image. `reason` is one of
+  `no-pom-properties`, `pom-properties-incomplete`, `pom-properties-invalid`,
+  `pom-properties-unreadable`, `nested-archive-unreadable`, `nested-archive-too-deep`; a
+  consumer should pass over a word it does not know. Every record is already counted in
+  `summary.notEvaluated`. A file that could not be read at all is in `unread[]` and not here.
 
 ## The provenance sidecar, status.json and `db status`
 

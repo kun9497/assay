@@ -47,6 +47,10 @@ Usage:
       the feeds publish fixes, so no mode judges them: one over prints as
       an "info:" line (D177).
 
+  A probed ecosystem whose packages a target's assay capture holds and
+      whose minApplicationPackages names no floor prints as an "info:" line
+      with its count (R8), in every mode, and is never judged.
+
   -regressions-only (either mode) is the nightly publish gate's mode (D114):
       it also skips the ceilings that count a disagreement,
       maxGrypeOnlyApp (D117) and maxAssayOnlyFixed (D146), and prints any
@@ -310,6 +314,9 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		measured = append(measured, judgeApplicationPackages(t, adoc.Coverage)...)
 		breaches, info := demoteCeilings(measured, *regressionsOnly)
 		printInfo(stderr, info)
+		for _, line := range unflooredApplicationPackages(t, adoc.Coverage) {
+			fmt.Fprintln(stderr, line)
+		}
 		r := row{
 			Target:           t.Name,
 			AssayTuples:      len(aSet),

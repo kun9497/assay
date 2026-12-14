@@ -173,10 +173,9 @@ All notable changes to this project are documented here. The format follows
     links are followed only under the three global `node_modules` roots, as before.
   - Outside those roots a manifest an OS package installed is left to the OS inventory and
     counted; under them the npm copy is still reported with its owner (D162).
-  Not read, and said so by every scan: Java archives, packages reached only through a symbolic
-  link, a Yarn Plug'n'Play install. The
-  table prints the number of Java archives an image holds (`not read: N Java archive(s) ...`);
-  no counter and no exit code reads it. Scan time is unchanged within
+  Not read, and said so by every scan: a Yarn Plug'n'Play install, and packages reached only
+  through a symbolic link outside the three global `node_modules` roots. Java archives are read
+  since D193 (above). Scan time is unchanged within
   a second on both: `ghost:5` from a local layout 16 s, `apache/airflow:3.4.0` 46 s (45 s before).
 - **An image scan reads Go binaries anywhere in the image (D180, stage 2).** They were read only
   directly in seven bin directories, so an application at `/app/server`, `/kube-state-metrics`
@@ -200,6 +199,12 @@ All notable changes to this project are documented here. The format follows
   scope, and `assay --help` with them.
 - `cmd/scandiff` counts grype's `python` type as inventoried and accepts a `PyPI` floor in
   `minApplicationPackages`.
+- The scanner differential floors every ecosystem the image scan probes (D167 revised, R8):
+  four digest-pinned targets join, `fluentd` (RubyGems 15), `phpmyadmin` (Packagist 28),
+  `mealie` (PyPI 67) and `kavita` (NuGet 42), and `bitnami-legacy-pg` gains `Maven` 1. Before
+  it, a candidate that lost every PyPI, RubyGems, Packagist, NuGet or Maven package passed both
+  modes. `scandiff` prints an `info:` line naming a probed ecosystem a target's capture holds
+  and does not floor; it never breaches.
 
 - Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
   ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
@@ -284,8 +289,9 @@ All notable changes to this project are documented here. The format follows
   `--explain <id>` answers for them, and SARIF carries a notification and no result. They never
   gate.
 - The SARIF `assay/inventory-scope` rule description and the gate paragraph of
-  `docs/integrations.md` still said an image scan does not read Python packages. Since D178 it
-  reads the standard site directories, as the scan's own note says. Wording only.
+  `docs/integrations.md` still said an image scan does not read Python packages. It reads them
+  (D178, and in any python3 site-packages or dist-packages directory since D180, above), as
+  the scan's own note says. Wording only.
 
 ### Security
 
