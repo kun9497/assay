@@ -2139,6 +2139,30 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 				"and an rpm database under %v)%s",
 			ref, apkDBPaths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir, rpmDBDirs, unresolvedNote(img))
 	}
+	// An installed-package record with no version is a component this scan
+	// cannot place in any range: counted once, as a skip (D36), the way an
+	// SBOM component with no version is. Handed to the matcher, it was
+	// counted evaluated and failed one check per advisory of its name -- an
+	// apk record with no V: line was "1 evaluated, 27 checks incomplete"
+	// (Codex review of db37d0c3, N-META-6). After the database switch, so
+	// that the file ownership read from the record stays, and after the
+	// no-database test, which is about the database and not its versions.
+	// A dpkg stanza whose files are gone (config-files, not-installed)
+	// never reaches here: dpkgdb drops it by its Status, and it is not
+	// counted. A new slice, not pkgs[:0]: the rpm ownership above indexes
+	// the backend's own Packages, which shares pkgs' array. The probes
+	// below are handed every record, versioned or not, because a record
+	// with no version still owns its files.
+	allOS := pkgs
+	var versioned []pkgmeta.Package
+	for _, p := range pkgs {
+		if p.Version == "" {
+			skippedRecords++
+			continue
+		}
+		versioned = append(versioned, p)
+	}
+	pkgs = versioned
 	// A single-file database (apk, dpkg status, rpm) came from one layer,
 	// recorded here on every package it listed; the per-file databases
 	// above have already recorded their own layer on each package.
@@ -2209,7 +2233,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 	// Bitnami halves for D99's reason. An installed package.json the npm
 	// probe could not turn into a package is a component whose version is
 	// unknown (D36) and is counted with the damaged headers below.
-	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, pkgs)
+	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, allOS)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, err
 	}

@@ -67,6 +67,21 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		// is not a shorter inventory.
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	// uv opens every lockfile with `version = N`, and writes nothing more
+	// than that preamble for a workspace root with no member (uv 0.9.26,
+	// generated 2026-12-14), so a file with the version and no block is
+	// read as the empty lock it is. One with neither -- an empty file, or
+	// text that is not a uv.lock -- had been read as one too, a clean scan
+	// (Codex review of db37d0c3, N-META-2).
+	if len(blocks) == 0 {
+		top, err := tomlblock.TopLevel(data)
+		if err != nil {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
+		}
+		if _, ok := top["version"]; !ok {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: no [[package]] block and no lockfile version; not a uv.lock", path)
+		}
+	}
 	for _, b := range blocks {
 		switch sourceKey(b.Source) {
 		case "git", "url", "path", "directory":

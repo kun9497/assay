@@ -54,6 +54,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		// is not a shorter inventory.
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
+	if err := checkFormat(data, blocks, path); err != nil {
+		return nil, cyclonedx.Stats{}, nil, err
+	}
 	for _, b := range blocks {
 		stats.Components++
 		if b.Name == "" || b.Version == "" {
@@ -103,4 +106,26 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 	}
 
 	return pkgs, stats, skipped, nil
+}
+
+// checkFormat refuses a file with no [[package]] block and no top-level
+// version: an empty file, or text that is not a Cargo.lock. Cargo lists the
+// root crate itself, so a lockfile of a crate with no dependency still holds
+// one block, and the formats since Rust 1.53 open with `version = N`. A
+// file of the marker alone is left as it is read: whether Cargo writes one
+// for a workspace with no member is not established. Read as empty, an
+// empty Cargo.lock had been a clean scan (Codex review of db37d0c3,
+// N-META-2).
+func checkFormat(data []byte, blocks []tomlblock.Block, path string) error {
+	if len(blocks) > 0 {
+		return nil
+	}
+	top, err := tomlblock.TopLevel(data)
+	if err != nil {
+		return fmt.Errorf("parse %s: %w", path, err)
+	}
+	if _, ok := top["version"]; ok {
+		return nil
+	}
+	return fmt.Errorf("parse %s: no [[package]] block and no lockfile version; not a Cargo.lock", path)
 }

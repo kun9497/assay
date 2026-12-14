@@ -257,12 +257,22 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 	}
 
 	if !sawHeader {
-		// Zero [[package]] blocks is not "an empty lockfile" — a real
-		// poetry.lock always carries a [metadata] table even with no
-		// dependencies. A file with no [[package]] header at all is not a
+		// Zero [[package]] blocks is "an empty lockfile" in one spelling
+		// only: Poetry always sets the package array, and writes it as
+		// `package = []` above [metadata] when there is nothing to lock
+		// (poetry/packages/locker.py, `lock["package"] = AoT(...)`, read
+		// 2026-12-14). That file had been refused, exit 2 for a project
+		// with no dependency (Codex review of db37d0c3, N-META-5). A file
+		// with no [[package]] header and no such array is not a
 		// poetry.lock, and returning it as "no packages" would report a
 		// clean scan for a file this parser never actually understood.
-		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("%s: no [[package]] blocks found", path)
+		top, err := tomlblock.TopLevel(data)
+		if err != nil {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: %w", path, err)
+		}
+		if v, ok := top["package"]; !ok || strings.ReplaceAll(v, " ", "") != "[]" {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("%s: no [[package]] blocks found", path)
+		}
 	}
 
 	return pkgs, stats, skipped, nil
