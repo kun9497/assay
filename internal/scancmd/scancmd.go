@@ -519,6 +519,9 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// An image fills only Unread, with the paths its walk gave up on
 		// behind a link chain (audit 2026-10-22 P4).
 		manifests dirscan.Manifests
+		// unidentified (D196) is what the Java archives hold that could
+		// not be named, from whichever kind of target held them.
+		unidentified []report.UnidentifiedArchive
 		// scope is set only by the image branch (D111): what the image's
 		// inventory was read from. nil for every other kind, which the JSON
 		// then omits — a directory has no OS database to have read or not.
@@ -601,6 +604,9 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			return 2
 		}
 		inventory, cat, scope, image, outerIndexes = t, stats, &sc, rec, outer
+		for _, a := range sc.ApplicationScope {
+			unidentified = append(unidentified, a.UnidentifiedList...)
+		}
 		// Audit 2026-10-22 P4: a path the walk gave up on behind a link chain
 		// is the image's own incompleteness, not an absent file -- the chain
 		// may lead to the distro's identity or the real package database. It
@@ -649,11 +655,14 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// own callers never see, since a jar scan has exactly one manifest
 		// and no merge to do.
 		prov.Target.SHA256 = fileSHA256(path)
-		pkgs, stats, err := jar.Parse(path)
+		pkgs, stats, unid, err := jar.ParseNamed(path)
 		if err != nil {
 			// jar.Parse's own error already names path.
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 2
+		}
+		for _, u := range unid {
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, Reason: u.Reason})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
 		inventory, cat = pkgmeta.Target{Packages: pkgs}, stats
@@ -669,6 +678,9 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			return 2
 		}
 		inventory, cat, manifests = t, stats, mf
+		for _, u := range mf.UnidentifiedArchives {
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, Reason: u.Reason})
+		}
 		for _, m := range mf.Read {
 			prov.Target.Manifests = append(prov.Target.Manifests,
 				report.ManifestProvenance{Path: m.Path, SHA256: m.SHA256})
@@ -870,14 +882,15 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// the per-key evaluated counts are the same either way, and computing it
 	// last keeps it beside the renderers that read it.
 	cov := report.Coverage{
-		Keys:           report.CoverageOf(inventory, m, res.Skipped),
-		Distro:         report.DistroOf(inventory.Distro),
-		InventoryScope: scope,
-		ListPackages:   opts.ListPackages,
-		Packages:       inventory.Packages,
-		NothingRead:    nothingRead(kind, manifests),
-		Image:          image,
-		Provenance:     prov,
+		Keys:                 report.CoverageOf(inventory, m, res.Skipped),
+		Distro:               report.DistroOf(inventory.Distro),
+		InventoryScope:       scope,
+		UnidentifiedArchives: unidentified,
+		ListPackages:         opts.ListPackages,
+		Packages:             inventory.Packages,
+		NothingRead:          nothingRead(kind, manifests),
+		Image:                image,
+		Provenance:           prov,
 	}
 	// D179. On stderr for the table, JSON and SARIF runs; --explain prints it
 	// under the Alpine finding it explains instead, since that output is

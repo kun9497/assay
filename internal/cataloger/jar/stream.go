@@ -43,9 +43,11 @@ import (
 // not be read, and when it is set the rest is empty: a partial inventory of
 // an archive is the silent-partial shape Parse refuses too.
 type StreamResult struct {
-	Packages   []pkgmeta.Package
-	Stats      cyclonedx.Stats
-	Unreadable string
+	Packages []pkgmeta.Package
+	Stats    cyclonedx.Stats
+	// Unidentified names each unit of Stats.SkippedNoVersion (D196).
+	Unidentified []Unidentified
+	Unreadable   string
 	// SHA256 is the archive's own hash, in hex, when it was read.
 	SHA256 string
 }
@@ -92,6 +94,7 @@ func (c *countReader) ReadByte() (byte, error) {
 type kept struct {
 	pkgs  []pkgmeta.Package
 	stats cyclonedx.Stats
+	unid  []Unidentified
 	pom   bool
 }
 
@@ -160,17 +163,18 @@ func ReadStream(r io.Reader, path string) StreamResult {
 		p.stats.Components += k.stats.Components
 		p.stats.Cataloged += k.stats.Cataloged
 		p.stats.SkippedNoVersion += k.stats.SkippedNoVersion
+		p.unid = append(p.unid, k.unid...)
 		saw = saw || k.pom
 	}
 	if !saw {
 		// parseArchive's rule: an archive with no pom.properties of its own
 		// is one thing the scan opened and could not name.
 		p.stats.Components++
-		p.stats.SkippedNoVersion++
+		p.skip(path, ReasonNoPomProperties)
 	}
 	sortPackages(p.pkgs)
 	// The walk ends at the stream's end, so the hash is the whole file's.
-	res := StreamResult{Packages: p.pkgs, Stats: p.stats, SHA256: hex.EncodeToString(sum.Sum(nil))}
+	res := StreamResult{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: hex.EncodeToString(sum.Sum(nil))}
 	res.Stamp(path)
 	return res
 }
@@ -282,7 +286,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 
 	wanted = isPomProperties(name) || isNestedArchive(name)
 	k.pom = isPomProperties(name)
-	before, statsBefore := len(p.pkgs), p.stats
+	before, statsBefore, unidBefore := len(p.pkgs), p.stats, len(p.unid)
 	// take makes of a wanted entry what parseArchive makes of it, once its
 	// sizes and checksum are known.
 	take := func(data []byte, readErr error) error {
@@ -303,14 +307,14 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		case k.pom:
 			p.stats.Components++
 			if readErr != nil {
-				p.stats.SkippedNoVersion++
+				p.skip(path+jarLocationSeparator+name, ReasonPomUnreadable)
 			} else {
-				p.componentFrom(data, path)
+				p.componentFrom(data, path, name)
 			}
 		case readErr != nil:
 			// A nested archive that could not be read: seen, not examined.
 			p.stats.Components++
-			p.stats.SkippedNoVersion++
+			p.skip(path+jarLocationSeparator+name, ReasonNestedUnreadable)
 		default:
 			if err := p.nestedFrom(data, name, path, 0); err != nil {
 				return unreadable("%s", err.Error())
@@ -327,6 +331,8 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 			SkippedNoVersion: p.stats.SkippedNoVersion - statsBefore.SkippedNoVersion,
 		}
 		p.stats = statsBefore
+		k.unid = append([]Unidentified(nil), p.unid[unidBefore:]...)
+		p.unid = p.unid[:unidBefore]
 		return k, wanted, entrySum(seed, rest[:nameLen], method, crc, csize, usize), nil
 	}
 

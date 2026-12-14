@@ -11770,9 +11770,9 @@ entry, which is not read at that name.
 `path/to/app.jar!BOOT-INF/lib/x.jar`. An archive with none, outer or nested, is one component
 counted not evaluated (D36), as in a `dir:` scan: it is there, and nothing in it was compared
 with an advisory. No identity is taken from a file name or a manifest (D70). An archive an OS
-package installed is left to the OS inventory and counted in `osOwned` (D180 rule 2). An
-executable directly in a bin directory whose name ends `.jar` is still the Go probe's (D180);
-with no execute bit it is an archive like any other.
+package installed is left to the OS inventory and counted in `osOwned` (D180 rule 2). A
+file with an archive's name is read as one wherever it stands and whatever its mode; which
+reader it is for is decided from its first bytes (revised 2026-12-14, below).
 
 **Measured.** The stream reader and the whole-file reader give the same packages and counts
 on all 1,052 jars of a local Maven repository and Gradle cache, and none was unreadable. On
@@ -11801,6 +11801,49 @@ package nobody ships. An archive whose only `pom.properties` belong to libraries
 
 **In the differential.** Grype's `java-archive` type is inventoried from here on; its tuples
 on archives with no identity are a divergence to explain, not the unread gap D117 bounded.
+
+**Revised 2026-12-14: a file's first bytes choose its reader, and a link is read by what it is
+(Codex review, P1-2 and P1-3).** Two rules decided from a header what only the content says,
+and each was a silent miss with exit 0 under `--fail-on high --fail-on-incomplete`.
+
+- *An executable in a bin directory was the Go probe's.* The Go probe keeps nothing of a file
+  that is no ELF, so a real archive at `/usr/local/bin/tool.jar` with mode 0755 was read by
+  nobody and listed by nobody: Commons Text 1.9 was one critical finding at mode 0644 and
+  none at 0755. The same held under a kilobyte and over the per-file limit. Now the first
+  four bytes decide: an ELF with an execute bit is the Go reader's, in a bin directory (read
+  whole, as its neighbours are) and outside one (read as a stream, where it had been listed
+  unread as a broken archive); everything else is the Java reader's, which lists what it
+  cannot read. An ELF with no execute bit under an archive's name is listed unread, since
+  the Go probe looks at no file without one; so is one under a kilobyte, and so is an
+  executable the Go reader takes and finds is no Go binary (an ELF launcher with the archive
+  appended, say), which the first build of this change kept nothing of.
+- *A hardlink under an npm root was the npm rules'.* Those read a hardlinked `package.json`
+  and nothing else, so hardlinked Python metadata, a hardlinked archive and a hardlinked
+  Plug'n'Play loader under `usr/lib/node_modules` (or a moved root's directory) were dropped:
+  aiohttp's 17 findings became none. D187's review had moved its own three kinds out of that
+  test; the test is now the other way round, one predicate naming what the root rules read
+  (a symlink, or a hardlinked `package.json`), so a kind added later cannot fall in.
+
+Two more from the same review, in the Python probe (R1, R2):
+
+- *A free-threaded interpreter's directory was not a site directory.* Both path rules spelled
+  the interpreter directory as `python3` or `python3.N`, and CPython's free-threaded build
+  installs into `python3.13t` (PEP 703). aiohttp under `python3.13/site-packages` was 17
+  findings and under `python3.13t/site-packages` none, PyPI state `none`, exit 0. The
+  directory is one shared rule now, with the `t`; the runtime listing (D191) names
+  `python3.13t` and the other ABI-flagged executables too. PyPy's `pypy3.N` tree is still
+  not read: that is a scope D180 rule 3 does not have, and it is not added here.
+- *One install was two packages when its metadata was linked.* A distribution with a
+  dist-info and an egg-info in one site directory is one package. A hardlinked `METADATA`
+  in a standard site directory was cataloged with the anywhere set, apart from that
+  directory's regular files, so the pair became two packages with two sets of findings
+  (requests 2.25.0: four findings, eight with a hardlink). It is sorted by the same name
+  rule as a regular file now. The same distribution in another environment is still another
+  package, linked or not (D180 rule 1, which means install location where it says path).
+
+A hardlinked archive is still not read at that name: it is listed unread and the strict gate
+fails, as D193 says, now under an npm root too. Not changed: a hardlink at a runtime's name
+is not listed by D191's runtime record when the regular file has another name.
 
 ### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
 
@@ -11907,6 +11950,61 @@ tell the ecosystem key from the package format or from the distribution's family
 every other-system row differed in all three. The text said an older binary does not avoid
 the defect, which is true only from v0.20.0, and described the affected inputs as mixed
 ones only.
+
+### D196 — the report names each Java archive it could not identify, and why
+
+**Decision (2026-12-14, the user's, on the Codex review).** An archive with no Maven identity
+stays not evaluated, `--fail-on-incomplete` and `=target` stay exit 2 on it, and no identity
+is guessed from a file name (D193, D70, D11 stand). What changes is that the report says
+which ones: a top-level `unidentifiedArchives[]`, one record per unit the scan counted and
+could not name. JSON schema 39, additive.
+
+**Why.** `keycloak:24.0.2` has 38 such units among 381 archives. The report gave the number
+three times and no path: `skipped[]` and `unread[]` were empty, and `--list-all-pkgs` lists
+packages, which these are not. A pipeline that fails on the strict gate could not tell its
+owner what to fix or waive.
+
+**A record.** `path` is the archive, as the scan names files: in the image, relative to the
+scanned directory, or the jar it was given. `entry` is the unit inside it when that is not
+the archive itself, nesting levels joined by `!` (`BOOT-INF/lib/x.jar`, or the
+`pom.properties` at fault). `reason` is one of six words. `layerDigest` is the image layer,
+absent outside an image scan.
+
+| `reason` | What it means | What a user can do |
+|---|---|---|
+| `no-pom-properties` | The archive has no `META-INF/maven/**/pom.properties`. | Scan an SBOM the build produced (CycloneDX or SPDX), which names it. assay reads no `pom.xml` and no Gradle lockfile. |
+| `pom-properties-incomplete` | One lacks `groupId`, `artifactId` or `version`. | Fix the build that wrote it. |
+| `pom-properties-invalid` | One is not a properties file a JVM loads. | The same. |
+| `pom-properties-unreadable` | One could not be read: its size or checksum is not what the archive states, or it is over a limit. | Rebuild or replace the archive. |
+| `nested-archive-unreadable` | A nested archive could not be read or is not a whole zip. | The same. |
+| `nested-archive-too-deep` | A nested archive below the three levels that are read. | Scan the inner archive on its own. |
+
+**What it is not.** Not `unread[]`: that is a file the scan could not read, and each entry
+there is one more thing not evaluated. These were read, and are already counted, in
+`summary.notEvaluated` and in the Maven record's `unidentified`; the list adds no count and
+moves no exit code. Not `skipped[]`: that holds cataloged packages the matcher could not
+compare. An archive an OS package owns is in none of the three, as before.
+
+**Every kind of target.** An image, a directory and a single jar report theirs the same way.
+The jar reader records the unit and the reason at each of the ten places it had counted
+(`Unidentified`, `ParseNamed`, `StreamResult.Unidentified`), and both readers name the same
+units for every shape the agreement test holds.
+
+**Renderers.** The JSON lists every one, sorted by path, entry and reason, and carries the
+key empty when there is none. The table prints a heading and up to ten, with the count of
+the rest; the SARIF `assay/not-evaluated` result carries the same lines. `--explain` is
+unchanged: it warns that the scan is incomplete, as it did.
+
+**Measured.** `keycloak:24.0.2`: 38 records, all `no-pom-properties`, each a top-level
+archive; a Spring Boot image: 32, all nested in one outer archive. A few kilobytes of JSON.
+
+**Not built.** A SARIF result per archive with its own location; naming an archive from its
+manifest, file name or hash (D193's open item).
+
+**Tests.** `TestRun_D196_UnidentifiedArchivesAreNamed` (image: four reasons, layer, counts
+and exit codes unchanged with and without `--list-all-pkgs` and both strict gates, table and
+SARIF), `TestRun_D196_ADirectoryAndAJarNameTheirsToo`, `TestUnidentified_EachCountedSkipIsNamed`
+and the reader-agreement helper. 23 mutations, all caught.
 
 ## 6. Benchmarking notes
 

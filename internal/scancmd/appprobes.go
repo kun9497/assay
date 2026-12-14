@@ -2,6 +2,7 @@ package scancmd
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -151,10 +152,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		exactNames[e] = true
 	}
 	for name, l := range links {
-		// D187 review: one of D187's records that is a hardlink under an npm
-		// root is nothing the npm rules read either. Left with them it was
-		// read by nobody and listed by nobody.
-		if !exactNames[name] && (!underAny(name, npminstalled.Roots) || (l.Hard && installedManifest(name) != "")) {
+		// A link under an npm root is the root rules' only when they read
+		// its kind (npmRootRulesLink). Every other hardlink there was read
+		// by nobody and listed by nobody: D187's review moved its own three
+		// records out, and Python metadata, an archive and a Plug'n'Play
+		// loader stayed behind (Codex review 2026-12-14, P1-2).
+		if !exactNames[name] && (!underAny(name, npminstalled.Roots) || !npmRootRulesLink(name, l)) {
 			wideLinks[name] = l
 			delete(links, name)
 		}
@@ -281,9 +284,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				linkedJars = append(linkedJars, name)
 				layerOf[name] = l.DiffID
 			}
-		case underMovedRoot(name) && installedManifest(name) == "":
-			// (D187's records are not the root rules' to read, there or
-			// anywhere: D187 review.)
+		case underMovedRoot(name) && npmRootRulesLink(name, l):
+			// (Only what the root rules read: Python metadata hardlinked
+			// into a moved root's directory was dropped here.)
 			// A moved root's physical directory is the root's: the root
 			// rules read a link there and report it at the root's name.
 			// (Reading it here as well changes no result -- the root's
@@ -327,14 +330,20 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				continue
 			}
 			// A hardlinked METADATA directly in a standard site directory
-			// (uv pip install --system) goes with the others: the anywhere
-			// rule admits every name the standard rule does, and catalogs
-			// and subtracts it the same way.
+			// (uv pip install --system) goes with the regular files of
+			// that directory, by the same name rule that sorts those. It
+			// had gone with the anywhere set, which is cataloged apart: a
+			// distribution with a dist-info and an egg-info in one
+			// directory was one package as two regular files and two when
+			// one was a hardlink, each with its own findings (Codex review
+			// 2026-12-14, R2).
 			switch {
 			case isNpm:
 				wideNpm[name] = f.Data
 			case kind != "":
 				manifests[name] = f.Data
+			case pythoninstalled.IsMetadata(name):
+				pyFiles[name] = f.Data
 			default:
 				widePy[name] = f.Data
 			}
@@ -703,6 +712,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// back, or is a hardlink entry, is listed unread: its packages are not
 	// in this inventory, and the strict gate says so.
 	mavenOSOwned, mavenUnread, mavenUnidentified := 0, 0, 0
+	var mavenUnidentifiedList []report.UnidentifiedArchive
 	for _, p := range sortedNames(jars) {
 		res := jars[p]
 		if _, ok := owned.lookup(p, layerOf[p]); ok {
@@ -722,6 +732,10 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		pkgs = append(pkgs, res.Packages...)
 		addStats(&stats, res.Stats)
 		mavenUnidentified += res.Stats.SkippedNoVersion
+		for _, u := range res.Unidentified {
+			mavenUnidentifiedList = append(mavenUnidentifiedList, report.UnidentifiedArchive{
+				Path: p, Entry: u.Entry, Reason: u.Reason, LayerDigest: layerOf[p]})
+		}
 	}
 	sort.Strings(linkedJars)
 	for _, p := range linkedJars {
@@ -737,7 +751,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenState = report.ScopePartial
 	}
 	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Maven", State: mavenState, Reach: report.ReachImage,
-		OSOwned: &mavenOSOwned, Archives: &javaArchives, Unidentified: &mavenUnidentified})
+		OSOwned: &mavenOSOwned, Archives: &javaArchives, Unidentified: &mavenUnidentified,
+		UnidentifiedList: mavenUnidentifiedList})
 
 	for _, eco := range applicationEcosystemsNotRead {
 		scope = append(scope, report.ApplicationScopeRecord{Ecosystem: eco, State: report.ScopeNotRead})
@@ -836,7 +851,7 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // name no rule here matches. catalogApplicationProbes reads those at their
 // own names afterwards.
 func wideCandidate(name string, h *tar.Header) bool {
-	if isPnpLoader(name) || javaArchiveHere(name, h) {
+	if isPnpLoader(name) || javaArchiveHere(name) {
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeGNUSparse, tar.TypeCont, tar.TypeLink:
 			return true
@@ -877,26 +892,19 @@ func wideCandidate(name string, h *tar.Header) bool {
 // here reads them.
 const pnpLoader = ".pnp.cjs"
 
-// javaArchiveHere says whether the entry is read as a Java archive: any
-// file with an archive's name, except an executable directly in a bin
-// directory, where a name ending .jar may be a Go binary and the Go probe
-// is owed its look, as before D193 (D180). Until the D193 review every
-// direct child of a bin directory was left out, and a jar in /usr/bin with
-// no execute bit was neither read nor counted: the record said the image
-// held no Java.
-func javaArchiveHere(name string, h *tar.Header) bool {
-	if !source.IsJavaArchiveName(name) {
-		return false
-	}
-	if h.Typeflag != tar.TypeLink && h.Mode&0o111 != 0 {
-		d := path.Dir(name)
-		for _, dir := range goBinDirs {
-			if d == dir {
-				return false
-			}
-		}
-	}
-	return true
+// javaArchiveHere says whether the entry is taken as a Java archive: any
+// file with an archive's name, whatever its mode, its size or the directory
+// it stands in. What reads it is decided from its first bytes
+// (probeDigest), never from its header.
+//
+// D193 left an executable directly in a bin directory to the Go probe by
+// its header alone, because a name ending .jar there may be a Go binary
+// (D180). The Go probe keeps nothing of a file that is no ELF, so a real
+// archive at /usr/local/bin/tool.jar with mode 0755 was read by nobody and
+// listed by nobody: a critical finding became exit 0 on a chmod (Codex
+// review 2026-12-14, P1-3).
+func javaArchiveHere(name string) bool {
+	return source.IsJavaArchiveName(name)
 }
 
 // presenceOnly names what the pass takes by its name alone (D180): a
@@ -918,9 +926,20 @@ const jarTag = "assay-jar\x00"
 // Maven identities (D193), an executable for its Go build info (D180 stage
 // 2). Neither is held.
 func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if javaArchiveHere(name, h) {
+	if javaArchiveHere(name) {
 		return func(r io.Reader) ([]byte, bool) {
-			b, err := json.Marshal(jar.ReadStream(r, name))
+			// The first bytes say which reader the file is for: an ELF
+			// executable with an archive's name is the Go reader's (D180:
+			// a Go binary named tool.jar), and everything else the Java
+			// reader's, which lists what it cannot read. Peek consumes
+			// nothing, so either reader starts at the file's first byte.
+			br := bufio.NewReaderSize(r, 512)
+			if head, _ := br.Peek(4); isELF(head) {
+				if b, keep, taken := goNamedAsArchive(name, h, br); taken {
+					return b, keep
+				}
+			}
+			b, err := json.Marshal(jar.ReadStream(br, name))
 			if err != nil {
 				return nil, false
 			}
@@ -984,33 +1003,84 @@ func goStreamCandidate(name string, h *tar.Header) bool {
 // size. An executable that is not a Go binary keeps nothing, as one the
 // sniff declines; a Go binary the reader cannot finish keeps the reason.
 func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if wideManifestName(name) || isPnpLoader(name) || javaArchiveHere(name, h) || isOwnershipList(name) || !goStreamCandidate(name, h) {
+	if wideManifestName(name) || isPnpLoader(name) || javaArchiveHere(name) || isOwnershipList(name) || !goStreamCandidate(name, h) {
 		return nil
 	}
-	return func(r io.Reader) ([]byte, bool) {
-		// D191: a file named as a runtime is watched as it is read, for the
-		// ELF magic and the version its bytes state.
-		var scan *runtimeScan
-		if kind := runtimeKind(name); kind != "" {
-			scan = &runtimeScan{kind: kind}
-			r = io.TeeReader(r, scan)
-		}
-		vers, mod, err := gobinary.ReadStream(r)
-		switch {
-		case err == nil:
-			return []byte(goInfoTag + vers + "\x00" + mod), true
-		case errors.Is(err, gobinary.ErrNotStreamable):
-			return []byte(goUnreadTag + err.Error()), true
-		}
-		if scan != nil {
-			// The Go reader stops where it can tell; the version may be
-			// anywhere in the file.
-			if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
-				return []byte(runtimeTag + scan.result()), true
-			}
-		}
-		return nil, false
+	return func(r io.Reader) ([]byte, bool) { return goStreamRead(name, r) }
+}
+
+// goNamedAsArchive reads an ELF file whose name is a Java archive's as the
+// Go probe reads any executable, and reports whether it took the file. It
+// takes one the Go probe would have taken under another name: an execute
+// bit and at least a kilobyte. Directly in a bin directory and within the
+// per-file limit it is read whole, as the rooted match reads its
+// neighbours (which also reads a binary built before Go 1.18); anywhere
+// else its build info is read from the stream. An ELF it does not take is
+// left to the Java reader, which lists it unread.
+//
+// An ELF it takes that turns out to be no Go binary is listed unread too
+// (notAnArchive). Kept by nobody, as the Go probe keeps nothing of any
+// other executable, a file named app.jar would be in no inventory and no
+// list: an ELF launcher with the archive appended to it is such a file, and
+// before this the Java reader had at least listed it (branch review).
+//
+// (Which of the two reads a bin directory's file changes no result the
+// tests can show: both read a current Go binary's build info, and the whole
+// read differs only for one built before Go 1.18, which no fixture here is.
+// Mutations moving that line survive; it is kept so a name does not change
+// how a bin directory's executable is read.)
+func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, keep, taken bool) {
+	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
+		return nil, false, false
 	}
+	if isBinDirChild(name) && h.Size <= source.MaxFileBytes {
+		b, err := io.ReadAll(io.LimitReader(r, source.MaxFileBytes+1))
+		if err != nil || int64(len(b)) > source.MaxFileBytes {
+			return notAnArchive(), true, true
+		}
+		if _, _, err := gobinary.ParseBytes(b, name, false); err != nil {
+			return notAnArchive(), true, true
+		}
+		return b, true, true
+	}
+	if data, keep = goStreamRead(name, r); !keep {
+		return notAnArchive(), true, true
+	}
+	return data, keep, true
+}
+
+// notAnArchive is what is kept of an executable under an archive's name
+// that no reader could make anything of: the Java reader's own record of an
+// archive it could not read, so the file is counted and listed like one.
+func notAnArchive() []byte {
+	b, _ := json.Marshal(jar.StreamResult{Unreadable: "it is an executable and not a Go binary, and was not read as an archive"})
+	return append([]byte(jarTag), b...)
+}
+
+// goStreamRead is goDigest's reader.
+func goStreamRead(name string, r io.Reader) ([]byte, bool) {
+	// D191: a file named as a runtime is watched as it is read, for the
+	// ELF magic and the version its bytes state.
+	var scan *runtimeScan
+	if kind := runtimeKind(name); kind != "" {
+		scan = &runtimeScan{kind: kind}
+		r = io.TeeReader(r, scan)
+	}
+	vers, mod, err := gobinary.ReadStream(r)
+	switch {
+	case err == nil:
+		return []byte(goInfoTag + vers + "\x00" + mod), true
+	case errors.Is(err, gobinary.ErrNotStreamable):
+		return []byte(goUnreadTag + err.Error()), true
+	}
+	if scan != nil {
+		// The Go reader stops where it can tell; the version may be
+		// anywhere in the file.
+		if _, err := io.Copy(io.Discard, r); err == nil && isELF(scan.head) {
+			return []byte(runtimeTag + scan.result()), true
+		}
+	}
+	return nil, false
 }
 
 // wideManifestName is wideCandidate's name half.
@@ -1931,4 +2001,17 @@ func applicationScopeNote(w io.Writer, s *report.InventoryScopeRecord) {
 	if line := report.UnpackagedRuntimesLine(s); line != "" {
 		fmt.Fprintln(w, "note: "+report.Text(line))
 	}
+}
+
+// npmRootRulesLink reports whether a link under an npm root, or in a moved
+// root's physical directory, is one the npm root rules read: a symlink (a
+// package or scope directory, a manifest, a hop of a chain) or a hardlinked
+// package.json. Every other hardlink is the wide reader's at its own name,
+// wherever it stands.
+//
+// By kind first and place second, and in one function for both callers: the
+// test was a list of the kinds exempted from the root rules, patched once
+// per ecosystem, and each kind added to the image scan reopened the gap.
+func npmRootRulesLink(name string, l source.Link) bool {
+	return !l.Hard || path.Base(name) == "package.json"
 }
