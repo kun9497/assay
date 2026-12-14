@@ -30,27 +30,28 @@ import (
 // python images use (usr/local/lib).
 var Prefixes = []string{"usr/lib", "usr/lib64", "usr/local/lib", "usr/local/lib64"}
 
-// Roots spells the site directories for the scope record and the stderr
-// note: what Prefixes and siteDir admit, in the form a reader recognises.
-var Roots = []string{
-	"usr/lib/python3*/site-packages", "usr/lib/python3*/dist-packages",
-	"usr/lib64/python3*/site-packages",
-	"usr/local/lib/python3*/site-packages", "usr/local/lib/python3*/dist-packages",
-	"usr/local/lib64/python3*/site-packages",
-}
+// interpreterDir is the directory CPython 3 names its library after:
+// python3, or python3.N, or python3.Nt for a free-threaded build (PEP 703:
+// `lib/python3.13t/site-packages`). Written once, for both rules below. The
+// `t` was not admitted, and a distribution installed for a free-threaded
+// interpreter was read by neither rule: aiohttp's 17 findings under
+// python3.13 were none under python3.13t, exit 0 (Codex review 2026-12-14,
+// R1). The path separator that follows in each rule anchors it: a directory
+// named python3.13tools is not one.
+const interpreterDir = `python3(\.[0-9]+t?)?`
 
 // siteDir matches a site directory: a prefix, then python3 or python3.N,
 // then site-packages or dist-packages. Python 2 is not admitted: its
 // distributions predate the metadata this reads, and no OSV PyPI range
 // distinguishes the two.
-var siteDir = regexp.MustCompile(`^usr/(local/)?lib(64)?/python3(\.[0-9]+)?/(site|dist)-packages$`)
+var siteDir = regexp.MustCompile(`^usr/(local/)?lib(64)?/` + interpreterDir + `/(site|dist)-packages$`)
 
 // anySite matches a path that lies in or beneath a site directory anywhere
 // in the image (D180): some python3 or python3.N directory's site-packages
 // or dist-packages, then anything. The interpreter directory is still
 // required, so Python 2 stays out as it does in siteDir, and a directory
 // merely named site-packages is not one.
-var anySite = regexp.MustCompile(`(^|/)python3(\.[0-9]+)?/(site|dist)-packages(/|$)`)
+var anySite = regexp.MustCompile(`(^|/)` + interpreterDir + `/(site|dist)-packages(/|$)`)
 
 // IsMetadataAnywhere is IsMetadata without the fixed prefixes and without
 // "directly": a distribution's core-metadata file in or beneath a site

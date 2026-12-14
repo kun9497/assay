@@ -15,6 +15,12 @@ func TestIsMetadata(t *testing.T) {
 		{"usr/lib/python3.11/site-packages/x-1.dist-info/RECORD", false},
 		{"usr/lib/python3.11/site-packages/pip/_vendor/x-1.dist-info/METADATA", false},
 		{"usr/lib/python2.7/site-packages/x-1.dist-info/METADATA", false},
+		// A free-threaded build's directory (PEP 703), and what only looks
+		// like one.
+		{"usr/local/lib/python3.13t/site-packages/x-1.dist-info/METADATA", true},
+		{"usr/lib/python3.13tools/site-packages/x-1.dist-info/METADATA", false},
+		{"usr/lib/python3.13t-old/site-packages/x-1.dist-info/METADATA", false},
+		{"usr/lib/python3t/site-packages/x-1.dist-info/METADATA", false},
 		{"opt/venv/lib/python3.11/site-packages/x-1.dist-info/METADATA", false},
 		{"usr/lib/python3.11/x-1.dist-info/METADATA", false},
 		{"usr/lib/python3.11/site-packages/x-1.egg-info/METADATA", false},
@@ -39,5 +45,20 @@ func TestCatalog(t *testing.T) {
 	}
 	if len(pkgs) != 1 || pkgs[0].Name != "A_b" || pkgs[0].Version != "1.0" || pkgs[0].Ecosystem != "PyPI" || pkgs[0].PURL != "pkg:pypi/a_b@1.0" || len(pkgs[0].Locations) != 2 {
 		t.Errorf("pkgs = %+v; want A_b 1.0 (first Version, continuation ignored, headers end at the blank line) with both locations", pkgs)
+	}
+}
+
+// The anywhere rule admits the same interpreter directories as the fixed
+// one: both are built on interpreterDir.
+func TestIsMetadataAnywhere_FreeThreaded(t *testing.T) {
+	for name, want := range map[string]bool{
+		"opt/venv/lib/python3.13t/site-packages/x-1.dist-info/METADATA":  true,
+		"opt/venv/lib/python3.13/site-packages/x-1.dist-info/METADATA":   true,
+		"opt/venv/lib/python3.13tx/site-packages/x-1.dist-info/METADATA": false,
+		"opt/venv/lib/python2.7/site-packages/x-1.dist-info/METADATA":    false,
+	} {
+		if got := IsMetadataAnywhere(name); got != want {
+			t.Errorf("IsMetadataAnywhere(%q) = %v, want %v", name, got, want)
+		}
 	}
 }

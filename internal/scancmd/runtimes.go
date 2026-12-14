@@ -36,7 +36,9 @@ var runtimeNames = []struct {
 	{"PHP", regexp.MustCompile(`^php(-fpm|-cgi)?[0-9.]*$`), regexp.MustCompile(`X-Powered-By: PHP/([0-9]+\.[0-9]+\.[0-9]+)`)},
 	// CPython's version is in libpython or scattered through the
 	// executable in no fixed phrase; the name carries the minor.
-	{"Python", regexp.MustCompile(`^python3(\.[0-9]+)?$`), nil},
+	// The ABI flags a build appends to its name: t for a free-threaded
+	// one (python3.13t), d for a debug build, and m before 3.8.
+	{"Python", regexp.MustCompile(`^python3(\.[0-9]+(t|d|td|m|dm)?)?$`), nil},
 }
 
 // runtimeKind names the runtime an executable at p is by its file name, or
