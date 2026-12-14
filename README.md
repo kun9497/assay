@@ -176,6 +176,7 @@ as not evaluated, and `--fail-on-incomplete` exits 2. Every JSON report names th
   {"path": "opt/keycloak/lib/lib/main/io.micrometer.micrometer-core-1.12.2.jar",
    "reason": "no-pom-properties", "layerDigest": "sha256:..."},
   {"path": "app/app.jar", "entry": "BOOT-INF/lib/plain.jar",
+   "entryPath": ["BOOT-INF/lib/plain.jar"],
    "reason": "no-pom-properties", "layerDigest": "sha256:..."}
 ]
 ```

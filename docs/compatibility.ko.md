@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 40 |
+| `report` | `assay scan --output json` | `schemaVersion` | 41 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -205,6 +205,10 @@
   어떤 버전도 취약점의 모든 레코드를 해소하지 못할 때 `true`입니다. 그 수정으로 다시 스캔해도 다른 레코드나
   같은 레코드의 다른 범위가 여전히 보고합니다. 그렇지 않으면 없습니다. `advisedFix`(스키마 32)는 이제
   그런 모든 레코드가 해소되는 가장 낮은 버전이며, 전에는 없던 곳에서 하나를 이름 붙일 수 있습니다.
+- 스키마 41 (추가): `unidentifiedArchives[].entryPath`는 `entry`가 있을 때만, 그리고 그때는 늘 있습니다.
+  같은 단위를 중첩 단계마다 배열 원소 하나로 적으며, 각 원소는 그 단계의 아카이브가 적은 엔트리 이름
+  그대로입니다. `!`는 엔트리 이름에 쓸 수 있는 문자라서 `entry`를 단계로 다시 나눌 수 없으므로, 단계가
+  중요하면 `entryPath`를 읽으세요.
 
 ## provenance sidecar, status.json, `db status`
 

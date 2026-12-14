@@ -681,7 +681,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		prov.Target.SHA256 = a.SHA256
 		for _, u := range a.Unidentified {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
 		inventory, cat = pkgmeta.Target{Packages: a.Packages}, a.Stats
@@ -698,7 +698,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		inventory, cat, manifests = t, stats, mf
 		for _, u := range mf.UnidentifiedArchives {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
 		}
 		for _, m := range mf.Read {
 			prov.Target.Manifests = append(prov.Target.Manifests,

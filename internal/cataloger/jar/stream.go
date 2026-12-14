@@ -170,7 +170,7 @@ func ReadStream(r io.Reader, path string) StreamResult {
 		// parseArchive's rule: an archive with no pom.properties of its own
 		// is one thing the scan opened and could not name.
 		p.stats.Components++
-		p.skip(path, ReasonNoPomProperties)
+		p.skip(nil, ReasonNoPomProperties)
 	}
 	sortPackages(p.pkgs)
 	// The walk ends at the stream's end, so the hash is the whole file's.
@@ -307,16 +307,16 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		case k.pom:
 			p.stats.Components++
 			if readErr != nil {
-				p.skip(path+jarLocationSeparator+name, ReasonPomUnreadable)
+				p.skip(below(nil, name), ReasonPomUnreadable)
 			} else {
-				p.componentFrom(data, path, name)
+				p.componentFrom(data, path, nil, name)
 			}
 		case readErr != nil:
 			// A nested archive that could not be read: seen, not examined.
 			p.stats.Components++
-			p.skip(path+jarLocationSeparator+name, ReasonNestedUnreadable)
+			p.skip(below(nil, name), ReasonNestedUnreadable)
 		default:
-			if err := p.nestedFrom(data, name, path, 0); err != nil {
+			if err := p.nestedFrom(data, name, path, nil, 0); err != nil {
 				return unreadable("%s", err.Error())
 			}
 		}
