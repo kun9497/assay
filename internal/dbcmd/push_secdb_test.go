@@ -20,6 +20,20 @@ import (
 // ones, built now -- so each later call is not "built before" the last.
 func publishDB(t *testing.T, files map[string]int, epss, kev int) string {
 	t.Helper()
+	return publishDBFrozen(t, files, nil, epss, kev)
+}
+
+// publishDBFrozen is publishDB whose osv provider also carried frozen keys
+// forward from its seed (D110).
+func publishDBFrozen(t *testing.T, files map[string]int, frozen []string, epss, kev int) string {
+	t.Helper()
+	var fz map[string]time.Time
+	for _, key := range frozen {
+		if fz == nil {
+			fz = map[string]time.Time{}
+		}
+		fz[key] = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	}
 	path := filepath.Join(t.TempDir(), "vulnerability.db")
 	w, err := store.Create(path)
 	if err != nil {
@@ -41,7 +55,7 @@ func publishDB(t *testing.T, files map[string]int, epss, kev int) string {
 	known := store.Provenance{CoversSinceKnown: true}
 	if err := w.SetMeta(store.Meta{
 		BuiltAt:   time.Now().UTC(),
-		Providers: map[string]store.Provenance{"osv": {DataAsOf: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), SecDBFiles: files}},
+		Providers: map[string]store.Provenance{"osv": {DataAsOf: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC), SecDBFiles: files, Frozen: fz}},
 		Ratings:   map[string]store.Provenance{"NVD": known, "EPSS": known, "KEV": known},
 	}); err != nil {
 		t.Fatal(err)
@@ -124,6 +138,47 @@ func TestPush_D190_RefusesACandidateThatLostASecDBFile(t *testing.T) {
 			t.Errorf("Push = %d, want 0\n%s", code, errOut.String())
 		}
 	})
+}
+
+// D110 through Push: a candidate that carries Alpine:v3.25 frozen did not
+// ask secdb for v3.25's files, so their absence is not compared; an Alpine
+// key frozen beside them does not excuse another release's lost file, and a
+// file the candidate did read under a frozen key is still held.
+func TestPush_D190_AFrozenKeysSecDBFilesAreNotCompared(t *testing.T) {
+	published := map[string]int{"v3.25/main": 3797, "v3.25/community": 7664, "v3.19/main": 2000}
+	for _, tc := range []struct {
+		name   string
+		files  map[string]int
+		frozen []string
+		want   string // "" publishes
+	}{
+		{"v3.25 frozen, its files not read", map[string]int{"v3.19/main": 2000}, []string{"Alpine:v3.25"}, ""},
+		{"v3.25 not frozen, its files not read", map[string]int{"v3.19/main": 2000}, nil,
+			"v3.25/community 7664 -> not read, v3.25/main 3797 -> not read"},
+		{"another key frozen", map[string]int{"v3.25/main": 3797, "v3.25/community": 7664}, []string{"Alpine:v3.25", "Debian:11"},
+			"v3.19/main 2000 -> not read"},
+		{"a file read under a frozen key still held", map[string]int{"v3.25/main": 3797, "v3.25/community": 10, "v3.19/main": 2000}, []string{"Alpine:v3.25"},
+			"v3.25/community 7664 -> 10"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := liveRegistry(t)
+			var out, errOut bytes.Buffer
+			if code := Push(context.Background(), publishDB(t, published, 100, 20), ref, false, &out, &errOut); code != 0 {
+				t.Fatalf("publishing the baseline = %d\n%s", code, errOut.String())
+			}
+			errOut.Reset()
+			code := Push(context.Background(), publishDBFrozen(t, tc.files, tc.frozen, 100, 20), ref, false, &out, &errOut)
+			if tc.want == "" {
+				if code != 0 {
+					t.Errorf("Push = %d, want 0\n%s", code, errOut.String())
+				}
+				return
+			}
+			if code != 2 || !strings.Contains(errOut.String(), tc.want) {
+				t.Errorf("Push = %d, want 2 naming %q\n%s", code, tc.want, errOut.String())
+			}
+		})
+	}
 }
 
 // N-DB-2 through Push: EPSS and KEV are re-fetched whole and may shrink, but

@@ -575,6 +575,12 @@ func eolReleaseRegression(cur, incoming dbartifact.Meta) string {
 // read, the push refuses a loss). A
 // published artifact without the record (nil) has nothing to compare. A
 // file the candidate read and the published one did not is not a loss.
+// Nor is a file the candidate did not read of a release whose key
+// Alpine:<release> it carries frozen (D110): the archive stopped serving
+// that release, so the build did not ask secdb for it, and the key's records
+// are the seed's. A file the candidate read under a frozen key -- a key
+// frozen in part, whose records the upstream still publishes -- is compared
+// as any other.
 // A published manifest without the annotation is not unpacked for it, as the
 // others are: every database that holds the record was pushed by a binary
 // that writes the annotation, so a layer under a manifest without it holds
@@ -584,7 +590,10 @@ func secdbFileRegression(cur, incoming dbartifact.Meta) string {
 	for _, file := range sortedKeys(cur.SecDBFiles) {
 		before := cur.SecDBFiles[file]
 		after, ok := incoming.SecDBFiles[file]
+		release, _, _ := strings.Cut(file, "/")
 		switch {
+		case !ok && incoming.FrozenKeys["Alpine:"+release]:
+			continue
 		case !ok:
 			lost = append(lost, fmt.Sprintf("%s %d -> not read", file, before))
 		case store.CountFell(before, after):
@@ -679,12 +688,19 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		}
 	}
 	var secdbFiles map[string]int
+	var frozen map[string]bool
 	for _, name := range sortedKeys(m.Providers) {
 		for file, n := range m.Providers[name].SecDBFiles {
 			if secdbFiles == nil {
 				secdbFiles = map[string]int{}
 			}
 			secdbFiles[file] = n
+		}
+		for key := range m.Providers[name].Frozen {
+			if frozen == nil {
+				frozen = map[string]bool{}
+			}
+			frozen[key] = true
 		}
 	}
 	renamed, err := renamedKeys(m.Providers)
@@ -705,6 +721,7 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		RatingsUntil:      ratingsUntil(m),
 		EOLReleases:       eolReleases(m.EOL),
 		SecDBFiles:        secdbFiles,
+		FrozenKeys:        frozen,
 	}, nil
 }
 

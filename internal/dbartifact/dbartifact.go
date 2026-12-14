@@ -168,6 +168,13 @@ type Meta struct {
 	// database that recorded none; nil only on an artifact published before
 	// the annotation existed.
 	SecDBFiles map[string]int
+	// FrozenKeys is every ecosystem key a provider of the build carried
+	// forward from its seed rather than fetched (store.Provenance.Frozen,
+	// D110). It describes the candidate only, as RatingWithdrawals does: the
+	// publish guard does not compare the secdb files of a frozen Alpine key,
+	// which the build did not ask secdb for. Derived from the database and
+	// never written as an annotation.
+	FrozenKeys map[string]bool
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
