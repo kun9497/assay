@@ -11162,7 +11162,7 @@ CVE-2026-23517은 GHSA 레코드의 수정인 `4.78.3-0.20260112221730-5c030e32a
 
 **불변식과 그 테스트.** finding이 올리라고 한 버전으로 다시 스캔하면 그 취약점은 보고되지 않거나, finding이
 수정을 검증하지 못했다고 말했습니다.
-`TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord`가 열두 가지 모양을 각각 저장소 순서 둘로 두 번
+`TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord`가 열세 가지 모양을 각각 저장소 순서 둘로 두 번
 스캔하며 정확히 그것을 붙듭니다.
 
 **검증하지 못함.** 끝이 밝혀지지 않은 레코드, 후보까지 영향을 받는 레코드(`last_affected`), 그것을 이름

@@ -12085,7 +12085,7 @@ whose displayed record names no fix keeps none (D185, unchanged).
 
 **The invariant, and the test of it.** Scanned again at the version a finding says to
 upgrade to, the vulnerability is not reported, or the finding said the fix was unverified.
-`TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord` scans each of twelve shapes
+`TestMatch_D197_TheAdvisedVersionIsHeldAgainstEveryRecord` scans each of thirteen shapes
 twice, in both store orders, and holds exactly that.
 
 **Unverified.** A record with no stated end, one affected through the candidate
