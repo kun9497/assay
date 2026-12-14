@@ -11525,6 +11525,21 @@ two are matched by release, package name and CVE, and were any of the three spel
 differently every pair would look absent and the whole feed would be stored twice. Today
 0.6% are absent.
 
+**Revised 2026-12-14: a file is held to what it says it is (Codex review, R7).** A body that
+parsed was taken for the file. `null`, `{}` and `{"packages": null}` read as an empty file,
+a document whose `distroversion` was `v3.25` served at `/v3.21/` was stored as v3.21's fixes,
+and bytes after the document were ignored: each built without error, the supplement gone or
+another release's. A file must now be one JSON document with nothing after it, carry a
+`packages` list, and name the release and repository it was asked for; and each release the
+archive covers must yield at least one fix pair, where a release's only file answering 404
+had been "not published" and nothing more. Measured on the live feed the same day: 48
+requests for the 24 covered releases, 47 files, every one naming its own release and
+repository, one a legitimate empty list (v3.3 `community`), one not published (v3.2
+`community`), and no release without a pair. No upstream was seen serving a wrong file; this
+is the build refusing one if it does. Not built: `db push` does not compare a release's
+supplement with the published artifact's, so a supplement that shrinks without emptying is
+not caught there (its per-key guard allows a fifth).
+
 **What a reader sees.** A finding under an `ALPINE-SECDB-` id, whose summary says where it
 came from. Most are unrated at first, because NVD has no record of a reserved id either:
 under D17 they are reported, counted, and trip `--fail-on-unknown` and not `--fail-on <band>`.
