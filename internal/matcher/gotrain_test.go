@@ -72,12 +72,21 @@ func TestMatch_GoAdviceKeepsToTheInstalledReleaseLine(t *testing.T) {
 				if f.Evidence.Fixed != tc.fixed {
 					t.Errorf("%s imports=%v swap=%v: advised %q, want %q (%s)", tc.ver, imports, swap, f.Evidence.Fixed, tc.fixed, f.Evidence.Reason)
 				}
-				// D197 leaves C8 standing: the union of the record's
-				// entries still holds the own-line fix, and it is the
-				// advice all the same; no other line's fix is put over it
-				// and it is not called unverified.
-				if f.AdvisedFix != "" || f.FixUnverified {
-					t.Errorf("%s imports=%v swap=%v: AdvisedFix %q, unverified %v; want the release line's advice left alone", tc.ver, imports, swap, f.AdvisedFix, f.FixUnverified)
+				// D197 leaves C8's advice standing: no other release
+				// line's fix is put over the installed line's. Where the
+				// record still holds that fix through another line's
+				// entry (0.38.17 is below 1.0.1), a scan at it reports the
+				// vulnerability again, and the finding says the fix is
+				// unverified. On the last line the fix clears the record.
+				wantUnverified := tc.ver == "0.38.16"
+				if f.AdvisedFix != "" || f.FixUnverified != wantUnverified {
+					t.Errorf("%s imports=%v swap=%v: AdvisedFix %q, unverified %v; want no other line's fix, and unverified %v", tc.ver, imports, swap, f.AdvisedFix, f.FixUnverified, wantUnverified)
+				}
+				if tc.fixed != "" {
+					again := goMatch(t, comet, tc.fixed, cometGO(imports, swap))
+					if (len(again.Findings) != 0) != f.FixUnverified {
+						t.Errorf("%s: scanned again at %s there are %d finding(s), and the fix was said to be unverified: %v", tc.ver, tc.fixed, len(again.Findings), f.FixUnverified)
+					}
 				}
 				if f.Unfixable() || f.FixState() != advisory.FixStateFixed {
 					t.Errorf("%s: unfixable=%v fixState=%s, want a fixed finding", tc.ver, f.Unfixable(), f.FixState())
