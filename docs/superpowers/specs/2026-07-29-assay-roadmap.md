@@ -11971,11 +11971,18 @@ package in a document one system. An SBOM with three operating-system components
 with a `noarch` kernel-doc; a second Oracle 9 with an aarch64 bash; Debian 12) lost the
 first one's 105 findings, exit 0: before this decision the Debian amd64 had cancelled the
 aarch64 by accident, so this was a regression of the decision itself. The system is now the
-ecosystem key and the operating-system component the package is listed under
-(`pkgmeta.Package.System`, set by the CycloneDX reader: each operating-system component
-that has children is a system of its own, two declarations of one release included; a flat
-document, an image and a directory are one system). A package the reader folds from two
-systems (`SystemUnknown`) names none and takes none. Where a noarch package's own system
+ecosystem key and the operating-system component that declares the package's system
+(`pkgmeta.Package.System`, set by the CycloneDX reader: the declaration among a level's
+siblings, or the one the level sits beneath, whichever is nearer. The packages beside a
+declaration and the packages beneath it are one system; two declarations are two, of one
+release included and wherever in the document they stand; a subject that is itself the
+operating system is the document's system; a document with no declaration, an image and a
+directory are one system). A package the reader folds from two systems (`SystemUnknown`)
+names none and takes none: every architecture's record applies to it, which is what a
+document that lists one package under two declarations gets. The branch review found the
+first build of this revision naming a system by its place in the tree, which split one
+declaration's packages in two and joined two declarations standing at the same index of two
+lists; a system is named by the declaring component itself. Where a noarch package's own system
 states no CPU, every architecture's record applies, as it always did. Two nodes had been
 wrong since v0.20.0 (the pair alone was 0 findings before and after the first form) and
 are right now. A real Oracle Linux 9 image is one system and is unchanged: 186 of 186
@@ -12204,9 +12211,10 @@ release, and the format that release uses. CycloneDX sets `OSConflict` from it b
 other unkeyed cases; SPDX sets it on the package it builds.
 
 **What follows from using `OSConflict`.** The matcher skips the package before any lookup
-with cause `target`. It names no system's CPU (D195). The reader's duplicate key includes
-the conflict, so it is not folded into a correctly keyed listing of the same name and
-version. A VEX statement cannot waive it, since it is no finding. Every other package of
+with cause `target`. It names no system's CPU (D195). The CycloneDX reader's duplicate key
+includes the conflict, so it is not folded into a correctly keyed listing of the same name
+and version; the SPDX reader folds a refused purl with a purl of the same package that names
+no release, and the package stays refused whichever came first. A VEX statement cannot waive it, since it is no finding. Every other package of
 the document is judged as before: a mixed document keeps its npm findings and exits 2,
 which outranks 1 (D11); without a strict gate it exits on its findings.
 
