@@ -134,7 +134,7 @@ func TestRun_ExplainSaysTheTargetIsEndOfLife(t *testing.T) {
 // identical explain blocks and two identical table rows, so a reader could
 // not tell which file to fix. --explain names each install's location; the
 // table keeps its columns (D162: it prints no locations) and says beneath
-// it that a row repeats another, and where the locations are.
+// it that a row repeats another, and which renderers tell them apart.
 func TestRun_TwoInstallsOfOnePackageAreToldApart(t *testing.T) {
 	log4j := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.1", nil)
 	dir := t.TempDir()
@@ -169,7 +169,7 @@ func TestRun_TwoInstallsOfOnePackageAreToldApart(t *testing.T) {
 			rows++
 		}
 	}
-	const note = "1 row repeats another row exactly: the same package and advisory at more than one location; --explain <id> or --output json names each\n"
+	const note = repeatNote1
 	if rows != 2 || !strings.Contains(out.String(), note) {
 		t.Errorf("rows %d, want 2, and the table to carry %q:\n%s", rows, note, out.String())
 	}
@@ -178,6 +178,81 @@ func TestRun_TwoInstallsOfOnePackageAreToldApart(t *testing.T) {
 	Run(context.Background(), d193DB(t), "dir:"+filepath.Join(dir, "a"), Options{}, &out, &errOut)
 	if strings.Contains(out.String(), "repeats another row") {
 		t.Errorf("one install earned the note:\n%s", out.String())
+	}
+}
+
+// The table's note for a repeated row, for one repeat. It claims only that
+// the rows differ in what the table does not print: the review of D201 found
+// the first wording ("the same package and advisory at more than one
+// location") false for one deb listed at two architectures in one SBOM.
+const repeatNote1 = "1 row repeats another row exactly: findings that differ only in what the table does not print, " +
+	"such as location or architecture; --explain <id> or --output json tells them apart\n"
+
+// The review of D201 (catalog-report/t1): an SBOM listing zlib1g at
+// arch=amd64 and arch=i386 gave two findings per advisory that --explain
+// printed as two identical blocks, since an SBOM names no location. Each
+// block now states the package's architecture, and the table's note does not
+// call the two a location apart.
+func TestRun_ExplainTellsTwoArchitecturesApart(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "vulnerability.db")
+	w, err := store.Create(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Put(advisory.Advisory{ID: "DEBIAN-ARCH-0001", Kind: advisory.KindVulnerability, Database: "DEBIAN",
+		Severity: []advisory.Severity{{Type: "CVSS_V3", Score: vecCritical}},
+		Affected: []advisory.Affected{{Ecosystem: "Debian:11", Name: "zlib",
+			Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:1.2.11.dfsg-2+deb11u2"}}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetMeta(store.Meta{Providers: map[string]store.Provenance{"osv": {Ecosystems: []string{"Debian:11"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	comp := func(ref, arch string) string {
+		return `{"type":"library","name":"zlib1g","version":"1:1.2.11.dfsg-2+deb11u1","bom-ref":"` + ref + `",` +
+			`"purl":"pkg:deb/debian/zlib1g@1:1.2.11.dfsg-2+deb11u1?arch=` + arch + `&distro=debian-11&upstream=zlib"}`
+	}
+	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,` +
+		`"metadata":{"component":{"type":"container","name":"x"}},"components":[` +
+		`{"type":"operating-system","name":"debian","version":"11","bom-ref":"os"},` +
+		comp("a", "amd64") + `,` + comp("b", "i386") + `]}`
+	sbom := filepath.Join(t.TempDir(), "multiarch.cdx.json")
+	if err := os.WriteFile(sbom, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), db, sbom, Options{Explain: "DEBIAN-ARCH-0001"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d\n%s", code, errOut.String())
+	}
+	blocks := strings.Split(strings.TrimSpace(out.String()), "\n\npackage:")
+	if len(blocks) != 2 {
+		t.Fatalf("%d blocks, want 2:\n%s", len(blocks), out.String())
+	}
+	for i, want := range []string{"\narch:     amd64\n", "\narch:     i386\n"} {
+		if !strings.Contains(blocks[i], want) {
+			t.Errorf("block %d lacks %q:\n%s", i, want, blocks[i])
+		}
+	}
+
+	out.Reset()
+	Run(context.Background(), db, sbom, Options{}, &out, &errOut)
+	if !strings.Contains(out.String(), repeatNote1) {
+		t.Errorf("the table lacks %q:\n%s", repeatNote1, out.String())
+	}
+	if strings.Contains(out.String(), "more than one location") {
+		t.Errorf("the table calls two architectures two locations:\n%s", out.String())
+	}
+
+	// A package that states no architecture gains no line.
+	db2 := buildMatrixDB(t, []matrixAdv{{id: "GHSA-arch-none", pkg: "noarch", vectors: []string{vecCritical}, unfixable: true}})
+	out.Reset()
+	Run(context.Background(), db2, buildMatrixSBOM(t, []matrixPkg{{name: "noarch", purlType: "golang"}}), Options{Explain: "GHSA-arch-none"}, &out, &errOut)
+	if !strings.Contains(out.String(), "package:  example.com/noarch") || strings.Contains(out.String(), "\narch:") {
+		t.Errorf("a package with no architecture:\n%s", out.String())
 	}
 }
 

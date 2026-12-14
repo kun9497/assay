@@ -160,6 +160,13 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 	lines := []string{
 		fmt.Sprintf("package:  %s %s [%s]", f.Package.Name, f.Package.Version, f.Package.Ecosystem),
 	}
+	// The architecture the package states, when it states one. One deb
+	// listed at arch=amd64 and arch=i386 in an SBOM is two findings with no
+	// location to tell them apart, and without this line they printed as two
+	// identical blocks (review of D201, catalog-report/t1).
+	if f.Package.Arch != "" {
+		lines = append(lines, "arch:     "+f.Package.Arch)
+	}
 	// Each file the package was read from. Two installs of one package with
 	// one advisory are two findings, and without this they printed as two
 	// identical blocks with nothing to say which file to fix (Codex review
