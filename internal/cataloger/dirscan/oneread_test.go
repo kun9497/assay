@@ -339,3 +339,29 @@ func (failingFile) Read([]byte) (int, error)          { return 0, errFailingRead
 func (failingFile) Seek(int64, int) (int64, error)    { return 0, nil }
 func (failingFile) Stat() (os.FileInfo, error)        { return memInfo{}, nil }
 func (failingFile) Close() error                      { return nil }
+
+// pnpm's decoder stops at a later document it cannot decode and keeps what it
+// read before it. The rest of the file is still drained into the hash, so the
+// recorded digest is of the whole file the decode read from, not of whatever
+// prefix the decoder's buffer happened to reach.
+func TestParse_APnpmLockStoppedEarlyIsStillHashedWhole(t *testing.T) {
+	body := pnpmCallerFixture + "---\n" + "key: [unclosed\n" + strings.Repeat("# padding past any read buffer\n", 1<<13)
+	root := writeTree(t, map[string]string{"pnpm/pnpm-lock.yaml": body})
+	_, _, mf, err := Parse(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mf.Unread) != 0 || len(mf.Read) != 1 {
+		t.Fatalf("Read = %+v, Unread = %+v; want the lockfile read", mf.Read, mf.Unread)
+	}
+	if mf.Read[0].SHA256 != hexSum([]byte(body)) {
+		t.Errorf("SHA256 = %s, want the whole file's %s", mf.Read[0].SHA256, hexSum([]byte(body)))
+	}
+	var sawStop bool
+	for _, u := range mf.Unusable {
+		sawStop = sawStop || strings.HasPrefix(u.Line, "(document")
+	}
+	if !sawStop {
+		t.Errorf("Unusable = %+v; the fixture's second document did not stop the decoder, so it tests nothing", mf.Unusable)
+	}
+}
