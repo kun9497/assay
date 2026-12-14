@@ -50,8 +50,12 @@ func secdbJSON(pkgs map[string]map[string][]string) string {
 		}
 		out = append(out, `{"pkg":{"name":"`+n+`","secfixes":{`+strings.Join(fixes, ",")+`}}}`)
 	}
-	return `{"distroversion":"v3.21","reponame":"main","packages":[` + strings.Join(out, ",") + `]}`
+	return secdbHead + `"packages":[` + strings.Join(out, ",") + `]}`
 }
+
+// secdbHead opens every secdbJSON fixture; alpineServer rewrites it to the
+// release and repository of the path it serves the fixture at.
+const secdbHead = `{"distroversion":"v3.21","reponame":"main",`
 
 // alpineServer serves the archive and secdb files by path, and records the
 // secdb paths requested.
@@ -72,6 +76,14 @@ func alpineServer(t *testing.T, records map[string]string, secdb map[string]stri
 		case strings.HasPrefix(doc, "status "):
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
+			// A fixture written by secdbJSON is the file at whatever
+			// path it is served from, as a real one names its own
+			// release and repository. One written by hand is served as
+			// written, which is how a test serves a file that is not
+			// the one asked for.
+			if parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/"); len(parts) == 2 {
+				doc = strings.Replace(doc, secdbHead, `{"distroversion":"`+parts[0]+`","reponame":"`+strings.TrimSuffix(parts[1], ".json")+`",`, 1)
+			}
 			// main is the newer file and is read first: the newest of
 			// the files is what the line reports, not the last one read.
 			lm := "Fri, 04 Dec 2026 02:11:03 GMT"
@@ -227,14 +239,31 @@ func TestFetch_D190_DisabledAndWithoutAlpine(t *testing.T) {
 // A secdb that cannot be used stops the build and names the switch.
 func TestFetch_D190_AnUnusableSecDBFailsTheBuild(t *testing.T) {
 	records, main321 := alpineFixture(10)
+	good := secdbJSON(map[string]map[string][]string{"aom": main321})
 	for name, tc := range map[string]struct {
 		secdb map[string]string
 		want  string
 	}{
 		"a server error": {map[string]string{"/v3.21/main.json": "status 500"}, "500"},
 		"not JSON":       {map[string]string{"/v3.21/main.json": "<html>"}, "/v3.21/main.json"},
-		"nothing there":  {map[string]string{}, "0 file(s) read"},
-		"no fix pair":    {map[string]string{"/v3.21/main.json": `{"packages":[]}`}, "0 fix pair(s)"},
+		"nothing there":  {map[string]string{}, "no fix pair was read for Alpine:v3.21"},
+		// A file with secdb's envelope and an empty list is a file (v3.3's
+		// community file is one); a release whose files hold no pair at
+		// all is not a quiet release.
+		"no fix pair": {map[string]string{"/v3.21/main.json": secdbJSON(nil)}, "no fix pair was read for Alpine:v3.21"},
+		// Codex review 2026-12-14, R7: a body that parses is not yet the
+		// file. Each of these was read as an empty file, or as this
+		// release's, and the build succeeded without the supplement or
+		// with another release's fixes.
+		"a null body":          {map[string]string{"/v3.21/main.json": good, "/v3.21/community.json": `null`}, "/v3.21/community.json: the document has no packages list"},
+		"an empty object":      {map[string]string{"/v3.21/main.json": good, "/v3.21/community.json": `{}`}, "/v3.21/community.json: the document has no packages list"},
+		"a null packages list": {map[string]string{"/v3.21/main.json": good, "/v3.21/community.json": `{"distroversion":"v3.21", "reponame":"community", "packages":null}`}, "/v3.21/community.json: the document has no packages list"},
+		"another release's file": {map[string]string{"/v3.21/main.json": `{"distroversion":"v3.25", "reponame":"main", "packages":[{"pkg":{"name":"aom","secfixes":{"3.9.1-r0":["CVE-2026-1000"]}}}]}`},
+			`the document says it is "v3.25" "main", not v3.21 main`},
+		"another repository's file": {map[string]string{"/v3.21/main.json": good, "/v3.21/community.json": `{"distroversion":"v3.21", "reponame":"main", "packages":[]}`},
+			`the document says it is "v3.21" "main", not v3.21 community`},
+		"a file that names nothing": {map[string]string{"/v3.21/main.json": `{"packages":[]}`}, `the document says it is "" "", not v3.21 main`},
+		"data after the document":   {map[string]string{"/v3.21/main.json": good + "<html>gateway error</html>"}, "/v3.21/main.json: data follows the JSON document"},
 		// Every pair absent: the two no longer name things alike. Stored,
 		// the whole feed would be duplicated under the supplement's ids.
 		"a join that no longer meets": {map[string]string{"/v3.21/main.json": secdbJSON(map[string]map[string][]string{"aom-renamed": main321})},
@@ -255,6 +284,21 @@ func TestFetch_D190_AnUnusableSecDBFailsTheBuild(t *testing.T) {
 			if strings.HasPrefix(id, alpineSecDBPrefix) {
 				t.Errorf("%s: %s was emitted by a supplement that failed", name, id)
 			}
+		}
+	}
+	// What a release legitimately serves still builds: a repository with an
+	// empty list beside one that has fixes, and a repository it does not
+	// publish at all.
+	for name, secdb := range map[string]map[string]string{
+		"an empty community file": {"/v3.21/main.json": good, "/v3.21/community.json": secdbJSON(nil)},
+		"no community file":       {"/v3.21/main.json": good},
+		"a trailing newline":      {"/v3.21/main.json": good + "\n"},
+	} {
+		srv, _ := alpineServer(t, records, secdb)
+		p := New([]string{"Alpine"}, srv.URL).WithAlpineSecDB(true)
+		p.alpineSecDBURL = srv.URL
+		if _, _, err := alpineFetch(t, p); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// Two absent of twelve is under a fifth, and builds.

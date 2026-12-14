@@ -3,7 +3,9 @@ package osv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"sort"
@@ -97,13 +99,48 @@ func (c *alpineCoverage) observe(data []byte) {
 // alpineSecDBFile is the part of one secdb file this reads: per package, the
 // fixed version and the identifiers that version fixes. An entry is a string
 // of one or more identifiers separated by spaces.
+//
+// DistroVersion and RepoName are the file's own statement of what it is,
+// and Packages is a pointer so a document without the member is told from
+// one whose list is empty: v3.3's community file is `"packages": []`, and is
+// a file; `null`, `{}` and `{"packages": null}` are not (Codex review
+// 2026-12-14, R7).
 type alpineSecDBFile struct {
-	Packages []struct {
+	DistroVersion string `json:"distroversion"`
+	RepoName      string `json:"reponame"`
+	Packages      *[]struct {
 		Pkg struct {
 			Name     string              `json:"name"`
 			Secfixes map[string][]string `json:"secfixes"`
 		} `json:"pkg"`
 	} `json:"packages"`
+}
+
+// readAlpineSecDB decodes one secdb file and holds it to what was asked
+// for. A body that parses is not yet the file: measured on 2026-12-14, all
+// 47 files secdb serves for the 24 releases OSV covers name their own
+// release and repository, so one that names another is another file, and
+// stored under the requested key it would be that release's fixes on this
+// one's packages.
+func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error) {
+	var f alpineSecDBFile
+	dec := json.NewDecoder(r)
+	if err := dec.Decode(&f); err != nil {
+		return f, err
+	}
+	// One document and nothing after it: a decoder stops at the end of the
+	// first value, and an error page appended to it was read as a file.
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		return f, errors.New("data follows the JSON document")
+	}
+	if f.Packages == nil {
+		return f, errors.New("the document has no packages list")
+	}
+	if f.DistroVersion != release || f.RepoName != repo {
+		return f, fmt.Errorf("the document says it is %q %q, not %s %s", f.DistroVersion, f.RepoName, release, repo)
+	}
+	return f, nil
 }
 
 // alpineSecDBStats is what the supplement prints.
@@ -149,6 +186,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 	type entry struct{ eco, pkg, fixed string }
 	byCVE := map[string][]entry{}
 	seen := map[string]bool{}
+	pairsOf := map[string]int{}
 	for _, key := range keys {
 		cmp, ok := version.For(key)
 		if !ok {
@@ -176,8 +214,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 				resp.Body.Close()
 				return s, fmt.Errorf("GET %s: %s", u, resp.Status)
 			}
-			var f alpineSecDBFile
-			err = json.NewDecoder(resp.Body).Decode(&f)
+			f, err := readAlpineSecDB(resp.Body, release, repo)
 			resp.Body.Close()
 			if err != nil {
 				return s, fmt.Errorf("%s: %w", u, err)
@@ -188,7 +225,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					s.asOf = when.UTC()
 				}
 			}
-			for _, pk := range f.Packages {
+			for _, pk := range *f.Packages {
 				for fixed, rows := range pk.Pkg.Secfixes {
 					if fixed == "0" || pk.Pkg.Name == "" {
 						continue
@@ -213,6 +250,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 							}
 							seen[t] = true
 							s.pairs++
+							pairsOf[key]++
 							if cov.triples[alpineTriple(key, pk.Pkg.Name, id)] {
 								continue
 							}
@@ -226,6 +264,18 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					}
 				}
 			}
+		}
+	}
+	// A release the archive covers has fixes in secdb: OSV's Alpine records
+	// are converted from it, and all 24 covered releases held some when
+	// measured. One with none is a file that went blank or was not served
+	// (a 404 on a release's only file is counted as "not published" and
+	// nothing else), and that release's supplement would vanish from a
+	// build that says it succeeded. A zero, not a share: the per-release
+	// ratio D190 weighed and left out is a different test.
+	for _, key := range keys {
+		if pairsOf[key] == 0 {
+			return s, fmt.Errorf("%s: no fix pair was read for %s, which OSV's Alpine archive covers -- its secdb files are empty or missing", base, key)
 		}
 	}
 	if s.files == 0 || s.pairs == 0 {
