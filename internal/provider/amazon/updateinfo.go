@@ -145,8 +145,8 @@ func alasRelease(id string) (string, bool) {
 // (N-DB-4). Nothing in the document's structure says which release it is
 // for: a repository is Amazon Linux N's only because it is configured so,
 // and convertUpdate keys every package by that. The ids do say it -- on the
-// live repositories of 2026-12-14, all 7,618 updates across AL2 core, 45
-// AL2 extras topics with an updateinfo, and AL2023 core, NVIDIA and
+// live repositories of 2026-12-14, all 7,618 updates across AL2 core, the
+// 46 AL2 extras topics whose updateinfo lists any, and AL2023 core, NVIDIA and
 // kernel-livepatch named their repository's release -- so one id naming
 // another release means the document is not the one configured: a mirror
 // list answering with another release's repository would otherwise put
