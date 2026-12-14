@@ -152,7 +152,7 @@ func TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution(t *testing.
 							t.Errorf("%s (%s): summary %+v; want 2 components, 1 evaluated, 1 not evaluated, 1 target incomplete", name, format, got.Summary)
 						}
 						if len(got.Skipped) != 1 || got.Skipped[0].Package.Name != "pkg" || got.Skipped[0].Cause != "target" ||
-							!strings.Contains(got.Skipped[0].Reason, "pkg is a "+purlType+" package") ||
+							!strings.Contains(got.Skipped[0].Reason, "pkg is "+map[string]string{"deb": "a deb", "apk": "an apk", "rpm": "an rpm", "alpm": "an alpm"}[purlType]+" package") ||
 							!strings.Contains(got.Skipped[0].Reason, "places it under "+d198Key[osFormat]+", whose advisories are written for "+osFormat+" packages") ||
 							!strings.Contains(got.Skipped[0].Package.PURL, "pkg:"+purlType+"/x/pkg@1") {
 							t.Errorf("%s (%s): skipped = %+v; want pkg, cause target, the format, the release and the purl", name, format, got.Skipped)

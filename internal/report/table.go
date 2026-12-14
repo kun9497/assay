@@ -325,12 +325,14 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			if repeats != 1 {
 				verb = "rows repeat"
 			}
-			// Worded as what is true of every repeat: the rows are findings
-			// that differ only in columns the table lacks. "The same package
-			// at more than one location" was false for one deb listed at two
-			// architectures in an SBOM, which has no location at all.
-			fmt.Fprintf(w, "%d %s another row exactly: findings that differ only in what the table does not print, "+
-				"such as location or architecture; --explain <id> or --output json tells them apart\n", repeats, verb)
+			// Worded as what is true of every repeat: the table prints the
+			// rows alike. "The same package at more than one location" was
+			// false for one deb listed at two architectures in an SBOM, and
+			// "findings that differ only in what the table does not print"
+			// was false for one package an SBOM lists twice, which differ
+			// in nothing (final verification, 2026-12-14).
+			fmt.Fprintf(w, "%d %s another row exactly: findings the table prints alike, which may differ in what it does not print, "+
+				"such as location or architecture, or be one package listed twice; --explain <id> or --output json shows each\n", repeats, verb)
 		}
 		if len(enrichedBy) > 0 {
 			// Sorted, so two runs over one result agree even though the order

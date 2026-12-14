@@ -12051,7 +12051,12 @@ names none and takes none: every architecture's record applies to it, which is w
 document that lists one package under two declarations gets. The branch review found the
 first build of this revision naming a system by its place in the tree, which split one
 declaration's packages in two and joined two declarations standing at the same index of two
-lists; a system is named by the declaring component itself. Where a noarch package's own system
+lists; a system is named by the declaring component itself. The final verification found
+one shape more: two declarations at ONE level, beside a noarch package and an aarch64 one,
+were read as the first declaration's system, 0 findings, exit 0 (so on every release since
+v0.20.0). Nothing says which sibling belongs to which declaration, so such a level's
+packages are of no known system (`SystemUnknown`): 105 findings. Separate systems stated only
+through `dependencies[]` are not read as such, which is not built. Where a noarch package's own system
 states no CPU, every architecture's record applies, as it always did. Two nodes had been
 wrong since v0.20.0 (the pair alone was 0 findings before and after the first form) and
 are right now. A real Oracle Linux 9 image is one system and is unchanged: 186 of 186
