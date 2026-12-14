@@ -60,6 +60,12 @@
 
 ### Added
 
+- **보고서는 식별하지 못한 아카이브 항목의 중첩 단계를 하나씩 밝힙니다(D201). JSON
+  `schemaVersion` 41, 추가적 변경.** `unidentifiedArchives[].entryPath`는 항목을 중첩 단계마다 요소
+  하나로 담으며, 각 요소는 그 단계의 아카이브가 적은 항목 이름입니다. `entry`가 있을 때에만 있습니다.
+  `entry`는 단계를 `!`로 이어 붙이는데 항목 이름에도 이 문자가 들어갈 수 있어서, `a.jar!b.jar`라는
+  이름의 항목과 중첩된 `a.jar` 안의 `b.jar`가 둘 다 `a.jar!b.jar`로 읽혔습니다. `entry`는 바뀌지 않으며,
+  같은 모호함을 지닌 패키지 위치도 바뀌지 않습니다.
 - **finding은 보여 주는 수정이 해소한다고 알려지지 않았을 때 그렇게 말합니다(D197). JSON
   `schemaVersion` 40, 추가적 변경.** 안내되는 수정은 이제 취약점의 모든 레코드에 대해, 설치된 버전을 판정한
   범위 판정으로 검사됩니다. 다른 레코드나 같은 레코드의 다른 범위가 보여 준 버전을 여전히 보고하면 finding은 `fixUnverified: true`를
@@ -349,6 +355,19 @@
 
   JSON 필드는 바뀌지 않았습니다. 개수가 `notEvaluated`, `unread[]`, `incompleteChecks` 사이에서
   옮겨 가며, `packages[]`는 버전 없는 OS 레코드를 더는 나열하지 않습니다.
+- **렌더러는 JSON이 밝히는 것을 밝힙니다(D201).** 종료 코드는 바뀌지 않습니다.
+  - `--explain`은 수정이 없는 finding의 수정 상태를 밝힙니다(`fix: wont-fix: ...`, `not-fixed`,
+    `unknown`, `undetermined`). JSON, 표, SARIF는 이미 그렇게 했습니다.
+  - `--explain`은 표가 대상의 지원 종료 줄을 찍을 때마다 그 줄을 stderr에 찍으므로(`note: EOL: ...`),
+    `--fail-on-eol`의 exit 1에 화면상의 이유가 생깁니다.
+  - `--explain`은 패키지를 읽은 파일마다 `location:` 줄을 찍고, SBOM 컴포넌트의 자리 표시 경로 `sbom`에는
+    찍지 않습니다. 표는 한 행이 다른 행을 그대로 되풀이할 때(한 패키지와 권고가 두 위치에 있을 때) 그 아래에
+    그렇다고 말합니다.
+  - VEX나 무시 규칙이 억제한 SARIF 결과는 더는 권고가 패키지에 "affects"라고 하거나 수정을 이름 붙이지
+    않습니다. 메시지는 억제되었다는 것, 무엇이 억제했는지, 왜인지를 말합니다. 규칙 id, level, locations,
+    fingerprint, `suppressions` 객체는 바뀌지 않습니다.
+- 문서: README의 `--list-all-pkgs` 예시는 CI 명령에 플래그를 더한 것이므로 게이트가 남습니다. 비교
+  페이지와 운영 범위 페이지는 차등 비교의 현재 대상 30개, 그중 trivy 22개를 적습니다. (D201)
 
 ### Security
 

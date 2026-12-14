@@ -1237,6 +1237,10 @@ exited 0 while 24 findings went unmentioned.
       is counted (D200) — deps.json, Composer, six directory lockfiles and versionless OS
       records had each scanned clean; `poetry.lock`'s `package = []` reads as empty; NuGet's
       version 3 lockfile is unread, not read
+- [x] The renderers state what the JSON states (D201) — `--explain` gives the fix state, the
+      EOL line and each location (none for an SBOM placeholder); the table counts repeated
+      rows; a suppressed SARIF result says it is suppressed; `unidentifiedArchives[].entryPath`,
+      schema 41
 - [x] A file named as a Java archive is read by its first bytes, and a hardlink under an npm
       root by what it is (D193 revised 2026-12-14) — mode 0755 in a bin directory and a
       hardlink under `node_modules` had each made findings disappear with exit 0

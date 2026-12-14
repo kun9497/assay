@@ -64,6 +64,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The report states each nesting level of an unidentified archive entry (D201). JSON
+  `schemaVersion` 41, additive.** `unidentifiedArchives[].entryPath` is the entry one element
+  per nesting level, each the entry's name as the archive at that level spells it, present
+  exactly when `entry` is. `entry` joins the levels with `!`, which an entry's name may hold:
+  an entry named `a.jar!b.jar` and a `b.jar` inside a nested `a.jar` both read `a.jar!b.jar`.
+  `entry` is unchanged, and so are package locations, which keep the same ambiguity.
 - **A finding says when the fix it shows is not known to clear it (D197). JSON
   `schemaVersion` 40, additive.** The advised fix is now checked against every record of the
   vulnerability, by the range test that judged the installed version. Where another record,
@@ -368,6 +374,20 @@ All notable changes to this project are documented here. The format follows
 
   No JSON field changed: counts move between `notEvaluated`, `unread[]` and
   `incompleteChecks`, and `packages[]` no longer lists a versionless OS record.
+- **The renderers state what the JSON states (D201).** No exit code changes.
+  - `--explain` states a finding's fix state when it has no fix (`fix: wont-fix: ...`,
+    `not-fixed`, `unknown`, `undetermined`), as JSON, the table and SARIF already did.
+  - `--explain` prints the target's end-of-life line on stderr (`note: EOL: ...`) whenever the
+    table would print it, so `--fail-on-eol`'s exit 1 has a reason on screen.
+  - `--explain` prints a `location:` line for each file a package was read from, and none for
+    an SBOM component's placeholder path `sbom`; the table says beneath it when a row repeats
+    another exactly (one package and advisory at two locations).
+  - A SARIF result suppressed by VEX or an ignore rule no longer says the advisory "affects" the
+    package or names a fix: its message says it is suppressed, by what, and why. Rule id,
+    level, locations, fingerprints and the `suppressions` object are unchanged.
+- Docs: the README's `--list-all-pkgs` example is the CI command with the flag added, so its
+  gates stay; the comparison and operating-envelope pages give the differential's current 30
+  targets, 22 with trivy. (D201)
 
 ### Security
 
