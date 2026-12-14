@@ -253,14 +253,14 @@ func TestParse_AnArchiveWhoseListIsNotItsCountIsAFailedUnread(t *testing.T) {
 	}
 }
 
-// Every lockfile kind: opened once, and its recorded hash is of the bytes its
-// parser was given. The served bytes are the file on disk plus a trailing
-// newline, which every one of these formats reads the same, so the packages
-// agree and only a hash taken by a second read of the file would differ.
-// package-lock.json is served a different package outright, so its packages
-// are held to the served bytes too.
+// Every lockfile kind: opened once, and everything recorded is of the bytes
+// that open served. The file on disk holds a line that is no manifest at all;
+// the scan is served a valid one. A package at the manifest's path can only
+// have come from the served bytes, and the recorded hash must be theirs: a
+// parser that read the file itself, or a hash taken by a second read, would
+// see the disk's line instead.
 func TestParse_EveryLockfileIsHashedFromTheBytesItsParserRead(t *testing.T) {
-	files := map[string]string{
+	served := map[string]string{
 		"gomod/go.mod":               "module example.com/x\n\ngo 1.22\n\nrequire gopkg.in/yaml.v2 v2.2.1\n",
 		"npm/package-lock.json":      `{"lockfileVersion":3,"packages":{"":{"version":"1.0.0"},"node_modules/lodash":{"version":"4.17.11"}}}`,
 		"shrink/npm-shrinkwrap.json": shrinkwrap,
@@ -276,18 +276,14 @@ func TestParse_EveryLockfileIsHashedFromTheBytesItsParserRead(t *testing.T) {
 		"nuget/packages.lock.json":   nugetLock,
 		"pnpm/pnpm-lock.yaml":        pnpmCallerFixture,
 	}
-	root := writeTree(t, files)
-	servedNPM := `{"lockfileVersion":3,"packages":{"":{"version":"1.0.0"},"node_modules/served-only":{"version":"9.9.9"}}}`
-	served := map[string]string{}
+	const onDisk = "the bytes on disk are not this manifest\n"
+	disk := map[string]string{}
 	mk := map[string]func() *memFile{}
-	for name, body := range files {
-		b := body + "\n"
-		if name == "npm/package-lock.json" {
-			b = servedNPM
-		}
-		served[name] = b
-		mk[name] = func() *memFile { return newMemFile([]byte(b)) }
+	for name, body := range served {
+		disk[name] = onDisk
+		mk[name] = func() *memFile { return newMemFile([]byte(body)) }
 	}
+	root := writeTree(t, disk)
 	opens := serve(t, mk)
 
 	target, _, mf, err := Parse(root)
@@ -295,29 +291,26 @@ func TestParse_EveryLockfileIsHashedFromTheBytesItsParserRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(mf.Unread) != 0 {
-		t.Fatalf("Unread = %+v, want every fixture read", mf.Unread)
+		t.Fatalf("Unread = %+v, want every served manifest read", mf.Unread)
 	}
 	got := map[string]string{}
 	for _, r := range mf.Read {
 		got[r.Path] = r.SHA256
 	}
+	pkgsAt := map[string]int{}
+	for _, p := range target.Packages {
+		pkgsAt[p.Locations[0].Path]++
+	}
 	for name, b := range served {
 		if got[name] != hexSum([]byte(b)) {
-			t.Errorf("%s: SHA256 = %q, want %s, the served bytes' (disk %s)", name, got[name], hexSum([]byte(b)), hexSum([]byte(files[name])))
+			t.Errorf("%s: SHA256 = %q, want %s, the served bytes' (disk %s)", name, got[name], hexSum([]byte(b)), hexSum([]byte(onDisk)))
 		}
 		if opens[name] != 1 {
 			t.Errorf("%s opened %d times, want once", name, opens[name])
 		}
-	}
-	var servedOnly, diskOnly bool
-	for _, p := range target.Packages {
-		if p.Locations[0].Path == "npm/package-lock.json" {
-			servedOnly = servedOnly || p.Name == "served-only"
-			diskOnly = diskOnly || p.Name == "lodash"
+		if pkgsAt[name] == 0 {
+			t.Errorf("%s: no package from the served bytes", name)
 		}
-	}
-	if !servedOnly || diskOnly {
-		t.Errorf("package-lock.json packages: served-only %v, lodash %v; want the served bytes' alone", servedOnly, diskOnly)
 	}
 }
 
