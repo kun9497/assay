@@ -11303,6 +11303,20 @@ tuples on fluentd that the distribution answers for). A disclosure-only step fir
 count of unread records per ecosystem: it would have added a field to the report that the
 readers made obsolete in the same release.
 
+**Revised 2026-12-14: a record without its package list is not an empty install (Codex
+review, R3).** Both aggregate readers accepted any document that parsed. A deps.json with
+`targets` and no `libraries`, and an `installed.json` of `{"packages": null}`, `{}` or `null`,
+cataloged nothing and counted nothing: the record read, the ecosystem's state `read`, exit 0
+under `--fail-on-incomplete`. A deps.json must now hold a `libraries` object, and
+`installed.json` and `composer.lock` a `packages` list (Composer 1's bare array still is
+one). Without it the file is not read: one thing not evaluated in an image, an `unread[]`
+entry in a directory. What the tools write for an install of nothing stays clean: an empty
+`libraries` or one holding only the project, `"packages": []`, `[]`. And a library the
+runtime target gives a file to that `libraries` does not list is counted as not evaluated,
+since the document does not say what it is. Left as they were: an entry with no name, or a
+library whose `type` is missing or one this does not know, is still passed over without a
+count; neither tool writes one, and which future types are packages is not known.
+
 ### D188 — a CVE Debian's tracker calls undetermined is reported in that state and does not trip `--fail-on`
 
 **Decision (2026-12-11, the owner's, after seeing how both peers handle it).** `db build`

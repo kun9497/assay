@@ -17,8 +17,19 @@ import (
 // many more top-level keys - a content hash, platform requirements, aliases
 // - that name no package and are not declared here.
 type lockDoc struct {
-	Packages    []entry `json:"packages"`
-	PackagesDev []entry `json:"packages-dev"`
+	// Packages is a pointer so a document without the member, or with a
+	// null one, is told from one whose list is empty.
+	Packages    *[]entry `json:"packages"`
+	PackagesDev []entry  `json:"packages-dev"`
+}
+
+// errNoPackages is a document that parses and does not hold the list both
+// of Composer's files name packages in. Composer writes `"packages": []`
+// for an install of nothing; `null`, `{}` and `{"packages": null}` are not
+// that, and read as empty they were a clean scan of an unknown inventory
+// (Codex review 2026-12-14, R3).
+func errNoPackages(path string) error {
+	return fmt.Errorf("parse %s: the document has no packages list", path)
 }
 
 // entry is one resolved package. Version is kept exactly as Composer wrote
@@ -67,7 +78,10 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
-	pkgs, stats, skipped := catalog([][]entry{doc.Packages, doc.PackagesDev}, path)
+	if doc.Packages == nil {
+		return nil, cyclonedx.Stats{}, nil, errNoPackages(path)
+	}
+	pkgs, stats, skipped := catalog([][]entry{*doc.Packages, doc.PackagesDev}, path)
 	return pkgs, stats, skipped, nil
 }
 
@@ -178,13 +192,17 @@ func Installed(data []byte, path string) ([]pkgmeta.Package, cyclonedx.Stats, []
 	var doc lockDoc
 	var err error
 	if len(data) > 0 && data[0] == '[' {
-		err = json.Unmarshal(data, &doc.Packages)
+		doc.Packages = &[]entry{}
+		err = json.Unmarshal(data, doc.Packages)
 	} else {
 		err = json.Unmarshal(data, &doc)
 	}
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	pkgs, stats, skipped := catalog([][]entry{doc.Packages}, path)
+	if doc.Packages == nil {
+		return nil, cyclonedx.Stats{}, nil, errNoPackages(path)
+	}
+	pkgs, stats, skipped := catalog([][]entry{*doc.Packages}, path)
 	return pkgs, stats, skipped, nil
 }
