@@ -95,6 +95,9 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 			// A Go binary under an archive's name (D180), in a bin
 			// directory and outside one.
 			probeLayerEntry{name: dir + "/gotool.jar", body: bin, mode: 0o755},
+			// With no execute bit the Go probe looks at no file, under
+			// this name or any other: the Java reader lists it.
+			probeLayerEntry{name: dir + "/godata.jar", body: bin},
 		)
 		want = append(want,
 			"Maven org.example:padded@2.0 @ "+dir+"/padded.jar",
@@ -102,6 +105,7 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 			"Go go.etcd.io/bbolt @ "+dir+"/gotool.jar")
 		wantUnread = append(wantUnread,
 			dir+"/empty.jar: Java archive could not be read: it is empty",
+			dir+"/godata.jar: Java archive could not be read: it does not begin with a zip entry (a launch script or other data in front of the archive)",
 			dir+"/script.jar: Java archive could not be read: it does not begin with a zip entry (a launch script or other data in front of the archive)",
 			dir+"/cut.war: Java archive could not be read: it ends inside its end record (truncated)")
 	}
@@ -135,10 +139,10 @@ func TestProbes_ArchiveNamesWithAnExecuteBit(t *testing.T) {
 		t.Errorf("unread =\n  %s\nwant\n  %s", strings.Join(unread, "\n  "), strings.Join(wantUnread, "\n  "))
 	}
 	for _, s := range scope {
-		// Five of the six names in each of the eight directories are
-		// archives; the Go binary is not one.
-		if s.Ecosystem == "Maven" && (s.Archives == nil || *s.Archives != 5*8 || s.State != "partial") {
-			t.Errorf("Maven record: %s, archives %v; want partial with 40", s.State, s.Archives)
+		// Six of the seven names in each of the eight directories are
+		// counted as archives; the Go binary that was read is not one.
+		if s.Ecosystem == "Maven" && (s.Archives == nil || *s.Archives != 6*8 || s.State != "partial") {
+			t.Errorf("Maven record: %s, archives %v; want partial with 48", s.State, s.Archives)
 		}
 	}
 }

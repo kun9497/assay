@@ -1005,6 +1005,12 @@ func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 // neighbours (which also reads a binary built before Go 1.18); anywhere
 // else its build info is read from the stream. An ELF it does not take is
 // left to the Java reader, which lists it unread.
+//
+// (Which of the two reads a bin directory's file changes no result the
+// tests can show: both read a current Go binary's build info, and the whole
+// read differs only for one built before Go 1.18, which no fixture here is.
+// Mutations moving that line survive; it is kept so a name does not change
+// how a bin directory's executable is read.)
 func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, keep, taken bool) {
 	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
 		return nil, false, false
