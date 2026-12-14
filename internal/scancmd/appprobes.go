@@ -330,14 +330,20 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				continue
 			}
 			// A hardlinked METADATA directly in a standard site directory
-			// (uv pip install --system) goes with the others: the anywhere
-			// rule admits every name the standard rule does, and catalogs
-			// and subtracts it the same way.
+			// (uv pip install --system) goes with the regular files of
+			// that directory, by the same name rule that sorts those. It
+			// had gone with the anywhere set, which is cataloged apart: a
+			// distribution with a dist-info and an egg-info in one
+			// directory was one package as two regular files and two when
+			// one was a hardlink, each with its own findings (Codex review
+			// 2026-12-14, R2).
 			switch {
 			case isNpm:
 				wideNpm[name] = f.Data
 			case kind != "":
 				manifests[name] = f.Data
+			case pythoninstalled.IsMetadata(name):
+				pyFiles[name] = f.Data
 			default:
 				widePy[name] = f.Data
 			}
