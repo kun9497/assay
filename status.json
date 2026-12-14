@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-13T21:25:50.551320406Z",
+  "generatedAt": "2026-12-14T00:21:51.644553547Z",
   "lastRun": {
     "workflow": "db-publish",
     "result": "success",
@@ -15,13 +15,13 @@
   },
   "published": {
     "reference": "ghcr.io/kun9497/assay-db:v9",
-    "digest": "sha256:89cf9362f6ae90b287942d47a2a1e65681681fc4daabe85b1d0c83d0ed34cbe9",
+    "digest": "sha256:4f6cea0ac9abdd523fddd5c1bed0ce017e3b7f29d1ae6c6b48b2c5ce1afaf6c3",
     "schemaVersion": 9,
-    "builtAt": "2026-12-13T19:59:43Z",
+    "builtAt": "2026-12-14T00:04:30Z",
     "dataAsOf": "2025-03-06T10:10:00Z",
     "dataAsOfSource": "Amazon Linux ALAS",
     "signed": true,
     "signedBy": "9b71ca8e11cf3bcf",
-    "observedAt": "2026-12-13T21:25:50.551320406Z"
+    "observedAt": "2026-12-14T00:21:51.644553547Z"
   }
 }
