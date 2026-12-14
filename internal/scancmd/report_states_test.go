@@ -185,8 +185,8 @@ func TestRun_TwoInstallsOfOnePackageAreToldApart(t *testing.T) {
 // the rows differ in what the table does not print: the review of D201 found
 // the first wording ("the same package and advisory at more than one
 // location") false for one deb listed at two architectures in one SBOM.
-const repeatNote1 = "1 row repeats another row exactly: findings that differ only in what the table does not print, " +
-	"such as location or architecture; --explain <id> or --output json tells them apart\n"
+const repeatNote1 = "1 row repeats another row exactly: findings the table prints alike, which may differ in what it does not print, " +
+	"such as location or architecture, or be one package listed twice; --explain <id> or --output json shows each\n"
 
 // The review of D201 (catalog-report/t1): an SBOM listing zlib1g at
 // arch=amd64 and arch=i386 gave two findings per advisory that --explain

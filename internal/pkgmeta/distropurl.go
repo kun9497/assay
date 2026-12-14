@@ -243,9 +243,13 @@ func heldToItsFormat(p PURL, eco string, hasDocDistro bool) (string, string) {
 			from = "its repository_id " + p.Qualifiers["repository_id"]
 		}
 	}
-	return "", fmt.Sprintf("%s is a %s package, and %s places it under %s, whose advisories are written for %s packages: "+
+	article := "a"
+	if p.Type != "deb" {
+		article = "an" // an apk, an rpm, an alpm
+	}
+	return "", fmt.Sprintf("%s is %s %s package, and %s places it under %s, whose advisories are written for %s packages: "+
 		"the two contradict each other, so it is keyed to neither and was compared with no advisory",
-		p.Name, p.Type, from, eco, want)
+		p.Name, article, p.Type, from, eco, want)
 }
 
 // withEpochQualifier places a purl's epoch qualifier on the component's own

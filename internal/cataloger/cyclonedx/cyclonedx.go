@@ -94,15 +94,26 @@ func systemOf(c component) string {
 	return "os#" + strconv.Itoa(c.ord)
 }
 
-// declaredAmong is the system the first operating-system component among
-// siblings declares, and whether there is one.
+// declaredAmong is the system the operating-system component among
+// siblings declares, and whether there is one. Two declarations at one
+// level are two systems, and nothing says which of their siblings belongs
+// to which: the level's system is unknown, so its packages name no CPU and
+// take none (two Oracle Linux 9 declarations beside a noarch package and
+// an aarch64 one had read as one system and dropped the noarch package's
+// x86_64 records: final verification, 2026-12-14).
 func declaredAmong(siblings []component) (string, bool) {
+	system, n := "", 0
 	for _, c := range siblings {
 		if c.Type == "operating-system" {
-			return systemOf(c), true
+			if n++; n == 1 {
+				system = systemOf(c)
+			}
 		}
 	}
-	return "", false
+	if n > 1 {
+		return pkgmeta.SystemUnknown, true
+	}
+	return system, n == 1
 }
 
 // documentSystem is the system of the document's own level, and it makes

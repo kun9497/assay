@@ -219,6 +219,17 @@ func TestParse_SystemsAreTheOperatingSystemNodes(t *testing.T) {
 			t.Errorf("%s: a and b are under %q and %q, want one declared system", name, sys["a"], sys["b"])
 		}
 	}
+	// Two declarations at one level: nothing says which sibling belongs
+	// to which, so the level's packages are of no known system.
+	for name, doc := range map[string]string{
+		"two declarations, then the packages":   `[` + os9 + `},` + os9 + `},` + lib("a") + `,` + lib("b") + `]`,
+		"declarations and packages interleaved": `[` + os9 + `},` + lib("a") + `,` + os9 + `},` + lib("b") + `]`,
+	} {
+		sys := systems(`{"bomFormat":"CycloneDX","components":` + doc + `}`)
+		if sys["a"] != pkgmeta.SystemUnknown || sys["b"] != pkgmeta.SystemUnknown {
+			t.Errorf("%s: a and b are under %q and %q, want the unknown system", name, sys["a"], sys["b"])
+		}
+	}
 	// A subject that is not the OS, holding a declaration of its own
 	// beside a top-level one: two declarations, two systems.
 	sys := systems(`{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"img","components":[` + os9 + `},` + lib("a") + `]}},"components":[` + os9 + `,"components":[` + lib("b") + `]}]}`)

@@ -381,9 +381,10 @@ All notable changes to this project are documented here. The format follows
     table would print it, so `--fail-on-eol`'s exit 1 has a reason on screen.
   - `--explain` prints a `location:` line for each file a package was read from, and none for
     an SBOM component's placeholder path `sbom`, and an `arch:` line when the package states an
-    architecture. The table says beneath it when a row repeats another exactly: findings that
-    differ only in what the table does not print, such as location or architecture (one deb at
-    `arch=amd64` and `arch=i386` in an SBOM), which `--explain` and `--output json` tell apart.
+    architecture. The table says beneath it when a row repeats another exactly: findings it
+    prints alike, which may differ in what it does not print, such as location or architecture
+    (one deb at `arch=amd64` and `arch=i386` in an SBOM), or be one package an SBOM lists twice;
+    `--explain` and `--output json` show each.
   - A SARIF result suppressed by VEX or an ignore rule no longer says the advisory "affects" the
     package or names a fix: its message says it is suppressed, by what, and why. Rule id,
     level, locations, fingerprints and the `suppressions` object are unchanged.
