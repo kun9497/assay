@@ -524,6 +524,14 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 // own purl's repeated qualifier; the relationship's source is applied after
 // this.
 func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
+	// D198: a purl refused for its format is keyed to nothing, and so is a
+	// purl of the same package that names no release, which makes them one
+	// listing here. The refusal is what the package states: it is kept
+	// whichever purl came first, or the cause and the =target exit turned
+	// on the order the two were written in (branch review).
+	if kept.OSConflict == "" {
+		kept.OSConflict = other.OSConflict
+	}
 	switch {
 	case other.Source == nil:
 	case kept.Source == nil:
