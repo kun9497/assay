@@ -148,6 +148,40 @@ What this adds to the two commands above, each of it optional:
 `artifact.signature` should be `verified`. `artifact.digest` and `artifact.signedBy` identify
 the DB and signing key. `--config none` prevents a checkout's `.assay.yaml` from waiving findings.
 
+**Reading the exit code.** `1` means a finding at or above `--fail-on`. `2` means the scan
+could not run or its result is incomplete, and it outranks `1`: a report that exits 2 can
+still hold findings, so keep `assay-report.json` when the step fails.
+
+**Listing what was scanned.** Add `--list-all-pkgs` to a JSON scan to see every package the
+scan handed to the matcher, with or without a finding:
+
+```sh
+assay scan "$IMAGE" --output json --list-all-pkgs > assay-report.json
+```
+
+`packages[]` then holds each package's name, version, ecosystem, purl and the files it was
+read from. It is the inventory that was compared with the database, and nothing else: a file
+the scan could not identify as a package is not in it. The flag changes no finding, no count
+and no exit code; without it the key is absent.
+
+**Java archives the scan could not identify.** An archive with no `pom.properties` does not
+say which Maven package it is. assay does not guess from the file name: it counts the archive
+as not evaluated, and `--fail-on-incomplete` exits 2. Every JSON report names them in
+`unidentifiedArchives[]`, with or without `--list-all-pkgs`:
+
+```json
+"unidentifiedArchives": [
+  {"path": "opt/keycloak/lib/lib/main/io.micrometer.micrometer-core-1.12.2.jar",
+   "reason": "no-pom-properties", "layerDigest": "sha256:..."},
+  {"path": "app/app.jar", "entry": "BOOT-INF/lib/plain.jar",
+   "reason": "no-pom-properties", "layerDigest": "sha256:..."}
+]
+```
+
+To have them evaluated, scan what does name them: the project's `pom.xml` or lockfile
+directory, or an SBOM your build produced. An archive that could not be read at all is in
+`unread[]` instead. The reasons are listed in [docs/compatibility.md](docs/compatibility.md).
+
 | Scan exit | CI verdict with these flags |
 |---|---|
 | `0` | **Pass.** No unsuppressed High or Critical finding and no reported incomplete check. Lower-severity findings can still appear. |

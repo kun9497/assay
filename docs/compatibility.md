@@ -183,6 +183,14 @@ it relied on:
   for "what to upgrade to" and `evidence.fixed` when it is absent; `evidence` and `ratings[]`
   still say what each record says. Also in `suppressed[]` and `notApplicable[]`, which carry a
   finding's fields.
+- Schema 39 (additive): `unidentifiedArchives[]` (D196), always present, empty when there is
+  none: each Java archive, nested archive or `pom.properties` that was read and could not be
+  named as a Maven package. `path` is the archive; `entry`, when present, is the unit inside
+  it, nesting levels joined by `!`; `layerDigest` is present for an image. `reason` is one of
+  `no-pom-properties`, `pom-properties-incomplete`, `pom-properties-invalid`,
+  `pom-properties-unreadable`, `nested-archive-unreadable`, `nested-archive-too-deep`; a
+  consumer should pass over a word it does not know. Every record is already counted in
+  `summary.notEvaluated`. A file that could not be read at all is in `unread[]` and not here.
 - Schema 38 (additive): `packages[]` (D194), present only when the scan was run with
   `--list-all-pkgs`: every package handed to the matcher, in the shape of a finding's
   `package`, ordered by ecosystem, name, version, purl and then the rest of the record. Present and empty when the
