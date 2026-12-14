@@ -106,21 +106,35 @@ func inventoryArches(pkgs []pkgmeta.Package) map[string]string {
 		// whose purl is contradictory, or whose OS evidence is (branch
 		// review: such a package's first-written arch halved a
 		// neighbour's findings, and the other half on the other order).
-		if p.Unevaluable != "" || p.OSConflict != "" {
+		if p.Unevaluable != "" || p.OSConflict != "" || p.System == pkgmeta.SystemUnknown {
 			continue
 		}
 		a := packageArch(p)
-		if !decisiveArch(a) || mixed[p.Ecosystem] {
+		k := systemKey(p)
+		if !decisiveArch(a) || mixed[k] {
 			continue
 		}
-		if prev, ok := found[p.Ecosystem]; ok && prev != a {
-			delete(found, p.Ecosystem)
-			mixed[p.Ecosystem] = true
+		if prev, ok := found[k]; ok && prev != a {
+			delete(found, k)
+			mixed[k] = true
 			continue
 		}
-		found[p.Ecosystem] = a
+		found[k] = a
 	}
 	return found
+}
+
+// systemKey names the system a package is on, for the one thing packages of
+// a system share here, its CPU: the ecosystem key and the system the
+// document lists the package under (pkgmeta.Package.System). The ecosystem
+// key alone was the first form of D195, and it made two Oracle Linux 9
+// systems in one SBOM one system: an aarch64 package under one operating
+// -system component named the CPU of a noarch package under another, and
+// its 105 x86_64-scoped findings were gone with exit 0 (Codex review
+// 2026-12-14). A package listed under more than one system has no key any
+// other package shares.
+func systemKey(p pkgmeta.Package) string {
+	return p.Ecosystem + "\x00" + p.System
 }
 
 // archApplies reports whether an entry scoped to arches applies to a package

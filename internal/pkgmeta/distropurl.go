@@ -1,6 +1,11 @@
 package pkgmeta
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/kun9497/assay/internal/version"
+)
 
 // DistroPURLResult is the outcome of mapping an apk, rpm or deb purl onto a
 // Package's distro-flavoured fields (D6/D7/D8, extended D83 for rpm/deb and
@@ -30,6 +35,13 @@ type DistroPURLResult struct {
 	// place the source's epoch (D153), which the file name does not carry.
 	Upstream     string
 	ModuleStream string
+	// FormatConflict is why the purl is keyed to nothing although a release
+	// was named for it (D198): the release is one whose advisories are
+	// written for another package format, an apk under a Debian operating
+	// system or a deb whose qualifier says alpine-3.19. Ecosystem is ""
+	// when it is set. The caller reports the package not evaluated with
+	// this as the reason; it is never keyed to either side's guess.
+	FormatConflict string
 	// Skip is true for a purl that must never become a package at all:
 	// gpg-pubkey, a keyring entry rather than an installed package (mirrors
 	// rpmdb's isPubkey, header.go), or an arch=src SRPM riding alongside its
@@ -168,6 +180,8 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		}
 	}
 
+	res.Ecosystem, res.FormatConflict = heldToItsFormat(p, res.Ecosystem, hasDocDistro)
+
 	version := p.Version
 	if version == "" {
 		version = componentVersion
@@ -179,6 +193,59 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 	}
 	res.Version = version
 	return res
+}
+
+// formatOfEcosystem is the package format the advisories under an ecosystem
+// key are written for, as a purl type, or "" for a key that is no
+// distribution's. It is read from the comparer the key is given
+// (version.For): the comparer is what a key's ranges are evaluated with,
+// so a format taken from anywhere else could disagree with it.
+func formatOfEcosystem(eco string) string {
+	c, ok := version.For(eco)
+	if !ok {
+		return ""
+	}
+	switch c.(type) {
+	case version.APK:
+		return "apk"
+	case version.Deb:
+		return "deb"
+	case version.RPM:
+		return "rpm"
+	case version.Pacman:
+		return "alpm"
+	}
+	return ""
+}
+
+// heldToItsFormat refuses a key the purl's own package format cannot be
+// judged under (D198). D83 let the document's operating system, and failing
+// one the purl's distro qualifier, name the release for any distro purl:
+// that a release was named was taken for the package being that
+// distribution's. A Debian libc6 under an Alpine declaration was keyed
+// Alpine:v3.19, compared with the apk comparer against Alpine's records,
+// found in none of them, and counted evaluated: 20 findings became none,
+// exit 0 under the strict gate (Codex review 2026-12-14, N-INF-1).
+//
+// That a system can install another package manager is not that its
+// distribution's advisories describe that manager's packages. The two
+// statements contradict each other, and neither is picked: the package is
+// keyed to nothing and the reason says which release, from where, and why.
+func heldToItsFormat(p PURL, eco string, hasDocDistro bool) (string, string) {
+	want := formatOfEcosystem(eco)
+	if eco == "" || want == "" || want == p.Type {
+		return eco, ""
+	}
+	from := "the SBOM's operating-system declaration"
+	if !hasDocDistro {
+		from = "its own distro qualifier " + p.Qualifiers["distro"]
+		if _, ok := distroFromQualifier(CanonicalDistroQualifier(p.Qualifiers["distro"])); !ok {
+			from = "its repository_id " + p.Qualifiers["repository_id"]
+		}
+	}
+	return "", fmt.Sprintf("%s is a %s package, and %s places it under %s, whose advisories are written for %s packages: "+
+		"the two contradict each other, so it is keyed to neither and was compared with no advisory",
+		p.Name, p.Type, from, eco, want)
 }
 
 // withEpochQualifier places a purl's epoch qualifier on the component's own

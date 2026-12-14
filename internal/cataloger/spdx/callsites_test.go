@@ -36,3 +36,25 @@ func TestParse_DocumentDescribesNamesTheRoot(t *testing.T) {
 		t.Errorf("%d packages, %+v, %v; want the root left out", len(target.Packages), stats, err)
 	}
 }
+
+// D198, branch review. A purl refused for its format is keyed to nothing,
+// and so is a purl of the same package that names no release: the reader
+// folds the two, and the package stays refused whichever was written
+// first (the cause, and the =target exit, had turned on the order).
+func TestParse_D198_ARefusedPurlStaysRefusedWhenFolded(t *testing.T) {
+	const refused = "pkg:deb/debian/libc6@2.36-9?arch=amd64&distro=alpine-3.19"
+	const bare = "pkg:deb/debian/libc6@2.36-9?arch=amd64"
+	ref := func(purl string) string {
+		return `{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"` + purl + `"}`
+	}
+	for _, order := range [][2]string{{refused, bare}, {bare, refused}} {
+		doc := `{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[{"SPDXID":"SPDXRef-a","name":"libc6","externalRefs":[` + ref(order[0]) + `,` + ref(order[1]) + `]}]}`
+		target, _, err := Parse(strings.NewReader(doc))
+		if err != nil || len(target.Packages) != 1 {
+			t.Fatalf("%s first: %d packages, %v", order[0], len(target.Packages), err)
+		}
+		if p := target.Packages[0]; p.Ecosystem != "" || !strings.Contains(p.OSConflict, "Alpine:v3.19") {
+			t.Errorf("%s first: ecosystem %q, conflict %q; want no key and the refusal kept", order[0], p.Ecosystem, p.OSConflict)
+		}
+	}
+}

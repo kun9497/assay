@@ -128,16 +128,101 @@ func TestParse_D166_TargetDistroCarriesTheCodename(t *testing.T) {
 // Check target identity and advisory key together. The codename consumer
 // accepts the same spelling variants as the package lookup.
 func TestParse_CompatibleOSIDs(t *testing.T) {
-	for _, tc := range []struct{ name, a, b, version, want string }{
-		{"ubuntu", "UBUNTU", "ubuntu", "22.04", "Ubuntu:22.04:LTS"},
-		{"mariner", "azurelinux", "mariner", "2.0", "Azure Linux:2"},
+	// The package is of the format the distribution uses: a deb under Azure
+	// Linux is D198's contradiction, and is keyed to nothing.
+	for _, tc := range []struct{ name, a, b, version, want, typ string }{
+		{"ubuntu", "UBUNTU", "ubuntu", "22.04", "Ubuntu:22.04:LTS", "deb"},
+		{"mariner", "azurelinux", "mariner", "2.0", "Azure Linux:2", "rpm"},
 	} {
 		for _, ids := range [][2]string{{tc.a, tc.b}, {tc.b, tc.a}} {
-			raw := fmt.Sprintf(`{"bomFormat":"CycloneDX","components":[{"type":"operating-system","name":%q,"version":%q,"properties":[{"name":"syft:distro:id","value":%q},{"name":"syft:distro:id","value":%q}]},{"type":"library","purl":"pkg:deb/test@1"}]}`, tc.name, tc.version, ids[0], ids[1])
+			raw := fmt.Sprintf(`{"bomFormat":"CycloneDX","components":[{"type":"operating-system","name":%q,"version":%q,"properties":[{"name":"syft:distro:id","value":%q},{"name":"syft:distro:id","value":%q}]},{"type":"library","purl":"pkg:%s/test@1"}]}`, tc.name, tc.version, ids[0], ids[1], tc.typ)
 			target, _, err := Parse(strings.NewReader(raw))
 			if err != nil || target.Distro == nil || len(target.Packages) != 1 || target.Packages[0].Ecosystem != tc.want {
 				t.Fatalf("%v: inventory %+v, %v", ids, target, err)
 			}
 		}
+	}
+}
+
+// A listing folded into another keeps the system only when both were under
+// the same one (D195 revised): under two, the merged package is on neither
+// for certain.
+func TestKeepEvidence_TwoSystemsAreNoSystem(t *testing.T) {
+	kept := pkgmeta.Package{Name: "a", System: "/0"}
+	keepEvidence(&kept, pkgmeta.Package{Name: "a", System: "/0"})
+	if kept.System != "/0" {
+		t.Errorf("same system twice: %q", kept.System)
+	}
+	keepEvidence(&kept, pkgmeta.Package{Name: "a", System: "/1"})
+	if kept.System != pkgmeta.SystemUnknown {
+		t.Errorf("two systems: %q, want SystemUnknown", kept.System)
+	}
+}
+
+// A system is named by the operating-system component that declares it:
+// the packages beside a declaration and the packages beneath it are one
+// system, two declarations of one release are two, wherever in the document
+// they stand, and a document with no declaration is one system.
+func TestParse_SystemsAreTheOperatingSystemNodes(t *testing.T) {
+	systems := func(doc string) map[string]string {
+		t.Helper()
+		target, _, err := Parse(strings.NewReader(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sys := map[string]string{}
+		for _, p := range target.Packages {
+			sys[p.Name] = p.System
+		}
+		return sys
+	}
+	const os9 = `{"type":"operating-system","name":"ol","version":"9"`
+	lib := func(n string) string { return `{"type":"library","purl":"pkg:rpm/oracle/` + n + `@1?distro=ol-9"}` }
+	for name, tc := range map[string]struct {
+		doc        string
+		same, diff [][2]string
+	}{
+		"two nodes with children": {`[` + os9 + `,"components":[` + lib("a") + `]},` + os9 + `,"components":[` + lib("b") + `,{"type":"application","name":"app","components":[` + lib("c") + `]}]}]`,
+			[][2]string{{"b", "c"}}, [][2]string{{"a", "b"}}},
+		"beside the declaration and beneath it": {`[` + os9 + `,"components":[` + lib("a") + `]},` + lib("b") + `]`,
+			[][2]string{{"a", "b"}}, nil},
+		"a flat document": {`[` + os9 + `},` + lib("a") + `,` + lib("b") + `]`, [][2]string{{"a", "b"}}, nil},
+		// Each image a wrapper holding its declaration and its packages.
+		"declared as a sibling inside two wrappers": {`[{"type":"file","name":"x","components":[` + os9 + `},` + lib("a") + `]},{"type":"file","name":"y","components":[` + os9 + `},` + lib("b") + `]}]`,
+			nil, [][2]string{{"a", "b"}}},
+		// Two nodes at the same position of two different lists.
+		"one node under each of two applications": {`[{"type":"application","name":"x","components":[` + os9 + `,"components":[` + lib("a") + `]}]},{"type":"application","name":"y","components":[` + os9 + `,"components":[` + lib("b") + `]}]}]`,
+			nil, [][2]string{{"a", "b"}}},
+		"no declaration": {`[` + lib("a") + `,` + lib("b") + `]`, [][2]string{{"a", "b"}}, nil},
+	} {
+		sys := systems(`{"bomFormat":"CycloneDX","components":` + tc.doc + `}`)
+		for _, p := range tc.same {
+			if sys[p[0]] != sys[p[1]] {
+				t.Errorf("%s: %s and %s are under %q and %q, want one system", name, p[0], p[1], sys[p[0]], sys[p[1]])
+			}
+		}
+		for _, p := range tc.diff {
+			if sys[p[0]] == sys[p[1]] {
+				t.Errorf("%s: %s and %s are both under %q, want two systems", name, p[0], p[1], sys[p[0]])
+			}
+		}
+	}
+	// A subject that is the operating system is the document's system,
+	// with or without a declaration at the top level; so is a declaration
+	// among the subject's children when the top level has none.
+	for name, doc := range map[string]string{
+		"subject is the OS":                  `{"bomFormat":"CycloneDX","metadata":{"component":` + os9 + `,"components":[` + lib("a") + `]}},"components":[` + lib("b") + `]}`,
+		"subject is the OS, and one beside":  `{"bomFormat":"CycloneDX","metadata":{"component":` + os9 + `,"components":[` + lib("a") + `]}},"components":[` + os9 + `},` + lib("b") + `]}`,
+		"declared among the subject's parts": `{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"img","components":[` + os9 + `},` + lib("a") + `]}},"components":[` + lib("b") + `]}`,
+	} {
+		if sys := systems(doc); sys["a"] != sys["b"] || sys["a"] == "" {
+			t.Errorf("%s: a and b are under %q and %q, want one declared system", name, sys["a"], sys["b"])
+		}
+	}
+	// A subject that is not the OS, holding a declaration of its own
+	// beside a top-level one: two declarations, two systems.
+	sys := systems(`{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"img","components":[` + os9 + `},` + lib("a") + `]}},"components":[` + os9 + `,"components":[` + lib("b") + `]}]}`)
+	if sys["a"] == sys["b"] {
+		t.Errorf("the subject's declaration and a top-level node: both %q, want two systems", sys["a"])
 	}
 }

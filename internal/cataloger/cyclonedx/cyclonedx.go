@@ -12,6 +12,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -72,6 +73,63 @@ type component struct {
 	// nothing in the report hints they existed.
 	Components []component `json:"components"`
 	Properties []property  `json:"properties"`
+	// ord is the component's place in the document, set once after
+	// decoding (number): what tells one operating-system component from
+	// another that declares the same release.
+	ord int
+}
+
+// number gives every component of the document its own ord, from 1.
+func number(cs []component, next *int) {
+	for i := range cs {
+		*next++
+		cs[i].ord = *next
+		number(cs[i].Components, next)
+	}
+}
+
+// systemOf names the system an operating-system component declares
+// (pkgmeta.Package.System).
+func systemOf(c component) string {
+	return "os#" + strconv.Itoa(c.ord)
+}
+
+// declaredAmong is the system the first operating-system component among
+// siblings declares, and whether there is one.
+func declaredAmong(siblings []component) (string, bool) {
+	for _, c := range siblings {
+		if c.Type == "operating-system" {
+			return systemOf(c), true
+		}
+	}
+	return "", false
+}
+
+// documentSystem is the system of the document's own level, and it makes
+// a subject that is itself an operating-system component that same
+// system: metadata.component is what the document describes, so its
+// packages and the top-level ones are one system's, not two (a noarch
+// package beneath the subject took no CPU from a package beside it:
+// branch review). With no declaration at the top level, the subject's
+// own, or the one among its children, is the document's.
+func documentSystem(doc *bom) string {
+	system, declared := declaredAmong(doc.Components)
+	s := doc.Metadata.Component
+	switch {
+	case s == nil:
+	case s.Type == "operating-system" && declared:
+		for _, c := range doc.Components {
+			if c.Type == "operating-system" {
+				s.ord = c.ord
+				break
+			}
+		}
+	case s.Type == "operating-system":
+		system = systemOf(*s)
+	case !declared:
+		system, _ = declaredAmong(s.Components)
+	}
+	return system
 }
 
 type property struct {
@@ -114,6 +172,13 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 	if doc.BOMFormat != "CycloneDX" {
 		return pkgmeta.Target{}, Stats{}, fmt.Errorf("not a CycloneDX document (bomFormat=%q)", doc.BOMFormat)
 	}
+	next := 0
+	number(doc.Components, &next)
+	if doc.Metadata.Component != nil {
+		next++
+		doc.Metadata.Component.ord = next
+		number(doc.Metadata.Component.Components, &next)
+	}
 
 	var (
 		target pkgmeta.Target
@@ -133,6 +198,7 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 	// not evaluated, exit 2), and one branch's OS never keys another
 	// branch's packages. See osContext.
 	top := contextFor(doc.Components, osContext{})
+	top.system = documentSystem(&doc)
 	target.Distro = documentDistro(doc, top)
 	if target.Distro != nil && strings.EqualFold(target.Distro.ID, "ubuntu") {
 		// The codename the document gives as evidence is what every Ubuntu
@@ -952,6 +1018,10 @@ func keepEvidence(kept *pkgmeta.Package, dropped pkgmeta.Package) {
 		kept.Unevaluable = dropped.Unevaluable
 	}
 	kept.AmbiguousOS = kept.AmbiguousOS || dropped.AmbiguousOS
+	// Listed under two systems, it is on neither for certain (D195).
+	if kept.System != dropped.System {
+		kept.System = pkgmeta.SystemUnknown
+	}
 	kept.DistroContext = kept.DistroContext.Merge(dropped.DistroContext)
 	// The keyed listing's key wins over an unkeyed twin's (indexOfPackage).
 	if kept.Ecosystem == "" && dropped.Ecosystem != "" {
@@ -1226,6 +1296,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		upstream     string
 		moduleStream string
 		arch         string
+		// formatConflict is why a distro purl was keyed to nothing although
+		// a release was named for it (D198).
+		formatConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1254,6 +1327,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			return
 		}
 		eco = res.Ecosystem
+		formatConflict = res.FormatConflict
 		version = res.Version
 		source = res.Source
 		upstream = res.Upstream
@@ -1321,6 +1395,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		Ecosystem:     eco,
 		PURL:          c.PURL,
 		DistroContext: scope.ForInstallation(p.Qualifiers["distro"]),
+		System:        ctx.system,
 		Locations:     []pkgmeta.Location{loc},
 		Source:        source,
 		Upstream:      upstream,
@@ -1332,6 +1407,12 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	if eco == "" {
 		qualifier := pkgmeta.CanonicalDistroQualifier(p.Qualifiers["distro"])
 		switch {
+		case formatConflict != "":
+			// D198: the release named for it is not one its package format
+			// is judged under. Reported with that reason (D168's path), and
+			// before the cases below, which would call it a release with no
+			// advisory key or an ambiguous one.
+			pkg.OSConflict = formatConflict
 		case ctx.distro != nil && ctx.ecosystem == "" && ctx.distro.VersionID != "":
 			pkg.UncoveredRelease = releaseScope(ctx.distro).Qualifier
 		case ctx.uncoveredReleases[qualifier]:
@@ -1532,6 +1613,14 @@ type osContext struct {
 	// declaration contradicts itself, for the reason its unkeyed packages
 	// are reported with.
 	conflict string
+	// system names the operating-system component that declares the
+	// branch's system (pkgmeta.Package.System): the one declared among a
+	// level's siblings, or the one the level sits beneath, whichever is
+	// nearer; "" where none is declared on the way down. It is that
+	// component's identity (systemOf), not its place in the tree: the
+	// packages beside a declaration and the packages beneath it are one
+	// system, and two components declaring the same release are two.
+	system string
 }
 
 func (c osContext) scope() pkgmeta.DistroScope {
@@ -1704,6 +1793,20 @@ func contextFor(siblings []component, inherited osContext) osContext {
 // OS declared among the children is nearer still and comes first
 // (contextFor).
 func childContext(parent component, inherited osContext) osContext {
+	system := inherited.system
+	if parent.Type == "operating-system" {
+		system = systemOf(parent)
+	}
+	out := childContextOf(parent, inherited)
+	// A declaration among the children themselves is nearer still.
+	if s, ok := declaredAmong(parent.Components); ok {
+		system = s
+	}
+	out.system = system
+	return out
+}
+
+func childContextOf(parent component, inherited osContext) osContext {
 	// Only an OS that resolves to an ecosystem key overrides what the
 	// children inherit: one with no version, or a name no key is built for
 	// ("linux"), would leave them a distro with no key -- unkeyed, and with

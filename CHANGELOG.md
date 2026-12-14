@@ -215,6 +215,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An SBOM package placed under a distribution that uses another package format is reported
+  not evaluated, where it had been judged clean or by the wrong records (D198). Affects v0.21.2
+  and earlier.** A Debian `libc6` with 20 findings had none, and exit 0 under
+  `--fail-on high --fail-on-incomplete`, once the document declared an Alpine operating system
+  or its purl said `distro=alpine-3.19`: it was keyed to Alpine and compared with apk rules. An
+  apk under a Debian declaration was judged by Debian's records. Such a package is now in
+  `skipped[]` with the reason, counted once as not evaluated, and `--fail-on-incomplete` and
+  `=target` exit 2. The rest of the document is judged as before.
+  - Syft writes such purls for an image that holds a second package manager's database
+    (`pkg:apk/debian/busybox...?distro=debian-11.11`). A scan of that SBOM newly exits 2 under
+    a strict gate, and loses the findings that were another distribution's.
+  - A release of the same format from another vendor still decides the key, as before: an
+    Oracle purl under a RHEL declaration is judged as RHEL.
+
 - **SARIF no longer calls a finding Debian has not judged "affected" (D188, D197).** The
   message said `<id> affects <package>` and then that the distribution has not determined
   whether the package is affected. It now says `<id> is recorded for <package>`. The level,
@@ -236,6 +250,9 @@ All notable changes to this project are documented here. The format follows
     SBOM one distribution at a time, or scan the image.
   - After upgrading, re-scan those SBOMs: findings that were missing are reported, and a
     gate that passed may fail.
+  - A system is the operating-system component a package is listed under, not every package
+    of its distribution: an SBOM of two Oracle Linux 9 systems, one aarch64, no longer
+    removes the other's findings (this also was wrong in v0.20.0 to v0.21.2).
 
 - **A USN is read as the notice for the scanned release alone (D172 revised). Ubuntu finding
   counts and bands change with no flag changed, once the database is one built after this

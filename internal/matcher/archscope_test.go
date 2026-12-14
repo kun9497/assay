@@ -208,3 +208,38 @@ func TestMatch_D197_EntriesKeptApartAreBothAsked(t *testing.T) {
 		}
 	}
 }
+
+// D195 revised: the system is the ecosystem key and the system the document
+// lists the package under. A package listed under more than one system
+// (pkgmeta.SystemUnknown) is on none for certain: it names no system's CPU
+// and takes none.
+func TestMatch_D195_SystemsShareNothingAcrossTheirBoundary(t *testing.T) {
+	adv := advisory.Advisory{ID: "ELSA-2026-0002", Kind: advisory.KindVulnerability, Database: "ELSA",
+		Affected: []advisory.Affected{{Ecosystem: "Oracle Linux:9", Name: "kernel-doc", Arches: []string{"x86_64"},
+			Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: "0:9-1.el9"}}}}}}}
+	st := fakeStore{covers: []string{"Oracle Linux:9"}, byKey: map[string][]advisory.Advisory{"Oracle Linux:9\x00kernel-doc": {adv}}}
+	p := func(name, arch, system string) pkgmeta.Package {
+		return pkgmeta.Package{Name: name, Version: "5.14.0-1.el9", Type: "rpm", Ecosystem: "Oracle Linux:9", Arch: arch, System: system}
+	}
+	for name, tc := range map[string]struct {
+		pkgs []pkgmeta.Package
+		want int
+	}{
+		"its own system is aarch64":                 {[]pkgmeta.Package{p("kernel-doc", "noarch", "/0"), p("bash", "aarch64", "/0")}, 0},
+		"another system is aarch64":                 {[]pkgmeta.Package{p("kernel-doc", "noarch", "/0"), p("bash", "aarch64", "/1")}, 1},
+		"the one system of a flat document":         {[]pkgmeta.Package{p("kernel-doc", "noarch", ""), p("bash", "aarch64", "")}, 0},
+		"a nested system beside the document's own": {[]pkgmeta.Package{p("kernel-doc", "noarch", "/0"), p("bash", "aarch64", "")}, 1},
+		// Listed under two systems: it takes no system's CPU, though one
+		// package of that unknown "system" states aarch64.
+		"listed under more than one system":           {[]pkgmeta.Package{p("kernel-doc", "noarch", pkgmeta.SystemUnknown), p("bash", "aarch64", pkgmeta.SystemUnknown)}, 1},
+		"a package of unknown system names no system": {[]pkgmeta.Package{p("kernel-doc", "noarch", ""), p("bash", "aarch64", pkgmeta.SystemUnknown)}, 1},
+	} {
+		res, err := New(st).Match(pkgmeta.Target{Packages: tc.pkgs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Findings) != tc.want {
+			t.Errorf("%s: %d findings, want %d", name, len(res.Findings), tc.want)
+		}
+	}
+}

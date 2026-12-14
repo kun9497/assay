@@ -204,6 +204,19 @@
 
 ### Fixed
 
+- **다른 패키지 형식을 쓰는 배포판 아래에 놓인 SBOM 패키지는, 깨끗하다고 판정되거나 틀린 레코드로
+  판정되던 것을 이제 미평가로 보고합니다(D198). v0.21.2 이하에 해당합니다.** finding이 20개인 Debian
+  `libc6`이, 문서가 Alpine 운영체제를 선언하거나 purl이 `distro=alpine-3.19`라고 하면 하나도 없고
+  `--fail-on high --fail-on-incomplete`에서 exit 0이었습니다. Alpine 키가 붙어 apk 규칙과 비교되었기
+  때문입니다. Debian 선언 아래의 apk는 Debian의 레코드로 판정되었습니다. 이제 그런 패키지는 사유와 함께
+  `skipped[]`에 들어가 미평가로 한 번 세어지며, `--fail-on-incomplete`와 `=target`은 exit 2입니다.
+  문서의 나머지는 전과 같이 판정합니다.
+  - Syft는 두 번째 패키지 관리자의 데이터베이스를 가진 이미지에 그런 purl을 적습니다
+    (`pkg:apk/debian/busybox...?distro=debian-11.11`). 그 SBOM의 스캔은 strict 게이트에서 새로
+    exit 2가 되며, 다른 배포판의 것이던 finding을 잃습니다.
+  - 다른 벤더의 같은 형식 릴리스는 전과 같이 키를 정합니다. RHEL 선언 아래의 Oracle purl은 RHEL로
+    판정합니다.
+
 - **SARIF는 더 이상 Debian이 판단하지 않은 finding을 "affected"라고 부르지 않습니다(D188, D197).**
   메시지는 `<id> affects <package>`라고 한 뒤 배포판이 패키지가 영향받는지 판단하지 않았다고
   말했습니다. 이제 `<id> is recorded for <package>`라고 합니다. 레벨, `fixState`, 지문은 바뀌지
@@ -224,6 +237,9 @@
     스캔하거나 이미지를 스캔하십시오.
   - 업그레이드한 뒤에는 그 SBOM을 다시 스캔하십시오. 빠져 있던 finding이 보고되며, 통과하던 게이트가
     실패할 수 있습니다.
+  - 시스템은 패키지가 속해 나열된 운영체제 컴포넌트이며, 그 배포판의 모든 패키지가 아닙니다.
+    Oracle Linux 9 시스템 둘, 하나는 aarch64인 SBOM이 이제 다른 쪽의 finding을 없애지 않습니다(이
+    또한 v0.20.0부터 v0.21.2까지 틀렸습니다).
 
 - **USN은 스캔한 릴리스에 대해서만 공지로 읽습니다(D172 개정). 플래그를 바꾸지 않아도 Ubuntu finding의
   수와 등급이 달라집니다. 이 릴리스 이후에 빌드한 데이터베이스를 쓸 때 그렇습니다.** USN은 여러 Ubuntu

@@ -11939,6 +11939,8 @@ package's system architecture from two things only: the package's own architectu
 when that word names a CPU, and otherwise the one CPU the other packages under the same
 ecosystem key name. A word that names no CPU decides nothing, and a package under another
 key decides nothing. Where neither says, every architecture's record applies, as before.
+("Under the same ecosystem key" became "on the same system" the same day: see the revision
+below.)
 
 **Why.** Found by the Codex review of 2026-12-14 and reproduced. An SBOM holding a Wolfi
 `zlib` 1.2.13-r0 reported ten findings (four critical) and exit 1. Adding one unrelated
@@ -11962,6 +11964,31 @@ guessed.
 words stay out of the list, because an x86_64 system installs them as multilib (the L4
 rule, unchanged). `inventoryArches` keeps one architecture per ecosystem key, and none for
 a key whose packages name two.
+
+**Revised 2026-12-14, the same day: a system is not an ecosystem key (second Codex review).**
+The first form kept one architecture per ecosystem key, and so made every Oracle Linux 9
+package in a document one system. An SBOM with three operating-system components (Oracle 9
+with a `noarch` kernel-doc; a second Oracle 9 with an aarch64 bash; Debian 12) lost the
+first one's 105 findings, exit 0: before this decision the Debian amd64 had cancelled the
+aarch64 by accident, so this was a regression of the decision itself. The system is now the
+ecosystem key and the operating-system component that declares the package's system
+(`pkgmeta.Package.System`, set by the CycloneDX reader: the declaration among a level's
+siblings, or the one the level sits beneath, whichever is nearer. The packages beside a
+declaration and the packages beneath it are one system; two declarations are two, of one
+release included and wherever in the document they stand; a subject that is itself the
+operating system is the document's system; a document with no declaration, an image and a
+directory are one system). A package the reader folds from two systems (`SystemUnknown`)
+names none and takes none: every architecture's record applies to it, which is what a
+document that lists one package under two declarations gets. The branch review found the
+first build of this revision naming a system by its place in the tree, which split one
+declaration's packages in two and joined two declarations standing at the same index of two
+lists; a system is named by the declaring component itself. Where a noarch package's own system
+states no CPU, every architecture's record applies, as it always did. Two nodes had been
+wrong since v0.20.0 (the pair alone was 0 findings before and after the first form) and
+are right now. A real Oracle Linux 9 image is one system and is unchanged: 186 of 186
+evaluated, 130 findings, 6 on its 27 noarch packages. SPDX has no operating-system entity,
+so an SPDX document is one system: two images merged into one SPDX file still share a CPU
+under one key, which is stated here and not solved.
 
 **Reach, measured on the published database (sha256:4f6cea0a..., 2026-12-14).** Three
 families store an architecture scope, each on every entry: Chainguard (1,460,199 entries),
@@ -12149,6 +12176,78 @@ and the extended `TestSARIF_FixStateReachesTheDocument`. Fifteen mutations on th
 ten caught at first; three survivors were rows the test lacked and were added; one was a
 rule that changed nothing and was removed; one is a guard a later check repeats, said so in
 the code.
+
+### D198 — a package is not judged under a distribution that uses another package format
+
+**Decision (2026-12-14, the user's, on the second Codex review, N-INF-1).** D83 let an SBOM's
+operating-system declaration, and failing one the purl's own `distro` qualifier, name the
+release a distro package is judged under. That stands only where the release is one whose
+advisories are written for the purl's package format. Where it is not, the package is keyed
+to neither side and reported not evaluated with the reason (D168's path): counted once in
+`notEvaluated` and `targetIncomplete`, exit 2 under `--fail-on-incomplete` and `=target`.
+No JSON schema change: the package is in `skipped[]` with `cause` `target`.
+
+**Why.** A Debian 11 `libc6` taken from a real Syft SBOM reports 20 findings (two critical,
+six high), exit 1. Under an Alpine operating-system component it was keyed `Alpine:v3.19`,
+compared with the apk comparer against Alpine's records, found in none of them and counted
+evaluated: no finding, nothing not evaluated, exit 0 under both strict gates. The same with
+no operating-system component and `distro=alpine-3.19` on the purl, and the same in SPDX.
+The other way round, an Alpine busybox under a Debian declaration went from 6 findings to
+78, Debian's records for another package of that name. v0.21.2 does the same.
+
+**It is not only a hand-made input.** Syft 1.50.0, given a Debian 11 image with an apk
+database added in an upper layer, wrote `pkg:apk/debian/busybox@1.36.1-r20?arch=x86_64&distro=debian-11.11`
+for each of the fifteen apk packages, beside a Debian operating-system component. assay
+keyed all fifteen `Debian:11`: 391 findings on that document, 216 once the fifteen are not
+evaluated.
+
+**The rule.** `pkgmeta.ResolveDistroPURL` resolves the key as before (the document's
+operating system, else the purl's qualifier, else an rpm's `repository_id`) and then holds
+it to the purl's type (`heldToItsFormat`). The format a key's advisories are written for is
+read from the comparer the key is given (`version.For`: apk, deb, rpm, pacman), so the test
+cannot disagree with how the key's ranges are evaluated. A mismatch empties the key and
+returns the reason, which names the package, its format, where the release came from, the
+release, and the format that release uses. CycloneDX sets `OSConflict` from it before its
+other unkeyed cases; SPDX sets it on the package it builds.
+
+**What follows from using `OSConflict`.** The matcher skips the package before any lookup
+with cause `target`. It names no system's CPU (D195). The CycloneDX reader's duplicate key
+includes the conflict, so it is not folded into a correctly keyed listing of the same name
+and version; the SPDX reader folds a refused purl with a purl of the same package that names
+no release, and the package stays refused whichever came first. A VEX statement cannot waive it, since it is no finding. Every other package of
+the document is judged as before: a mixed document keeps its npm findings and exits 2,
+which outranks 1 (D11); without a strict gate it exits on its findings.
+
+**Not a conflict.** A release of the same format from another vendor still decides the key
+(D83): an Oracle purl under a RHEL declaration is `Red Hat:9`. Red Hat's `repository_id`
+names a RHEL major for an rpm and nothing else. A distro purl with no release named is
+unkeyed and reported as before. Application packages (npm, PyPI, Maven and the rest) never
+pass through this.
+
+**What it cannot see.** The purl is the only statement of the package's format. Trivy
+0.74.0, given the same mixed image, wrote all 111 packages as deb (and all as apk for the
+opposite mix): the original format is gone from that document, and nothing here restores
+it. A system that installs a second package manager is described truthfully by a mixed
+SBOM; this decision says assay does not judge the second manager's packages by the first's
+advisories, not that they are safe.
+
+**Left for a decision: the same format, another vendor.** A Wolfi `zlib` reports 5 findings
+alone and none under an Alpine operating-system component, keyed `Alpine:v3.19`, exit 0.
+D83 chose the document's declaration over one package's qualifier, and its test holds an
+`ol-9.8` purl under RHEL. Rebuild families (RHEL, Rocky, AlmaLinux, Oracle) and derivative
+ones (Debian, Ubuntu; SLE, Leap) make "another vendor's name on the purl" an ordinary thing,
+so a namespace mismatch alone is not a contradiction. Options, none taken here: (a) leave
+D83 as it is; (b) report not evaluated when the purl's own `distro` qualifier resolves to a
+key of another family and the two families are not in one stated lineage group; (c) key
+such a package by its own qualifier. (b) needs the lineage groups written down and measured
+against real SBOMs first.
+
+**Tests.** `TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution` drives the scan
+over four formats by four kinds of distribution, stated by an operating-system component
+and by the qualifier, in CycloneDX and SPDX, under both strict gates and none;
+`TestRun_D198_WhatIsNotAConflict` holds the three cases above. Nine mutations, all caught.
+One existing fixture placed a deb under Azure Linux to test operating-system ids; it now
+uses the format its distribution uses.
 
 ## 6. Benchmarking notes
 

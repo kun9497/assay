@@ -1114,6 +1114,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
       대로 따르지 않음(쌍 100,161개가 사라짐)
+- [x] 패키지는 다른 패키지 형식을 쓰는 배포판 아래에서 판정하지 않음 (D198) — Alpine 선언 아래의
+      deb에 Alpine 키가 붙어 평가한 것으로 세어졌음; 이제 미평가로 보고하며 strict 게이트는 exit 2
 - [x] 아키텍처 게이트는 한 ecosystem 키 안의 CPU 단어를 읽음 (D195) — 관련 없는 SBOM 컴포넌트의
       `arch=all`이 시스템을 정해 범위가 있는 레코드를 모두 조용히 떨어뜨렸음
 - [x] `--list-all-pkgs` (D194) — JSON 보고서가 스캔이 카탈로그한 모든 패키지를 나열함; 옵트인, JSON 전용,
