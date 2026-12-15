@@ -181,7 +181,7 @@ func ParseLegacyComponents(r io.Reader, path string) ([]pkgmeta.Package, []strin
 	var versionless []string
 	for _, name := range names {
 		c := raw[name]
-		if c.Version == "" {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(c.Version) == "" {
 			// Nothing for a comparer to place inside a range, so no package
 			// -- but named, not dropped: the caller counts it as a component
 			// whose version is unknown (D36).

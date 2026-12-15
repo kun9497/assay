@@ -180,7 +180,7 @@ func specLine(line string) (name, version, locked string, ok bool) {
 	name = trimmed[:open]
 	locked = trimmed[open+2 : len(trimmed)-1]
 	version, _, _ = strings.Cut(locked, "-")
-	if name == "" || version == "" {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
 		return "", "", "", false
 	}
 	return name, version, locked, true

@@ -300,7 +300,7 @@ func parseKeyV5(key string) (name, version string, ok bool) {
 		return "", "", false
 	}
 	name, verPart := k[:i], k[i+1:]
-	if verPart == "" {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(verPart) == "" {
 		return "", "", false
 	}
 	if u := strings.IndexByte(verPart, '_'); u >= 0 {
@@ -327,7 +327,7 @@ func parseKeyV6Plus(key string) (name, version string, ok bool) {
 		return "", "", false
 	}
 	name, version = k[:i], k[i+1:]
-	if version == "" {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
 		return "", "", false
 	}
 	return name, version, true

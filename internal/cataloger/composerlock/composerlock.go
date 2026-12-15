@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -111,7 +112,16 @@ func catalog(sections [][]entry, path string) ([]pkgmeta.Package, cyclonedx.Stat
 	// sort for determinism.
 	for _, section := range sections {
 		for _, e := range section {
-			if e.Name == "" {
+			// Composer trims a version before it normalises one
+			// (VersionParser::normalize), so a padded version is the
+			// version, and is reported as Composer reads it; one of blanks
+			// alone is no version, the skip below. A name is not trimmed by
+			// Composer, and no Composer name holds whitespace (vendor/name
+			// of [a-z0-9_.-]): a blank or padded one names no package
+			// Packagist has, and had been cataloged to match nothing, exit
+			// 0 where its clean twin is exit 1 (review after db37d0c3).
+			e.Version = strings.TrimSpace(e.Version)
+			if e.Name == "" || strings.ContainsFunc(e.Name, unicode.IsSpace) {
 				// An element that is not an object naming a package: null,
 				// {}, an entry with no name. Composer lists only packages
 				// in these arrays -- the project itself is never one of

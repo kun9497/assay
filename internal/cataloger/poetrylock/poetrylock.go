@@ -82,7 +82,8 @@ const (
 )
 
 func (p pending) complete() bool {
-	return p.name != "" && p.version != ""
+	// Blanks alone are no name and no version: neither is a PyPI one.
+	return strings.TrimSpace(p.name) != "" && strings.TrimSpace(p.version) != ""
 }
 
 // Parse reads the poetry.lock at path and returns the packages it locks.

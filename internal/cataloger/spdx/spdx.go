@@ -622,7 +622,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 		if res.Skip {
 			return pkgmeta.Package{}, statusSkip
 		}
-		if res.Version == "" {
+		if strings.TrimSpace(res.Version) == "" {
 			return pkgmeta.Package{}, statusNoVersion
 		}
 		return pkgmeta.Package{
@@ -650,7 +650,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 		if !ok {
 			return pkgmeta.Package{}, statusUnsupported
 		}
-		if p.Version == "" {
+		if strings.TrimSpace(p.Version) == "" {
 			return pkgmeta.Package{}, statusNoVersion
 		}
 		name := p.Name

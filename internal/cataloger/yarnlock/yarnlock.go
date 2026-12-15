@@ -133,7 +133,7 @@ func parseV1(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, []Sk
 			skipped = append(skipped, Skipped{Name: name, Reason: npmlock.SkipReason(src)})
 			return
 		}
-		if name == "" || version == "" {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
 			// A header with no `version` line, or one this parser could not
 			// turn into a name. Malformed, or an entry whose resolution
 			// failed - either way there is nothing for a comparer to place
@@ -409,7 +409,7 @@ func parseBerry(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		switch {
 		case proto == "npm":
 			version := findScalar(entry, "version")
-			if version == "" {
+			if strings.TrimSpace(version) == "" {
 				// Not observed across 8,700+ real entries checked against
 				// this reader (version: always agreed with resolution's own
 				// version where both were present), so this is a defensive

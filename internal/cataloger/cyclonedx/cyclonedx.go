@@ -1405,7 +1405,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// which the semver comparer cannot read (QA 2026-12-03, J5).
 		version = pkgmeta.GoStdlibVersion(p, version)
 	}
-	if version == "" {
+	if strings.TrimSpace(version) == "" {
 		// Nothing for a comparer to place inside a range. Counting it as
 		// cataloged would claim the package was evaluated when it was not.
 		stats.SkippedNoVersion++

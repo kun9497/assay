@@ -17,6 +17,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/cataloger/npmlock"
@@ -98,7 +99,13 @@ func CatalogStandalone(files map[string][]byte) []pkgmeta.Package {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		}
-		if err := json.Unmarshal(npmlock.StripBOM(files[p]), &pj); err != nil || pj.Name == "" || pj.Version == "" {
+		if err := json.Unmarshal(npmlock.StripBOM(files[p]), &pj); err != nil {
+			continue
+		}
+		// Catalog's rule for a name and a version: a name npm cannot have
+		// names no package here either, and a padded version is the version.
+		pj.Version = strings.TrimSpace(pj.Version)
+		if !validName(pj.Name) || pj.Version == "" {
 			continue
 		}
 		pkgs = append(pkgs, pkgmeta.Package{
@@ -151,8 +158,15 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 			stats.SkippedNoVersion++
 			continue
 		}
+		// node-semver trims a version before it parses one, so a padded
+		// version is the version npm reads; one of blanks alone is none.
+		// A name is not: validate-npm-package-name refuses a space anywhere
+		// in it and leading or trailing blanks, so a blank or padded name is
+		// a package whose identity is lost, counted as a missing one is. Each
+		// had been cataloged to match nothing (review after db37d0c3).
+		pj.Version = strings.TrimSpace(pj.Version)
 		switch {
-		case pj.Name == "":
+		case !validName(pj.Name):
 			stats.SkippedNoVersion++
 			continue
 		case pj.Version == "":
@@ -172,4 +186,10 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 		})
 	}
 	return pkgs, stats
+}
+
+// validName reports whether name can be an npm package's: present, and
+// holding no whitespace.
+func validName(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, unicode.IsSpace)
 }

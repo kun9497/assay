@@ -14,6 +14,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -97,6 +98,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		// targets, but must still be counted (and skipped) exactly once,
 		// not once per framework.
 		seenProject = map[string]bool{}
+		// seenInvalid dedupes an id no NuGet package can have, by its
+		// spelling, the way seenProject does a project reference.
+		seenInvalid = map[string]bool{}
 	)
 
 	// Frameworks in sorted order, then each framework's package names in
@@ -106,7 +110,21 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		for _, name := range sortedNames(dependencies[framework]) {
 			e := dependencies[framework][name]
 
-			if e.Resolved == "" {
+			if strings.ContainsFunc(name, unicode.IsSpace) {
+				// No NuGet id holds whitespace (PackageIdValidator:
+				// \w+([.-]\w+)*) and NuGet does not trim one, so a blank or
+				// padded id names no package: counted not evaluated, where
+				// it had been cataloged to match nothing (review after
+				// db37d0c3). Counted once, however many frameworks list it.
+				if seenInvalid[name] {
+					continue
+				}
+				seenInvalid[name] = true
+				stats.Components++
+				stats.SkippedNoVersion++
+				continue
+			}
+			if strings.TrimSpace(e.Resolved) == "" {
 				// A "Project" reference (or any other entry NuGet writes
 				// with no resolved version) names no released package.
 				// Counted, not dropped: a component silently discarded here

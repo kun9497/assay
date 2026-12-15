@@ -117,7 +117,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 			e := section[name]
 
 			version, ok := pinnedVersion(e.Version)
-			if !ok {
+			if !ok || strings.TrimSpace(name) == "" {
+				// A key of blanks alone, or none, names no PyPI project
+				// (review after db37d0c3): counted with the unpinned.
 				// Counted and skipped rather than dropped: a VCS-pinned or
 				// path dependency IS a dependency, and one silently discarded
 				// here is indistinguishable from one that never existed.

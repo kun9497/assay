@@ -11,6 +11,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -155,7 +156,9 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 		if typ == "runtimepack" {
 			id = strings.TrimPrefix(id, runtimePackPrefix)
 		}
-		if id == "" {
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(ver) == "" || strings.ContainsFunc(id, unicode.IsSpace) {
+			// No NuGet id holds whitespace, and blanks alone are no
+			// version (review after db37d0c3).
 			stats.Components++
 			stats.SkippedNoVersion++
 			continue
