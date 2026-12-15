@@ -55,6 +55,9 @@ func TestParse_D198_ARefusedPurlStaysRefusedWhenFolded(t *testing.T) {
 		}
 		if p := target.Packages[0]; p.Ecosystem != "" || !strings.Contains(p.OSConflict, "Alpine:v3.19") {
 			t.Errorf("%s first: ecosystem %q, conflict %q; want no key and the refusal kept", order[0], p.Ecosystem, p.OSConflict)
+		} else if p.PURL != refused || p.Type != "deb" {
+			// The reason is about the refused purl, so that is the purl shown.
+			t.Errorf("%s first: purl %q (%s), want the refused purl %q whichever was written first", order[0], p.PURL, p.Type, refused)
 		}
 	}
 }
