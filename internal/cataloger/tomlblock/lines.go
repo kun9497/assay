@@ -25,6 +25,10 @@ import (
 // opened. Each is invalid TOML, and each would otherwise leave the lines
 // after it read as something they are not - or not read at all, and the
 // packages on them gone without a count.
+//
+// A line at table level that is neither a header nor a `key = value` pair
+// is an error too (checkAssignment): every reader skipped one, so a stray
+// line made an empty or shorter lock of a file that is not TOML.
 func Lines(data []byte) ([]string, error) {
 	var (
 		out []string
@@ -44,9 +48,16 @@ func Lines(data []byte) ([]string, error) {
 			// content of a value, never a header or an assignment.
 			continue
 		}
-		if code = strings.TrimSpace(code); code != "" {
-			out = append(out, code)
+		code = strings.TrimSpace(code)
+		if code == "" {
+			continue
 		}
+		if !strings.HasPrefix(code, "[") {
+			if err := checkAssignment(code); err != nil {
+				return nil, fmt.Errorf("line %d: %w", n, err)
+			}
+		}
+		out = append(out, code)
 	}
 	switch {
 	case lx.multi != "":
@@ -56,6 +67,55 @@ func Lines(data []byte) ([]string, error) {
 	}
 	return out, nil
 }
+
+// checkAssignment refuses a line that TOML cannot hold at table level: it is
+// a table header or a `key = value` pair, nothing else. Every reader here
+// skipped such a line as one it did not read, so `package = []` followed by
+// `invalid input` was an empty poetry.lock, exit 0, and a stray line inside
+// a Cargo.lock or uv.lock block went unremarked (review after db37d0c3).
+// What it refuses is the key side only: no '=' outside a quoted key, a key
+// part that is empty, a bare part holding whitespace, a quote, a bracket, a
+// brace, '#' or '=', and an empty value. A malformed VALUE after a
+// well-formed key (`x = not toml`) is not refused here -- telling it apart
+// is a TOML value parser this package does not try to be -- and no reader
+// takes a field from one: each reads only quoted scalars (stringField,
+// parseQuotedAssignment), so such a line yields no field rather than a
+// wrong one.
+func checkAssignment(code string) error {
+	eq, quote := -1, byte(0)
+	for i := 0; i < len(code) && eq < 0; i++ {
+		c := code[i]
+		switch {
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '=':
+			eq = i
+		}
+	}
+	if eq < 0 {
+		return fmt.Errorf("%q is neither a table header nor a key = value assignment", code)
+	}
+	for _, part := range splitDotted(code[:eq]) {
+		part = strings.TrimFunc(part, isTOMLSpace)
+		quoted := len(part) >= 2 && (part[0] == '"' || part[0] == '\'') && part[len(part)-1] == part[0]
+		if !quoted && (part == "" || strings.ContainsAny(part, " \t\"'[]{}#=")) {
+			return fmt.Errorf("%q does not begin with a key TOML accepts", code)
+		}
+	}
+	if strings.TrimFunc(code[eq+1:], isTOMLSpace) == "" {
+		return fmt.Errorf("%q assigns no value", code)
+	}
+	return nil
+}
+
+// isTOMLSpace is TOML's whitespace: space and tab, nothing else.
+func isTOMLSpace(r rune) bool { return r == ' ' || r == '\t' }
 
 // lexer carries the state one line leaves for the next: an open multi-line
 // string's delimiter, and how many value brackets are open.

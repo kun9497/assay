@@ -78,6 +78,7 @@ const (
 	sectionPackage                 // the [[package]] table's own keys
 	sectionSource                  // its [package.source] sub-table
 	sectionSubOther                // any other [package.*] sub-table
+	sectionMetadata                // the [metadata] table
 )
 
 func (p pending) complete() bool {
@@ -114,6 +115,12 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		havePkg   bool
 		sect      section
 		sawHeader bool
+		// sawMetadata and sawLockVersion are what Poetry writes into every
+		// lock: a [metadata] table with a lock-version key. They are held
+		// only for a lock with no [[package]], where nothing else says the
+		// file is whole.
+		sawMetadata    bool
+		sawLockVersion bool
 	)
 
 	// finalize closes out the block currently being accumulated in cur.
@@ -198,6 +205,12 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 				sawHeader = true
 			case havePkg && !array && key == "package.source":
 				sect = sectionSource
+			case !array && key == "metadata":
+				if havePkg {
+					finalize()
+				}
+				havePkg, sect = false, sectionMetadata
+				sawMetadata = true
 			case havePkg && strings.HasPrefix(key, "package."):
 				// [package.dependencies], [package.extras] and the like:
 				// still this package's tables, so the block stays pending
@@ -218,6 +231,12 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 			continue
 		}
 
+		if sect == sectionMetadata {
+			if k, _, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == "lock-version" {
+				sawLockVersion = true
+			}
+			continue
+		}
 		if sect != sectionPackage && sect != sectionSource {
 			// Content of some table this parser does not read — [metadata],
 			// or a sub-table such as [package.dependencies].
@@ -266,12 +285,28 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		// with no [[package]] header and no such array is not a
 		// poetry.lock, and returning it as "no packages" would report a
 		// clean scan for a file this parser never actually understood.
+		//
+		// The array is compared with TOML's whitespace (space and tab)
+		// taken out, so `package = [\t]` names the same empty array as
+		// `package = []`; only spaces had been, and the tab spelling was
+		// refused (review after db37d0c3).
 		top, err := tomlblock.TopLevel(data)
 		if err != nil {
 			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("read %s: %w", path, err)
 		}
-		if v, ok := top["package"]; !ok || strings.ReplaceAll(v, " ", "") != "[]" {
+		if v, ok := top["package"]; !ok || strings.NewReplacer(" ", "", "\t", "").Replace(v) != "[]" {
 			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("%s: no [[package]] blocks found", path)
+		}
+		// And the empty array alone is not the empty lock. Poetry writes
+		// the package array FIRST and the [metadata] table, holding
+		// lock-version, python-versions and content-hash, after it
+		// (Locker._compute_lock_data); reading a lock, it refuses one with
+		// no metadata entry or no lock-version in it (Locker._get_lock_data,
+		// poetry/packages/locker.py, read 2026-12-15). A file of
+		// `package = []` alone is what a lock cut off after its first line
+		// looks like, and had been read as a project with no dependency.
+		if !sawMetadata || !sawLockVersion {
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("%s: an empty package array with no [metadata] lock-version; Poetry writes both, so this lock is not whole", path)
 		}
 	}
 
