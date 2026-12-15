@@ -119,3 +119,64 @@ func TestFetch_RealDistTagShapesAreAccepted(t *testing.T) {
 		t.Errorf("progress = %q, want it to contain %q", progress.String(), want)
 	}
 }
+
+// Review after db37d0c3 (2026-12-15), item 7, the third check. An <evr> is
+// already read without the white space around it, by the check and by the
+// conversion: a padded value of another release is refused, and a padded
+// value of the file's own release is stored as it would be unpadded. None of
+// the 16,837 <evr> values of the two live files of 2026-12-14 carries any.
+func TestFetch_WhiteSpaceAroundAnEVRDoesNotHideAnotherReleasesTag(t *testing.T) {
+	for _, evr := range []string{"0:2.0-1.azl3 ", " 0:2.0-1.azl3", "\n\t0:2.0-1.azl3\n"} {
+		b := &ovalBuilder{}
+		m2 := b.doc("2026-05-06T13:07:20.548723963Z",
+			definitionXML("81615", "terraform fix", "CVE-2026-32287", "", "High", b.fixedCriterion("terraform", "0:1.3.2-30.cm2")),
+			definitionXML("81616", "stray", "CVE-2026-32288", "", "High", b.fixedCriterion("stray", evr)))
+		a := &ovalBuilder{}
+		azl3 := a.doc("2026-12-13T13:07:20.077787034Z",
+			definitionXML("97575", "python-webob fix", "CVE-2026-54770", "", "Medium", a.fixedCriterion("python-webob", "0:1.8.11-1.azl3")))
+		azl3Srv, m2Srv := serveDoc(t, azl3), serveDoc(t, m2)
+		var under []string
+		_, err := New(Options{AZL3URL: azl3Srv.URL, Mariner2URL: m2Srv.URL}).
+			Fetch(context.Background(), func(a advisory.Advisory) error {
+				if a.Affected[0].Ecosystem == "Azure Linux:2" {
+					under = append(under, a.ID)
+				}
+				return nil
+			})
+		azl3Srv.Close()
+		m2Srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "(first: 0:2.0-1.azl3 names Azure Linux 3)") {
+			t.Errorf("evr %q: err = %v, want it refused as Azure Linux 3's", evr, err)
+		}
+		if len(under) != 0 {
+			t.Errorf("evr %q: emitted %v under Azure Linux:2", evr, under)
+		}
+	}
+
+	a := &ovalBuilder{}
+	azl3 := a.doc("2026-12-13T13:07:20.077787034Z",
+		definitionXML("97575", "python-webob fix", "CVE-2026-54770", "", "Medium", a.fixedCriterion("python-webob", "\n  0:1.8.11-1.azl3 ")))
+	m := &ovalBuilder{}
+	m2 := m.doc("2026-05-06T13:07:20.548723963Z",
+		definitionXML("81615", "terraform fix", "CVE-2026-32287", "", "High", m.fixedCriterion("terraform", "0:1.3.2-30.cm2")))
+	azl3Srv, m2Srv := serveDoc(t, azl3), serveDoc(t, m2)
+	defer azl3Srv.Close()
+	defer m2Srv.Close()
+	var fixed []string
+	if _, err := New(Options{AZL3URL: azl3Srv.URL, Mariner2URL: m2Srv.URL}).
+		Fetch(context.Background(), func(a advisory.Advisory) error {
+			if a.Affected[0].Name == "python-webob" {
+				for _, e := range a.Affected[0].Ranges[0].Events {
+					if e.Fixed != "" {
+						fixed = append(fixed, e.Fixed)
+					}
+				}
+			}
+			return nil
+		}); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(fixed) != 1 || fixed[0] != "0:1.8.11-1.azl3" {
+		t.Errorf("python-webob fixed at %q, want [0:1.8.11-1.azl3]", fixed)
+	}
+}

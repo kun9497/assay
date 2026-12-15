@@ -141,6 +141,22 @@ func alasRelease(id string) (string, bool) {
 	return "", false
 }
 
+// trimIDs reads each update's id without the white space around it, once,
+// so checkReleaseNamespaces and convertUpdate read the same value. White
+// space around an id names nothing -- an <id> element's text is whatever
+// lies between its tags, and none of the 7,618 ids of the 63 live
+// repositories of 2026-12-14 carries any -- and read as written,
+// ` ALAS2023-2026-2126` starts with no ALAS namespace, so AL2023's update
+// behind the AL2 mirror was counted unnamespaced and stored under Amazon
+// Linux:2 with the padded id as its own. Trimmed, it names its release and
+// the document is refused; a padded id of the repository's own release is
+// stored as the unpadded one is (review after db37d0c3, 2026-12-15).
+func trimIDs(ups []xmlUpdate) {
+	for i := range ups {
+		ups[i].ID = strings.TrimSpace(ups[i].ID)
+	}
+}
+
 // checkReleaseNamespaces holds one repository's updateinfo to its own ids
 // (N-DB-4). Nothing in the document's structure says which release it is
 // for: a repository is Amazon Linux N's only because it is configured so,

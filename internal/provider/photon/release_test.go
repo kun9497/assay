@@ -82,3 +82,47 @@ func TestFetch_RealDistTagShapesAreAccepted(t *testing.T) {
 		t.Errorf("progress = %q, want it to contain %q", progress.String(), want)
 	}
 }
+
+// Review after db37d0c3 (2026-12-15), item 7. A res_ver with white space
+// after its tag (`8.0.2-1.ph3 `) ends in no ".phN", so the row was counted
+// untagged and Photon 3's fix stored under Photon OS:5 -- and stored as
+// written, where the rpm comparer refuses it ("embedded whitespace"). White
+// space around a field names nothing (none of the 333,981 rows of the live
+// files of 2026-12-14 carries any, in any of the four fields read), so every
+// field is read without it, by the check and by the conversion alike: a
+// padded tag of another major is refused, and a padded row of the file's own
+// major is stored as it would be unpadded.
+func TestFetch_WhiteSpaceAroundAFieldDoesNotHideAnotherMajorsTag(t *testing.T) {
+	for _, resVer := range []string{"8.0.2-1.ph3 ", " 8.0.2-1.ph3", "8.0.2-1.ph3\n", "\t8.0.2-1.ph3\r\n"} {
+		srv := photonServer(t, map[string][]rawRow{"5.0": {
+			{CVEID: "CVE-2026-20021", Pkg: "gmp", ResVer: "6.2.1-5.1.ph5", Status: "Fixed"},
+			{CVEID: "CVE-2026-20022", Pkg: "crash", ResVer: resVer, Status: "Fixed"},
+		}}, nil)
+		advisories, _, err := runFetch(t, srv, oneMajor5)
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "CVE-2026-20022 crash 8.0.2-1.ph3 names Photon 3") {
+			t.Errorf("res_ver %q: err = %v, want the row refused as Photon 3's", resVer, err)
+		}
+		if len(advisories) != 0 {
+			t.Errorf("res_ver %q: %d advisories emitted, want none", resVer, len(advisories))
+		}
+	}
+
+	srv := photonServer(t, map[string][]rawRow{"5.0": {
+		{CVEID: " CVE-2026-20023\t", Pkg: " gmp ", ResVer: " 6.2.1-5.1.ph5\n", Status: " Fixed "},
+		{CVEID: "CVE-2026-20024", Pkg: "zlib", ResVer: "1.3-1.ph5", Status: "Fixed"},
+	}}, nil)
+	defer srv.Close()
+	advisories, _, err := runFetch(t, srv, oneMajor5)
+	if err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(advisories) != 2 {
+		t.Fatalf("emitted %d advisories, want 2", len(advisories))
+	}
+	a := findAdvisory(t, advisories, "PHOTON-CVE-2026-20023")
+	if a.ID != "PHOTON-CVE-2026-20023" || len(a.Affected) != 1 || a.Affected[0].Name != "gmp" ||
+		len(a.Affected[0].Ranges) != 1 || a.Affected[0].Ranges[0].Events[1].Fixed != "6.2.1-5.1.ph5" {
+		t.Errorf("advisory = %+v, want PHOTON-CVE-2026-20023 gmp fixed at 6.2.1-5.1.ph5, one range", a)
+	}
+}

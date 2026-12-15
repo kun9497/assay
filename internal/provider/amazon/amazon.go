@@ -468,7 +468,10 @@ func (p *Provider) fetchRepo(ctx context.Context, r Repo, emit func(advisory.Adv
 	}
 
 	// N-DB-4: the release is the one configured for this repository, so the
-	// document is held to what its own ids say before anything is keyed by it.
+	// document is held to what its own ids say before anything is keyed by it
+	// -- each id read as checkReleaseNamespaces and convertUpdate will both
+	// read it.
+	trimIDs(doc.Updates)
 	if err := checkReleaseNamespaces(doc.Updates, r, mirror+href, st); err != nil {
 		return 0, time.Time{}, err
 	}
