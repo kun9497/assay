@@ -10817,6 +10817,29 @@ OSV 아카이브가 더 다루지 않게 된 릴리스는 그 키가 동결되�
 기록에 그 파일이 없으므로 다시 비교하지 않습니다. 패키지 이름은 그대로 둔 채 그 fix 일부를 잃은 파일은
 보지 못합니다. 허용 오차는 두 용도에 하나의 상수입니다.
 
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): null이거나 비었거나 앞뒤에 공백이 있는 secdb 이름, 버전
+키, 식별자는 빌드를 실패시킨다.** 위의 개정은 원소를 이름, `secfixes` 객체, 버전마다의 식별자 목록으로
+붙들었고 그 안의 값은 붙들지 않았습니다. null 식별자는 빈 문자열로 디코딩되며, 그것과 공백뿐인 식별자,
+공백뿐인 버전 키가 각각 패키지를 센 채로 문제없이 빌드되었습니다. 2026-12-14 데이터를 v3.25 community
+파일에 그중 하나를 넣어 재생하면, `db push`가 붙드는 파일별 기록은 움직이지 않았고(패키지 523개) 파일은
+보충 행 198개 중 125개를 잃어 보충 레코드가 192개에서 142개가 되었으며, push 가드는 그것을 통과시켰습니다.
+앞뒤에 공백이 있는 이름이나 버전은 다른 길로 오는 같은 손실입니다. 공백이 붙은 이름은 아카이브의 어떤
+레코드와도 이어지지 않으므로 그 패키지의 수정이 모두 없는 것으로 읽혀 설치된 어떤 패키지도 갖지 않은 이름
+아래 더해지고, 공백이 붙은 버전은 apk 비교기가 읽지 못하는 버전입니다. 이제 각각을 다른 원소 형태처럼
+거부하며, 파일과 `ALPINE_SECDB_ENABLE=0`을 이름 댑니다. 버전은 키 순서로 검사하므로 처음 보고하는 것이
+실행마다 같습니다. 2026-12-14의 파일 47개 조사: 이름 10,451개, 버전 키 42,038개, 식별자 행 124,415개 가운데
+null이거나 비었거나 공백이 붙은 것은 없습니다. 여전히 빌드되는 것: 버전 "0"(키 489개), 한 행에 여러 식별자
+(5,513행), 괄호 안의 메모(74행), CVE를 이름 대지 않는 행(767행). 리더는 전처럼 그 가운데 CVE를 읽습니다.
+
+여전히 보지 못하는 것: 패키지 이름은 그대로 두고 수정을 통째로 잃는 파일, 즉 공백으로 바뀌는 대신 버전이나
+행이 지워진 파일이며, 패키지 개수는 이것으로 움직이지 않습니다. 추가 가드로 CVE 수정을 하나 이상 이름 대는
+패키지의 파일별 개수를 측정했습니다. 네 파일(v3.19와 v3.25의 main과 community)의 한 주 동안의 실제 변경에서
+그 개수는 한 번도 줄지 않았고, secdb가 dotnet11-runtime에 한 것처럼 파일에서 가장 긴 이력 하나 또는 셋을
+잘라 내는 모의 실험은 수정 쌍의 2.11%~18.38%를 없앴지만 그 패키지는 많아야 0.39%를 없앴습니다. 이 가드는
+제안되었고 만들지 않았으며, CVE 수정을 모두 잃는 패키지는 보지만 일부를 잃는 패키지는 보지 못합니다
+(`docs/deferred-decisions.md`). 테스트: `TestFetch_D190_TheIdentifierShapesSecDBWritesBuild`, 그리고
+`alpine_secdb_loss_test.go`의 null, 공백, 공백이 붙은 값 행.
+
 ### D191 — 이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댄다
 
 **결정 (2026-12-11, 소유자의 결정이며 우선은 알리기만 한다).** 이미지 스캔은 OS 패키지가 소유하지 않은
@@ -11176,6 +11199,38 @@ OS 근거)는 어떤 시스템도 이름 붙이지 않으며, `arch`를 두 번 
 바이너리로도 이 결함을 피하지 못한다고 했는데 그것은 v0.20.0부터만 참이며, 영향받는 입력을 섞인 입력으로만
 적었습니다.
 
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): rpm의 소스 epoch는 자기 시스템 안에서 정한다.** 이
+결정이 이름 붙이는 시스템이 이제 D153이 SBOM의 rpm에 돌리는 epoch 패스(`rpmdb.ResolveSourceVersions`)의
+범위도 정합니다. 이 패스는 ecosystem 키만으로 묶여 있었습니다. SBOM 하나에 든 Rocky 8 시스템 둘은
+`Rocky Linux:8`을 함께 쓰며, 한쪽의 epoch 2 openssl이 다른 쪽 openssl-libs에 자기 epoch를 빌려주거나 다른
+쪽의 것을 가져갔고, 어느 쪽이 먼저 나열되었는지가 그것을 정했습니다. 게시된 데이터베이스에서 한 순서로는
+finding 36개에 exit 1, 다른 순서로는 finding 1개에 exit 0이었고, 두 시스템을 따로 스캔하면 24개와
+0개입니다. 패스의 모든 단계(같은 SOURCERPM에서 나온 소스 자신의 항목, 형제 패키지 대부분이 지닌 epoch,
+소스 이름을 가진 패키지)는 이제 패키지의 범위, 즉 ecosystem 키와 `pkgmeta.Package.System` 안에서만
+찾습니다. 알려진 시스템이 없는 패키지(`SystemUnknown`)는 그들을 가를 것이 없으므로 하나의 범위입니다. 두
+순서 모두 24개, exit 1입니다. 한 범위가 한 SOURCERPM의 주 패키지를, 또는 (세 번째 단계에서) 한 이름을
+epoch 둘로 나열하면 순서로 어느 항목도 고르지 않습니다. epoch를 빌려 올 패키지는 두 epoch를 이유에 담아
+평가하지 않으며, 주 패키지는 자기 epoch를 씁니다. epoch는 그것이 뜻하는 수로 비교합니다. epoch 없음, `0`,
+`00`은 한 epoch이고 `1`과 `01`은 또 다른 하나입니다. 첫 빌드는 글자로 비교했고, 브랜치 리뷰가 epoch 없이
+나열된 zlib 옆에 `0:1.2.11`로 나열된 zlib이 epoch 둘로 읽혀 그 하위 패키지가 평가되지 않고 주 패키지가
+보고한 finding이 사라지는 것을 찾았습니다. 그대로인 것: 이미지의 rpmdb는 한 시스템이며 실제 rpm 이미지 8개는
+똑같이 스캔됩니다. 수가 아닌 epoch는 적힌 대로 비교합니다. 한 소스의 epoch를 두 가지로 밝히는 SBOM의 스캔은
+`--fail-on-incomplete`에서 새로 exit 2가 될 수 있습니다. 테스트:
+`TestRun_AnotherSystemsEpochDoesNotReachThisSystemsSource`,
+`TestRun_ASourceEpochStatedTwoWaysIsNotChosenByOrder`, `TestRun_OneEpochSpelledTwoWaysIsOneEpoch`,
+`TestResolveSourceVersions_ScopedToTheSystem`.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 두 시스템 아래 같은 이름과 버전의 항목은 설치 둘이다.**
+CycloneDX 리더는 문서가 두 번 나열한 패키지를 하나로 접으며(`mergeDeduped`), 최상위 항목이 다른 시스템
+아래 선언되어 있어도 subject 항목을 같은 이름과 버전의 최상위 항목에 접었습니다. 그러면 아키텍처를 밝힌
+항목이 그것을 둘 모두에 주었고, 다른 시스템의 나머지 모든 CPU용 레코드가 떨어졌습니다. Wolfi zlib은
+애플리케이션이 문서의 subject일 때 finding 5개, 최상위에 있을 때 15개였고, 두 시스템을 따로 읽으면 10개와
+5개입니다. 최상위가 다른 선언된 시스템 아래에서만 그 이름과 버전을 나열하는 항목(`ofAnotherSystemOnly`)은
+이제 자기 패키지로 남습니다. 선언 없이, 또는 같은 선언 아래 있는 최상위 항목은 여전히 같은 설치일 수 있어
+전처럼 접습니다. 두 형태 모두 15개입니다. syft와 trivy가 쓰는 형태로 두 번 나열된 이미지 하나는 여전히
+패키지 하나입니다. 위와 같이 만들지 않은 것: `dependencies[]`로만 밝힌 별개의 시스템. 테스트:
+`TestParse_ListingsOfTwoSystemsAreNotFolded`.
+
 ### D196 — 보고서는 식별하지 못한 Java 아카이브를 하나씩, 이유와 함께 이름 붙인다
 
 **결정 (2026-12-14, 사용자의 결정이며 Codex 리뷰에 대한 것).** Maven 신원이 없는 아카이브는 계속 평가하지
@@ -11414,13 +11469,22 @@ AlmaLinux, Oracle)과 파생 계열(Debian, Ubuntu, SLE, Leap)에서는 "purl에
 것이 흔한 일이므로, 네임스페이스 불일치만으로는 모순이 아닙니다. 선택지는 아래와 같으며 여기서는
 어느 것도 택하지 않았습니다. (a) D83을 그대로 둔다. (b) purl 자신의 `distro` 한정자가 다른 계열의 키로
 해소되고 두 계열이 명시된 하나의 계통 묶음에 있지 않을 때 미평가로 보고한다. (c) 그런 패키지에 자기
-한정자로 키를 붙인다. (b)는 계통 묶음을 먼저 적어 두고 실제 SBOM에 대해 측정해야 합니다.
+한정자로 키를 붙인다. (b)는 계통 묶음을 먼저 적어 두고 실제 SBOM에 대해 측정해야 합니다. 후보
+규칙과 그 측정은 병합하지 않은 브랜치에 있으며, 정책은 정하지 않았습니다.
 
 **테스트.** `TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution`는 형식 넷을 배포판 선언
 방식 넷(운영체제 컴포넌트와 한정자)으로, CycloneDX와 SPDX에서, 두 strict 게이트와 게이트 없음으로
 스캔합니다. `TestRun_D198_WhatIsNotAConflict`는 위의 세 경우를 붙듭니다. 변이 아홉 개를 모두
 잡았습니다. 기존 픽스처 하나는 운영체제 id를 시험하려고 deb를 Azure Linux 아래에 놓았는데, 이제 그
 배포판이 쓰는 형식을 씁니다.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 거부와 함께 보여 주는 purl은 거부된 purl이다.** SPDX
+리더가 형식 때문에 거부된 purl을 같은 패키지의 다른 purl과 접을 때(위), 거부는 어느 순서로든 유지되었지만
+purl은 먼저 온 것이었습니다. 맨 purl이 먼저 적히면 보고서는 다른 purl에 관한 이유 옆에 그 purl을 적었습니다.
+이제 `mergePURLEvidence`는 거부와 함께 거부된 purl과 그 유형을 옮기므로, 항목은 어느 순서로든 같게 읽히고,
+다른 purl이 다른 유형일 때(거부된 deb 옆의 rpm purl, 브랜치 리뷰가 더한 행)도 같습니다. 패키지는 전처럼
+거부된 채이며 개수나 종료 코드는 움직이지 않습니다. 테스트:
+`TestParse_D198_ARefusedPurlStaysRefusedWhenFolded`, 이제 네 순서로 돌립니다.
 
 ### D199 — 프로바이더의 문서는 그 URL에 설정된 릴리스에 맞는지 확인한다
 
@@ -11485,6 +11549,22 @@ Azure Linux), `TestFetch_RealALASNamespacesAreAccepted`, `TestFetch_AnIDWithNoAL
 제공되는 Azure Linux 문서 네 개는 `.azl3`였습니다. 변이 스물세 개를 모두 잡았습니다. 첫 회차에서 둘이
 살아남았고(Photon의 Not Affected 행을 읽는 것, Amazon의 빈 id를 건너뛰지 않는 것) 테스트에 행을 추가해
 막았습니다.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 필드 앞뒤의 공백이 그것이 이름 대는 릴리스를 가리지
+않는다.** 위의 검사는 각 필드를 적힌 그대로 읽었습니다. Photon `res_ver` `8.0.2-1.ph3 `는 `.phN`으로
+끝나지 않고 ALAS id ` ALAS2023-2026-2126`은 네임스페이스로 시작하지 않으므로, 다른 릴리스의 행이나
+업데이트가 태그 없음이나 네임스페이스 없음으로 세어져 URL의 릴리스 아래 저장되었습니다. Photon 버전은 rpm
+비교기가 거부하는 버전("embedded whitespace")으로, Amazon id는 공백을 붙인 채 자기 id로 저장되었습니다.
+이제 릴리스 검사와 변환이 읽는 필드를 둘 모두보다 먼저 한 번 잘라 냅니다. Photon의 `cve_id`, `pkg`,
+`res_ver`, `status`(`trimRows`)와 Amazon의 업데이트 id(`trimIDs`)이며, Azure Linux의 `<evr>`는 이미
+그렇게 했습니다. 공백이 붙은 다른 릴리스의 태그는 거부하고, 공백이 붙은 파일 자신의 릴리스 값은 공백 없는
+값처럼 저장합니다. 실제 행에는 그런 것이 없습니다. 2026-12-14의 실제 사본에서 Photon 행 333,981개의 그 네
+필드, Amazon 업데이트 id 7,618개, Azure Linux advisory id 16,641개와 `<evr>` 값 16,837개 가운데 앞뒤에 공백이
+있는 것은 없습니다. 오늘의 피드에서 저장되는 것은 바뀌지 않습니다. 만들지 않은 것: Amazon의 패키지
+속성(name, epoch, version, release)은 여전히 적힌 대로 읽으며, 142,669개 가운데 오늘 공백을 지닌 것은
+없습니다. 테스트: `TestFetch_WhiteSpaceAroundAFieldDoesNotHideAnotherMajorsTag`(Photon),
+`TestFetch_WhiteSpaceAroundAnIDDoesNotHideAnotherReleasesNamespace`(Amazon Linux),
+`TestFetch_WhiteSpaceAroundAnEVRDoesNotHideAnotherReleasesTag`(Azure Linux, 이미 있던 잘라 내기를 붙듦).
 
 ### D200 — 어떤 도구도 쓰지 않는 매니페스트는 빈 것으로 읽지 않고, 아무것도 이름 붙이지 않은 항목은 센다
 
@@ -11571,7 +11651,8 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 
 **만들지 않은 것.** NuGet.Client의 개발 라인이 각 대상을 최상위에 두고 쓰는 NuGet 버전 3
 `packages.lock.json`. db37d0c3에서 실제 패키지를 담은 그런 파일은 깨끗하게 exit 0으로 스캔되었고, 이제는
-읽지 않고 자기 이유와 함께 거부합니다.
+읽지 않고 자기 이유와 함께 거부합니다. 이것은 `dependencies` 객체가 없는 버전 3 파일에만 맞았습니다.
+`dependencies`도 지닌 파일은 아래 2026-12-15 개정까지 여전히 버전 1과 2의 규칙으로 읽혔습니다.
 
 **테스트.** `internal/scancmd`의 `TestRun_ADeployedLibraryOfNoKnownTypeIsCounted`,
 `TestRun_AComposerEntryNamingNoPackageIsCounted`(이미지와 디렉터리),
@@ -11585,6 +11666,64 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 `TopLevel`, 버전 있는 레코드만 받은 프로브) 각각 그것을 붙드는 테스트를 얻었습니다. 이 브랜치의 리뷰 뒤에
 더한 변이 여섯 개도 잡습니다. `[root]` 검사를 끈 것, 그리고 stderr 줄의 호출, 이름, 이스케이프, 열 개
 상한, 나머지 개수를 각각 지운 것입니다.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): TOML이 담을 수 없는 줄은 읽지 않고, 빈 `poetry.lock`에는
+Poetry가 쓰는 `[metadata]`가 있어야 한다.** 위의 규칙은 `package = []` 뒤에 `invalid input`이 오는 것을 빈
+`poetry.lock`으로 읽어 exit 0이었습니다. 여기의 TOML 리더는 모두 읽지 않는 테이블 수준의 줄을 넘어갔습니다.
+이제 `tomlblock.Lines`는 테이블 헤더도 `key = value`도 아닌 줄을 거부합니다. 따옴표 친 키 밖에 `=`가 없거나,
+따옴표 없는 키 부분이 비었거나 형식이 틀렸거나, 값이 없는 줄입니다. 이로써 `Cargo.lock`과 `uv.lock`의 같은
+구멍도 닫힙니다. `[[package]]`가 없는 `poetry.lock`은 `lock-version`을 담은 `[metadata]` 테이블도 지녀야
+합니다. Poetry는 package 배열을 먼저 쓰고 그 뒤에 `[metadata]`(lock-version, python-versions,
+content-hash)를 쓰며(`Locker._compute_lock_data`), metadata나 그 안의 lock-version이 없는 lock을
+거부합니다(`Locker._get_lock_data`, `poetry/packages/locker.py`, 2026-12-15에 읽음). 따라서
+`package = []`만 있는 파일은 첫 줄 뒤에서 잘린 lock입니다. 빈 배열은 공백과 함께 탭도 지우고 비교합니다.
+괄호 안에 탭을 넣어 쓴 배열은 거부되었고 이제 빈 것으로 읽혀 exit 2에서 0이 됩니다. 측정: `package = []`만
+있거나, lock-version이 없거나, 뒤에 엉뚱한 줄이 붙은 것은 exit 0에서 2가 되며 `unread[]` 항목이 하나
+생깁니다. 엉뚱한 줄이 든 `Cargo.lock`이나 `uv.lock`은 0에서 2, 실제 패키지 뒤에 엉뚱한 줄이 온
+`poetry.lock`은 finding 4개의 0에서 2입니다. 실제 lockfile 여섯 개(httpie와 Poetry의 `poetry.lock`,
+pydantic과 uv의 `uv.lock`, ripgrep과 ruff의 `Cargo.lock`)는 같은 패키지, finding, 종료 코드로 읽힙니다.
+그대로인 것: 올바른 키 뒤의 잘못된 값(`x = not toml`)은 거부하지 않습니다. 그것을 가려내는 것은
+`tomlblock`이 되려 하지 않는 TOML 값 파서의 일입니다. 어느 리더도 그런 줄에서 필드를 가져가지 않으며, 각각
+따옴표 친 스칼라만 읽습니다. 테스트: `TestLines_ALineThatIsNoAssignmentIsRefused`,
+`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 비었거나 공백이 붙은 이름과 버전은 그 형식으로 판정한다.**
+공백뿐이거나 앞뒤에 공백이 붙은 Composer, npm, NuGet 이름은 카탈로그되어 아무것과도 맞지 않았습니다.
+finding 0개, exit 0이고, 깨끗한 쌍둥이는 exit 1입니다. 세 도구 모두 이름을 잘라 내지 않고 세 생태계 모두
+이름에 공백을 허용하지 않으므로(Composer의 `[a-z0-9_.-]` vendor/name, validate-npm-package-name, NuGet의
+`PackageIdValidator`), 그런 이름은 이미 이름이 없는 것처럼 평가하지 않은 것으로 셉니다.
+`packages.lock.json`은 그런 id를 프레임워크 몇 개가 나열하든 한 번 셉니다. Composer
+(`VersionParser::normalize`)와 node-semver는 버전을 잘라 내므로, 이 둘에서 공백이 붙은 버전은 purl까지
+잘라 낸 버전으로 읽습니다. ` 4.17.20 `의 npm `lodash`는 불완전 검사 10개의 exit 2에서 finding 4개의 exit 1이
+되었습니다. 공백뿐인 버전은 모든 리더에서 버전이 없는 것입니다. 위의 OS 레코드 건너뛰기(`V:` 뒤에 공백만 있는
+apk, exit 0에서 2)와 Composer, npm installed와 lock, NuGet lock과 deps.json, Cargo와 uv, poetry,
+Pipfile.lock 이름, gem lock과 gemspec, yarn v1과 berry, pnpm, go.mod, Bitnami 레거시 컴포넌트, CycloneDX,
+SPDX의 `SkippedNoVersion`입니다. 불완전 검사 15개나 10개였던 공백뿐인 Composer나 npm 버전은 평가하지 않은
+패키지 하나입니다. 그대로인 것: 다른 형식에서는 공백이 붙은 이름이나 버전을 적힌 대로 두며, 각 형식의
+조회와 비교기가 그것을 어떻게 받는지는 측정하지 않았습니다(`docs/deferred-decisions.md`). 테스트:
+`TestRun_ABlankOrPaddedNameOrVersionIsJudgedByItsFormat`,
+`TestRun_AnOSRecordWithABlankVersionIsOneSkip`, `TestRun_ABlankNameOrVersionIsNoneInEveryReader`,
+`TestRun_ABlankNameOrVersionIsNoneInImagesAndSBOMs`, `TestRun_ABlankBitnamiOrSPDXVersionIsNone`,
+`TestRun_AStandalonePackageJSONIsJudgedByNpmsRules`.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 자리가 정해지지 않은 deps.json 대상, null 카테고리나
+프레임워크, 버전 3 lock은 빈 것으로 읽지 않는다.** deps.json: `runtimeTarget`이 없거나 문서에 없는 대상을
+가리키면, 어떤 대상이 배포하고 `libraries`가 나열하지 않는 라이브러리를 넘어가 exit 0이었습니다. 이제 어느
+대상도 추측하지 않습니다. 모든 대상이 배포하는 키를 `libraries`와 대조하며, 키마다 한 번 평가하지 않은 것으로
+셉니다. 자리가 정해진 runtime 대상은 전처럼 그것만 대조합니다. Pipfile.lock: 명시적으로 `null`인 카테고리는
+빈 카테고리가 아니며 파일을 읽지 않습니다. 다른 카테고리의 객체 옆에서 그것은 빈 것으로 읽혔고,
+`{"default":null,"develop":{}}` 행으로 결함을 단언하던 `pipfilelock`의 `TestParse_EitherCategoryMakesALock`은
+이제 거부를 기대합니다. packages.lock.json: 문서가 `dependencies`도 지니든 말든 버전을 붙들므로, 버전 3
+lock은 위 표가 말하는 대로 자기 이유와 함께 읽지 않습니다. `dependencies`와 실제 패키지를 지닌 버전 3
+파일은 버전 1과 2의 규칙으로 읽혀 finding 하나에 exit 1이었고 이제 exit 2입니다. `null`인 프레임워크
+(`{"net8.0":null}`)는 빈 것이 아니라 읽지 않음입니다. 측정: 이 형태는 각각 exit 0(패키지가 든 버전 3
+lock은 1)에서 2가 되었습니다. 객체인 `develop` 옆에 `default`가 없는 것, 비었거나 컴파일 전용인 대상, null
+대상, 문서가 자리를 정한 대상이나 그 라이브러리를 `libraries`가 나열하는 대상은 그대로입니다. 이전 대상
+104개(OCI 레이아웃과 이전 리뷰가 만든 디렉터리)를 두 바이너리로 스캔하면 바뀐 12개는 이 세 문단이 이름 대는
+만든 형태입니다. 세 개정은 각각 exit 0이던 스캔을 `--fail-on-incomplete`에서 exit 2로 바꿀 수 있습니다.
+반대로 움직이는 두 형태는 이제 읽는 공백 붙은 Composer나 npm 버전, 그리고 배열에 탭이 든 빈
+`poetry.lock`입니다. 테스트: `TestRun_ADeployedLibraryNoTargetPlacesIsCounted`,
+`TestRun_ANullCategoryOrAVersion3LockIsNotRead`.
 
 ### D201 — 렌더러는 JSON이 밝히는 것을 밝힌다
 
@@ -11655,9 +11794,11 @@ Composer 파일, 각 도구의 빈 lockfile)는 그대로입니다. 이전 리�
 않습니다. 표의 열, 그리고 이어 붙인 `entry`를 여전히 찍는 표와 SARIF의 식별 불가 줄도 그대로입니다. SARIF의
 요약 알림도 그대로입니다.
 
-**만들지 않은 것.** 패키지 위치의 구조화된 중첩 형식. 같은 모호함이 거기 남아 있습니다. `a.jar!b.jar`라는
+**만들지 않은 것.** 패키지 위치의 구조화된 중첩 형식(아래 2026-12-15 개정에서 만듦). 같은 모호함이 거기
+남아 있습니다. `a.jar!b.jar`라는
 이름의 항목 안의 Maven 패키지와 `a.jar` 안의 `b.jar`에 있는 패키지는 위치 문자열 하나를 함께 가지며, 매처의
-위치 키, VEX 경로 범위, SARIF의 위치가 모두 그 문자열을 읽으므로 두 설치가 하나로 다뤄질 수 있습니다. 고치려면
+위치 키와 SARIF의 위치가 그 문자열을 읽으므로(위치 경로를 이름 대는 면제는 없습니다. 처음 여기 적은 "VEX
+경로 범위"는 아무것도 읽지 않습니다) 두 설치가 하나로 다뤄질 수 있습니다. 고치려면
 `pkgmeta.Location`에 단계를 두고 스트림 리더의 JSON 전달, 매처의 키, JSON 보고서, SARIF를 거쳐야 하며, 두 번째
 스키마 변경이 됩니다. 그 밖에 만들지 않은 것은 표의 요약 줄이 담는 억제 개수를 SARIF 요약 알림에 넣는 것,
 그리고 억제된 결과 메시지의 D108 교차 매핑 절과 D110 동결 절입니다.
@@ -11671,6 +11812,31 @@ SBOM 하나에 `arch=amd64`와 `arch=i386`으로 있는 zlib1g)이며, 각각 �
 덧붙이는 것: 순회는 깊이 우선이고 `skip`은 기록하는 단계를 복사합니다). 코드에 그렇게 적었습니다. 기존 기대값
 가운데 바뀐 것은 `schemaVersion` 고정값 40에서 41과 골든 파일, 그리고 되풀이 행 안내
 문구의 기대값뿐입니다.
+
+**개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 패키지 위치는 중첩 단계를 이름 댄다(`locations[].entryPath`,
+JSON 스키마 42, 추가).** 위 "만들지 않은 것"의 패키지 위치 경우를 만들었습니다. `a.jar!b.jar`라는 이름의 항목
+안의 Maven 패키지와 중첩된 `a.jar` 안의 `b.jar`에 있는 패키지는 위치 문자열 하나를 가졌습니다. 바이트까지 같은
+finding 둘, SARIF fingerprint 하나, 같은 `--explain` 줄이었습니다. 이제 jar 리더는 이미 지니고 다니는 단계를
+`pkgmeta.Location.EntryPath`에 둡니다. 단계마다 원소 하나이며, 각 원소는 그 단계의 아카이브가 적은 항목
+이름입니다. 아카이브 자신의 패키지와 중첩 아카이브가 아닌 모든 위치에서는 nil이고, `path`는 이어 붙인 표기를
+유지합니다. JSON 보고서는 단계를 `findings[]`, `suppressed[]`, `packages[]`의 `locations[].entryPath`로
+씁니다. 매처의 위치 키는 단계가 있는 위치에만 각 단계를 따옴표로 감싸 덧붙이므로
+(`Location.EntrySpelling`: `"a.jar"!"b.jar"`와 `"a.jar!b.jar"`), 다른 모든 키는 전과 같은 문자열입니다.
+SARIF는 중첩 패키지의 결과에 `logicalLocations` 항목을 줍니다. 가장 안쪽 단계가 `name`, 따옴표로 감싼 모든
+단계가 `fullyQualifiedName`입니다. fingerprint는 규칙과 fingerprint를 함께 가졌고 단계가 다른 두 결과에서만
+다시 해시하며, 중첩이든 아니든 다른 모든 fingerprint는 그대로입니다. `--explain`은 중첩 패키지의 `location:`
+줄에 `(nested entries ...)`를 덧붙입니다. 한 경로의 설치 둘은 단계로 정렬하므로 순서가 더는 아카이브가
+저장한 순서에 달려 있지 않습니다. jar, 디렉터리, OCI 입력에서 측정: 충돌하던 쌍은 서로 다른 finding 하나와
+fingerprint 하나에서 각각 둘이 되었고 종료 코드는 그대로이며, 서로 다른 두 중첩을 둔 대조군은 fingerprint 둘을
+유지했습니다. 이전 리뷰 세트의 OCI 레이아웃 82개를 두 바이너리로 JSON, 표, SARIF로 스캔하면 중첩 패키지
+위치는 없고, fingerprint, 종료 코드, stderr, 표 줄 가운데 바뀐 것은 없으며, 차이는 `schemaVersion` 41에서 42뿐입니다.
+위치를 읽는 면제는 없습니다. VEX는 전처럼 purl로 중첩 패키지에 닿습니다. 그대로인 것: 표는 위치를 찍지
+않으며(D162), 되풀이 행 안내는 여전히 그런 쌍을 셉니다. 테스트: `internal/scancmd`의
+`TestRun_NestedPackageLocationsTellNestingFromAName`, `TestRun_SARIFTellsNestedInstallsApart`,
+`TestRun_ExplainTellsNestedInstallsApart`, `TestRun_VEXReachesNestedPackagesByPurlAsBefore`, 그리고
+`TestLocationKey_DistinguishesNestingLevels`, `TestLocation_EntrySpelling`,
+`TestPackages_LocationCarriesItsLevels`,
+`TestSARIF_ALevellessResultKeepsItsFingerprintBesideANestedOne`.
 
 ## 6. 벤치마킹 노트
 

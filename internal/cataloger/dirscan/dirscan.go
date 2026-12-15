@@ -17,6 +17,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -652,7 +653,19 @@ func lessPackage(a, b pkgmeta.Package) bool {
 	if a.Version != b.Version {
 		return a.Version < b.Version
 	}
-	return locationPath(a) < locationPath(b)
+	if pa, pb := locationPath(a), locationPath(b); pa != pb {
+		return pa < pb
+	}
+	// Two jar installs at one joined path are told apart by their nesting
+	// levels (pkgmeta.Location.EntryPath), as the jar reader orders them.
+	var ea, eb []string
+	if len(a.Locations) > 0 {
+		ea = a.Locations[0].EntryPath
+	}
+	if len(b.Locations) > 0 {
+		eb = b.Locations[0].EntryPath
+	}
+	return slices.Compare(ea, eb) < 0
 }
 
 // locationPath returns a package's first location path, or "" if it carries

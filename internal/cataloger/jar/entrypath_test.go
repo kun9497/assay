@@ -73,3 +73,51 @@ func TestUnidentified_EntryPathIsOneElementPerLevel(t *testing.T) {
 		}
 	}
 }
+
+// pkgLevels is each package as name, version, path and its location's levels
+// quoted one by one, in the order the reader returned them.
+func pkgLevels(r StreamResult, path string) []string {
+	out := []string{}
+	for _, p := range r.Packages {
+		l := p.Locations[0]
+		k := p.Name + " " + strings.TrimPrefix(l.Path, path)
+		if l.EntryPath == nil {
+			k += " nil"
+		}
+		for _, e := range l.EntryPath {
+			k += " <" + e + ">"
+		}
+		out = append(out, k)
+	}
+	return out
+}
+
+// An identified package carries its nesting levels on its location, from the
+// same list an unidentified unit is named by, in both readers (both checks
+// the stream reader against Parse). Its joined path is unchanged, so the
+// entry named "a.jar!b.jar" and b.jar inside a.jar share a path and differ
+// in levels; their order is the levels', whichever order the archive stored
+// them in.
+func TestPackages_LocationCarriesItsLevels(t *testing.T) {
+	lib := rawZip(t, pom("org.lib", "lib", "1.0"))
+	a := rawZip(t, rawEntry{name: "b.jar", body: lib, stored: true})
+	want := []string{
+		"org.example:app  nil",
+		// Level by level: "a.jar" sorts before "a.jar!b.jar".
+		"org.lib:lib !a.jar!b.jar <a.jar> <b.jar>",
+		"org.lib:lib !a.jar!b.jar <a.jar!b.jar>",
+	}
+	for name, entries := range map[string][]rawEntry{
+		"the name first": {
+			{name: "a.jar!b.jar", body: lib, stored: true}, {name: "a.jar", body: a, stored: true}, pom("org.example", "app", "1"),
+		},
+		"the nesting first": {
+			{name: "a.jar", body: a, stored: true}, {name: "a.jar!b.jar", body: lib, stored: true}, pom("org.example", "app", "1"),
+		},
+	} {
+		got, path := bothIn(t, name, t.TempDir(), rawZip(t, entries...))
+		if keys := pkgLevels(got, path); !reflect.DeepEqual(keys, want) {
+			t.Errorf("%s: packages %v, want %v", name, keys, want)
+		}
+	}
+}

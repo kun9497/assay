@@ -55,6 +55,25 @@ func distTagMajor(resVer string) (string, bool) {
 	return m[1], true
 }
 
+// trimRows reads every field of each row without the white space around it,
+// once, so checkDistTags and processMajor read the same value. White space
+// around a field names nothing, and none of the 333,981 rows of the live
+// files of 2026-12-14 carries any in cve_id, pkg, res_ver or status; read as
+// written, `8.0.2-1.ph3 ` ends in no ".phN", so Photon 3's row in Photon 5's
+// file was counted untagged and stored under Photon OS:5 -- as a version the
+// rpm comparer refuses ("embedded whitespace"). Trimmed, the row names its
+// major and the file is refused; a padded row of the file's own major is
+// stored as the unpadded one is (review after db37d0c3, 2026-12-15).
+func trimRows(rows []row) {
+	for i := range rows {
+		r := &rows[i]
+		r.CVEID = strings.TrimSpace(r.CVEID)
+		r.Pkg = strings.TrimSpace(r.Pkg)
+		r.ResVer = strings.TrimSpace(r.ResVer)
+		r.Status = strings.TrimSpace(r.Status)
+	}
+}
+
 // checkDistTags holds one major's file to its own rows (N-DB-3). The feed
 // has no release field anywhere: a file is Photon N's only because of the
 // URL it was fetched from, and Fetch keys every row by that. The rows do say

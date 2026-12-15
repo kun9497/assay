@@ -199,7 +199,10 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 				"how current the data is (not observed against the live feed as of 2026-08-26)\n", url)
 		}
 		// N-DB-3: the major comes from the URL asked for, so the file is
-		// held to what its own rows say before anything is keyed by it.
+		// held to what its own rows say before anything is keyed by it --
+		// each field read as checkDistTags and processMajor will both read
+		// it.
+		trimRows(rows)
 		if err := checkDistTags(rows, maj, url, &st); err != nil {
 			return store.Provenance{}, fmt.Errorf("photon: %s: %w", maj.Ecosystem, err)
 		}

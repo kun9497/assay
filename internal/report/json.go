@@ -73,7 +73,12 @@ import (
 // 28: Document gained `assessmentScope` (D179): for a target with Alpine
 // packages, what the assessment is made of and where it stops. Additive;
 // omitted when the inventory holds no such key.
-const schemaVersion = 41
+//
+// 42: LocationRecord gained `entryPath` (D201, revised 2026-12-15): a
+// package found in a nested Java archive names its nesting levels one
+// element per level, because `path` joins them with "!", which an entry's
+// name may hold. Additive; absent on every other location.
+const schemaVersion = 42
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -465,8 +470,15 @@ type SourceRecord struct {
 }
 
 type LocationRecord struct {
-	Path        string `json:"path"`
-	LayerDigest string `json:"layerDigest,omitempty"`
+	Path string `json:"path"`
+	// EntryPath (schema 42) is where the package is inside the archive at
+	// path's outer file, one element per nesting level, each the entry's name
+	// verbatim; see pkgmeta.Location.EntryPath. Absent for a package read from
+	// the file itself and for every location that is not a nested archive.
+	// path cannot be split back into these: an entry named "a.jar!b.jar" and
+	// b.jar inside a nested a.jar have one path.
+	EntryPath   []string `json:"entryPath,omitempty"`
+	LayerDigest string   `json:"layerDigest,omitempty"`
 	// Install is the install path under Path when it is not the package's
 	// own name (an npm alias); see pkgmeta.Location.Install.
 	Install string `json:"install,omitempty"`
@@ -772,7 +784,7 @@ func packageRecord(p pkgmeta.Package) PackageRecord {
 		pr.Source = &SourceRecord{Name: p.Source.Name, Version: p.Source.Version}
 	}
 	for _, l := range p.Locations {
-		lr := LocationRecord{Path: l.Path, LayerDigest: l.LayerDigest, Install: l.Install}
+		lr := LocationRecord{Path: l.Path, EntryPath: l.EntryPath, LayerDigest: l.LayerDigest, Install: l.Install}
 		if l.OwnedBy != nil {
 			lr.OwnedBy = &OwnerRecord{Name: l.OwnedBy.Name, Version: l.OwnedBy.Version}
 		}

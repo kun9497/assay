@@ -73,6 +73,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// is a finding or a suppressed one, and "" for every other result; see
 	// separateInstalls.
 	var instances []string
+	// entries[i] is result i's nesting levels (entrySpelling), "" for a
+	// result whose package is not in a nested archive; see separateEntries.
+	var entries []string
 
 	for _, f := range res.Findings {
 		id := ruleID(f)
@@ -89,6 +92,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
+				LogicalLocations: nestedLogicalLocations(f),
 			}},
 			// Required by GitHub, and derived from what a finding IS rather
 			// than from where it sits: a fingerprint keyed on a file offset
@@ -96,6 +100,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			PartialFingerprints: map[string]string{fingerprintKey: fingerprint(f)},
 		})
 		instances = append(instances, installIdentity(f))
+		entries = append(entries, entrySpelling(f))
 	}
 
 	// Suppressed findings become results too, marked with SARIF suppressions
@@ -122,10 +127,12 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
+				LogicalLocations: nestedLogicalLocations(f),
 			}},
 			PartialFingerprints: map[string]string{fingerprintKey: fingerprint(f)},
 		})
 		instances = append(instances, installIdentity(f))
+		entries = append(entries, entrySpelling(f))
 	}
 
 	var notes []sarifNotification
@@ -346,6 +353,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	}
 
 	separateInstalls(results, instances)
+	separateEntries(results, instances, entries)
 	addPrimaryLocationLineHash(results)
 	markUnsuppressed(results)
 
@@ -927,6 +935,68 @@ func separateInstalls(results []sarifResult, instances []string) {
 	}
 }
 
+// entrySpelling is the nesting levels of the archive entry a finding's
+// package was read from (pkgmeta.Location.EntrySpelling), "" when it was not
+// read from a nested archive.
+func entrySpelling(f matcher.Finding) string {
+	if len(f.Package.Locations) == 0 {
+		return ""
+	}
+	return f.Package.Locations[0].EntrySpelling()
+}
+
+// nestedLogicalLocations names the archive entry a finding's package was read
+// from when it is a nested archive (D201, revised 2026-12-15): the artifact
+// URI is the outer file's path with the levels joined by "!", and an entry
+// named "a.jar!b.jar" and b.jar inside a.jar join alike. name is the innermost
+// level as the archive spells it; fullyQualifiedName is every level, quoted
+// (pkgmeta.Location.EntrySpelling), which no two different nestings share.
+// Nil -- and the key absent -- for every other result, so their locations
+// are the bytes they were.
+func nestedLogicalLocations(f matcher.Finding) []sarifLogicalLocation {
+	if len(f.Package.Locations) == 0 || len(f.Package.Locations[0].EntryPath) == 0 {
+		return nil
+	}
+	l := f.Package.Locations[0]
+	return []sarifLogicalLocation{{Name: l.EntryPath[len(l.EntryPath)-1], FullyQualifiedName: l.EntrySpelling()}}
+}
+
+// separateEntries is separateInstalls for the nesting levels (D201, revised
+// 2026-12-15). Two results that still share a rule and a fingerprint after
+// it, and so one version and one location path, are two installs when their
+// levels differ: an entry named "a.jar!b.jar" and b.jar inside a nested a.jar.
+// Each of those whose package was read from a nested archive is rehashed
+// with its levels; a result with no levels keeps the fingerprint it had, and
+// so does every result whose fingerprint no result with other levels shares.
+// The levels are not part of installIdentity: that would change the
+// fingerprint of every nested result separateInstalls rehashes, two versions
+// of one library in two nested jars among them, where nothing collided.
+//
+// instances and entries are parallel to results, as separateInstalls reads them.
+func separateEntries(results []sarifResult, instances, entries []string) {
+	type key struct{ rule, fp string }
+	levels := map[key]map[string]bool{}
+	for i, inst := range instances {
+		if inst == "" {
+			continue
+		}
+		k := key{results[i].RuleID, results[i].PartialFingerprints[fingerprintKey]}
+		if levels[k] == nil {
+			levels[k] = map[string]bool{}
+		}
+		levels[k][entries[i]] = true
+	}
+	for i, inst := range instances {
+		if inst == "" || entries[i] == "" {
+			continue
+		}
+		base := results[i].PartialFingerprints[fingerprintKey]
+		if len(levels[key{results[i].RuleID, base}]) > 1 {
+			results[i].PartialFingerprints[fingerprintKey] = hash(base, entries[i])
+		}
+	}
+}
+
 // addPrimaryLocationLineHash carries assay's fingerprint under the one key
 // GitHub code scanning matches alerts by (QA 2026-12-03 J3). GitHub ignores
 // every other partialFingerprints key; its upload action computes
@@ -1045,6 +1115,17 @@ type sarifSuppression struct {
 
 type sarifLocation struct {
 	PhysicalLocation sarifPhysical `json:"physicalLocation"`
+	// LogicalLocations names the archive entry inside the artifact for a
+	// package read from a nested archive (nestedLogicalLocations); absent on
+	// every other location.
+	LogicalLocations []sarifLogicalLocation `json:"logicalLocations,omitempty"`
+}
+
+// sarifLogicalLocation is SARIF 2.1.0's logicalLocation object (section
+// 3.33), with the two properties this renderer sets.
+type sarifLogicalLocation struct {
+	Name               string `json:"name"`
+	FullyQualifiedName string `json:"fullyQualifiedName"`
 }
 
 type sarifPhysical struct {

@@ -248,12 +248,13 @@ func TestParse_ACategoryThatIsNotAnObjectIsRefused(t *testing.T) {
 }
 
 // N-META-1: either of pipenv's two categories makes the document a lock;
-// neither, or both null, does not.
+// neither, or both null, does not, and since the review after db37d0c3 a
+// null category beside an object does not either.
 func TestParse_EitherCategoryMakesALock(t *testing.T) {
 	for body, ok := range map[string]bool{
 		`{"default":{}}`:                  true,
 		`{"develop":{}}`:                  true,
-		`{"default":null,"develop":{}}`:   true,
+		`{"default":null,"develop":{}}`:   false,
 		`{"_meta":{},"docs":{}}`:          false,
 		`{"default":null,"develop":null}`: false,
 		`{"default":"x","develop":[]}`:    false,

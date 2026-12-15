@@ -340,7 +340,7 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 		// and then skipped - the invariant (Components == Cataloged + skips)
 		// accounts for them, and the report says they were seen and could not
 		// be evaluated.
-		if e.Link || e.Version == "" {
+		if e.Link || strings.TrimSpace(e.Version) == "" || strings.TrimSpace(nameFromInstallPath(key)) == "" {
 			stats.SkippedNoVersion++
 			continue
 		}
@@ -571,7 +571,9 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 		}
 
 		switch {
-		case name == "" || version == "":
+		case strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "":
+			// Blanks alone are no name and no version (review after
+			// db37d0c3).
 			stats.SkippedNoVersion++
 		case vc != SourceRegistry:
 			stats.SkippedNoVersion++

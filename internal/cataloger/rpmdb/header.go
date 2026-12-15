@@ -435,6 +435,20 @@ func isPubkey(h header) bool {
 // findings gone, exit 0, with no VEX involved. Two releases' builds of one
 // SRPM name are two builds; nothing about one says what the other's spec
 // carried.
+//
+// And from its own system (pkgmeta.Package.System, Codex review of
+// 3d4d7321, 2026-12-15): two Rocky 8 systems in one SBOM are one ecosystem
+// key, and an openssl of epoch 2 on one had lent its epoch to the other's
+// openssl-libs, or taken the other's, by which was listed first: 36
+// findings one way and 1 the other, where the two systems alone read 24
+// and 0. A package of no known system (SystemUnknown) is resolved among
+// the others of that kind, since nothing separates them.
+//
+// Where the packages one step draws on state the epoch two ways -- two
+// listings of the main package from one SOURCERPM, or of one name -- no
+// listing is preferred: the package that would have borrowed it is marked
+// Unevaluable with both values. A main package never borrows: it is the
+// source's own listing, and its epoch is its own.
 func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 	// First seen per key. Packages sharing a name come from one spec
 	// (multilib pairs, several kernels) and so share its epoch: keeping the
@@ -443,22 +457,31 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 	// which copy came last.
 	type build struct{ eco, name, srpm string }
 	type named struct{ eco, name string }
+	// The system is part of every key: see the comment above.
+	scope := func(p pkgmeta.Package) string { return p.Ecosystem + "\x00" + p.System }
 	epochOfBuild := make(map[build]string, len(pkgs))
 	epochOfName := make(map[named]string, len(pkgs))
-	siblings := make(map[named]map[string]int) // (ecosystem, SOURCERPM) -> epoch -> count
+	// The other epoch a key was stated with, when there is one.
+	otherOfBuild := map[build]string{}
+	otherOfName := map[named]string{}
+	siblings := make(map[named]map[string]int) // (scope, SOURCERPM) -> epoch -> count
 	for _, p := range pkgs {
 		e := epochPart(p.Version)
-		if _, seen := epochOfName[named{p.Ecosystem, p.Name}]; !seen {
-			epochOfName[named{p.Ecosystem, p.Name}] = e
+		if first, seen := epochOfName[named{scope(p), p.Name}]; !seen {
+			epochOfName[named{scope(p), p.Name}] = e
+		} else if !sameEpoch(first, e) {
+			otherOfName[named{scope(p), p.Name}] = e
 		}
-		if _, seen := epochOfBuild[build{p.Ecosystem, p.Name, p.Upstream}]; !seen {
-			epochOfBuild[build{p.Ecosystem, p.Name, p.Upstream}] = e
+		if first, seen := epochOfBuild[build{scope(p), p.Name, p.Upstream}]; !seen {
+			epochOfBuild[build{scope(p), p.Name, p.Upstream}] = e
+		} else if !sameEpoch(first, e) {
+			otherOfBuild[build{scope(p), p.Name, p.Upstream}] = e
 		}
 		vr := pkgmeta.SourceRPMVersion(p.Upstream)
 		if vr == "" || strings.TrimPrefix(p.Version, e+":") != vr {
 			continue
 		}
-		srpm := named{p.Ecosystem, p.Upstream}
+		srpm := named{scope(p), p.Upstream}
 		if siblings[srpm] == nil {
 			siblings[srpm] = map[string]int{}
 		}
@@ -477,21 +500,72 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 			p.Source.Version = vr
 			continue
 		}
-		e, ok := epochOfBuild[build{p.Ecosystem, p.Source.Name, p.Upstream}]
-		if !ok {
-			e, ok = mostCommonEpoch(siblings[named{p.Ecosystem, p.Upstream}])
+		own := epochPart(p.Version)
+		var e string
+		var ok bool
+		disputed := func(a, b string) {
+			if p.Unevaluable == "" {
+				p.Unevaluable = fmt.Sprintf("the document lists %s, the source of %s, with epoch %s and with epoch %s (%s): "+
+					"which of them this package was built from is not stated, so its source version is not known and it was compared with no advisory",
+					p.Source.Name, p.Name, epochWord(a), epochWord(b), p.Upstream)
+			}
+		}
+		if p.Name == p.Source.Name && strings.TrimPrefix(p.Version, own+":") == vr {
+			// The main package of this build: the epoch is its own.
+			e, ok = own, true
 		}
 		if !ok {
-			e, ok = epochOfName[named{p.Ecosystem, p.Source.Name}]
+			b := build{scope(*p), p.Source.Name, p.Upstream}
+			if e, ok = epochOfBuild[b]; ok {
+				if other, two := otherOfBuild[b]; two {
+					disputed(e, other)
+				}
+			}
 		}
 		if !ok {
-			e = epochPart(p.Version)
+			e, ok = mostCommonEpoch(siblings[named{scope(*p), p.Upstream}])
+		}
+		if !ok {
+			n := named{scope(*p), p.Source.Name}
+			if e, ok = epochOfName[n]; ok {
+				if other, two := otherOfName[n]; two {
+					disputed(e, other)
+				}
+			}
+		}
+		if !ok {
+			e = own
 		}
 		if e != "" {
 			vr = e + ":" + vr
 		}
 		p.Source.Version = vr
 	}
+}
+
+// sameEpoch compares two epochs as the numbers they are: an rpm that
+// writes no epoch has epoch 0, and an SBOM may spell one "0", "00" or "01".
+// Compared as text, a zlib listed as 0:1.2.11 beside one listed with no
+// epoch was "two epochs", its subpackage was not evaluated with a reason
+// reading "with epoch 0 and with epoch 0", and a finding main reported was
+// gone (branch review, 2026-12-15). An epoch that is no number is compared
+// as written.
+func sameEpoch(a, b string) bool {
+	ai, aerr := strconv.Atoi(epochWord(a))
+	bi, berr := strconv.Atoi(epochWord(b))
+	if aerr != nil || berr != nil {
+		return a == b
+	}
+	return ai == bi
+}
+
+// epochWord spells an epoch for a reason: "" is the epoch 0 an rpm writes
+// nothing for.
+func epochWord(e string) string {
+	if e == "" {
+		return "0"
+	}
+	return e
 }
 
 // mostCommonEpoch is the epoch counted most often, the numerically lower on

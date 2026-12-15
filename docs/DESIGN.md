@@ -1248,6 +1248,23 @@ exited 0 while 24 findings went unmentioned.
       `db build` refuses a null, empty or nameless entry and a repeated key; `db push` refuses a
       candidate that lost a file the published build read, or more than 5% of the packages it
       named, or of EPSS or KEV
+- [x] An rpm's source epoch is resolved inside its own system, and two systems' listings stay
+      two (D195 revised 2026-12-15) — two Rocky 8 systems had read 36 or 1 findings by listing
+      order, 24 now; a source stated at two epochs is not chosen by order; a Wolfi zlib 5 to 15
+- [x] The purl shown with a format refusal is the purl refused (D198 revised 2026-12-15) — in
+      either order of the SPDX package's purls
+- [x] A null, blank or padded secdb name, version key or identifier fails the build (D190
+      revised 2026-12-15) — one had built green while v3.25's community supplement lost 125 of
+      198 rows; none in the 47 live files
+- [x] White space around a Photon or Amazon field does not hide its release (D199 revised
+      2026-12-15) — trimmed before the release check and the conversion; no live row has any
+- [x] Lockfiles and fields no tool writes are not read as clean (D200 revised 2026-12-15) — a
+      TOML line that is no assignment, an empty `poetry.lock` without `[metadata]`, null
+      categories and frameworks, NuGet version 3, unplaced deps.json targets, and blank or
+      padded names and versions, each by its format's rule
+- [x] A package location names its nesting levels (D201 revised 2026-12-15) —
+      `locations[].entryPath`, schema 42; the matcher's key, SARIF `logicalLocations` and
+      `--explain` tell `a.jar!b.jar` from `b.jar` inside `a.jar`
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then

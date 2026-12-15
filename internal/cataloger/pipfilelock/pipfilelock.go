@@ -106,6 +106,16 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		if !ok {
 			continue
 		}
+		if !isObject(raw) {
+			// A category pipenv writes is an object, `{}` when it holds
+			// nothing; `null` is not an empty category but no category at
+			// all, and encoding/json reads it into a nil map without an
+			// error. Beside an object in the other category it had been read
+			// as empty, exit 0 (review after db37d0c3), against D103's rule
+			// that a category which is not an object of packages fails the
+			// file.
+			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: category %q is %s, not an object of packages", path, category, strings.TrimSpace(string(raw)))
+		}
 		var section map[string]entry
 		if err := json.Unmarshal(raw, &section); err != nil {
 			// A top-level key that is not an object of packages. Refused
@@ -117,7 +127,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 			e := section[name]
 
 			version, ok := pinnedVersion(e.Version)
-			if !ok {
+			if !ok || strings.TrimSpace(name) == "" {
+				// A key of blanks alone, or none, names no PyPI project
+				// (review after db37d0c3): counted with the unpinned.
 				// Counted and skipped rather than dropped: a VCS-pinned or
 				// path dependency IS a dependency, and one silently discarded
 				// here is indistinguishable from one that never existed.

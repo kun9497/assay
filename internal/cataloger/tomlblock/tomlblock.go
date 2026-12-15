@@ -165,7 +165,10 @@ func stringField(line, key string) (string, bool) {
 	}
 	quote := v[0]
 	v = v[1 : len(v)-1]
-	if v == "" || strings.IndexByte(v, quote) >= 0 || (quote == '"' && strings.ContainsRune(v, '\\')) {
+	// A value of blanks alone names nothing, as an empty one does: Cargo's
+	// and uv's names and versions cannot be blank, and `name = "   "` had
+	// been a crate cataloged to match nothing (review after db37d0c3).
+	if strings.TrimSpace(v) == "" || strings.IndexByte(v, quote) >= 0 || (quote == '"' && strings.ContainsRune(v, '\\')) {
 		return "", false
 	}
 	return v, true

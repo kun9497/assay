@@ -2198,11 +2198,13 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 	// counted. A new slice, not pkgs[:0]: the rpm ownership above indexes
 	// the backend's own Packages, which shares pkgs' array. The probes
 	// below are handed every record, versioned or not, because a record
-	// with no version still owns its files.
+	// with no version still owns its files. A version of blanks alone is
+	// none: apk keeps `V:   ` as it is written, and it had been cataloged,
+	// evaluated against nothing, exit 0 (review after db37d0c3).
 	allOS := pkgs
 	var versioned []pkgmeta.Package
 	for _, p := range pkgs {
-		if p.Version == "" {
+		if strings.TrimSpace(p.Version) == "" {
 			skippedRecords++
 			bare = append(bare, p.Name)
 			continue

@@ -81,7 +81,7 @@ func ParseBytes(path string, data []byte) (pkgmeta.Target, cyclonedx.Stats, erro
 			}
 		}
 
-		if version == "" {
+		if strings.TrimSpace(version) == "" {
 			// Not a version any comparer can place inside a range - a
 			// filesystem replace's right-hand side, a require line missing
 			// its version field, or a module path this scan could not

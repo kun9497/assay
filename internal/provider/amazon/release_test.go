@@ -136,3 +136,66 @@ func TestFetch_RealALASNamespacesAreAccepted(t *testing.T) {
 		t.Errorf("emitted %v, want all seven", got)
 	}
 }
+
+// Review after db37d0c3 (2026-12-15), item 7. An id with white space before
+// its namespace (` ALAS2023-2026-2126`) does not start with "ALAS", so it
+// was counted unnamespaced and AL2023's fix stored under Amazon Linux:2 --
+// with the padded id as the advisory's own. White space around an id names
+// nothing (none of the 7,618 ids of the 63 live repositories of 2026-12-14
+// carries any), so the id is read without it, by the check and by the
+// conversion alike: a padded id of another release is refused, and a padded
+// id of the repository's own release is stored as it would be unpadded.
+func TestFetch_WhiteSpaceAroundAnIDDoesNotHideAnotherReleasesNamespace(t *testing.T) {
+	own := updateFixture{
+		id: "ALAS2-2026-0301", severity: "important", cves: []string{"CVE-2026-31011"},
+		issued: "2026-01-05 10:00:00",
+		pkgs:   []pkgFixture{{name: "curl", epoch: "0", version: "8.0", release: "1.amzn2", arch: "x86_64"}},
+	}
+	for _, id := range []string{" ALAS2023-2026-2126", "ALAS2023-2026-2126 ", "\n  ALAS2023-2026-2126\n", "\tALAS2023-2026-2126"} {
+		stray := updateFixture{
+			id: id, severity: "important", cves: []string{"CVE-2026-31012"},
+			issued: "2026-01-05 10:00:00",
+			pkgs:   []pkgFixture{{name: "crit", epoch: "0", version: "3.17.1", release: "1.amzn2023.0.4", arch: "x86_64"}},
+		}
+		mux := http.NewServeMux()
+		mountRepo(t, mux, "", []updateFixture{own, stray})
+		srv := httptest.NewServer(mux)
+		var got []string
+		_, err := New(Options{
+			Repos:         []Repo{{Ecosystem: "Amazon Linux:2", MirrorListURL: srv.URL + "/mirror.list"}},
+			ExtrasBaseURL: quietExtrasServer(t),
+		}).Fetch(context.Background(), func(a advisory.Advisory) error {
+			got = append(got, a.ID)
+			return nil
+		})
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "(first: ALAS2023-2026-2126 names Amazon Linux 2023)") {
+			t.Errorf("id %q: err = %v, want it refused as AL2023's", id, err)
+		}
+		if len(got) != 0 {
+			t.Errorf("id %q: emitted %v, want none", id, got)
+		}
+	}
+
+	padded := own
+	padded.id = "\n  ALAS2-2026-0301 "
+	mux := http.NewServeMux()
+	mountRepo(t, mux, "", []updateFixture{padded})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	var got []advisory.Advisory
+	var progress bytes.Buffer
+	if _, err := New(Options{
+		Repos:         []Repo{{Ecosystem: "Amazon Linux:2", MirrorListURL: srv.URL + "/mirror.list"}},
+		ExtrasBaseURL: quietExtrasServer(t),
+		Progress:      &progress,
+	}).Fetch(context.Background(), func(a advisory.Advisory) error {
+		got = append(got, a)
+		return nil
+	}); err != nil {
+		t.Fatalf("Fetch: %v", err)
+	}
+	if len(got) != 1 || got[0].ID != "ALAS2-2026-0301" || got[0].Database != "ALAS2" {
+		t.Errorf("emitted %+v, want one advisory ALAS2-2026-0301 in database ALAS2", got)
+	}
+}

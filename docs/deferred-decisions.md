@@ -2680,6 +2680,40 @@ at build time that keeps the rest of the supplement.
 
 ---
 
+### A secdb file that keeps its packages and loses part of their fixes
+
+`db push` holds each Alpine secdb file to the packages it names (D190, revised 2026-12-14), and
+`db build` refuses a null, blank or padded name, version key or identifier (revised
+2026-12-15). A file that still names every package and has versions or rows removed outright
+passes both, and a database published from it lacks those supplement records.
+
+**Why deferred.** A per-file count of the packages that name at least one CVE fix was measured
+as the guard: across a week of real changes to four files it did not fall, and a simulated trim
+of a file's one or three longest histories took 2.11% to 18.38% of its fix pairs and at most
+0.39% of those packages. It would see a package that loses every CVE fix and not one that loses
+some, and a count of fix pairs would refuse secdb's own history trims. It is proposed, not
+built.
+
+**Revisit when** a published database is found to have lost supplement records this way, or
+secdb's history trims are understood well enough to hold fix pairs.
+
+---
+
+### A padded name or version in the formats that do not trim one
+
+A Composer, npm or NuGet name that is blank or padded is counted not evaluated, and a padded
+Composer or npm version is read trimmed, as those tools read it (D200, revised 2026-12-15). In
+the other formats a version of blanks alone is no version, and a padded name or version is kept
+as written. How each format's lookup and comparer take such a value was not measured, so a
+padded name there may match nothing, as Composer's did.
+
+**Why deferred.** Each format's own tool would have to be read for whether it trims, as Composer,
+node-semver and NuGet were; this round read those three only.
+
+**Revisit when** a real manifest or SBOM with a padded name or version turns up.
+
+---
+
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.

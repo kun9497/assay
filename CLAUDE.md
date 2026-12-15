@@ -192,7 +192,16 @@ known type or a Composer entry naming nothing is counted, and an OS record with 
 is one skip named on stderr (D200); `--explain` states the fix state, the EOL line, each
 location and the architecture, a suppressed SARIF result says it is suppressed, and
 `unidentifiedArchives[].entryPath` gives an entry one element per nesting level (D201,
-schema 41). Findings
+schema 41). Since the Codex review of 3d4d7321 (2026-12-15): an SBOM rpm's source epoch is
+resolved inside its own system (D153's pass, scoped by D195's system), a source listed at two
+epochs is not chosen by order, and a listing under one declared system is not folded into
+another's (D195); a null, blank or padded secdb name, version key or identifier fails
+`db build`, and Photon and Amazon fields are trimmed before their release check (D190, D199); a
+TOML lockfile line that is no assignment, an empty `poetry.lock` without `[metadata]`, a null
+Pipfile.lock category or packages.lock.json framework, a version 3 NuGet lock and an unplaced
+deps.json target are unread or counted, and a blank or padded name or version is judged by its
+format's rule (D200); a package in a nested archive carries `locations[].entryPath` (D201,
+schema 42). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

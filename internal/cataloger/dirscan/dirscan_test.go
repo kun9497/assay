@@ -375,6 +375,14 @@ func TestLessPackage_EachKeyDecidesWhenEarlierKeysTie(t *testing.T) {
 			a:    pkg("Go", "aaa", "1.0.0", "a"),
 			b:    pkg("Go", "aaa", "1.0.0", "z"),
 		},
+		{
+			// One joined jar path, two installs (D201, revised 2026-12-15).
+			name: "nesting levels",
+			a: pkgmeta.Package{Ecosystem: "Maven", Name: "g:a", Version: "1",
+				Locations: []pkgmeta.Location{{Path: "app.jar!a.jar!b.jar", EntryPath: []string{"a.jar", "b.jar"}}}},
+			b: pkgmeta.Package{Ecosystem: "Maven", Name: "g:a", Version: "1",
+				Locations: []pkgmeta.Location{{Path: "app.jar!a.jar!b.jar", EntryPath: []string{"a.jar!b.jar"}}}},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

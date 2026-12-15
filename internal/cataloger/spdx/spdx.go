@@ -529,8 +529,13 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 	// listing here. The refusal is what the package states: it is kept
 	// whichever purl came first, or the cause and the =target exit turned
 	// on the order the two were written in (branch review).
-	if kept.OSConflict == "" {
+	// The purl shown with the refusal is the purl that was refused: with
+	// the bare purl written first, the report named that one beside a
+	// reason about the other (Codex review of 3d4d7321, 2026-12-15).
+	if kept.OSConflict == "" && other.OSConflict != "" {
 		kept.OSConflict = other.OSConflict
+		kept.PURL = other.PURL
+		kept.Type = other.Type
 	}
 	switch {
 	case other.Source == nil:
@@ -617,7 +622,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 		if res.Skip {
 			return pkgmeta.Package{}, statusSkip
 		}
-		if res.Version == "" {
+		if strings.TrimSpace(res.Version) == "" {
 			return pkgmeta.Package{}, statusNoVersion
 		}
 		return pkgmeta.Package{
@@ -645,7 +650,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 		if !ok {
 			return pkgmeta.Package{}, statusUnsupported
 		}
-		if p.Version == "" {
+		if strings.TrimSpace(p.Version) == "" {
 			return pkgmeta.Package{}, statusNoVersion
 		}
 		name := p.Name

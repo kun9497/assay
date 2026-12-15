@@ -119,7 +119,9 @@ func Catalog(files map[string][]byte) ([]pkgmeta.Package, cyclonedx.Stats) {
 	for _, p := range paths {
 		stats.Components++
 		name, version := literals(files[p])
-		if name == "" || version == "" {
+		if strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "" {
+			// Blanks alone are no name and no version (review after
+			// db37d0c3).
 			stats.SkippedNoVersion++
 			continue
 		}

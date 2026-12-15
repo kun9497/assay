@@ -142,8 +142,8 @@ var maxSecDBFileBytes = 64 << 20
 // Nor is a list that parses yet a list of packages. In the same 47 files,
 // every one of the 10,451 elements of packages is an object holding one pkg
 // object with a non-empty name and a secfixes object of at least one fixed
-// version, each version naming at least one identifier, and no object
-// anywhere repeats a key. An element of another shape contributes nothing,
+// version, each version naming at least one identifier, no name, version or
+// identifier null or blank, and no object anywhere repeats a key. An element of another shape contributes nothing,
 // so it is refused with the file named rather than read as a package
 // without fixes -- secdb lists only packages that have fixes. A repeated
 // key is refused because encoding/json keeps the last one: a second
@@ -185,21 +185,62 @@ func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error)
 			return f, fmt.Errorf("packages[%d] is null, not a package", i)
 		case it.Pkg == nil:
 			return f, fmt.Errorf("packages[%d] has no pkg object", i)
-		case it.Pkg.Name == "":
+		case blank(it.Pkg.Name):
 			return f, fmt.Errorf("packages[%d] names no package", i)
+		case it.Pkg.Name != strings.TrimSpace(it.Pkg.Name):
+			// A padded name joins no record of the archive, so the
+			// package's fixes would all read as absent and be added under
+			// a name no installed package has (0 of 10,451 real names).
+			return f, fmt.Errorf("packages[%d] has white space around its name %q", i, it.Pkg.Name)
 		case it.Pkg.Secfixes == nil:
 			return f, fmt.Errorf("packages[%d] (%s) has no secfixes object", i, it.Pkg.Name)
 		case len(*it.Pkg.Secfixes) == 0:
 			return f, fmt.Errorf("packages[%d] (%s) lists no fixed version", i, it.Pkg.Name)
 		}
-		for v, rows := range *it.Pkg.Secfixes {
+		// In key order, so the first bad version reported is the same on
+		// every run.
+		versions := make([]string, 0, len(*it.Pkg.Secfixes))
+		for v := range *it.Pkg.Secfixes {
+			versions = append(versions, v)
+		}
+		sort.Strings(versions)
+		for _, v := range versions {
+			rows := (*it.Pkg.Secfixes)[v]
+			if blank(v) {
+				return f, fmt.Errorf("packages[%d] (%s) has a blank fixed version %q", i, it.Pkg.Name, v)
+			}
+			if v != strings.TrimSpace(v) {
+				// The apk comparer does not read such a version, and the
+				// pair would be counted as one "this does not read".
+				return f, fmt.Errorf("packages[%d] (%s) has white space around its fixed version %q", i, it.Pkg.Name, v)
+			}
 			if len(rows) == 0 {
 				return f, fmt.Errorf("packages[%d] (%s) version %q names no identifier", i, it.Pkg.Name, v)
+			}
+			// Each identifier, not the list: a null one decodes to "" and,
+			// like a blank one, yields no token, so a version whose every
+			// row was blanked still counted its package -- the per-file
+			// record `db push` holds stayed where it was while the file's
+			// fixes went (review after db37d0c3, 2026-12-15: v3.25's
+			// community file, 198 supplement rows to 73). What a row holds
+			// beyond that is not judged here: the files write several
+			// identifiers to a row, notes in parentheses and identifiers
+			// that are not CVEs, and the reader takes the CVEs among them.
+			for j, row := range rows {
+				if blank(row) {
+					return f, fmt.Errorf("packages[%d] (%s) version %q: identifier %d is null or blank", i, it.Pkg.Name, v, j)
+				}
 			}
 		}
 	}
 	return f, nil
 }
+
+// blank reports a value secdb never writes and that names nothing: empty,
+// null (which decodes to empty) or white space alone. Measured 2026-12-14:
+// none of the 47 files' 10,451 names, 42,038 version keys or 124,415
+// identifiers is one. The version "0", secdb's "not affected", is not blank.
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
 
 // secdbRepeatedKey reports the first key that appears twice in one object of
 // the first JSON value in data. Keys of the three outer objects (the file,

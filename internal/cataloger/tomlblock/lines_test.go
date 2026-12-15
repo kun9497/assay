@@ -2,6 +2,7 @@ package tomlblock
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -151,5 +152,35 @@ func TestScan_EscapedValueYieldsNoField(t *testing.T) {
 func TestScan_UnnamedHeaderIsAnError(t *testing.T) {
 	if blocks, err := Scan([]byte("[[package]]\nname = \"a\"\nversion = \"1\"\n[[package]] x\nname = \"b\"\n")); err == nil {
 		t.Errorf("Scan = %+v, nil; want an error", blocks)
+	}
+}
+
+// checkAssignment's line: what TOML cannot hold at table level is refused
+// with its line number; a well-formed key over a value this package does not
+// parse is not, and is documented as not.
+func TestLines_ALineThatIsNoAssignmentIsRefused(t *testing.T) {
+	for in, refused := range map[string]bool{
+		"invalid input\n":             true,
+		"= 1\n":                       true,
+		"a b = 1\n":                   true,
+		"a. = 1\n":                    true,
+		"a =\n":                       true,
+		"a = \t\n":                    true,
+		"a#b\n":                       true,
+		"a = 1\n":                     false,
+		"a\t=\t[\t]\n":                false,
+		"\"a b\" . 'c=d' = 1\n":       false,
+		"\"\" = 1\n":                  false,
+		"a-b_C9 = { x = 1 } # c\n":    false,
+		"a = not a TOML value\n":      false, // the value side is not parsed
+		"x = [\n  invalid input\n]\n": false, // inside a value, not a line
+	} {
+		_, err := Lines([]byte("version = 1\n" + in))
+		if (err != nil) != refused {
+			t.Errorf("Lines(%q) = %v; want refused %v", in, err, refused)
+		}
+		if refused && (err == nil || !strings.Contains(err.Error(), "line 2:")) {
+			t.Errorf("Lines(%q) = %v; want the error to name line 2", in, err)
+		}
 	}
 }

@@ -2,7 +2,10 @@
 // independent of where it came from.
 package pkgmeta
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 type Target struct {
 	// Distro belongs to the target, not to each package (D7): an image is
@@ -166,7 +169,18 @@ type SourcePackage struct {
 const SBOMLocation = "sbom"
 
 type Location struct {
-	Path        string
+	Path string
+	// EntryPath is where the package is inside the archive at Path's outer
+	// file, one element per nesting level, each the entry's name exactly as
+	// the archive at that level spells it: ["BOOT-INF/lib/x.jar"] for a
+	// library one level down. Nil for a package read from the file itself,
+	// and for anything that is not a nested archive. Path keeps the levels
+	// joined with "!" as it always has, and that string cannot be split back:
+	// "!" is a legal character in a zip entry's name, so a package in an
+	// entry named "a.jar!b.jar" and one in b.jar inside a.jar have one Path
+	// and two EntryPaths (D201, revised 2026-12-15). Everything that tells two
+	// installs apart by location reads it.
+	EntryPath   []string
 	LayerDigest string // empty outside image scans
 	// Install is where the package lives relative to Path when the two
 	// differ -- an npm alias's "node_modules/utility-alias" under the
@@ -187,6 +201,25 @@ type Location struct {
 	// directory says nothing about the files under it. Nil when no OS
 	// package lists the file, or outside an image scan.
 	OwnedBy *Owner
+}
+
+// EntrySpelling is EntryPath as one string no two EntryPaths share: each
+// level quoted as a Go string literal, the levels joined by "!", so
+// ["a.jar", "b.jar"] is `"a.jar"!"b.jar"` and ["a.jar!b.jar"] is
+// `"a.jar!b.jar"`. A quoted level holds no unescaped quote, which is what
+// makes the joined form readable back into its levels, and its escapes keep
+// a control character in an entry's name off a terminal. "" when EntryPath
+// is empty. The report's text renderers and SARIF print this spelling, and
+// the matcher's location key is built from it.
+func (l Location) EntrySpelling() string {
+	if len(l.EntryPath) == 0 {
+		return ""
+	}
+	parts := make([]string, len(l.EntryPath))
+	for i, e := range l.EntryPath {
+		parts[i] = strconv.Quote(e)
+	}
+	return strings.Join(parts, "!")
 }
 
 // Owner is an OS package named as a location's owner, by its database name

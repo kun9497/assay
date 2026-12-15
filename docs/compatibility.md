@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 41 |
+| `report` | `assay scan --output json` | `schemaVersion` | 42 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -237,6 +237,12 @@ it relied on:
   the same unit one array element per nesting level, each the entry's name as the archive at
   that level spells it. `entry` cannot be split back into its levels, because `!` is a legal
   character in an entry's name; read `entryPath` when the levels matter.
+- Schema 42 (additive): `locations[].entryPath`, on `findings[]`, `suppressed[]` and `packages[]`,
+  for a Maven package read from a nested Java archive: where it is inside the archive at
+  `path`'s outer file, one array element per nesting level, each the entry's name as the archive
+  at that level spells it. Absent for a package read from the archive file itself and on every
+  other location. `path` keeps its joined spelling, and an entry named `a.jar!b.jar` and `b.jar`
+  inside a nested `a.jar` share it: two findings that differ only in `entryPath` are two installs.
 
 ## The provenance sidecar, status.json and `db status`
 

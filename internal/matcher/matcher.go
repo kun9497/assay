@@ -2194,6 +2194,12 @@ func sortSkipped(ss []Skipped) {
 // on input order surviving unchanged. LayerDigest is included because image
 // scanning will populate it, and two copies of a package in different layers
 // are different findings.
+//
+// EntryPath is included because Path joins a nested archive's levels with a
+// character an entry's name may hold: a package in an entry named
+// "a.jar!b.jar" and one in b.jar inside a.jar share Path and are two installs
+// (D201, revised 2026-12-15). It is written only when set, as its quoted
+// spelling, so the key of every location without levels is the string it was.
 func locationKey(p pkgmeta.Package) string {
 	var b strings.Builder
 	for i, l := range p.Locations {
@@ -2205,6 +2211,10 @@ func locationKey(p pkgmeta.Package) string {
 		b.WriteString(l.LayerDigest)
 		b.WriteString("\x00")
 		b.WriteString(l.Install)
+		if len(l.EntryPath) > 0 {
+			b.WriteString("\x00")
+			b.WriteString(l.EntrySpelling())
+		}
 	}
 	return b.String()
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -68,12 +69,28 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 	// no package; read as empty they were a clean scan (Codex review of
 	// db37d0c3, N-META-1). A version 3 lockfile puts each target at the top
 	// level instead, a layout this reader does not read: refused with that
-	// reason rather than read as empty.
+	// reason rather than read as empty. The version is held whether or not
+	// the document also carries a dependencies object: a version 3 file with
+	// one had been read by the version 1 and 2 rules (review after db37d0c3).
+	if v := strings.TrimSpace(string(doc.Version)); v != "" && v != "null" && v != "1" && v != "2" {
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: lockfile version %s keeps its targets outside a dependencies object, a layout this reader does not read", path, v)
+	}
 	if doc.Dependencies == nil {
-		if v := strings.TrimSpace(string(doc.Version)); v != "" && v != "null" && v != "1" && v != "2" {
-			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: lockfile version %s keeps its targets outside a dependencies object, a layout this reader does not read", path, v)
-		}
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: the document has no dependencies object", path)
+	}
+	// Each framework is an object, `{}` when nothing resolved for it. A null
+	// one is not an empty framework, and encoding/json reads it into a nil
+	// map without an error: `{"net8.0":null}` had been a clean scan.
+	var frameworks struct {
+		Dependencies map[string]json.RawMessage `json:"dependencies"`
+	}
+	if err := json.Unmarshal(data, &frameworks); err != nil {
+		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	for _, fw := range sortedRaw(frameworks.Dependencies) {
+		if v := strings.TrimSpace(string(frameworks.Dependencies[fw])); !strings.HasPrefix(v, "{") {
+			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: framework %q is %s, not an object of packages", path, fw, v)
+		}
 	}
 	dependencies := *doc.Dependencies
 
@@ -97,6 +114,9 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		// targets, but must still be counted (and skipped) exactly once,
 		// not once per framework.
 		seenProject = map[string]bool{}
+		// seenInvalid dedupes an id no NuGet package can have, by its
+		// spelling, the way seenProject does a project reference.
+		seenInvalid = map[string]bool{}
 	)
 
 	// Frameworks in sorted order, then each framework's package names in
@@ -106,7 +126,21 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		for _, name := range sortedNames(dependencies[framework]) {
 			e := dependencies[framework][name]
 
-			if e.Resolved == "" {
+			if strings.ContainsFunc(name, unicode.IsSpace) {
+				// No NuGet id holds whitespace (PackageIdValidator:
+				// \w+([.-]\w+)*) and NuGet does not trim one, so a blank or
+				// padded id names no package: counted not evaluated, where
+				// it had been cataloged to match nothing (review after
+				// db37d0c3). Counted once, however many frameworks list it.
+				if seenInvalid[name] {
+					continue
+				}
+				seenInvalid[name] = true
+				stats.Components++
+				stats.SkippedNoVersion++
+				continue
+			}
+			if strings.TrimSpace(e.Resolved) == "" {
 				// A "Project" reference (or any other entry NuGet writes
 				// with no resolved version) names no released package.
 				// Counted, not dropped: a component silently discarded here
@@ -183,6 +217,15 @@ func sortedFrameworks(m map[string]map[string]entry) []string {
 }
 
 func sortedNames(m map[string]entry) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedRaw(m map[string]json.RawMessage) []string {
 	keys := make([]string, 0, len(m))
 	for k := range m {
 		keys = append(keys, k)
