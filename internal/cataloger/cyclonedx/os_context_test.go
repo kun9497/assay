@@ -237,3 +237,47 @@ func TestParse_SystemsAreTheOperatingSystemNodes(t *testing.T) {
 		t.Errorf("the subject's declaration and a top-level node: both %q, want two systems", sys["a"])
 	}
 }
+
+// Codex review of 3d4d7321 (2026-12-15). One name and version under two
+// operating-system declarations is two installs. Folded into one, the
+// listing that states an architecture gave it to both, and the other
+// system's records for every other CPU were dropped (a Wolfi zlib: 5
+// findings where the two systems alone read 10 and 5), and whether they
+// folded turned on where the application stood in the document.
+func TestParse_ListingsOfTwoSystemsAreNotFolded(t *testing.T) {
+	const os = `{"type":"operating-system","name":"wolfi","version":"20230201","components":[`
+	const bare = `{"type":"library","name":"zlib","version":"1.2.13-r0","purl":"pkg:apk/wolfi/zlib@1.2.13-r0?distro=wolfi-20230201"}`
+	const arm = `{"type":"library","name":"zlib","version":"1.2.13-r0","purl":"pkg:apk/wolfi/zlib@1.2.13-r0?distro=wolfi-20230201&arch=aarch64"}`
+	app := func(inner string) string {
+		return `{"type":"application","name":"qa","version":"1.0.0","purl":"pkg:npm/qa@1.0.0","components":[` + os + inner + `]}]}`
+	}
+	for name, tc := range map[string]struct {
+		doc  string
+		want int
+	}{
+		"the application at the top level": {`{"bomFormat":"CycloneDX","components":[` + os + bare + `]},` + app(arm) + `]}`, 2},
+		"the application as the subject":   {`{"bomFormat":"CycloneDX","metadata":{"component":` + app(arm) + `},"components":[` + os + bare + `]}]}`, 2},
+		"the bare listing in the subject":  {`{"bomFormat":"CycloneDX","metadata":{"component":` + app(bare) + `},"components":[` + os + arm + `]}]}`, 2},
+		// One system listed twice is still one package (syft lists a
+		// package under the subject and at the top level).
+		"one declaration, listed twice": {`{"bomFormat":"CycloneDX","metadata":{"component":{"type":"container","name":"img","components":[` + arm + `]}},"components":[{"type":"operating-system","name":"wolfi","version":"20230201"},` + bare + `]}`, 1},
+	} {
+		target, _, err := Parse(strings.NewReader(tc.doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var zlibs []pkgmeta.Package
+		for _, p := range target.Packages {
+			if p.Name == "zlib" {
+				zlibs = append(zlibs, p)
+			}
+		}
+		if len(zlibs) != tc.want {
+			t.Errorf("%s: %d zlib package(s), want %d: %+v", name, len(zlibs), tc.want, zlibs)
+			continue
+		}
+		if tc.want == 2 && (zlibs[0].System == zlibs[1].System || (zlibs[0].Arch == "") == (zlibs[1].Arch == "")) {
+			t.Errorf("%s: systems %q and %q, arches %q and %q; want two systems, one listing stating aarch64 and one stating none", name, zlibs[0].System, zlibs[1].System, zlibs[0].Arch, zlibs[1].Arch)
+		}
+	}
+}

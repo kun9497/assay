@@ -633,6 +633,19 @@ type pooledListing struct {
 // until the document's complete, architecture-specific records are known.
 func mergeDeduped(p pkgmeta.Package, base int, d *dedupe, target *pkgmeta.Target, stats *Stats) {
 	top := target.Packages[:base]
+	// A listing under one operating-system declaration and a listing of the
+	// same name and version under another are two installs, not one package
+	// listed twice (D195 revised). Folded, the one that states an
+	// architecture gave it to both, and the other system's records for
+	// every other CPU were dropped: a Wolfi zlib beside an aarch64 zlib of
+	// another system read 5 findings where the two alone read 10 and 5
+	// (Codex review of 3d4d7321, 2026-12-15).
+	if ofAnotherSystemOnly(top, p) {
+		target.Packages = append(target.Packages, p)
+		stats.Components++
+		stats.Cataloged++
+		return
+	}
 	if p.Arch == "" {
 		if twins := archTwins(top, p, d.keyed); len(twins) > 0 {
 			d.pooled = append(d.pooled, pooledListing{p: p, twin: twins[0]})
@@ -677,6 +690,26 @@ func mergeDeduped(p pkgmeta.Package, base int, d *dedupe, target *pkgmeta.Target
 	if kept.PURL != p.PURL {
 		kept.PURL = mergePURL(kept.PURL, p.PURL, kept.Ecosystem)
 	}
+}
+
+// ofAnotherSystemOnly reports whether pkgs lists p's name and version, and
+// every such listing sits under a declared system that is not p's. A
+// listing under no declaration may still be p's own, and folds as before.
+func ofAnotherSystemOnly(pkgs []pkgmeta.Package, p pkgmeta.Package) bool {
+	if p.System == "" {
+		return false
+	}
+	found := false
+	for _, q := range pkgs {
+		if !sameListing(q, p) {
+			continue
+		}
+		if q.System == "" || q.System == p.System {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // archTwins is every listing in pkgs that states an architecture and is
