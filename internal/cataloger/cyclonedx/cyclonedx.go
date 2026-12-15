@@ -1192,11 +1192,21 @@ func markContradiction(kept *pkgmeta.Package, what, a, b string) {
 
 func hasLocation(locs []pkgmeta.Location, loc pkgmeta.Location) bool {
 	for _, l := range locs {
-		if l == loc {
+		if sameLocation(l, loc) {
 			return true
 		}
 	}
 	return false
+}
+
+// sameLocation is the == two Locations had before EntryPath made the struct
+// incomparable: every field, OwnedBy by pointer as == compared it, and the
+// nesting levels element by element. No SBOM location carries levels today,
+// so leaving EntryPath out here is an equivalent mutation (verified); it is
+// compared so this stays the == it replaced.
+func sameLocation(a, b pkgmeta.Location) bool {
+	return a.Path == b.Path && a.LayerDigest == b.LayerDigest && a.Install == b.Install &&
+		a.OwnedBy == b.OwnedBy && slices.Equal(a.EntryPath, b.EntryPath)
 }
 
 // pseudoSubjectShape mirrors spdx.pseudoPackageShape for a subject that

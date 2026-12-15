@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 
@@ -492,13 +493,24 @@ func (p *parser) componentFrom(data []byte, location string, levels []string, en
 	}
 
 	p.stats.Cataloged++
+	// The levels go on the location beside the joined path, from the same
+	// list skip names an unidentified unit by: the joined path cannot be
+	// split back into them (D201, revised 2026-12-15). Nil for the archive's
+	// own package. A copy, as skip makes one: sharing levels is an equivalent
+	// mutation today (verified), because below allocates every list and
+	// nothing writes into one after it is made; the copy keeps that from
+	// resting on it.
+	loc := pkgmeta.Location{Path: location}
+	if len(levels) > 0 {
+		loc.EntryPath = append([]string(nil), levels...)
+	}
 	p.pkgs = append(p.pkgs, pkgmeta.Package{
 		Name:      groupID + ":" + artifactID,
 		Version:   version,
 		Type:      "maven",
 		Ecosystem: "Maven",
 		PURL:      "pkg:maven/" + groupID + "/" + artifactID + "@" + version,
-		Locations: []pkgmeta.Location{{Path: location}},
+		Locations: []pkgmeta.Location{loc},
 	})
 }
 
@@ -601,7 +613,13 @@ func lessPackage(a, b pkgmeta.Package) bool {
 	if a.Version != b.Version {
 		return a.Version < b.Version
 	}
-	return locationPath(a) < locationPath(b)
+	if pa, pb := locationPath(a), locationPath(b); pa != pb {
+		return pa < pb
+	}
+	// One path, two installs: an entry named "a.jar!b.jar" and b.jar inside
+	// a.jar. Their levels order them, so the list does not depend on the
+	// order the archive stored the two.
+	return slices.Compare(entryPath(a), entryPath(b)) < 0
 }
 
 func locationPath(p pkgmeta.Package) string {
@@ -609,4 +627,11 @@ func locationPath(p pkgmeta.Package) string {
 		return ""
 	}
 	return p.Locations[0].Path
+}
+
+func entryPath(p pkgmeta.Package) []string {
+	if len(p.Locations) == 0 {
+		return nil
+	}
+	return p.Locations[0].EntryPath
 }

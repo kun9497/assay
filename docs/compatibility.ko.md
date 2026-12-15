@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 41 |
+| `report` | `assay scan --output json` | `schemaVersion` | 42 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -209,6 +209,12 @@
   같은 단위를 중첩 단계마다 배열 원소 하나로 적으며, 각 원소는 그 단계의 아카이브가 적은 엔트리 이름
   그대로입니다. `!`는 엔트리 이름에 쓸 수 있는 문자라서 `entry`를 단계로 다시 나눌 수 없으므로, 단계가
   중요하면 `entryPath`를 읽으세요.
+- 스키마 42 (추가): `findings[]`, `suppressed[]`, `packages[]`의 `locations[].entryPath`는 중첩 Java
+  아카이브에서 읽은 Maven 패키지에만 있습니다. `path`의 바깥 파일인 아카이브 안에서 패키지가 있는 곳을
+  중첩 단계마다 배열 원소 하나로 적으며, 각 원소는 그 단계의 아카이브가 적은 엔트리 이름 그대로입니다.
+  아카이브 파일 자체에서 읽은 패키지와 그 밖의 모든 위치에는 없습니다. `path`는 이어 붙인 표기를 그대로
+  유지하므로 `a.jar!b.jar`라는 이름의 엔트리와 중첩된 `a.jar` 안의 `b.jar`는 같은 `path`를 가집니다.
+  `entryPath`만 다른 두 finding은 서로 다른 두 설치입니다.
 
 ## provenance sidecar, status.json, `db status`
 

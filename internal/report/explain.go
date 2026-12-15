@@ -322,8 +322,9 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 }
 
 // locationLines is one "location:" line per file a package was read from:
-// the path, and where the JSON report carries them the image layer, the
-// install path inside the file, and the OS package that owns the file.
+// the path, and where the JSON report carries them the nesting levels inside
+// an archive, the image layer, the install path inside the file, and the OS
+// package that owns the file.
 // An SBOM component's placeholder path is no file, and gets no line: it read
 // "location: sbom" before.
 func locationLines(ls []pkgmeta.Location) []string {
@@ -333,6 +334,12 @@ func locationLines(ls []pkgmeta.Location) []string {
 			continue
 		}
 		line := "location: " + l.Path
+		// The joined path reads alike for an entry named "a.jar!b.jar" and
+		// b.jar inside a.jar; the levels, quoted, do not (D201, revised
+		// 2026-12-15).
+		if s := l.EntrySpelling(); s != "" {
+			line += " (nested entries " + s + ")"
+		}
 		if l.Install != "" {
 			line += " (installed at " + l.Install + ")"
 		}
