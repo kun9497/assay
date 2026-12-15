@@ -469,12 +469,12 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		e := epochPart(p.Version)
 		if first, seen := epochOfName[named{scope(p), p.Name}]; !seen {
 			epochOfName[named{scope(p), p.Name}] = e
-		} else if first != e {
+		} else if !sameEpoch(first, e) {
 			otherOfName[named{scope(p), p.Name}] = e
 		}
 		if first, seen := epochOfBuild[build{scope(p), p.Name, p.Upstream}]; !seen {
 			epochOfBuild[build{scope(p), p.Name, p.Upstream}] = e
-		} else if first != e {
+		} else if !sameEpoch(first, e) {
 			otherOfBuild[build{scope(p), p.Name, p.Upstream}] = e
 		}
 		vr := pkgmeta.SourceRPMVersion(p.Upstream)
@@ -541,6 +541,22 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		}
 		p.Source.Version = vr
 	}
+}
+
+// sameEpoch compares two epochs as the numbers they are: an rpm that
+// writes no epoch has epoch 0, and an SBOM may spell one "0", "00" or "01".
+// Compared as text, a zlib listed as 0:1.2.11 beside one listed with no
+// epoch was "two epochs", its subpackage was not evaluated with a reason
+// reading "with epoch 0 and with epoch 0", and a finding main reported was
+// gone (branch review, 2026-12-15). An epoch that is no number is compared
+// as written.
+func sameEpoch(a, b string) bool {
+	ai, aerr := strconv.Atoi(epochWord(a))
+	bi, berr := strconv.Atoi(epochWord(b))
+	if aerr != nil || berr != nil {
+		return a == b
+	}
+	return ai == bi
 }
 
 // epochWord spells an epoch for a reason: "" is the epoch 0 an rpm writes

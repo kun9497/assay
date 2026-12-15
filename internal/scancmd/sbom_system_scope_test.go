@@ -115,3 +115,31 @@ func TestResolveSourceVersions_ScopedToTheSystem(t *testing.T) {
 		t.Errorf("perl-B: unevaluable %q, want the two epochs of perl named", pkgs[6].Unevaluable)
 	}
 }
+
+// Branch review, 2026-12-15. An epoch is a number: one system that lists
+// the main package with no epoch and with an explicit 0, or as 1 and as
+// 01, has stated one epoch, and its subpackage is judged as before.
+func TestRun_OneEpochSpelledTwoWaysIsOneEpoch(t *testing.T) {
+	db := vexDB(t, "Rocky Linux:8", vexAdv{"RLSA-2031:1", "CVE-2031-9301", "openssl", "1:1.1.1k-2.el8"})
+	lib0, lib1 := [3]string{"openssl-libs", "1.1.1k-1.el8", ""}, [3]string{"openssl-libs", "1.1.1k-1.el8", "1"}
+	for name, rows := range map[string][][3]string{
+		"none and 00":         {{"openssl", "1.1.1k-1.el8", ""}, {"openssl", "1.1.1k-1.el8", "00"}, lib0},
+		"0 in the version":    {{"openssl", "0:1.1.1k-1.el8", ""}, {"openssl", "1.1.1k-1.el8", ""}, lib0},
+		"1 and 01":            {{"openssl", "1.1.1k-1.el8", "1"}, {"openssl", "1.1.1k-1.el8", "01"}, lib1},
+		"01 and 1, lib first": {lib1, {"openssl", "1.1.1k-1.el8", "01"}, {"openssl", "1.1.1k-1.el8", "1"}},
+	} {
+		_, got, stderr := runSBOMJSON(t, db, writeSBOM(t, "cyclonedx", twoSystemsDoc(rows)))
+		var lib bool
+		for _, f := range got.Findings {
+			lib = lib || f.Package.Name == "openssl-libs"
+		}
+		for _, s := range got.Skipped {
+			if s.Package.Name == "openssl-libs" {
+				t.Errorf("%s: openssl-libs is not evaluated (%s); one epoch was stated", name, s.Reason)
+			}
+		}
+		if !lib {
+			t.Errorf("%s: no finding on openssl-libs, findings %+v (stderr: %s)", name, got.Findings, stderr)
+		}
+	}
+}
