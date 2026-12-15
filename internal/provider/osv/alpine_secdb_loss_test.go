@@ -54,6 +54,8 @@ func TestFetch_D190_AMalformedPackageEntryFailsTheBuild(t *testing.T) {
 			`packages[1] (libpng) version "1.6.59-r0": identifier 1 is null or blank`},
 		"an empty version key": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"":["CVE-2026-0008"]}}}]}`,
 			`packages[0] (croc) has a blank fixed version ""`},
+		"a padded name": {head + `"packages":[{"pkg":{"name":" croc","secfixes":{"1.0-r0":["CVE-2026-0008"]}}}]}`, "packages[0] has white space around its name"},
+		"a padded version key": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0 ":["CVE-2026-0008"]}}}]}`, "has white space around its fixed version"},
 		"a blank version key": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008"]," ":["CVE-2026-0009"]}}}]}`,
 			`packages[0] (croc) has a blank fixed version " "`},
 		// encoding/json keeps the last of a repeated key, so the real list

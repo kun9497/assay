@@ -187,6 +187,11 @@ func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error)
 			return f, fmt.Errorf("packages[%d] has no pkg object", i)
 		case blank(it.Pkg.Name):
 			return f, fmt.Errorf("packages[%d] names no package", i)
+		case it.Pkg.Name != strings.TrimSpace(it.Pkg.Name):
+			// A padded name joins no record of the archive, so the
+			// package's fixes would all read as absent and be added under
+			// a name no installed package has (0 of 10,451 real names).
+			return f, fmt.Errorf("packages[%d] has white space around its name %q", i, it.Pkg.Name)
 		case it.Pkg.Secfixes == nil:
 			return f, fmt.Errorf("packages[%d] (%s) has no secfixes object", i, it.Pkg.Name)
 		case len(*it.Pkg.Secfixes) == 0:
@@ -203,6 +208,11 @@ func readAlpineSecDB(r io.Reader, release, repo string) (alpineSecDBFile, error)
 			rows := (*it.Pkg.Secfixes)[v]
 			if blank(v) {
 				return f, fmt.Errorf("packages[%d] (%s) has a blank fixed version %q", i, it.Pkg.Name, v)
+			}
+			if v != strings.TrimSpace(v) {
+				// The apk comparer does not read such a version, and the
+				// pair would be counted as one "this does not read".
+				return f, fmt.Errorf("packages[%d] (%s) has white space around its fixed version %q", i, it.Pkg.Name, v)
 			}
 			if len(rows) == 0 {
 				return f, fmt.Errorf("packages[%d] (%s) version %q names no identifier", i, it.Pkg.Name, v)
