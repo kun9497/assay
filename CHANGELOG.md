@@ -69,7 +69,8 @@ All notable changes to this project are documented here. The format follows
   per nesting level, each the entry's name as the archive at that level spells it, present
   exactly when `entry` is. `entry` joins the levels with `!`, which an entry's name may hold:
   an entry named `a.jar!b.jar` and a `b.jar` inside a nested `a.jar` both read `a.jar!b.jar`.
-  `entry` is unchanged, and so are package locations, which keep the same ambiguity.
+  `entry` is unchanged. Package locations had the same ambiguity until schema 42 (Fixed,
+  below).
 - **A finding says when the fix it shows is not known to clear it (D197). JSON
   `schemaVersion` 40, additive.** The advised fix is now checked against every record of the
   vulnerability, by the range test that judged the installed version. Where another record,
@@ -391,6 +392,65 @@ All notable changes to this project are documented here. The format follows
 - Docs: the README's `--list-all-pkgs` example is the CI command with the flag added, so its
   gates stay; the comparison and operating-envelope pages give the differential's current 30
   targets, 22 with trivy. (D201)
+- **Fixes from the Codex review of 3d4d7321. Several can turn a scan that was exit 0 into exit 2
+  under `--fail-on-incomplete`:** a blank or padded Composer, npm or NuGet name, a version of
+  blanks alone, a TOML lockfile line that is no assignment, an empty `poetry.lock` with no
+  `[metadata]`, a null `Pipfile.lock` category or `packages.lock.json` framework, a NuGet
+  version 3 lock, a deps.json whose runtime target is not placed, and an SBOM that states one
+  rpm source's epoch two ways. Each bullet below names its own.
+- **An rpm in an SBOM takes its source's epoch from its own system (D195 revised).** Two Rocky 8
+  systems in one SBOM shared one ecosystem key, and an openssl of epoch 2 on one lent its epoch
+  to the other's openssl-libs, or took the other's, by listing order: 36 findings and exit 1 one
+  way, 1 finding and exit 0 the other, where the systems alone read 24 and 0. Both orders now
+  read 24. Where one system lists a source's main package, or one name, at two epochs, the
+  package that would borrow the epoch is not evaluated, both epochs in its reason (exit 2 under
+  `--fail-on-incomplete`). Epochs are compared as numbers: no epoch, `0` and `00` are one. An
+  image's rpmdb is unchanged.
+- A CycloneDX listing under one operating-system declaration is no longer folded into a listing
+  of the same name and version under another (D195 revised). Folded, the listing that stated an
+  architecture gave it to both: a Wolfi zlib read 5 findings with the application as the
+  document's subject and 15 with it at the top level. Both read 15. One image listed twice, as
+  syft and trivy write it, is still one package.
+- SPDX: a package refused for its format (D198) shows the purl that was refused, and its type,
+  whichever purl of the package was written first. With the other purl first the report had
+  named that one beside a reason about the refused one. No count or exit code changes.
+- `db build` refuses an Alpine secdb file whose package name, version key or identifier is null,
+  blank or has white space around it, naming the file and `ALPINE_SECDB_ENABLE=0` (D190
+  revised). A null or blank identifier had built green with the package still counted, so the
+  publish guard did not move while v3.25's community file lost 125 of its 198 supplement rows
+  (192 supplement records to 142). None of the 47 files of 2026-12-14 holds one. A file that
+  keeps its packages and loses some of their fixes outright is still not seen.
+- `db build` trims the Photon (`cve_id`, `pkg`, `res_ver`, `status`) and Amazon Linux (update id)
+  fields its release check reads, as Azure Linux's `<evr>` already was (D199 revised). A padded
+  `8.0.2-1.ph3 ` or ` ALAS2023-...` of another release had been stored under the URL's release;
+  it is refused now. No live row carries such white space, so today's database is unchanged.
+- **A lockfile that is not what its tool writes is no longer read as a clean one (D200 revised).
+  Exit 0 can become exit 2 under `--fail-on-incomplete`.**
+  - A line in `poetry.lock`, `Cargo.lock` or `uv.lock` that is neither a table header nor
+    `key = value` makes the file unread: `package = []` followed by `invalid input` had been an
+    empty `poetry.lock`, exit 0.
+  - A `poetry.lock` with no `[[package]]` must carry the `[metadata]` `lock-version` Poetry
+    always writes; `package = []` alone is unread. One written with a tab inside the brackets
+    is read as empty now (exit 2 to 0).
+  - A `Pipfile.lock` category that is `null`, a `packages.lock.json` framework that is `null`,
+    and a NuGet version 3 `packages.lock.json` that also carries `dependencies` are unread. The
+    version 3 lock with a package had been read with one finding, exit 1.
+  - A deps.json whose `runtimeTarget` is missing or names a target the document does not hold
+    has every target held against `libraries`; a deployed library none lists counts once not
+    evaluated, where it had been passed over, exit 0.
+- **A blank or padded name or version is judged by its format (D200 revised).** A Composer, npm
+  or NuGet name of spaces, or padded with them, had been cataloged and matched nothing, exit 0;
+  it is counted not evaluated (exit 2 under `--fail-on-incomplete`). A padded Composer or npm
+  version is read as the trimmed one, as those tools read it: an npm `lodash` at ` 4.17.20 `
+  went from ten incomplete checks to four findings. A version of blanks alone is no version in
+  every reader, an apk record's included. Other formats keep a padded name or version as written.
+- **A package in a nested Java archive names its nesting levels: `locations[].entryPath`, JSON
+  `schemaVersion` 42, additive (D201 revised).** An entry named `a.jar!b.jar` and `b.jar`
+  inside a nested `a.jar` had one location string: two byte-identical findings, one SARIF
+  fingerprint and identical `--explain` lines. `path` is unchanged. The matcher's location key,
+  SARIF (`logicalLocations`, and a new fingerprint only for results that had collided) and
+  `--explain` (`(nested entries ...)`) read the levels. No exit code changes; a location outside
+  a nested archive, and every fingerprint that had not collided, is unchanged.
 
 ### Security
 

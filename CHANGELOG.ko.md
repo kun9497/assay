@@ -64,8 +64,8 @@
   `schemaVersion` 41, 추가적 변경.** `unidentifiedArchives[].entryPath`는 항목을 중첩 단계마다 요소
   하나로 담으며, 각 요소는 그 단계의 아카이브가 적은 항목 이름입니다. `entry`가 있을 때에만 있습니다.
   `entry`는 단계를 `!`로 이어 붙이는데 항목 이름에도 이 문자가 들어갈 수 있어서, `a.jar!b.jar`라는
-  이름의 항목과 중첩된 `a.jar` 안의 `b.jar`가 둘 다 `a.jar!b.jar`로 읽혔습니다. `entry`는 바뀌지 않으며,
-  같은 모호함을 지닌 패키지 위치도 바뀌지 않습니다.
+  이름의 항목과 중첩된 `a.jar` 안의 `b.jar`가 둘 다 `a.jar!b.jar`로 읽혔습니다. `entry`는 바뀌지 않습니다.
+  패키지 위치는 스키마 42까지 같은 모호함을 지녔습니다(아래 Fixed).
 - **finding은 보여 주는 수정이 해소한다고 알려지지 않았을 때 그렇게 말합니다(D197). JSON
   `schemaVersion` 40, 추가적 변경.** 안내되는 수정은 이제 취약점의 모든 레코드에 대해, 설치된 버전을 판정한
   범위 판정으로 검사됩니다. 다른 레코드나 같은 레코드의 다른 범위가 보여 준 버전을 여전히 보고하면 finding은 `fixUnverified: true`를
@@ -370,6 +370,57 @@
     fingerprint, `suppressions` 객체는 바뀌지 않습니다.
 - 문서: README의 `--list-all-pkgs` 예시는 CI 명령에 플래그를 더한 것이므로 게이트가 남습니다. 비교
   페이지와 운영 범위 페이지는 차등 비교의 현재 대상 30개, 그중 trivy 22개를 적습니다. (D201)
+- **3d4d7321에 대한 Codex 리뷰의 수정. 몇 가지는 exit 0이던 스캔을 `--fail-on-incomplete`에서 exit 2로
+  바꿀 수 있습니다:** 비었거나 공백이 붙은 Composer, npm, NuGet 이름, 공백뿐인 버전, 대입이 아닌 TOML
+  lockfile 줄, `[metadata]`가 없는 빈 `poetry.lock`, null인 `Pipfile.lock` 카테고리나 `packages.lock.json`
+  프레임워크, NuGet 버전 3 lock, runtime 대상의 자리가 정해지지 않은 deps.json, 그리고 rpm 소스 하나의
+  epoch를 두 가지로 밝히는 SBOM입니다. 아래 각 항목이 자기 것을 밝힙니다.
+- **SBOM의 rpm은 자기 시스템에서 소스의 epoch를 가져옵니다(D195 개정).** SBOM 하나에 든 Rocky 8 시스템
+  둘이 ecosystem 키 하나를 함께 썼고, 한쪽의 epoch 2 openssl이 나열 순서에 따라 다른 쪽 openssl-libs에
+  epoch를 빌려주거나 다른 쪽의 것을 가져갔습니다. 한 순서로는 finding 36개에 exit 1, 다른 순서로는 1개에
+  exit 0이었고, 시스템을 따로 읽으면 24개와 0개입니다. 이제 두 순서 모두 24개입니다. 한 시스템이 소스의
+  주 패키지나 한 이름을 epoch 둘로 나열하면, epoch를 빌려 올 패키지는 두 epoch를 이유에 담아 평가하지
+  않습니다(`--fail-on-incomplete`에서 exit 2). epoch는 수로 비교합니다. epoch 없음, `0`, `00`은 하나입니다.
+  이미지의 rpmdb는 바뀌지 않습니다.
+- 한 운영체제 선언 아래의 CycloneDX 항목을 다른 선언 아래 같은 이름과 버전의 항목에 더는 접지 않습니다(D195
+  개정). 접으면 아키텍처를 밝힌 항목이 그것을 둘 모두에 주었습니다. Wolfi zlib은 애플리케이션이 문서의
+  subject일 때 finding 5개, 최상위에 있을 때 15개였습니다. 이제 둘 다 15개입니다. syft와 trivy가 쓰는
+  것처럼 두 번 나열된 이미지 하나는 여전히 패키지 하나입니다.
+- SPDX: 형식 때문에 거부된 패키지(D198)는 그 패키지의 어느 purl이 먼저 적혔든 거부된 purl과 그 유형을
+  보여 줍니다. 다른 purl이 먼저 오면 보고서는 거부된 purl에 관한 이유 옆에 그 다른 purl을 적었습니다.
+  개수와 종료 코드는 바뀌지 않습니다.
+- `db build`는 패키지 이름, 버전 키, 식별자가 null이거나 비었거나 앞뒤에 공백이 있는 Alpine secdb 파일을
+  거부하며, 파일과 `ALPINE_SECDB_ENABLE=0`을 이름 댑니다(D190 개정). null이거나 빈 식별자는 패키지를 센
+  채로 문제없이 빌드되었으므로, v3.25 community 파일이 보충 행 198개 중 125개를 잃는 동안(보충 레코드
+  192개에서 142개) 게시 가드는 움직이지 않았습니다. 2026-12-14의 파일 47개에는 그런 것이 없습니다. 패키지는
+  그대로 둔 채 그 수정 일부를 통째로 잃는 파일은 여전히 보지 못합니다.
+- `db build`는 릴리스 검사가 읽는 Photon(`cve_id`, `pkg`, `res_ver`, `status`)과 Amazon Linux(업데이트 id)
+  필드를 잘라 냅니다. Azure Linux의 `<evr>`는 이미 그랬습니다(D199 개정). 다른 릴리스의 공백 붙은
+  `8.0.2-1.ph3 `나 ` ALAS2023-...`는 URL의 릴리스 아래 저장되었고 이제는 거부됩니다. 실제 행에는 그런
+  공백이 없으므로 오늘의 데이터베이스는 바뀌지 않습니다.
+- **그 도구가 쓰는 것이 아닌 lockfile은 더는 깨끗한 것으로 읽지 않습니다(D200 개정).
+  `--fail-on-incomplete`에서 exit 0이 exit 2가 될 수 있습니다.**
+  - `poetry.lock`, `Cargo.lock`, `uv.lock`에서 테이블 헤더도 `key = value`도 아닌 줄은 파일을 읽지 않음으로
+    만듭니다. `package = []` 뒤에 `invalid input`이 오는 파일은 빈 `poetry.lock`이고 exit 0이었습니다.
+  - `[[package]]`가 없는 `poetry.lock`은 Poetry가 늘 쓰는 `[metadata]` `lock-version`을 지녀야 하며,
+    `package = []`만 있는 것은 읽지 않습니다. 괄호 안에 탭을 넣어 쓴 것은 이제 빈 것으로 읽습니다(exit 2에서
+    0).
+  - `null`인 `Pipfile.lock` 카테고리, `null`인 `packages.lock.json` 프레임워크, `dependencies`도 지닌 NuGet
+    버전 3 `packages.lock.json`은 읽지 않습니다. 패키지가 든 버전 3 lock은 finding 하나로 읽혀 exit 1이었습니다.
+  - `runtimeTarget`이 없거나 문서에 없는 대상을 가리키는 deps.json은 모든 대상을 `libraries`와 대조합니다.
+    어느 것도 나열하지 않는 배포된 라이브러리는 평가하지 않은 것으로 한 번 셉니다. 전에는 넘어가 exit 0이었습니다.
+- **비었거나 공백이 붙은 이름과 버전은 그 형식으로 판정합니다(D200 개정).** 공백뿐이거나 앞뒤에 공백이
+  붙은 Composer, npm, NuGet 이름은 카탈로그되어 아무것과도 맞지 않았고 exit 0이었습니다. 이제 평가하지 않은
+  것으로 셉니다(`--fail-on-incomplete`에서 exit 2). 공백이 붙은 Composer나 npm 버전은 그 도구들이 읽듯 잘라
+  낸 버전으로 읽습니다. ` 4.17.20 `의 npm `lodash`는 불완전 검사 10개에서 finding 4개가 되었습니다. 공백뿐인
+  버전은 apk 레코드를 포함해 모든 리더에서 버전이 없는 것입니다. 다른 형식은 공백이 붙은 이름이나 버전을
+  적힌 대로 둡니다.
+- **중첩 Java 아카이브 안의 패키지는 중첩 단계를 이름 댑니다: `locations[].entryPath`, JSON
+  `schemaVersion` 42, 추가적 변경(D201 개정).** `a.jar!b.jar`라는 이름의 항목과 중첩된 `a.jar` 안의
+  `b.jar`는 위치 문자열 하나를 가졌습니다. 바이트까지 같은 finding 둘, SARIF fingerprint 하나, 같은
+  `--explain` 줄이었습니다. `path`는 바뀌지 않습니다. 매처의 위치 키, SARIF(`logicalLocations`, 그리고
+  충돌하던 결과에만 새 fingerprint), `--explain`(`(nested entries ...)`)이 단계를 읽습니다. 종료 코드는
+  바뀌지 않습니다. 중첩 아카이브 밖의 위치와 충돌하지 않았던 fingerprint는 모두 그대로입니다.
 
 ### Security
 

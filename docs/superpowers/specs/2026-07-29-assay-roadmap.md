@@ -11698,6 +11698,33 @@ the operator publishes with `--force`; the published record then no longer holds
 and they are not compared again. A file that keeps naming its packages and loses part of their
 fixes is not seen. The tolerance is one constant for both uses.
 
+**Revised 2026-12-15 (Codex review of 3d4d7321): a secdb name, version key or identifier that is
+null, blank or padded fails the build.** The revision above held an element to a name, a
+`secfixes` object and an identifier list for each version, and not the values in them. A null
+identifier decodes to an empty string, and it, a blank identifier and a blank version key each
+built green with the package still counted. Replaying the 2026-12-14 data with one of them in
+v3.25's community file, the per-file record `db push` holds did not move (523 packages) while
+the file lost 125 of its 198 supplement rows, 192 supplement records to 142, and the push guard
+passed it. A name or a version with white space around it is the same loss by another road: a
+padded name joins no record of the archive, so every fix of the package would read as absent
+and be added under a name no installed package has, and a padded version is one the apk
+comparer does not read. Each is now refused, the file named with `ALPINE_SECDB_ENABLE=0`, as
+the other entry shapes are; versions are checked in key order, so the first one reported is the
+same on every run. The census of the 47 files of 2026-12-14: 10,451 names, 42,038 version keys
+and 124,415 identifier rows, none null, blank or padded. What still builds: the version "0"
+(489 keys), several identifiers to a row (5,513 rows), notes in parentheses (74 rows) and rows
+that name no CVE (767); the reader takes the CVEs among them as before.
+
+Still not seen: a file that keeps naming its packages and loses fixes outright, versions or
+rows removed rather than blanked, which the package count does not move. A per-file count of
+the packages that name at least one CVE fix was measured as a further guard. Across a week of
+real changes to four files (v3.19 and v3.25, main and community) no count fell, and a simulated
+trim of a file's one or three longest histories, as secdb trimmed dotnet11-runtime, took 2.11%
+to 18.38% of its fix pairs and at most 0.39% of those packages. It is proposed and not built,
+and it would see a package that loses every CVE fix, not one that loses some
+(`docs/deferred-decisions.md`). Test: `TestFetch_D190_TheIdentifierShapesSecDBWritesBuild`, with
+the null, blank and padded rows in `alpine_secdb_loss_test.go`.
+
 ### D191 — an image scan names the language runtimes no OS package installed
 
 **Decision (2026-12-11, the owner's: disclose only, for now).** An image scan lists the
@@ -12103,6 +12130,42 @@ every other-system row differed in all three. The text said an older binary does
 the defect, which is true only from v0.20.0, and described the affected inputs as mixed
 ones only.
 
+**Revised 2026-12-15 (Codex review of 3d4d7321): an rpm's source epoch is resolved inside its
+own system.** The system this decision names now also scopes the epoch pass D153 runs over an
+SBOM's rpms (`rpmdb.ResolveSourceVersions`), which had been keyed by the ecosystem key alone. Two
+Rocky 8 systems in one SBOM share `Rocky Linux:8`, and an openssl of epoch 2 on one lent its
+epoch to the other's openssl-libs, or took the other's, by which was listed first: on the
+published database 36 findings and exit 1 in one order, 1 finding and exit 0 in the other, where
+the two systems scanned alone read 24 and 0. Every step of the pass (the source's own listing
+from the same SOURCERPM, the epoch most of its siblings carry, a package of the source's name)
+now looks only inside the package's scope, the ecosystem key and `pkgmeta.Package.System`; the
+packages of no known system (`SystemUnknown`) are one scope, since nothing separates them. Both
+orders read 24, exit 1. Where one scope lists the main package of one SOURCERPM, or (the third
+step) one name, at two epochs, no listing is preferred by order: the package that would borrow
+the epoch is not evaluated, with both epochs in its reason, and a main package uses its own
+epoch. Epochs are compared as the numbers they are: no epoch, `0` and `00` are one epoch, `1`
+and `01` another. The first build compared the text, and the branch review found a zlib listed
+as `0:1.2.11` beside one listed with no epoch read as two epochs, its subpackage not evaluated
+and a finding the main package reported lost. What stays: an image's rpmdb is one system, and 8
+real rpm images scan identically; an epoch that is no number is compared as written. A scan
+whose SBOM states one source's epoch two ways can newly exit 2 under `--fail-on-incomplete`.
+Tests: `TestRun_AnotherSystemsEpochDoesNotReachThisSystemsSource`,
+`TestRun_ASourceEpochStatedTwoWaysIsNotChosenByOrder`, `TestRun_OneEpochSpelledTwoWaysIsOneEpoch`
+and `TestResolveSourceVersions_ScopedToTheSystem`.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): listings of one name and version under two
+systems are two installs.** The CycloneDX reader folds a package a document lists twice into one
+(`mergeDeduped`), and it folded a subject listing into a top-level listing of the same name and
+version even where the top-level one was declared under another system. The listing that stated
+an architecture then gave it to both, and the other system's records for every other CPU were
+dropped: a Wolfi zlib read 5 findings with the application as the document's subject and 15 with
+it at the top level, where the two systems alone read 10 and 5. A listing whose name and version
+the top level lists only under another declared system (`ofAnotherSystemOnly`) is now kept as a
+package of its own; a top-level listing under no declaration, or under the same one, may still be
+the same install and folds as before. Both shapes read 15. One image listed twice, in the shapes
+syft and trivy write, is still one package. Not built, as above: separate systems stated only
+through `dependencies[]`. Test: `TestParse_ListingsOfTwoSystemsAreNotFolded`.
+
 ### D196 — the report names each Java archive it could not identify, and why
 
 **Decision (2026-12-14, the user's, on the Codex review).** An archive with no Maven identity
@@ -12373,7 +12436,8 @@ so a namespace mismatch alone is not a contradiction. Options, none taken here: 
 D83 as it is; (b) report not evaluated when the purl's own `distro` qualifier resolves to a
 key of another family and the two families are not in one stated lineage group; (c) key
 such a package by its own qualifier. (b) needs the lineage groups written down and measured
-against real SBOMs first.
+against real SBOMs first. A candidate rule and its measurements exist on an unmerged branch;
+the policy is undecided.
 
 **Tests.** `TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution` drives the scan
 over four formats by four kinds of distribution, stated by an operating-system component
@@ -12381,6 +12445,16 @@ and by the qualifier, in CycloneDX and SPDX, under both strict gates and none;
 `TestRun_D198_WhatIsNotAConflict` holds the three cases above. Nine mutations, all caught.
 One existing fixture placed a deb under Azure Linux to test operating-system ids; it now
 uses the format its distribution uses.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): the purl shown with a refusal is the purl that
+was refused.** When the SPDX reader folds a purl refused for its format with another purl of the
+same package (above), the refusal was kept in either order and the purl was whichever came
+first: with the bare purl written first, the report named that one beside a reason about the
+other. `mergePURLEvidence` now carries the refused purl and its type with the refusal, so the
+listing reads the same in either order, and the same when the other purl is of another type (an
+rpm purl beside the refused deb, a row the branch review added). The package stays refused as
+before; no count or exit code moves. Test: `TestParse_D198_ARefusedPurlStaysRefusedWhenFolded`,
+now in four orders.
 
 ### D199 — a provider's document is held to the release its URL was configured for
 
@@ -12454,6 +12528,26 @@ defect's shape now state their own release: a Photon 5.0 file's BDSA row read `.
 four Azure Linux documents served at both URLs read `.azl3`. Twenty-three mutations, all
 caught; two survived the first round (Photon's Not Affected rows read, Amazon's empty id not
 skipped) and were closed by rows added to the tests.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): white space around a field does not hide the
+release it names.** The checks above read each field as written. A Photon `res_ver` of
+`8.0.2-1.ph3 ` ends in no `.phN`, and an ALAS id ` ALAS2023-2026-2126` starts with no namespace,
+so a row or an update of another release was counted untagged or unnamespaced and stored under
+the URL's release: the Photon version as one the rpm comparer refuses ("embedded whitespace"),
+the Amazon id with its padding as its own. Each field the release check and the conversion read
+is now trimmed once, before both: Photon's `cve_id`, `pkg`, `res_ver` and `status`
+(`trimRows`), and Amazon's update id (`trimIDs`), as Azure Linux's `<evr>` already was. A padded
+tag of another release is refused; a padded value of the file's own release is stored as the
+unpadded one is. No real row carries any: in the live copies of 2026-12-14 none of Photon's
+333,981 rows has surrounding white space in those four fields, none of Amazon's 7,618 update
+ids, and none of Azure Linux's 16,641 advisory ids or 16,837
+`<evr>` values. What is stored from today's feeds is unchanged. Not built: Amazon's package
+attributes (name, epoch, version, release) are still read as written; none of the 142,669
+carries white space today. Tests:
+`TestFetch_WhiteSpaceAroundAFieldDoesNotHideAnotherMajorsTag` (Photon),
+`TestFetch_WhiteSpaceAroundAnIDDoesNotHideAnotherReleasesNamespace` (Amazon Linux) and
+`TestFetch_WhiteSpaceAroundAnEVRDoesNotHideAnotherReleasesTag` (Azure Linux, which holds the
+trim it already had).
 
 ### D200 — a manifest no tool writes is not read as an empty one, and an entry that names nothing is counted
 
@@ -12550,7 +12644,9 @@ file is unread.
 
 **Not built.** NuGet's version 3 `packages.lock.json`, which NuGet.Client's development line
 writes with each target at the top level: on db37d0c3 such a file with a real package scanned
-clean, exit 0, and it is now refused with its own reason rather than read.
+clean, exit 0, and it is now refused with its own reason rather than read. That held only for a
+version 3 file with no `dependencies` object: one that also carried `dependencies` was still read
+by the version 1 and 2 rules until the revision of 2026-12-15 below.
 
 **Tests.** `TestRun_ADeployedLibraryOfNoKnownTypeIsCounted`,
 `TestRun_AComposerEntryNamingNoPackageIsCounted` (image and directory),
@@ -12566,6 +12662,72 @@ caught; four survived the first round (nugetlock's version 3 reason, a `Pipfile.
 test that holds them. Six more, after the review of this branch, are caught too: the `[root]`
 check disabled, and the stderr line's call, its names, its escaping, its cap of ten and its
 remainder each removed.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): a line TOML cannot hold is unread, and an empty
+`poetry.lock` needs the `[metadata]` Poetry writes.** The rule above read `package = []` followed
+by `invalid input` as an empty `poetry.lock`, exit 0: every TOML reader here passed over a
+table-level line it did not read. `tomlblock.Lines` now refuses a line that is neither a table
+header nor `key = value`: no `=` outside a quoted key, an empty or malformed bare key part, or no
+value. That closes the same hole in `Cargo.lock` and `uv.lock`. A `poetry.lock` with no
+`[[package]]` must also carry a `[metadata]` table holding `lock-version`. Poetry writes the
+package array first and `[metadata]` (lock-version, python-versions, content-hash) after it
+(`Locker._compute_lock_data`), and refuses a lock with no metadata or no lock-version in it
+(`Locker._get_lock_data`, `poetry/packages/locker.py`, read 2026-12-15), so `package = []` alone
+is a lock cut off after its first line. The empty array is compared with tabs removed as well as
+spaces: one written with a tab inside the brackets had been refused and now reads as empty, exit
+2 to 0. Measured: `package = []` alone, with no lock-version, or followed by a stray line, exit 0
+to 2 with one `unread[]` entry; a `Cargo.lock` or `uv.lock` with a stray line, 0 to 2; a
+`poetry.lock` whose stray line follows a real package, 0 with four findings to 2. Six real
+lockfiles (the `poetry.lock` of httpie and of Poetry, the `uv.lock` of pydantic and of uv, the
+`Cargo.lock` of ripgrep and of ruff) read the same packages, findings and exit codes. What stays:
+a malformed value after a well-formed key (`x = not toml`) is not refused, since telling it
+apart is a TOML value parser `tomlblock` does not try to be; no reader takes a field from such a
+line, each reading only quoted scalars. Tests: `TestLines_ALineThatIsNoAssignmentIsRefused` and
+`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): a blank or padded name or version is judged by
+its format.** A Composer, npm or NuGet name of spaces, or padded with them, was cataloged and
+matched nothing: 0 findings, exit 0, where the clean twin is exit 1. None of the three tools
+trims a name and none of the three ecosystems allows white space in one (Composer's vendor/name
+of `[a-z0-9_.-]`, validate-npm-package-name, NuGet's `PackageIdValidator`), so such a name is
+counted not evaluated, as a missing name already was; `packages.lock.json` counts one such id
+once however many frameworks list it. Composer (`VersionParser::normalize`) and node-semver trim
+a version, so a padded version in those two is read as the trimmed one, purl included: an npm
+`lodash` at ` 4.17.20 ` went from ten incomplete checks, exit 2, to four findings, exit 1. A
+version of blanks alone is no version in every reader: the OS-record skip above (apk `V:`
+followed by spaces, exit 0 to 2), and `SkippedNoVersion` in Composer, npm installed and lock,
+NuGet lock and deps.json, Cargo and uv, poetry, Pipfile.lock names, gem lock and gemspec, yarn
+v1 and berry, pnpm, go.mod, Bitnami legacy components, CycloneDX and SPDX. A blank Composer or npm
+version that had been fifteen or ten incomplete checks is one package not evaluated. What stays:
+in the other formats a padded name or version is kept as written, and how each one's lookup and
+comparer take it was not measured (`docs/deferred-decisions.md`). Tests:
+`TestRun_ABlankOrPaddedNameOrVersionIsJudgedByItsFormat`,
+`TestRun_AnOSRecordWithABlankVersionIsOneSkip`, `TestRun_ABlankNameOrVersionIsNoneInEveryReader`,
+`TestRun_ABlankNameOrVersionIsNoneInImagesAndSBOMs`, `TestRun_ABlankBitnamiOrSPDXVersionIsNone`
+and `TestRun_AStandalonePackageJSONIsJudgedByNpmsRules`.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): an unplaced deps.json target, a null category or
+framework and a version 3 lock are not read as empty.** deps.json: with `runtimeTarget` missing,
+or naming a target the document does not hold, a library some target deploys and `libraries`
+does not list was passed over, exit 0. No target is guessed now: every target's deployed keys are
+held against `libraries`, each key counted once not evaluated; a placed runtime target is held
+alone, as before. Pipfile.lock: a category that is explicitly `null` is not an empty one, and the
+file is unread; beside an object in the other category it had been read as empty, and
+`pipfilelock`'s `TestParse_EitherCategoryMakesALock`, whose `{"default":null,"develop":{}}` row
+asserted the defect, now expects the refusal. packages.lock.json: the version is held whether or
+not the document also carries `dependencies`, so a version 3 lock is unread with its own reason,
+as the table above states; one with `dependencies` and a real package had been read by the
+version 1 and 2 rules, one finding and exit 1, now exit 2. A framework that is `null`
+(`{"net8.0":null}`) is unread, not empty. Measured: each of these shapes went from exit 0 (1 for
+the version 3 lock with a package) to 2; a missing `default` beside an object `develop`, an empty
+or compile-only target, a null target and a target the document places or whose library
+`libraries` lists are unchanged. Of 104 earlier targets (OCI layouts and the crafted directories
+of the previous review) scanned with both binaries, the 12 that changed are crafted shapes named
+in these three paragraphs. Each of the three revisions can turn a scan that was exit 0 into
+exit 2 under `--fail-on-incomplete`; the two shapes that move the other way are a padded Composer
+or npm version, now read, and the empty `poetry.lock` with a tab in its array. Tests:
+`TestRun_ADeployedLibraryNoTargetPlacesIsCounted` and
+`TestRun_ANullCategoryOrAVersion3LockIsNotRead`.
 
 ### D201 — the renderers state what the JSON states
 
@@ -12644,10 +12806,12 @@ unidentified entry or a repeated row.
 `archive.jar!nested.jar`) are unchanged. The table's columns, and the table and SARIF
 unidentified lines, which still print the joined `entry`. SARIF's summary notification.
 
-**Not built.** A structured nesting form for package locations. The same ambiguity remains
+**Not built.** A structured nesting form for package locations (built in the revision of
+2026-12-15 below). The same ambiguity remains
 there: a Maven package in an entry named `a.jar!b.jar` and one in `b.jar` inside `a.jar` carry
-one location string, which the matcher's location key, VEX path scoping and SARIF's location
-all read, so the two installs may be treated as one. A fix needs the levels on
+one location string, which the matcher's location key and SARIF's location read (no waiver
+names a location path; "VEX path scoping", written here at first, reads none), so the two
+installs may be treated as one. A fix needs the levels on
 `pkgmeta.Location`, through the stream reader's JSON hand-off, the matcher's key, the JSON
 report and SARIF: a second schema change. Also not built: a suppressed count in SARIF's summary
 notification, which the table's summary line carries; and the D108 cross-mapped and D110 frozen
@@ -12664,6 +12828,36 @@ and one true equivalent (`below` appending in place: the walk is depth-first and
 the levels it records), said so in the code. Only the `schemaVersion` pins changed among
 existing expectations, 40 to 41, and the golden file, and the expected wording of the repeated-row
 note.
+
+**Revised 2026-12-15 (Codex review of 3d4d7321): a package location names its nesting levels
+(`locations[].entryPath`, JSON schema 42, additive).** The package-location case under "Not
+built" above is built. A Maven package in an entry named `a.jar!b.jar` and one in `b.jar` inside
+a nested `a.jar` had one location string: two byte-identical findings, one SARIF fingerprint and
+identical `--explain` lines. The jar reader now puts the levels it already carries on
+`pkgmeta.Location.EntryPath`, one element per level, each the entry's name as the archive at
+that level spells it; it is nil for the archive's own package and for every location that is not
+a nested archive, and `path` keeps its joined spelling. The JSON report writes the levels as
+`locations[].entryPath` on `findings[]`, `suppressed[]` and `packages[]`. The matcher's location
+key appends them, each level quoted (`Location.EntrySpelling`: `"a.jar"!"b.jar"` against
+`"a.jar!b.jar"`), only for a location that has them, so every other key is the string it was.
+SARIF gives a nested package's result a `logicalLocations` entry, the innermost level as `name`
+and every level quoted as `fullyQualifiedName`, and rehashes a fingerprint only where two results
+shared a rule and a fingerprint and differ in their levels: every other fingerprint, nested or
+not, is unchanged. `--explain` adds `(nested entries ...)` to a nested package's `location:`
+line. Two installs at one path are ordered by their levels, so the order no longer depends on
+the order the archive stored them. Measured on jar, directory and OCI inputs: the colliding pair
+went from one distinct finding and one fingerprint to two of each, exit codes unchanged, and a
+control of two different nestings kept its two fingerprints. 82 OCI layouts from earlier review
+sets scanned to JSON, the table and SARIF with both binaries hold no nested package location:
+no fingerprint, exit code, stderr or table line changed, and `schemaVersion` 41 to 42 is the only
+difference. No waiver reads a location: VEX reaches a nested package by its purl, as before.
+What stays: the table prints no locations (D162), and its repeated-row note still counts such a
+pair. Tests: `TestRun_NestedPackageLocationsTellNestingFromAName`,
+`TestRun_SARIFTellsNestedInstallsApart`, `TestRun_ExplainTellsNestedInstallsApart` and
+`TestRun_VEXReachesNestedPackagesByPurlAsBefore` in `internal/scancmd`, with
+`TestLocationKey_DistinguishesNestingLevels`, `TestLocation_EntrySpelling`,
+`TestPackages_LocationCarriesItsLevels` and
+`TestSARIF_ALevellessResultKeepsItsFingerprintBesideANestedOne`.
 
 ## 6. Benchmarking notes
 
