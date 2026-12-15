@@ -47,7 +47,10 @@ func TestParse_D198_ARefusedPurlStaysRefusedWhenFolded(t *testing.T) {
 	ref := func(purl string) string {
 		return `{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"` + purl + `"}`
 	}
-	for _, order := range [][2]string{{refused, bare}, {bare, refused}} {
+	// A purl of another type for the same package folds too (an rpm purl
+	// beside the deb one): the package shown is the refused deb.
+	const other = "pkg:rpm/example/libc6@2.36-9"
+	for _, order := range [][2]string{{refused, bare}, {bare, refused}, {refused, other}, {other, refused}} {
 		doc := `{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[{"SPDXID":"SPDXRef-a","name":"libc6","externalRefs":[` + ref(order[0]) + `,` + ref(order[1]) + `]}]}`
 		target, _, err := Parse(strings.NewReader(doc))
 		if err != nil || len(target.Packages) != 1 {
