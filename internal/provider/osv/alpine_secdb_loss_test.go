@@ -3,6 +3,7 @@ package osv
 import (
 	"context"
 	"maps"
+	"sort"
 	"strings"
 	"testing"
 
@@ -34,6 +35,27 @@ func TestFetch_D190_AMalformedPackageEntryFailsTheBuild(t *testing.T) {
 			`packages[0] (croc) version "1.0-r0" names no identifier`},
 		// The second element is the bad one: the first is not the only one read.
 		"a later null element": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008"]}}},null]}`, "packages[1] is null"},
+		// Review after db37d0c3 (2026-12-15), item 6: inside secfixes. A null
+		// identifier decodes to "", and it, a blank one and a blank version
+		// key each built green with the package still counted, so the
+		// per-file record `db push` holds was unchanged while v3.25's
+		// community file lost 125 of its 198 supplement rows. None of the
+		// 10,451 names, 42,038 version keys or 124,415 identifiers in the 47
+		// files of 2026-12-14 is null or blank.
+		"a blank name": {head + `"packages":[{"pkg":{"name":" \t","secfixes":{"1.0-r0":["CVE-2026-0008"]}}}]}`, "packages[0] names no package"},
+		"a null identifier": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":[null]}}}]}`,
+			`packages[0] (croc) version "1.0-r0": identifier 0 is null or blank`},
+		"an empty identifier": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":[""]}}}]}`,
+			`packages[0] (croc) version "1.0-r0": identifier 0 is null or blank`},
+		"a blank identifier after a good one": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008 XSA-1"," "]}}}]}`,
+			`packages[0] (croc) version "1.0-r0": identifier 1 is null or blank`},
+		"a null identifier in a later package": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008"]}}},` +
+			`{"pkg":{"name":"libpng","secfixes":{"0":["CVE-2026-0009"],"1.6.59-r0":["CVE-2026-46675",null]}}}]}`,
+			`packages[1] (libpng) version "1.6.59-r0": identifier 1 is null or blank`},
+		"an empty version key": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"":["CVE-2026-0008"]}}}]}`,
+			`packages[0] (croc) has a blank fixed version ""`},
+		"a blank version key": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008"]," ":["CVE-2026-0009"]}}}]}`,
+			`packages[0] (croc) has a blank fixed version " "`},
 		// encoding/json keeps the last of a repeated key, so the real list
 		// was replaced by the empty one after it.
 		"packages twice": {head + `"packages":[{"pkg":{"name":"croc","secfixes":{"1.0-r0":["CVE-2026-0008"]}}}],"packages":[]}`,
@@ -71,6 +93,38 @@ func TestFetch_D190_AMalformedPackageEntryFailsTheBuild(t *testing.T) {
 	p.alpineSecDBURL = srv.URL
 	if _, _, err := alpineFetch(t, p); err != nil {
 		t.Errorf("two versions differing in case: %v", err)
+	}
+}
+
+// Item 6's other half: what the refusal of null and blank values must not
+// refuse. Every identifier shape the 47 files of 2026-12-14 write builds --
+// several identifiers in one row, a note in parentheses, a placeholder
+// beside an XSA, identifiers that are not CVEs alone, the version "0" -- and
+// the CVEs in them are read as before.
+func TestFetch_D190_TheIdentifierShapesSecDBWritesBuild(t *testing.T) {
+	records, main321 := alpineFixture(40)
+	secdb := map[string]string{
+		"/v3.21/main.json": secdbJSON(map[string]map[string][]string{"aom": main321}),
+		"/v3.21/community.json": secdbJSON(map[string]map[string][]string{
+			"tcpdump": {"4.9.3-r0": {"CVE-2026-0011 (AoE)", "CVE-2026-0012 (SMB - partially fixed, but SMB printing disabled)"}},
+			"zabbix":  {"3.2.7-r0": {"CVE N/A ZBX-11023", "CVE-2026-0013 ZBX-11024"}},
+			"xen":     {"4.13.0-r0": {"CVE-????-????? XSA-312", "XSA-313", "CVE-2026-0014, GHSA-q23r-hr55-xmpg"}},
+			"gnutls":  {"3.6.14-r0": {"CVE-2026-0015 GNUTLS-SA-2020-06-03"}, "0": {"CVE-2026-0016"}},
+			"rust":    {"1.50.0-r0": {"RUSTSEC-2020-0059", "ALPINE-13661", "GCVE-25-2026-09-50-1", "CVE pending (#2039)"}},
+		}),
+	}
+	got, _, progress, err := secdbFetch(t, records, secdb)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, progress)
+	}
+	var ids []string
+	for id := range got {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	want := "ALPINE-SECDB-CVE-2026-0011 ALPINE-SECDB-CVE-2026-0012 ALPINE-SECDB-CVE-2026-0013 ALPINE-SECDB-CVE-2026-0014 ALPINE-SECDB-CVE-2026-0015"
+	if strings.Join(ids, " ") != want {
+		t.Errorf("supplement = %v, want %s", ids, want)
 	}
 }
 
