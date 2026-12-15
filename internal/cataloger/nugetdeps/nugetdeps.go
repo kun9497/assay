@@ -109,7 +109,7 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 	libraries := *d.Libraries
 	// A runtime target the document does not hold is a nil map: nothing is
 	// listed in it, so every library is kept.
-	target := d.Targets[d.RuntimeTarget.Name]
+	target, placed := d.Targets[d.RuntimeTarget.Name]
 
 	keys := make([]string, 0, len(libraries))
 	for k := range libraries {
@@ -183,15 +183,35 @@ func Catalog(data []byte, p string) ([]pkgmeta.Package, cyclonedx.Stats, error) 
 	// list: the two sections of the document disagree about what is
 	// deployed, and its type, the one thing that says whether it is a
 	// package, is not stated. Counted (D36), where it was passed over.
-	var unlisted []string
-	for k, a := range target {
-		if _, ok := libraries[k]; !ok && (len(a.Runtime) > 0 || len(a.RuntimeTargets) > 0 || len(a.Native) > 0) {
-			unlisted = append(unlisted, k)
+	//
+	// When the runtime target cannot be placed -- runtimeTarget missing, or
+	// naming a target the document does not hold -- which target runs is
+	// not known, and none is guessed: a key ANY target deploys a file of
+	// is held against `libraries`, each key counted once. Holding the
+	// placed target alone, an unplaced one held nothing, and a document
+	// whose only library was deployed and unlisted was a clean scan, exit 0
+	// (review after db37d0c3).
+	held := map[string]map[string]assets{d.RuntimeTarget.Name: target}
+	if !placed {
+		held = d.Targets
+	}
+	unlisted := map[string]bool{}
+	for _, t := range held {
+		for k, a := range t {
+			if _, ok := libraries[k]; !ok && deployed(a) {
+				unlisted[k] = true
+			}
 		}
 	}
 	stats.Components += len(unlisted)
 	stats.SkippedNoVersion += len(unlisted)
 	return pkgs, stats, nil
+}
+
+// deployed reports whether a target gives a library a file the running
+// application loads.
+func deployed(a assets) bool {
+	return len(a.Runtime) > 0 || len(a.RuntimeTargets) > 0 || len(a.Native) > 0
 }
 
 func sameRelease(seen []string, v string) bool {
