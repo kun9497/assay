@@ -174,8 +174,8 @@ func TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution(t *testing.
 // What D198 leaves as it was. Red Hat's repository_id names a RHEL major for
 // an rpm and for nothing else, so it cannot place a package under another
 // format's distribution. An operating system of the same format but another
-// vendor still decides the key (D83): Oracle's purl under a RHEL declaration
-// is keyed Red Hat:9. A distro purl with nothing naming a release is unkeyed
+// vendor still decides the key (D83) where D202's relation lists the pair:
+// Rocky's purl under a RHEL declaration is keyed Red Hat:9. A distro purl with nothing naming a release is unkeyed
 // and reported as before, not as a conflict.
 func TestRun_D198_WhatIsNotAConflict(t *testing.T) {
 	db := d198DB(t)
@@ -188,7 +188,7 @@ func TestRun_D198_WhatIsNotAConflict(t *testing.T) {
  {"SPDXID":"SPDXRef-a","name":"pkg","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:rpm/redhat/pkg@1?repository_id=rhel-9-for-x86_64-baseos-rpms"}]}]}`, "spdx", "Red Hat:9", ""},
 		"another vendor of the same format under the OS": {`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
  {"type":"operating-system","name":"rhel","version":"9"},
- {"type":"library","name":"pkg","version":"1","purl":"pkg:rpm/oracle/pkg@1?distro=ol-9"}]}`, "cdx", "Red Hat:9", ""},
+ {"type":"library","name":"pkg","version":"1","purl":"pkg:rpm/rocky/pkg@1?distro=rocky-9"}]}`, "cdx", "Red Hat:9", ""},
 		"a distro purl with no release named": {`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[
  {"type":"library","name":"pkg","version":"1","purl":"pkg:deb/x/pkg@1"}]}`, "cdx", "", "contradict"},
 	} {

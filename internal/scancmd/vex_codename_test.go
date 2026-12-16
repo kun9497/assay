@@ -1,10 +1,15 @@
 package scancmd
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kun9497/assay/internal/report"
 )
 
 // The keying side of the same rule (PR #316 review): a document with no
@@ -63,7 +68,6 @@ func TestRun_VEXDebianCodenamePURLs(t *testing.T) {
 		{"OS 12, purl bookworm: a point statement does not", "12", "bookworm", "debian-12.15", false},
 		{"OS 12.14, purl bookworm: another point release does not", "12.14", "bookworm", "debian-12.15", false},
 		{"OS 12.15, purl bullseye: the point statement does not", "12.15", "bullseye", "debian-12.15", false},
-		{"OS 12.15, purl ubuntu-22.04: the point statement does not", "12.15", "ubuntu-22.04", "debian-12.15", false},
 		{"OS 12.15, purl bookworm, statement bookworm: applies as the major", "12.15", "bookworm", "bookworm", true},
 		{"OS 12.15, purl Debian-12: the point statement applies", "12.15", "Debian-12", "debian-12.15", true},
 	} {
@@ -75,4 +79,26 @@ func TestRun_VEXDebianCodenamePURLs(t *testing.T) {
 			}
 		})
 	}
+	// OS 12.15, purl ubuntu-22.04: until D202 this row was judged under
+	// Debian and the Debian point statement did not apply. The qualifier
+	// names Ubuntu, which Debian's advisories are not stated to describe, so
+	// the package is now judged under neither: no finding, kept or
+	// suppressed, and one not-evaluated package whose reason names both. It
+	// is the document's only component, so nothing was evaluated: exit 2
+	// with no gate asked for, as for any document that judged nothing.
+	t.Run("OS 12.15, purl ubuntu-22.04: not judged under Debian (D202)", func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		code := Run(context.Background(), db, sbom("12.15", "ubuntu-22.04"),
+			Options{Output: "json", VEXFiles: []string{writeVEX(t, stmt("CVE-2031-9104", productFor("debian-12.15")))}}, &out, &errOut)
+		var doc report.Document
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("stdout is not JSON: %v\n%s", err, out.String())
+		}
+		stderr := errOut.String()
+		if code != 2 || len(doc.Findings) != 0 || len(doc.Suppressed) != 0 || len(doc.Skipped) != 1 || doc.Skipped[0].Package.Name != "example" ||
+			doc.Skipped[0].Cause != "target" || !strings.Contains(doc.Skipped[0].Reason, "Debian's advisories are not known to describe Ubuntu's builds") {
+			t.Fatalf("exit %d, findings %v, suppressed %v, skipped %+v; want exit 2, example not evaluated (cause target, both named) and no finding\nstderr: %s",
+				code, pairsOf(doc.Findings), suppressedPairs(doc), doc.Skipped, stderr)
+		}
+	})
 }

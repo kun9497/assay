@@ -3429,6 +3429,12 @@ deb 와 apk 에 대해 이 property 를 읽는다. deb 는 버전의 세 조각�
 source 는 epoch 없는 fix 를 넘는다, 그리고 apk 의 join. Trivy 의 SPDX 출력과 source 를 아예 적지 않는
 생성기는 기록된 공백이다(`docs/deferred-decisions.md`).
 
+**좁힘 (2026-12-16, D202).** 불일치에서 OS 컴포넌트가 이기는 것은 한 배포판 계열 안이나 D202의 호환
+관계가 나열한 쌍에서뿐이다(RHEL 아래의 Rocky purl은 여전히 `Red Hat:9` 키를 받는다). 지원되는 다른
+배포판을 지목하는 한정자는 이제 미평가다. 이 항목의 Oracle 예도 그렇다. RHEL 아래의 Oracle purl은
+미평가인데, 실제 Oracle Linux 9 이미지가 Red Hat의 레코드 아래에서 finding 409개 중 43개(10.5%)를 잃기
+때문이다.
+
 ---
 
 ### D84 — SPDX, 벤더가 실제로 발행하는 형식
@@ -11523,7 +11529,8 @@ exit 2인데, 이는 1보다 우선합니다(D11). strict 게이트가 없으면
 **충돌이 아닌 것.** 다른 벤더의 같은 형식 릴리스는 여전히 키를 정합니다(D83). RHEL 선언 아래의 Oracle
 purl은 `Red Hat:9`입니다. Red Hat의 `repository_id`는 rpm에 대해서만 RHEL 메이저를 이름 붙입니다.
 릴리스를 말하지 않은 distro purl은 키가 없으며 전과 같이 보고합니다. 애플리케이션 패키지(npm, PyPI,
-Maven 등)는 여기를 지나지 않습니다.
+Maven 등)는 여기를 지나지 않습니다. D202(2026-12-16)가 Oracle에 대해 이것을 바꾸었습니다. RHEL 선언
+아래의 Oracle purl은 이제 미평가이고, Rocky나 AlmaLinux purl이 지금의 예입니다.
 
 **볼 수 없는 것.** 패키지의 형식을 말해 주는 것은 purl뿐입니다. Trivy 0.74.0은 같은 섞인 이미지에서
 패키지 111개를 모두 deb로 적었고(반대 조합에서는 모두 apk), 원래 형식은 그 문서에서 사라졌으며 여기서
@@ -11538,8 +11545,8 @@ AlmaLinux, Oracle)과 파생 계열(Debian, Ubuntu, SLE, Leap)에서는 "purl에
 것이 흔한 일이므로, 네임스페이스 불일치만으로는 모순이 아닙니다. 선택지는 아래와 같으며 여기서는
 어느 것도 택하지 않았습니다. (a) D83을 그대로 둔다. (b) purl 자신의 `distro` 한정자가 다른 계열의 키로
 해소되고 두 계열이 명시된 하나의 계통 묶음에 있지 않을 때 미평가로 보고한다. (c) 그런 패키지에 자기
-한정자로 키를 붙인다. (b)는 계통 묶음을 먼저 적어 두고 실제 SBOM에 대해 측정해야 합니다. 후보
-규칙과 그 측정은 병합하지 않은 브랜치에 있으며, 정책은 정하지 않았습니다.
+한정자로 키를 붙인다. (b)는 계통 묶음을 먼저 적어 두고 실제 SBOM에 대해 측정해야 합니다. 2026-12-16에
+호환 관계를 측정한 뒤 (b)로 정했습니다. D202를 보십시오.
 
 **테스트.** `TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution`는 형식 넷을 배포판 선언
 방식 넷(운영체제 컴포넌트와 한정자)으로, CycloneDX와 SPDX에서, 두 strict 게이트와 게이트 없음으로
@@ -11906,6 +11913,164 @@ fingerprint 하나에서 각각 둘이 되었고 종료 코드는 그대로이�
 `TestLocationKey_DistinguishesNestingLevels`, `TestLocation_EntrySpelling`,
 `TestPackages_LocationCarriesItsLevels`,
 `TestSARIF_ALevellessResultKeepsItsFingerprintBesideANestedOne`.
+
+### D202 — 자기 한정자가 다른 배포판을 지목하는 패키지는 선언된 배포판 아래에서 판정하지 않는다
+
+**결정 (2026-12-16, 소유자의 결정. 측정과 Grype·Trivy 비교 뒤).** D198은 한 경우를 열어 두었습니다.
+선언된 릴리스와 같은 형식의 CycloneDX 배포판 패키지인데 `distro` 한정자가 다른 배포판을 지목하는
+경우입니다. 그 항목의 선택지 (b)를 택합니다. 패키지가 운영체제 선언 아래에 있고 자기 `distro` 한정자가
+다른 배포판의 지원되는 키로 해소되며 그 쌍이 아래의 호환 관계에 없으면, 패키지는 어느 쪽에도 키가
+붙지 않고 둘 다 이름 대는 이유와 함께 미평가로 보고됩니다(`OSConflict`, D198과 같은 D168의 경로).
+`notEvaluated`와 `targetIncomplete`에 한 번 세고, cause는 `target`이며, `--fail-on-incomplete`와
+`=target`에서 exit 2입니다. JSON 스키마 변경은 없습니다. 패키지는 `skipped[]`에 있습니다. 선언이
+패키지 하나의 한정자보다 앞선다는 D83의 규칙은 이제 한 계열 안이나 목록에 있는 쌍에서만 성립합니다.
+
+**이유.** Wolfi `zlib`은 단독으로 finding 5개를 냅니다. Alpine 3.19 운영체제 컴포넌트 아래에서는
+`Alpine:v3.19` 키가 붙어 Alpine의 어느 레코드에서도 발견되지 않고 평가된 것으로 세어졌습니다. finding
+0개, `--fail-on high --fail-on-incomplete`에서 exit 0입니다(두 번째 Codex 리뷰, 2026-12-14). Debian 12
+선언 아래의 Ubuntu 22.04 `openssl`은 Debian의 레코드로 판정되었습니다. Ubuntu 자기 키로는 84개인데
+Debian finding 79개, exit 1이었고, 그 하나하나가 다른 배포판의 빌드에 관한 것이었습니다.
+
+**호환 관계와 각 항목의 근거.** 2026-12-14에 빌드된 공개 데이터베이스(`ghcr.io/kun9497/assay-db:v9`,
+`sha256:4f6cea0a...`)에 대해 2026-12-15에 측정했습니다. 한 키의 실제 빌드 150개(BellSoft Hardened
+Containers는 가진 전부인 79개)를, 각 패키지를 자기 키가 기록한 가장 낮은 수정 버전에 두어 그 뒤의
+advisory가 여전히 적용되게 한 채로, 한 번은 자기 한정자로 키를 붙여, 한 번은 다른 선언 아래에서
+스캔했습니다. "잃음"은 자기 키는 보고하고 선언의 키는 보고하지 않는 (패키지, CVE) finding입니다.
+"조용해진" 패키지는 자기 키에서는 finding이 있었고 선언 아래에서는 없어서, 평가되었고 깨끗하다고
+세어진 것입니다. 150개 중 조용해진 것이 7개 이하이고 잃은 finding이 10% 이하이며, 공개 베이스 이미지의
+실제 설치 집합으로도 같은 기준 안에 머무는 쌍이 관계에 들어갑니다(2026-12-16 측정, 아래). 앞의 기준은 한
+계열의 다른 릴리스가 D83에서 이미 잃는 정도와 비슷합니다(3.19 아래의 Alpine 3.20 빌드: 8개 조용해짐,
+8.6% 잃음).
+
+| 선언 ← 패키지의 한정자 | 조용해짐 | 잃음 | 얻음 | 관계에 있음 |
+|---|---|---|---|---|
+| Red Hat 9 ← Oracle Linux 9 (D83) | 6 | 3,218개 중 230 (7.1%) | 11,563 | 아니오: 여기서는 통과, 실제 집합에서 10.5% 잃음(2026-12-16) |
+| Red Hat 9 ← Rocky Linux 9 (D71) | 0 | 2,247개 중 14 (0.6%) | 42,944 | 예 |
+| Red Hat 9 ← AlmaLinux 9 (D72) | 1 | 4,442개 중 78 (1.8%) | 35,047 | 예 |
+| Chainguard ← Wolfi (D88) | 0 | 3,354개 중 0 | 26 | 예 |
+| Alpaquita ← BellSoft Hardened Containers (D95) | 79개 중 0 | 2,021개 중 0 | 5 | 예 |
+| SLES 15 SP6 ← openSUSE Leap 15.6 (D108) | 7 | 848개 중 49 (5.8%) | 0 | 예 |
+| openSUSE Leap 15.6 ← SLES 15 SP6 (D108) | 0 | 11,695개 중 3 | 46 | 예 |
+| CleanStart ← Alpine 3.19 | 2 | 707개 중 74 (10.5%) | 672 | 아니오, 가장 가까운 제외 쌍 |
+| Oracle Linux 9 ← Red Hat 9 | 67 | 18,204개 중 16,723 (91.9%) | 91 | 아니오 |
+| Wolfi ← Chainguard | 87 | 4,805개 중 3,494 (72.7%) | 0 | 아니오 |
+| Alpine 3.19 ← Wolfi | 98 | 3,354개 중 3,354 (100%) | 14 | 아니오 |
+| Debian 12 ← Ubuntu 22.04 | 22 | 3,525개 중 2,772 (78.6%) | 858 | 아니오 |
+| Red Hat 9 ← Amazon Linux 2023 | 53 | 6,115개 중 5,369 (87.8%) | 494 | 아니오 |
+
+Red Hat의 키가 재빌드보다 더 얻는 것은 대부분 Red Hat의 수정 없음 진술입니다(Rocky 42,944개 중
+42,489개, AlmaLinux 35,047개 중 33,233개, 그리고 관계에 없는 Oracle 11,563개 중 9,214개). Rocky와
+AlmaLinux의 자기 아카이브는 수정만 기록합니다. 관계에 방향이 있는 것은 SLES와 Leap을 뺀 모든 항목의
+역방향이 기준에서 멀리 벗어나게 측정되었기 때문입니다. D50에 기록된 위험, 즉 AlmaLinux의 `.alma`
+접미사와 `module_el` 표기가 Red Hat의 버전과 어긋나는 문제는 이 규모에서 나타나지 않았습니다. 가장 먼저
+다시 측정할 항목이 이것입니다. CleanStart ← Alpine은 기준을 0.5포인트 넘고, 707개에 대해 수정 상태
+finding 672개를 얻습니다. 실제 CleanStart 이미지로 누군가 측정할 때까지 관계 밖에 둡니다. 모든 쌍과 그
+수치는 코드의 `vendorCompatible` 옆에 있습니다.
+
+**실제 설치 집합으로 다시 측정 (2026-12-16).** 공개 베이스 이미지 17개를 익명으로 스캔하고, 각 이미지의
+실제 OS 패키지 목록을 D202 이전 main의 바이너리로 다른 배포판 아래에 다시 선언했습니다. 정의는 위와
+같습니다.
+
+| 선언 ← 실제 설치 집합 | 패키지 | 잃음 | 비율 | 조용해짐 |
+|---|---|---|---|---|
+| Red Hat 9 ← Oracle Linux 9 | 186 | 409개 중 43 | 10.5% | 0 |
+| Red Hat 9 ← Rocky Linux 9 | 146 | 116개 중 0 | 0% | 0 |
+| Red Hat 9 ← AlmaLinux 9 | 158 | 135개 중 0 | 0% | 0 |
+| Chainguard ← Wolfi (이미지 세 개) | 20, 31, 2 | 7개 중 0, 16개 중 0, 0개 중 0 | 0% | 0 |
+| Alpaquita ← BellSoft Hardened Containers (이미지 두 개) | 9, 39 | 0개 중 0, 10개 중 0 | 0% | 0 |
+| SLES 15 SP6 ← openSUSE Leap 15.6 | 135 | 450개 중 1 | 0.2% | 1 |
+| openSUSE Leap 15.6 ← SLES 15 SP6 | 138 | 578개 중 6 | 1.0% | 2 |
+
+D83 자신의 사례인 Oracle Linux는 첫 측정을 통과했고 이 측정에서 실패하여, 소유자가 관계에서 뺐습니다
+(2026-12-16). 남은 항목은 여섯입니다. 이 손실은 표본의 우연이 아니라 구조적입니다. 43개 모두 Oracle이
+수정한 빌드, 즉 `.0.1` 릴리스에 대한 수정 상태 finding입니다(`krb5-libs` 1.21.1-10.0.1.el9_8에서 19개,
+`vim-minimal`에서 9개, `python3`에서 4개). `krb5`에 대한 Red Hat의 수정은 1.21.1-10.el9_9.2로 적히고
+rpm은 `10.0.1`을 `10.el9`보다 위로 정렬하므로, 취약한 Oracle 빌드가 Red Hat의 수정을 지난 것으로
+읽힙니다. 위의 합성 표는 지금의 main에서 정확히 재현되므로, 두 측정은 코드가 아니라 집합에서 다릅니다.
+단서가 있습니다. 새로 빌드된 Rocky, AlmaLinux, Chainguard 이미지는 finding이 있는 패키지가 1개에서
+22개뿐이어서 그 0은 약한 근거입니다. 스스로 Chainguard라고 선언하는 공개 이미지가 없으므로 그 행은
+Chainguard 선언 아래의 Wolfi 집합입니다. Oracle 집합은 2026년 8월의 구성입니다. Rocky ↔ AlmaLinux와
+Oracle 선언 아래의 Rocky나 AlmaLinux는 실제 집합에서는 통과하겠지만(Rocky와 AlmaLinux 사이에서 116개 중
+0과 135개 중 0, Oracle 아래에서 116개 중 6과 135개 중 6을 잃음) 합성 집합에서 실패했거나 측정되지
+않았으므로 관계 밖에 둡니다. 규칙 자체는 실제 집합에서 의도대로 동작했습니다. 관계에 있는 쌍은 D202
+이전 바이너리와 같은 보고서를 냈고, 관계 밖 쌍의 모든 패키지는 둘 다 이름 대는 이유와 함께 미평가이며
+exit 2였고, 이미지 스캔은 `provenance.tool`을 빼면 바뀌지 않았습니다.
+
+**규칙.** `pkgmeta.ResolveDistroPURL`은 키를 전처럼 정하고(D83), purl의 형식에 대어 보고
+(`heldToItsFormat`, D198), 그것을 통과할 때만 한정자의 배포판에 대어 봅니다(`heldToItsVendor`).
+한정자는 선언이 없는 패키지에 키를 붙이는 것과 같은 함수 `CanonicalDistroQualifier`와
+`EcosystemForDistroQualifier`로 읽으므로, 코드네임은 여기서도 다른 곳과 같이 자기 릴리스를 지목합니다
+(`distro=jammy`는 Ubuntu 22.04). 두 키는 첫 콜론 앞 부분이 같으면 한 계열입니다(`Red Hat:9`와
+`Red Hat:8`. CBL-Mariner와 Azure Linux는 이미 한 키 계열입니다). CycloneDX 리더는 형식 충돌이 없을 때
+`VendorConflict`로 `OSConflict`를 채웁니다. 이유는 패키지, 한정자의 키와 표기, 선언된 키, 그리고
+선언된 계열의 advisory가 한정자 계열의 빌드를 기술한다고 알려져 있지 않다는 것을 말합니다.
+
+**발동하지 않는 경우.** 아래는 모두 D83의 키, 즉 선언의 키를 유지합니다.
+
+- `distro` 한정자가 없음
+- 릴리스가 없는 한정자(`distro=wolfi`). 아무 키도 붙이지 않습니다
+- 이 빌드가 키를 만들지 않는 배포판(`distro=centos-9`)이나 키를 만들지 않는 릴리스(`distro=alpine-edge`)
+- 같은 계열의 다른 릴리스(Alpine 3.19 아래의 `distro=alpine-3.20.3`)
+- Trivy의 버전만 적은 한정자(`distro=3.19.9`). 배포판을 지목하지 않습니다
+- 네임스페이스만 다름(Debian 12 아래의 `pkg:deb/ubuntu/...?distro=debian-12`). 네임스페이스는
+  생성기마다 일정하지 않고(syft 0.84.1은 `rhel`, 1.51.0은 `redhat`) 읽지 않습니다
+- 릴리스가 키를 만들지 않는 선언(`alpine` `edge`). 모순될 키가 없으므로 패키지는 전처럼 D168의
+  지원되지 않는 릴리스(cause `coverage`)입니다
+- SPDX, 그리고 운영체제 컴포넌트가 없는 CycloneDX 문서. 선언이 없으므로 한정자가 유일한 진술이고
+  패키지에 키를 붙입니다(D83, D84)
+
+**Grype와 Trivy는 같은 문서를 어떻게 다루는가.** 같은 세 모양을 각각 자기 선언 아래에 둔 대조군과
+함께, Grype(이 머신의 빌드)와 Trivy 0.74.0에 `--fail-on high`와 그에 해당하는 Trivy 플래그로
+돌렸습니다(2026-12-15 리뷰의 `peers/matrix/summary.json`).
+
+| 문서 | 이전 assay | 지금 assay | Grype | Trivy |
+|---|---|---|---|---|
+| Alpine 3.19 아래의 Wolfi `zlib` | `Alpine:v3.19`, finding 0, exit 0 | 미평가, exit 2 | `wolfi:distro:wolfi:rolling`으로 10건, 단독과 같음 | alpine 결과에 패키지 0, exit 0 |
+| Debian 12 아래의 Ubuntu 22.04 `openssl` | `Debian:12`, finding 79, exit 1 | 미평가, exit 2 | `ubuntu:distro:ubuntu:22.04`로 84건, 단독과 같음 | debian 결과에 패키지 0, exit 0 |
+| RHEL 9.3 아래의 Rocky 9 `openssl-libs` | `Red Hat:9`, finding 90, exit 1 | 변화 없음 | `redhat:distro:redhat:9`로 90건 | 결과 없음, exit 0 |
+
+Grype는 그런 패키지를 자기 한정자로 판정하며, 이는 선택지 (c)입니다. Trivy는 이 패키지들을 하나도
+읽지 않고 exit 0을 냅니다. D198과 이 항목이 막으려는 조용한 결과입니다. assay는 그 쌍을 거부하고 이유를
+말합니다. (c)를 택하지 않은 것은 패키지의 한정자와 문서의 선언이 서로 모순된다는 것 자체가 발견이기
+때문입니다. 어느 쪽이 틀렸는지는 스캐너가 알 수 없고, 한정자로 키를 붙이면 잘못 표기된 패키지 하나가
+다른 배포판의 레코드를 스스로 고르게 됩니다.
+
+**측정된 영향.** main의 바이너리와 이 바이너리를 문서 377개에 돌렸습니다. 이전 리뷰 묶음들의 서로 다른
+실제 도구(Syft와 Trivy) SBOM 127개, 리뷰어 묶음, OS 감사, 추론 sweep, 위의 비교 문서 13개이고,
+`--output json --list-all-pkgs --fail-on high --fail-on-incomplete`입니다. `provenance.tool`을 뺀 JSON
+전체나 exit code가 바뀐 문서는 다섯 개이고 모두 손으로 만든 것입니다. Alpine 아래의 Wolfi 모양 세 벌은
+exit 0에서 2가 되고, Debian 아래의 Ubuntu 모양 두 벌은 Debian finding 79개를 잃고 exit 1에서 2가 됩니다.
+`skipped[]`와 summary 말고도 그 다섯 보고서는 선언된 키의 `coverage[]` 행을 잃고, 거부된 패키지의
+`packages[].ecosystem`은 비며, Wolfi 사본들은 Alpine 아래에서 판정하는 것이 더는 없으므로 Alpine의
+`assessmentScope` 안내(D179)를 잃습니다. 실제 도구의 SBOM은 하나도 바뀌지 않았고 `schemaVersion`도
+같습니다.
+
+**비용.** 관계를 유지해야 합니다. assay가 새로 키를 붙이는 배포판은 항목이 달리 말할 때까지 다른 모든
+배포판과 충돌하고, 오늘 성립하는 항목도 벤더가 피드를 바꾸면 성립하지 않게 될 수 있습니다. 사용자가
+호환된다고 여기지만 목록에 없는 쌍은 판정되던 곳에서 이제 strict 게이트를 실패시킵니다. 해법은 그
+쌍을 측정해 더하거나 패키지 자기 배포판을 선언하는 것입니다.
+
+**만들지 않은 것, 측정하지 않은 것.** 관계는 먼저 합성한 설치 집합(각 패키지를 자기 키의 가장 낮은
+기록된 수정 버전에 둔 것)으로 측정했습니다. 위의 실제 설치 집합은 쌍마다 이미지 하나에서 세 개로 한
+두 번째 측정이지 조사가 아닙니다. 실제 도구 코퍼스에는 Wolfi, Rocky, SUSE 이미지의 Syft나 Trivy
+SBOM이 없었으므로, 그 계열에서 실제 문서가 선언과 어긋나는 한정자를 얼마나 자주 담는지는 알지
+못합니다. 거부를 푸는 옵션이나 플래그는 없습니다.
+
+**테스트.** `TestRun_D202_AQualifierNamingAnotherDistribution`는 `Run`을 23가지 모양(충돌들, 관계의 모든
+항목, 코드네임 하나, 위에서 규칙이 발동하지 않는 경우 중 앞의 여섯)으로, 각각 선언을 패키지 앞과 뒤에
+두고, 두 strict 게이트와 게이트 없음으로 돌립니다. 나머지 둘은 `TestRun_D202_NoDeclarationKeysByTheQualifier`
+(CycloneDX와 SPDX)와 `TestRun_D202_AnUnkeyedDeclarationIsNotContradicted`가 붙듭니다. 기존 기대값 하나가
+바뀌었습니다. `TestRun_VEXDebianCodenamePURLs`는 `ubuntu-22.04` purl을 Debian 12.15 아래에 두고 Debian
+포인트 문장이 적용되지 않음을 확인했는데, 그 행은 이제 패키지가 미평가이고 exit 2이며 유지되거나 억제된
+finding이 없음을 확인합니다. 2026-12-16에 위의 측정된 이유로 두 개가 더 바뀌었습니다. D83의
+`TestParse_OSComponentWinsOverDisagreeingQualifier`는 이제 RHEL 아래의 Rocky purl이 `Red Hat:9` 키를
+받고 RHEL 아래의 Oracle purl이 충돌임을 붙들며, `TestRun_D198_WhatIsNotAConflict`의 "another vendor of
+the same format" 행은 Rocky purl을 씁니다. 첫 테스트의 Oracle 행은 이제 충돌을 기대합니다. 변이 열세
+개를 모두 잡았습니다. CycloneDX 리더의 `VendorConflict` 사용이나 해소 함수의 `heldToItsVendor` 호출을
+지우면 `TestRun_D202_AQualifierNamingAnotherDistribution`와 VEX 행이 빨개지고, 관계의 여섯 항목(Oracle이 빠진 뒤인
+2026-12-16에 다시 돌렸고, Oracle을 되돌려 넣는 일곱 번째 변이도 잡혔습니다) 중 어느 하나를 지우면 앞의 테스트가 빨개집니다. 관계를
+대칭으로 만들기, 같은 계열 예외 없애기, 키 없는 선언 가드 없애기, 읽지 못한 한정자를 충돌로 다루기도
+잡힙니다. 첫 가드의 `!hasDocDistro` 절반은 등가이며 코드가 그렇게 말합니다.
 
 ## 6. 벤치마킹 노트
 

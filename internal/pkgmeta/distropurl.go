@@ -42,6 +42,16 @@ type DistroPURLResult struct {
 	// when it is set. The caller reports the package not evaluated with
 	// this as the reason; it is never keyed to either side's guess.
 	FormatConflict string
+	// VendorConflict is why the purl is keyed to nothing although the
+	// document's operating-system declaration resolved to a key of its own
+	// format (D202): the purl's own distro qualifier names another
+	// distribution whose key is built, and the two are not in
+	// vendorCompatible. Ecosystem is "" when it is set, and the caller
+	// reports the package not evaluated with this as the reason, the same
+	// path FormatConflict takes. Never set without a declaration (SPDX, or a
+	// CycloneDX document with no operating-system component): there the
+	// qualifier is the only statement and keys the package (D83/D84).
+	VendorConflict string
 	// Skip is true for a purl that must never become a package at all:
 	// gpg-pubkey, a keyring entry rather than an installed package (mirrors
 	// rpmdb's isPubkey, header.go), or an arch=src SRPM riding alongside its
@@ -181,6 +191,9 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 	}
 
 	res.Ecosystem, res.FormatConflict = heldToItsFormat(p, res.Ecosystem, hasDocDistro)
+	if res.FormatConflict == "" {
+		res.Ecosystem, res.VendorConflict = heldToItsVendor(p, res.Ecosystem, hasDocDistro)
+	}
 
 	version := p.Version
 	if version == "" {
@@ -250,6 +263,113 @@ func heldToItsFormat(p PURL, eco string, hasDocDistro bool) (string, string) {
 	return "", fmt.Sprintf("%s is %s %s package, and %s places it under %s, whose advisories are written for %s packages: "+
 		"the two contradict each other, so it is keyed to neither and was compared with no advisory",
 		p.Name, article, p.Type, from, eco, want)
+}
+
+// distroFamily is an ecosystem key without its release: "Red Hat:9" is
+// "Red Hat", "Ubuntu:22.04:LTS" is "Ubuntu", "Wolfi" is "Wolfi". Two releases
+// of one distribution are one family, and so are CBL-Mariner and Azure Linux,
+// which Ecosystem already keys as one ("Azure Linux:N").
+func distroFamily(eco string) string {
+	family, _, _ := strings.Cut(eco, ":")
+	return family
+}
+
+// vendorCompatible is D202's relation: a package whose own distro qualifier
+// names the family on the right, beside an operating-system declaration of
+// the family on the left, is keyed to the declaration as D83 keys it. Any other pair of two different families, each
+// a key Ecosystem builds, is a contradiction and the package is not
+// evaluated (heldToItsVendor). Directional: the declaration's advisories
+// describing the qualifier's builds is not the converse, and the reverse of
+// every entry but SLES/Leap measured far outside the bar below.
+//
+// Measured 2026-12-15 against the published database built 2026-12-14
+// (ghcr.io/kun9497/assay-db:v9, sha256:4f6cea0a...): 150 of one key's real
+// builds (each package at the lowest fixed version its own key records, so
+// later advisories still apply) scanned keyed by their own qualifier and
+// again under the other declaration. "Lost" is a (package, CVE) finding the
+// package's own key reports and the declaration's does not; a "silent"
+// package had findings under its own key and none under the declaration,
+// counted evaluated and clean. An entry is here when at most 7 of the 150
+// packages went silent and at most 10% of the findings were lost -- about
+// what another release of the same family already loses under D83 (Alpine
+// 3.20 builds under 3.19: 8 of 150 silent, 8.6% lost) -- AND the real
+// installed set of a public base image, measured 2026-12-16, stays inside
+// the same bar. The nearest pair left out by the first measure: Alpine
+// builds under a CleanStart declaration, 2 silent and 10.5% lost, with 672
+// fixed-state findings gained on 707.
+//
+// Red Hat <- Oracle Linux, D83's own case, is NOT here. It passed the
+// first measure (6 of 150 silent, 230 of 3,218 lost, 7.1%) and failed the
+// second: of an Oracle Linux 9 image's 409 (package, CVE) findings, 43 are
+// lost under a Red Hat declaration (10.5%), all on builds Oracle modified.
+// The cause is in how the two spell a release: Oracle's modified build of
+// krb5 is 1.21.1-10.0.1.el9_8 and Red Hat's fix is 1.21.1-10.el9_9.2, and
+// rpm sorts "10.0.1" above "10.el9", so the vulnerable Oracle build reads
+// as past Red Hat's fix. That is every package Oracle rebuilds with a
+// ".0.1" release, not a sample's accident.
+var vendorCompatible = map[[2]string]string{
+	// D71's rebuild. 0 of 150 silent, 14 of 2,247 lost (0.6%). Gained
+	// 42,944, of which 42,489 are Red Hat's no-fix statements: Rocky's own
+	// archive records fixes only.
+	{"Red Hat", "Rocky Linux"}: "rebuild of Red Hat's sources (D71)",
+	// D72's rebuild. 1 of 150 silent, 78 of 4,442 lost (1.8%); gained
+	// 35,047, 33,233 of them no-fix statements. D50's recorded hazard (the
+	// .alma release suffix and module_el spelling against Red Hat's
+	// versions) did not show at this size; it is why this entry is the one
+	// to re-measure first.
+	{"Red Hat", "AlmaLinux"}: "rebuild of Red Hat's sources (D72)",
+	// D88: one OSV feed under two keys; the Chainguard key is a superset.
+	// Wolfi builds: 0 of 150 silent, 0 of 3,354 lost.
+	{"Chainguard", "Wolfi"}: "one feed, Chainguard's key a superset of Wolfi's (D88)",
+	// D95: BellSoft Hardened Containers' records are a byte-identical
+	// subset of Alpaquita's. Its builds: 0 of 79 silent, 0 of 2,021 lost.
+	{"Alpaquita", "BellSoft Hardened Containers"}: "subset of Alpaquita's records (D95)",
+	// D108 already mirrors SLE's advisories onto Leap. Leap builds under
+	// SLES: 7 of 150 silent, 49 of 848 lost (5.8%), 0 gained. SLES builds
+	// under Leap: 0 silent, 3 of 11,695 lost, 46 gained.
+	{"SLES", "openSUSE Leap"}: "Leap is built from SLE's sources (D108)",
+	{"openSUSE Leap", "SLES"}: "Leap's key carries SLE's advisories (D108)",
+}
+
+// heldToItsVendor refuses a key a package's own distro qualifier contradicts
+// (D202, the owner's decision of 2026-12-16). D83 let the document's
+// operating-system declaration decide the key over the purl's qualifier, so
+// a Wolfi zlib beside an Alpine declaration was keyed Alpine:v3.19, found in
+// no record of Alpine's and counted evaluated: 5 findings became none, exit
+// 0 under the strict gate (second Codex review, 2026-12-14).
+//
+// Only explicit evidence is read: the qualifier must name a distribution
+// whose key Ecosystem builds, of another family than the declaration's. A
+// purl with no qualifier, a qualifier with no release, one naming a
+// distribution this build does not key (centos) or a release it builds no
+// key from (alpine-edge), or another release of the declared family keeps
+// D83's key. The namespace is never read: it is not stable across producers
+// (syft 0.84.1 writes rhel, 1.51.0 redhat).
+func heldToItsVendor(p PURL, eco string, hasDocDistro bool) (string, string) {
+	// eco == "" is held by TestRun_D202_AnUnkeyedDeclarationIsNotContradicted.
+	// !hasDocDistro is an equivalent kept for the reader (mutation-tested
+	// 2026-12-15): with no declaration the key IS the qualifier's, or the
+	// qualifier keys nothing, so the families below cannot differ. The
+	// caller's FormatConflict guard is the same kind: a format conflict
+	// leaves eco "".
+	if !hasDocDistro || eco == "" {
+		return eco, ""
+	}
+	q := CanonicalDistroQualifier(p.Qualifiers["distro"])
+	own, ok := EcosystemForDistroQualifier(q)
+	if !ok {
+		return eco, ""
+	}
+	declared, stated := distroFamily(eco), distroFamily(own)
+	if declared == stated {
+		return eco, ""
+	}
+	if _, ok := vendorCompatible[[2]string{declared, stated}]; ok {
+		return eco, ""
+	}
+	return "", fmt.Sprintf("%s states its own distribution, %s (its distro qualifier %s), and the SBOM's operating-system declaration places it under %s: "+
+		"%s's advisories are not known to describe %s's builds, so it is keyed to neither and was compared with no advisory",
+		p.Name, own, p.Qualifiers["distro"], eco, declared, stated)
 }
 
 // withEpochQualifier places a purl's epoch qualifier on the component's own

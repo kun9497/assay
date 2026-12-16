@@ -1382,6 +1382,13 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		}
 		eco = res.Ecosystem
 		formatConflict = res.FormatConflict
+		if formatConflict == "" {
+			// D202: the purl's own qualifier names another distribution
+			// than the declaration, and the two are not in pkgmeta's stated
+			// compatibility relation. D198's format refusal runs first; this
+			// is reported the same way: not evaluated, with the reason.
+			formatConflict = res.VendorConflict
+		}
 		version = res.Version
 		source = res.Source
 		upstream = res.Upstream

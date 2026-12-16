@@ -710,28 +710,41 @@ func TestParse_QualifierFallbackSplitsOnTheLastHyphen(t *testing.T) {
 
 // When both an operating-system component and a package's own distro
 // qualifier exist and disagree, the OS component wins — a per-package
-// fallback would let one document disagree with itself.
+// fallback would let one document disagree with itself — where D202's
+// relation says the declaration's advisories describe the qualifier's
+// builds (Rocky under RHEL). Where it does not, the package is keyed to
+// neither. This test held an Oracle purl under RHEL keyed Red Hat:9 from D83
+// until 2026-12-16: on a real Oracle Linux 9 image 43 of 409 findings were
+// lost that way (10.5%), because Oracle's modified builds ("-10.0.1.el9_8")
+// sort above Red Hat's fixes ("-10.el9_9.2").
 func TestParse_OSComponentWinsOverDisagreeingQualifier(t *testing.T) {
-	const bom = `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[
-	  {"type":"library","name":"audit-libs","version":"3.0.7-104.el9",
-	   "purl":"pkg:rpm/ol/audit-libs@3.0.7-104.el9?arch=x86_64&distro=ol-9.8"},
+	doc := func(purl string) string {
+		return `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[
+	  {"type":"library","name":"audit-libs","version":"3.0.7-104.el9","purl":"` + purl + `"},
 	  {"type":"operating-system","name":"rhel","version":"9.8",
 	   "properties":[
 	     {"name":"syft:distro:id","value":"rhel"},
 	     {"name":"syft:distro:versionID","value":"9.8"}
 	   ]}]}`
-	target, _, err := Parse(strings.NewReader(bom))
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
 	}
-	if len(target.Packages) != 1 {
-		t.Fatalf("Packages = %d, want 1", len(target.Packages))
-	}
-	// The purl's own qualifier says "ol-9.8" (Oracle Linux, which would key
-	// "Oracle Linux:9"); the document's operating-system component says rhel.
-	if got := target.Packages[0].Ecosystem; got != "Red Hat:9" {
-		t.Errorf("Ecosystem = %q, want %q: the operating-system component must win "+
-			"over a disagreeing purl qualifier", got, "Red Hat:9")
+	for name, tc := range map[string]struct {
+		purl, eco string
+		conflict  bool
+	}{
+		"a Rocky purl under RHEL":   {"pkg:rpm/rocky/audit-libs@3.0.7-104.el9?arch=x86_64&distro=rocky-9.3", "Red Hat:9", false},
+		"an Oracle purl under RHEL": {"pkg:rpm/ol/audit-libs@3.0.7-104.el9?arch=x86_64&distro=ol-9.8", "", true},
+	} {
+		target, _, err := Parse(strings.NewReader(doc(tc.purl)))
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if len(target.Packages) != 1 {
+			t.Fatalf("%s: Packages = %d, want 1", name, len(target.Packages))
+		}
+		p := target.Packages[0]
+		if p.Ecosystem != tc.eco || (p.OSConflict != "") != tc.conflict {
+			t.Errorf("%s: Ecosystem = %q, conflict %q; want %q and conflict %v", name, p.Ecosystem, p.OSConflict, tc.eco, tc.conflict)
+		}
 	}
 }
 
