@@ -12020,8 +12020,8 @@ finding이 없음을 확인합니다. 2026-12-16에 위의 측정된 이유로 �
 받고 RHEL 아래의 Oracle purl이 충돌임을 붙들며, `TestRun_D198_WhatIsNotAConflict`의 "another vendor of
 the same format" 행은 Rocky purl을 씁니다. 첫 테스트의 Oracle 행은 이제 충돌을 기대합니다. 변이 열세
 개를 모두 잡았습니다. CycloneDX 리더의 `VendorConflict` 사용이나 해소 함수의 `heldToItsVendor` 호출을
-지우면 `TestRun_D202_AQualifierNamingAnotherDistribution`와 VEX 행이 빨개지고, 관계의 항목(변이를 돌릴
-때는 일곱, Oracle이 빠진 뒤로는 여섯) 중 어느 하나를 지우면 앞의 테스트가 빨개집니다. 관계를
+지우면 `TestRun_D202_AQualifierNamingAnotherDistribution`와 VEX 행이 빨개지고, 관계의 여섯 항목(Oracle이 빠진 뒤인
+2026-12-16에 다시 돌렸고, Oracle을 되돌려 넣는 일곱 번째 변이도 잡혔습니다) 중 어느 하나를 지우면 앞의 테스트가 빨개집니다. 관계를
 대칭으로 만들기, 같은 계열 예외 없애기, 키 없는 선언 가드 없애기, 읽지 못한 한정자를 충돌로 다루기도
 잡힙니다. 첫 가드의 `!hasDocDistro` 절반은 등가이며 코드가 그렇게 말합니다.
 

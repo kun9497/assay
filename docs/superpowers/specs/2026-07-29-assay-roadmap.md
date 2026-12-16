@@ -13064,7 +13064,8 @@ format" row of `TestRun_D198_WhatIsNotAConflict` uses a Rocky purl; the Oracle r
 first test now expects the conflict. Thirteen mutations, all caught: deleting the CycloneDX
 reader's use of `VendorConflict` or the resolver's call to `heldToItsVendor` turns
 `TestRun_D202_AQualifierNamingAnotherDistribution` and the VEX row red; deleting any one of the
-relation entries (seven when the mutations were run, six since Oracle left) turns the first
+six relation entries (run again on 2026-12-16 after Oracle left, with a seventh mutation
+that puts Oracle back, also caught) turns the first
 red; so does making the relation symmetric, dropping the same-family exemption, dropping the
 unkeyed-declaration guard, or treating an unread qualifier as a conflict. The `!hasDocDistro`
 half of the first guard is an equivalent, and the code says so.
