@@ -9423,6 +9423,21 @@ usr/lib/os-release에서 신원을 읽는다(os-release(5) 순서, C1).
 
 ---
 
+**2026-12-16 개정: rpm 데이터베이스가 둘이면 패키지가 든 쪽을 읽는다.** D44와 D76은 `usr/lib/sysimage/rpm`과
+`var/lib/rpm` 가운데 데이터베이스가 있는 첫 번째에서, SQLite를 옛 백엔드보다 먼저 읽었습니다. Docker Hub의
+2026-12 `oraclelinux:9`(매니페스트 sha256:ea46b7a1...)는 `usr/lib/sysimage/rpm`에 패키지가 하나도 없는
+`rpmdb.sqlite`(212,992바이트)를, `var/lib/rpm`에 실제 데이터베이스(18,427,904바이트)를 함께 담고 있습니다. 빈
+쪽이 먼저 선택됐고 스캔은 "none of [...] holds an rpm database", exit 2로 끝났습니다. 공식 베이스 이미지를
+스캔할 수 없었고, 모든 릴리스에서 그랬습니다. D202를 실제 이미지로 재다가 발견했습니다. 차등 검사의 Oracle
+타깃은 더 오래된 다이제스트에 고정돼 있어 드러나지 않았습니다. 규칙: 이미지에 rpm 데이터베이스가 둘 이상
+있으면 선호 순서대로 후보를 읽어 패키지를 나열하는 첫 번째를 그 이미지의 것으로 삼습니다(`findRPMDB`,
+`holdsAPackage`). 데이터베이스가 하나면 더 읽지 않고, 패키지가 든 것이 없으면 첫 번째를 유지해 전처럼 스캔을
+거부합니다. 이제 그 이미지는 `var/lib/rpm`에서 186개 중 186개 패키지를 읽고 exit 0입니다. 그대로인 것: 두
+데이터베이스가 모두 패키지를 담고 있으면 선호하는 쪽을 읽고 다른 쪽은 보고하지 않습니다. 이는 해결하지
+않았습니다. rpm 자신의 `%_dbpath`는 참조하지 않습니다. 테스트:
+`TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem`(여섯 형태, 그 이미지 자신의 빈
+데이터베이스를 픽스처로 사용). 변이 세 개를 모두 잡았습니다.
+
 ### D171 — errata 의 CVE 하나에 대한 waiver 는 그 CVE 를 waive 하지, errata 를 waive 하지 않는다
 
 2026-11-23 결정, 2026-11-20 QA 감사에서 나왔다. errata 레코드 — ALAS, ELSA, RLSA, ALSA, Bodhi 업데이트 —

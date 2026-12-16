@@ -222,6 +222,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **An image with two rpm databases is read from the one that holds packages. Affects every
+  release.** Docker Hub's current `oraclelinux:9` ships an empty `rpmdb.sqlite` at
+  `usr/lib/sysimage/rpm` beside the real one at `var/lib/rpm`; the empty one was read and the
+  scan exited 2 with "none of [...] holds an rpm database". It now reads 186 of 186 packages
+  (D170 revised).
+
 - **A scan of an Ubuntu or RHEL kernel package no longer holds gigabytes of memory. Affects
   every release.** A lookup decoded each advisory whole, and one kernel CVE lists every kernel
   flavour of every release with its versions: one Ubuntu 24.04 kernel package cost 4.5 GiB,

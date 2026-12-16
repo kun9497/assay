@@ -1085,3 +1085,45 @@ func TestRun_NoRedHatFindingsNoCaveat(t *testing.T) {
 		t.Errorf("an Alpine scan disclosed a Red Hat caveat:\n%s", errOut.String())
 	}
 }
+
+// Docker Hub's oraclelinux:9 of 2026-12 carries two rpm databases: one with
+// no package in it where the relocated directory is, and the real one at
+// /var/lib/rpm. The first found was read, and an official base image exited
+// 2 with "none of [...] holds an rpm database". The fixture is that image's
+// own empty database.
+func TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem(t *testing.T) {
+	real, empty := fixtureBytes(t, rpmFixture), fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-no-packages.sqlite")
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string // the database the packages are read from; "" for the refusal
+	}{
+		"empty where the relocated directory is": {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": empty, "var/lib/rpm/rpmdb.sqlite": real}, "var/lib/rpm/rpmdb.sqlite"},
+		"empty at /var/lib/rpm":                  {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": real, "var/lib/rpm/rpmdb.sqlite": empty}, "usr/lib/sysimage/rpm/rpmdb.sqlite"},
+		// Both hold packages: the preference stands.
+		"both hold packages": {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": real, "var/lib/rpm/rpmdb.sqlite": real}, "usr/lib/sysimage/rpm/rpmdb.sqlite"},
+		// An older backend that holds packages is taken over an empty SQLite.
+		"empty SQLite beside a BerkeleyDB": {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": empty, "var/lib/rpm/Packages": fixtureBytes(t, "../cataloger/rpmdb/testdata/Packages")}, "var/lib/rpm/Packages"},
+		// Nothing holds a package: refused as before, never a clean scan.
+		"only the empty one": {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": empty}, ""},
+		"two empty ones":     {map[string]string{"usr/lib/sysimage/rpm/rpmdb.sqlite": empty, "var/lib/rpm/rpmdb.sqlite": empty}, ""},
+	} {
+		tc.files[osReleasePath] = osReleaseRHEL9
+		target, stats, _, err := catalogFromImage(context.Background(), "test-image", rpmImage(t, tc.files))
+		if tc.want == "" {
+			if err == nil || !strings.Contains(err.Error(), "holds an rpm database") {
+				t.Errorf("%s: err = %v, %d cataloged; want the refusal that no database holds one", name, err, stats.Cataloged)
+			}
+			continue
+		}
+		if err != nil || stats.Cataloged == 0 {
+			t.Errorf("%s: %d cataloged, %v; want the packages of %s", name, stats.Cataloged, err, tc.want)
+			continue
+		}
+		for _, p := range target.Packages {
+			if len(p.Locations) != 1 || p.Locations[0].Path != tc.want {
+				t.Errorf("%s: %s is read from %+v, want %s", name, p.Name, p.Locations, tc.want)
+				break
+			}
+		}
+	}
+}

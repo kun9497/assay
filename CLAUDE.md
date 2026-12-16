@@ -203,7 +203,9 @@ deps.json target are unread or counted, and a blank or padded name or version is
 format's rule (D200); a package in a nested archive carries `locations[].entryPath` (D201,
 schema 42). Since 2026-12-16 `store.Lookup` decodes only the affected entries of the key it
 was asked for (`decodeForKey`, D67 revised): decoded whole, one Ubuntu kernel package cost a
-scan 4.5 GiB; the record is still stored whole and `Advisory(id)` returns it whole. Findings
+scan 4.5 GiB; the record is still stored whole and `Advisory(id)` returns it whole; and of two
+rpm databases in an image the first that holds a package is read (`findRPMDB`, D170 revised:
+Docker Hub's `oraclelinux:9` ships an empty one where the relocated directory is). Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

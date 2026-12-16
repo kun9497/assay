@@ -10160,6 +10160,23 @@ when etc/os-release is absent (os-release(5) order, C1).
 
 ---
 
+**Revised 2026-12-16: of two rpm databases, the one that holds a package.** D44 and D76 read
+the rpm database from the first of `usr/lib/sysimage/rpm` and `var/lib/rpm` that has one,
+SQLite before the older backends. Docker Hub's `oraclelinux:9` of 2026-12 (manifest
+sha256:ea46b7a1...) ships an `rpmdb.sqlite` with no package in it at `usr/lib/sysimage/rpm`
+(212,992 bytes) beside the real one at `var/lib/rpm` (18,427,904 bytes). The empty one was
+preferred, and the scan ended "none of [...] holds an rpm database", exit 2: an official base
+image could not be scanned, on every release. Found while measuring D202 on real images; the
+differential's Oracle target is pinned to an older digest and did not show it. The rule: where
+an image holds more than one rpm database, the candidates are read in the order of preference
+and the first that lists a package is the image's (`findRPMDB`, `holdsAPackage`); with one
+database nothing more is read, and with none that holds a package the first is kept and the
+scan is refused as before. The image now reads 186 of 186 packages from `var/lib/rpm`, exit 0.
+What stays: where two databases both hold packages the preferred one is read and the other is
+not reported, which is not solved; rpm's own `%_dbpath` is not consulted. Tests:
+`TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem` (six shapes, with
+that image's own empty database as the fixture); three mutations, all caught.
+
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 
 Decided 2026-11-23, from the 2026-11-20 QA audit. An errata record — an ALAS, ELSA, RLSA, ALSA
