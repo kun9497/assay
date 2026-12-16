@@ -100,6 +100,10 @@ type Store interface {
 	// Lookup answers for a package name. Source-package advisories (D8) need
 	// no separate method: OSV writes the source name into Affected[].Name, so
 	// the caller queries this with the source name as a second key.
+	//
+	// An advisory comes back with the affected entries of the key asked
+	// for; an implementation may return the others too (a test fake does),
+	// and a caller must not read them as this package's.
 	Lookup(ecosystem, name string) ([]advisory.Advisory, error)
 	// RatingsFor answers a third-party severity opinion for one CVE, sorted by
 	// Source so two runs against the same database agree. An unrated CVE

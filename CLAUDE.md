@@ -201,7 +201,9 @@ TOML lockfile line that is no assignment, an empty `poetry.lock` without `[metad
 Pipfile.lock category or packages.lock.json framework, a version 3 NuGet lock and an unplaced
 deps.json target are unread or counted, and a blank or padded name or version is judged by its
 format's rule (D200); a package in a nested archive carries `locations[].entryPath` (D201,
-schema 42). Findings
+schema 42). Since 2026-12-16 `store.Lookup` decodes only the affected entries of the key it
+was asked for (`decodeForKey`, D67 revised): decoded whole, one Ubuntu kernel package cost a
+scan 4.5 GiB; the record is still stored whole and `Advisory(id)` returns it whole. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

@@ -222,6 +222,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A scan of an Ubuntu or RHEL kernel package no longer holds gigabytes of memory. Affects
+  every release.** A lookup decoded each advisory whole, and one kernel CVE lists every kernel
+  flavour of every release with its versions: one Ubuntu 24.04 kernel package cost 4.5 GiB,
+  five passed 9 GiB. A lookup now decodes the entries of the package it was asked for: 0.37 GiB
+  and 1.75 GiB, and faster (11.7 s to 7.1 s for one). Findings, exit codes and the database
+  are unchanged (D67 revised).
+
 - **An SBOM package placed under a distribution that uses another package format is reported
   not evaluated, where it had been judged clean or by the wrong records (D198). Affects v0.21.2
   and earlier.** A Debian `libc6` with 20 findings had none, and exit 0 under

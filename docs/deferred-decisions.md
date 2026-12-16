@@ -2893,6 +2893,18 @@ location all read that string, so the two installs may be treated as one. A fix 
 levels on `pkgmeta.Location`, carried through the stream reader's JSON hand-off, the matcher's
 key, the JSON report and SARIF, and a schema change. **Revisit when** an archive with `!` in an
 entry name is reported, or a VEX path statement is written against a nested jar.
+**Resolved 2026-12-15 by D201 revised:** `locations[].entryPath` (schema 42); no waiver names
+a location path, so the "VEX path scoping" above was inaccurate.
+
+**A kernel name's lookup still reads a gigabyte of JSON.** Since D67's revision of 2026-12-16
+a lookup decodes only its own key's entries, which took one Ubuntu kernel package from
+4.5 GiB to 0.37 GiB. It still scans every record that names the key, whole: 1,085 MiB for
+`linux` under `Ubuntu:24.04:LTS`, 7.1 s a lookup, 33 s for five kernel packages. Storing a
+record's header once and each key's entries in its index value answered the same lookup in
+0.17 s from 18 MiB, with no growth of the database (measured on a side file built from the
+database of 2026-12-14). It changes the database schema: a new artifact tag, a rebuild, and
+released binaries that cannot read it. **Revisit when** a kernel-bearing image's scan time
+is reported, or the schema changes for another reason.
 
 ---
 

@@ -145,7 +145,13 @@ func record(t *testing.T, db *store.Bolt, eco, name, id string) (advisory.Adviso
 	}
 	for _, a := range as {
 		if a.ID == id {
-			return a, true
+			// Reachable under the key. The record itself is read whole:
+			// Lookup answers with the key's own affected entries only.
+			whole, ok, err := db.Advisory(id)
+			if err != nil || !ok {
+				t.Fatalf("Advisory(%s) = %v, %v; the index names it", id, ok, err)
+			}
+			return whole, true
 		}
 	}
 	return advisory.Advisory{}, false
