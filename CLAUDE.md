@@ -205,7 +205,19 @@ schema 42). Since 2026-12-16 `store.Lookup` decodes only the affected entries of
 was asked for (`decodeForKey`, D67 revised): decoded whole, one Ubuntu kernel package cost a
 scan 4.5 GiB; the record is still stored whole and `Advisory(id)` returns it whole; and of two
 rpm databases in an image the first that holds a package is read (`findRPMDB`, D170 revised:
-Docker Hub's `oraclelinux:9` ships an empty one where the relocated directory is). Findings
+Docker Hub's `oraclelinux:9` ships an empty one where the relocated directory is). Since D202
+a CycloneDX distro package whose own `distro` qualifier names a covered key of another
+distribution than the operating-system declaration is `OSConflict` (not evaluated, cause
+target), after D198's format check, unless `pkgmeta.vendorCompatible` lists the pair: Red Hat
+over Rocky and AlmaLinux, Chainguard over Wolfi, Alpaquita over BellSoft Hardened Containers,
+SLES and openSUSE Leap each over the other. Oracle Linux is NOT listed (a real Oracle Linux 9
+set lost 10.5% of its findings under Red Hat's advisories: `-10.0.1.el9_8` sorts above
+`-10.el9_9.2`); no qualifier, no release, an unkeyed distribution, another release of one
+family, the namespace alone and SPDX keep D83's key. Since D190's revision of 2026-12-16 each
+secdb file also records the packages in it that name a CVE fix (`secdb_fix_bearing`,
+annotation `dev.assay.secdb-fix-bearing`), and `db push` refuses a candidate whose count for
+a file fell beyond `store.CountFell`, comparing nothing against an artifact published before
+the record. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless
