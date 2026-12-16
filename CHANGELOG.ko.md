@@ -210,6 +210,11 @@
 
 ### Fixed
 
+- **rpm 데이터베이스가 둘인 이미지는 패키지가 든 쪽에서 읽습니다. 모든 릴리스에 해당합니다.** Docker Hub의
+  현재 `oraclelinux:9`는 `usr/lib/sysimage/rpm`에 빈 `rpmdb.sqlite`를, `var/lib/rpm`에 실제 데이터베이스를 함께
+  담고 있습니다. 빈 쪽을 읽어 스캔이 "none of [...] holds an rpm database"와 함께 exit 2로 끝났습니다. 이제
+  186개 중 186개 패키지를 읽습니다(D170 개정).
+
 - **Ubuntu나 RHEL 커널 패키지의 스캔이 더는 메모리를 기가바이트 단위로 쥐지 않습니다. 모든 릴리스에
   해당합니다.** 조회가 advisory를 통째로 디코드했는데, 커널 CVE 하나는 모든 릴리스의 모든 커널 변종을 버전과
   함께 나열합니다. Ubuntu 24.04 커널 패키지 하나가 4.5 GiB를 썼고 다섯 개는 9 GiB를 넘었습니다. 이제 조회는
