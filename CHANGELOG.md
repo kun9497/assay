@@ -228,6 +228,14 @@ All notable changes to this project are documented here. The format follows
   scan exited 2 with "none of [...] holds an rpm database". It now reads 186 of 186 packages
   (D170 revised).
 
+- **A second rpm database in an image is reported not read. Affects every release.** Where
+  an image held two rpm databases with packages in both, one was read and the other was never
+  mentioned: no line on stderr, nothing in `unread[]`, exit 0 under `--fail-on-incomplete`. It
+  is now listed in `unread[]` with the database that was read, and the incompleteness gate
+  sees it. The same holds for a second rpm database that cannot be read. An empty one, and the
+  `var/lib/rpm` link to the relocated database, are not reported. No official image of the 25
+  measured has two; the JSON schema does not change (D170 revised).
+
 - **A scan of an Ubuntu or RHEL kernel package no longer holds gigabytes of memory. Affects
   every release.** A lookup decoded each advisory whole, and one kernel CVE lists every kernel
   flavour of every release with its versions: one Ubuntu 24.04 kernel package cost 4.5 GiB,

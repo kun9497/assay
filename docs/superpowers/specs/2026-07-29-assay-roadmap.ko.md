@@ -9438,11 +9438,28 @@ usr/lib/os-release에서 신원을 읽는다(os-release(5) 순서, C1).
 타깃은 더 오래된 다이제스트에 고정돼 있어 드러나지 않았습니다. 규칙: 이미지에 rpm 데이터베이스가 둘 이상
 있으면 선호 순서대로 후보를 읽어 패키지를 나열하는 첫 번째를 그 이미지의 것으로 삼습니다(`findRPMDB`,
 `holdsAPackage`). 데이터베이스가 하나면 더 읽지 않고, 패키지가 든 것이 없으면 첫 번째를 유지해 전처럼 스캔을
-거부합니다. 이제 그 이미지는 `var/lib/rpm`에서 186개 중 186개 패키지를 읽고 exit 0입니다. 그대로인 것: 두
-데이터베이스가 모두 패키지를 담고 있으면 선호하는 쪽을 읽고 다른 쪽은 보고하지 않습니다. 이는 해결하지
-않았습니다. rpm 자신의 `%_dbpath`는 참조하지 않습니다. 테스트:
+거부합니다. 이제 그 이미지는 `var/lib/rpm`에서 186개 중 186개 패키지를 읽고 exit 0입니다. 테스트:
 `TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem`(여섯 형태, 그 이미지 자신의 빈
 데이터베이스를 픽스처로 사용). 변이 세 개를 모두 잡았습니다.
+
+**2026-12-16 재개정: 읽지 않은 rpm 데이터베이스를 보고합니다.** 위 개정은 두 데이터베이스가 모두 패키지를
+담은 경우를 보고하지 않은 채 남겼고, 그렇게 적어 두었습니다. 같은 날 실제 데이터베이스로 만든 이미지로
+측정했습니다(공식 이미지 25개 중 이 형태는 없습니다). 두 번째 데이터베이스에 패키지 186개가 있을 때 선호하는
+쪽의 105개만 읽었고, stderr, `unread[]`, SARIF, `--fail-on-incomplete` 어디에도 아무 말이 없이 exit 0이었습니다.
+나중 레이어가 `var/lib/rpm`을 다시 쓴 이미지에서는 앞 레이어의 인벤토리가 보고서가 됐습니다. 위 개정이 더
+나쁘게 만든 것도 하나 있습니다. 읽히지 않는 선호 데이터베이스는 혼자 있을 때 스캔을 멈추지만(exit 2), 패키지가
+든 두 번째 옆에서는 같은 침묵 속에 건너뛰었습니다. 이 항목 자신의 규칙이 둘 다 포함합니다. "무언가 들어 있는
+다른 데이터베이스는 모두 읽지 않았다고 보고한다." 그래서 선택되지 않은 rpm 데이터베이스는, 패키지 레코드가
+있거나 읽히지 않을 때, 읽은 쪽과 함께 읽지 않았다고 보고합니다(`rpmDBNotRead`: stderr, `unread[]`, SARIF
+`assay/not-read`, 두 범위의 `--fail-on-incomplete`). 두 가지는 두 번째 인벤토리가 아니므로 보고하지 않습니다.
+읽히지만 패키지가 없는 것(`oraclelinux:9`의 것, 여전히 exit 0)과, 바이트가 선택된 것과 같은 것입니다. 후자는
+재배치된 이미지(RHEL 10, Fedora, SLES)마다 있는 `var/lib/rpm` 링크로 닿은 같은 파일입니다. 실제 인벤토리가
+둘일 때 어느 쪽이 그 이미지의 것인지는 여기서도 정하지 않습니다. 선호 순서는 그대로이고 rpm 자신의
+`%_dbpath`는 참조하지 않으며, 이제 보고서가 두 번째가 있다고 말합니다. 스키마 변경은 없습니다. `unread[]`에
+항목이 하나 생깁니다. 테스트: `TestCatalogFromImage_ASecondRPMDatabaseIsReportedNotRead`(여덟 형태),
+`TestRun_ASecondRPMDatabaseTripsTheIncompleteGate`,
+`TestCatalogFromImage_TwoRPMDatabasesBesideAnotherInventory`,
+`TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers`. 변이 여덟 개를 모두 잡았습니다.
 
 ### D171 — errata 의 CVE 하나에 대한 waiver 는 그 CVE 를 waive 하지, errata 를 waive 하지 않는다
 

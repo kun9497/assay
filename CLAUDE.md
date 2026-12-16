@@ -205,7 +205,9 @@ schema 42). Since 2026-12-16 `store.Lookup` decodes only the affected entries of
 was asked for (`decodeForKey`, D67 revised): decoded whole, one Ubuntu kernel package cost a
 scan 4.5 GiB; the record is still stored whole and `Advisory(id)` returns it whole; and of two
 rpm databases in an image the first that holds a package is read (`findRPMDB`, D170 revised:
-Docker Hub's `oraclelinux:9` ships an empty one where the relocated directory is). Since D202
+Docker Hub's `oraclelinux:9` ships an empty one where the relocated directory is), and one
+not read is listed in `unread[]` when it holds packages or does not read (`rpmDBNotRead`; an
+empty one and the same bytes under the `var/lib/rpm` link are not). Since D202
 a CycloneDX distro package whose own `distro` qualifier names a covered key of another
 distribution than the operating-system declaration is `OSConflict` (not evaluated, cause
 target), after D198's format check, unless `pkgmeta.vendorCompatible` lists the pair: Red Hat

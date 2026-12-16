@@ -10178,10 +10178,33 @@ an image holds more than one rpm database, the candidates are read in the order 
 and the first that lists a package is the image's (`findRPMDB`, `holdsAPackage`); with one
 database nothing more is read, and with none that holds a package the first is kept and the
 scan is refused as before. The image now reads 186 of 186 packages from `var/lib/rpm`, exit 0.
-What stays: where two databases both hold packages the preferred one is read and the other is
-not reported, which is not solved; rpm's own `%_dbpath` is not consulted. Tests:
+Tests:
 `TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem` (six shapes, with
 that image's own empty database as the fixture); three mutations, all caught.
+
+**Revised again 2026-12-16: the rpm database that was not read is reported.** The revision
+above left two databases that both hold packages unreported, and said so. Measured the same
+day on images built from real databases (no official image of 25 has the shape): with a
+second database of 186 packages the preferred one's 105 were read and nothing was said on
+stderr, in `unread[]`, in SARIF or by `--fail-on-incomplete`, exit 0; where a later layer
+rewrote `var/lib/rpm` the report was the earlier layer's inventory. And the revision had made
+one thing worse: a preferred database that does not read stops the scan when it is alone
+(exit 2), and beside a second one that holds packages it was passed over in the same silence.
+The entry's own rule covers both: "every other database found with something in it is
+reported not read". So each rpm database that was not chosen is reported not read, with the
+one that was (`rpmDBNotRead`: stderr, `unread[]`, SARIF `assay/not-read`,
+`--fail-on-incomplete` in both scopes), when it holds package records or does not read. Two
+are not a second inventory and are not reported: one that reads and lists no package
+(`oraclelinux:9`'s, still exit 0), and one whose bytes are the chosen one's, which is the same
+file reached through the `var/lib/rpm` link of every relocated image (RHEL 10, Fedora, SLES).
+Which of two real inventories is the image's is still not decided here: the preference
+stands, rpm's own `%_dbpath` is not consulted, and the report now says a second one exists.
+No schema change: `unread[]` gains an entry. Tests:
+`TestCatalogFromImage_ASecondRPMDatabaseIsReportedNotRead` (eight shapes),
+`TestRun_ASecondRPMDatabaseTripsTheIncompleteGate`,
+`TestCatalogFromImage_TwoRPMDatabasesBesideAnotherInventory`,
+`TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers`; eight mutations,
+all caught.
 
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 
