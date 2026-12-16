@@ -107,6 +107,14 @@ const (
 	// count, always written, "{}" for a database built with
 	// ALPINE_SECDB_ENABLE=0 or before the record existed.
 	AnnotationSecDBFiles = "dev.assay.secdb-files"
+	// AnnotationSecDBFixBearing is, per Alpine secdb file the build read,
+	// how many of the packages it named hold a CVE fix
+	// (store.Provenance.SecDBFixBearing, D190 revised 2026-12-16): the
+	// record the publish guard holds a file to that keeps its packages and
+	// loses their fixes. A separate annotation, because released binaries
+	// read AnnotationSecDBFiles as file -> package count. A JSON object of
+	// file to count, always written, "{}" for a database without the record.
+	AnnotationSecDBFixBearing = "dev.assay.secdb-fix-bearing"
 )
 
 // Meta is what a puller can learn before committing to the download.
@@ -169,6 +177,11 @@ type Meta struct {
 	// Empty for a database that recorded none; nil only on an artifact
 	// published before the annotation existed.
 	SecDBFiles map[string]int
+	// SecDBFixBearing is every provider's Provenance.SecDBFixBearing,
+	// merged: per secdb file, the packages it named that hold a CVE fix.
+	// Empty for a database that recorded none; nil only on an artifact
+	// published before the annotation existed, which compares nothing.
+	SecDBFixBearing map[string]int
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
@@ -279,6 +292,14 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 		return nil, err
 	}
 	anns[AnnotationSecDBFiles] = string(data)
+	bearing := m.SecDBFixBearing
+	if bearing == nil {
+		bearing = map[string]int{}
+	}
+	if data, err = json.Marshal(bearing); err != nil {
+		return nil, err
+	}
+	anns[AnnotationSecDBFixBearing] = string(data)
 	annotated := mutate.Annotations(img, anns)
 	out, ok := annotated.(v1.Image)
 	if !ok {
@@ -384,6 +405,16 @@ func MetaOf(img v1.Image) (Meta, error) {
 		for _, n := range m.SecDBFiles {
 			if n < 0 {
 				return Meta{}, fmt.Errorf("invalid secdb package count %d", n)
+			}
+		}
+	}
+	if raw, ok := mf.Annotations[AnnotationSecDBFixBearing]; ok {
+		if err := json.Unmarshal([]byte(raw), &m.SecDBFixBearing); err != nil || m.SecDBFixBearing == nil {
+			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationSecDBFixBearing)
+		}
+		for _, n := range m.SecDBFixBearing {
+			if n < 0 {
+				return Meta{}, fmt.Errorf("invalid secdb fix-bearing package count %d", n)
 			}
 		}
 	}

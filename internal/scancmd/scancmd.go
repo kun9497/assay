@@ -432,7 +432,35 @@ type foundRPMDB struct {
 
 // findRPMDB picks the database out of the probed files, preferring the SQLite
 // backend and then the relocated directory.
+//
+// Where an image holds more than one, the first that holds a package is the
+// one: Docker Hub's oraclelinux:9 of 2026-12 ships an rpmdb.sqlite with no
+// package in it at usr/lib/sysimage/rpm (212,992 bytes) beside the real one
+// at var/lib/rpm (18 MB), and the preferred, empty one was read: "none of
+// [...] holds an rpm database", exit 2, on an official base image. Reading
+// a second database to choose costs nothing on the image that has one. With
+// none that holds a package the first is kept, and the read reports it as
+// before.
 func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, bool) {
+	cands := rpmDBCandidates(files)
+	if len(cands) == 0 {
+		return foundRPMDB{}, false
+	}
+	if len(cands) > 1 {
+		for _, c := range cands {
+			if holdsAPackage(files, c) {
+				return c, true
+			}
+		}
+	}
+	return cands[0], true
+}
+
+// rpmDBCandidates is every rpm database among the probed files, in the
+// order of preference: SQLite before the older backends, the relocated
+// directory before /var/lib/rpm.
+func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
+	var out []foundRPMDB
 	for _, d := range rpmDBDirs {
 		p := d + "/rpmdb.sqlite"
 		if files[p].Data == nil {
@@ -442,17 +470,36 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, bool) {
 		if w, ok := files[p+"-wal"]; ok && w.Data != nil {
 			db.walSize = int64(len(w.Data))
 		}
-		return db, true
+		out = append(out, db)
 	}
 	for _, d := range rpmDBDirs {
 		if files[d+"/Packages"].Data != nil {
-			return foundRPMDB{bdbPath: d + "/Packages"}, true
+			out = append(out, foundRPMDB{bdbPath: d + "/Packages"})
 		}
 		if files[d+"/Packages.db"].Data != nil {
-			return foundRPMDB{ndbPath: d + "/Packages.db"}, true
+			out = append(out, foundRPMDB{ndbPath: d + "/Packages.db"})
 		}
 	}
-	return foundRPMDB{}, false
+	return out
+}
+
+// holdsAPackage reports whether a candidate database reads and lists a
+// package. One that does not read is passed over here and, if it is the
+// one kept, fails where it is read.
+func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) bool {
+	var (
+		res rpmdb.Result
+		err error
+	)
+	switch {
+	case db.bdbPath != "":
+		res, err = rpmdb.ReadBDB(files[db.bdbPath].Data, "", db.bdbPath)
+	case db.ndbPath != "":
+		res, err = rpmdb.ReadNDB(files[db.ndbPath].Data, "", db.ndbPath)
+	default:
+		res, err = rpmdb.ReadSQLite(files[db.sqlitePath].Data, db.walSize, "", db.sqlitePath)
+	}
+	return err == nil && len(res.Packages) > 0
 }
 
 // findAPKDB picks the apk database out of the probed files, preferring the

@@ -335,6 +335,10 @@ type alpineSecDBStats struct {
 	// packages it names, counted within that file alone: the record
 	// Provenance.SecDBFiles carries to `db push`.
 	perFile map[string]int
+	// fixBearing is, per file read, the distinct packages in it that name
+	// at least one CVE fix (D190 revised 2026-12-16): the record
+	// Provenance.SecDBFixBearing carries to `db push`.
+	fixBearing map[string]int
 }
 
 // supplementAlpine reads secdb for every release key the archive covered and
@@ -350,7 +354,7 @@ type alpineSecDBStats struct {
 // (D9): stored, every scan of the package would carry an incomplete check
 // for a bound nobody can evaluate.
 func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, covered map[string]struct{}, emit func(advisory.Advisory) error, st *stats) (alpineSecDBStats, error) {
-	s := alpineSecDBStats{perFile: map[string]int{}}
+	s := alpineSecDBStats{perFile: map[string]int{}, fixBearing: map[string]int{}}
 	base := p.alpineSecDBURL
 	if base == "" {
 		base = DefaultAlpineSecDBURL
@@ -423,6 +427,21 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 				named[pk.Pkg.Name] = true
 			}
 			s.perFile[file] = len(named)
+			// The packages of this file that name a CVE fix, each once
+			// (D190 revised 2026-12-16). A package counts when one of its
+			// rows, under a version other than "0", holds an identifier
+			// the reader below takes as a CVE (alpineCVERe, a trailing
+			// comma trimmed), whether or not the archive already has it and
+			// whether or not another file named it first. It does not
+			// count for the version "0" (secdb's "not affected"), for an
+			// XSA-, GHSA- or other identifier that is not a CVE, or for a
+			// token written as a CVE and not one (`CVE-2017-17434-1`).
+			// The package count above does not move when a file keeps its
+			// packages and their CVE rows are rewritten into other
+			// identifiers or their versions turned into "0"; this does. A
+			// trimmed history leaves each package its newest fix, and this
+			// where it was: 10,293 of the 10,451 packages of 2026-12-14.
+			bearing := map[string]bool{}
 			for _, pk := range *f.Packages {
 				// readAlpineSecDB has held every element to a pkg with a
 				// name and a non-empty secfixes object.
@@ -444,6 +463,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 								}
 								continue
 							}
+							bearing[pk.Pkg.Name] = true
 							t := alpineTriple(key, pk.Pkg.Name, id) + "\x00" + fixed
 							if seen[t] {
 								continue
@@ -464,6 +484,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 					}
 				}
 			}
+			s.fixBearing[file] = len(bearing)
 		}
 	}
 	// A release the archive covers has fixes in secdb: OSV's Alpine records
@@ -586,9 +607,16 @@ func (s alpineSecDBStats) String() string {
 
 // recordLine says how many files the per-file record holds: what `db push`
 // holds the next candidate's files to (Provenance.SecDBFiles), by the
-// packages each names.
+// packages each names, and how many of those name a CVE fix
+// (Provenance.SecDBFixBearing).
 func (s alpineSecDBStats) recordLine() string {
-	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and the packages each names for `db push` to hold the next build to", len(s.perFile))
+	named, bearing := 0, 0
+	for file, n := range s.perFile {
+		named += n
+		bearing += s.fixBearing[file]
+	}
+	return fmt.Sprintf("alpine secdb (D190): recorded %d file(s) and the packages each names for `db push` to hold the next build to; "+
+		"%d of %d package(s) the files name a CVE fix", len(s.perFile), bearing, named)
 }
 
 // WithAlpineSecDB gates D190's sub-fetch and returns p for chaining. Off

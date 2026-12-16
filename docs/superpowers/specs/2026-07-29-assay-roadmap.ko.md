@@ -9429,6 +9429,21 @@ usr/lib/os-release에서 신원을 읽는다(os-release(5) 순서, C1).
 
 ---
 
+**2026-12-16 개정: rpm 데이터베이스가 둘이면 패키지가 든 쪽을 읽는다.** D44와 D76은 `usr/lib/sysimage/rpm`과
+`var/lib/rpm` 가운데 데이터베이스가 있는 첫 번째에서, SQLite를 옛 백엔드보다 먼저 읽었습니다. Docker Hub의
+2026-12 `oraclelinux:9`(매니페스트 sha256:ea46b7a1...)는 `usr/lib/sysimage/rpm`에 패키지가 하나도 없는
+`rpmdb.sqlite`(212,992바이트)를, `var/lib/rpm`에 실제 데이터베이스(18,427,904바이트)를 함께 담고 있습니다. 빈
+쪽이 먼저 선택됐고 스캔은 "none of [...] holds an rpm database", exit 2로 끝났습니다. 공식 베이스 이미지를
+스캔할 수 없었고, 모든 릴리스에서 그랬습니다. D202를 실제 이미지로 재다가 발견했습니다. 차등 검사의 Oracle
+타깃은 더 오래된 다이제스트에 고정돼 있어 드러나지 않았습니다. 규칙: 이미지에 rpm 데이터베이스가 둘 이상
+있으면 선호 순서대로 후보를 읽어 패키지를 나열하는 첫 번째를 그 이미지의 것으로 삼습니다(`findRPMDB`,
+`holdsAPackage`). 데이터베이스가 하나면 더 읽지 않고, 패키지가 든 것이 없으면 첫 번째를 유지해 전처럼 스캔을
+거부합니다. 이제 그 이미지는 `var/lib/rpm`에서 186개 중 186개 패키지를 읽고 exit 0입니다. 그대로인 것: 두
+데이터베이스가 모두 패키지를 담고 있으면 선호하는 쪽을 읽고 다른 쪽은 보고하지 않습니다. 이는 해결하지
+않았습니다. rpm 자신의 `%_dbpath`는 참조하지 않습니다. 테스트:
+`TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem`(여섯 형태, 그 이미지 자신의 빈
+데이터베이스를 픽스처로 사용). 변이 세 개를 모두 잡았습니다.
+
 ### D171 — errata 의 CVE 하나에 대한 waiver 는 그 CVE 를 waive 하지, errata 를 waive 하지 않는다
 
 2026-11-23 결정, 2026-11-20 QA 감사에서 나왔다. errata 레코드 — ALAS, ELSA, RLSA, ALSA, Bodhi 업데이트 —
@@ -10867,6 +10882,38 @@ null이거나 비었거나 공백이 붙은 것은 없습니다. 여전히 빌�
 제안되었고 만들지 않았으며, CVE 수정을 모두 잃는 패키지는 보지만 일부를 잃는 패키지는 보지 못합니다
 (`docs/deferred-decisions.md`). 테스트: `TestFetch_D190_TheIdentifierShapesSecDBWritesBuild`, 그리고
 `alpine_secdb_loss_test.go`의 null, 공백, 공백이 붙은 값 행.
+
+**개정 2026-12-16: CVE 수정을 이름 대는 패키지도 센다.** `db push`가 붙드는 기록은 파일이 이름 대는 패키지를
+셌고, 패키지 이름은 그대로 둔 채 그 CVE 행을 다른 식별자로 바꾸거나 수정 버전을 "0"으로 바꾼 파일은 그 기록을
+움직이지 않았습니다. 2026-12-14 아카이브와 파일 47개를, v3.25 community 파일에서 CVE 수정을 이름 대는 패키지
+512개 중 52개(10%)를 어느 한 방식으로 망가뜨려 재생하면, 빌드는 그 파일을 패키지 523개로 기록한 채 통과했고
+두 push 가드 모두 그것을 게시했습니다. 이제 읽은 파일마다 CVE 수정을 하나 이상 이름 대는 서로 다른 패키지의
+수도 기록합니다. 리더가 CVE로 받아들이는 식별자(규칙 3, 4, 8)가 "0"이 아닌 버전 아래
+있으면 그 패키지를 셉니다. 버전 "0", CVE가 아닌 식별자(XSA-, GHSA- 등), CVE처럼 적혔지만 CVE가 아닌 토큰은
+패키지를 세게 하지 않으며, 아카이브에 이미 그 수정이 있든 다른 파일이 먼저 이름 댔든 패키지는 셉니다. 기록은
+`Provenance.SecDBFixBearing`(Meta JSON `secdb_fix_bearing`)과 항상 쓰는 주석 `dev.assay.secdb-fix-bearing`
+입니다. `secdb_files`와 `dev.assay.secdb-files`는 타입과 값을 그대로 둡니다. 릴리스된 바이너리와 오늘 게시된
+아티팩트가 그것을 파일에서 패키지 수로의 대응으로 읽기 때문입니다. `db push`는 어떤 파일의 이 개수가 게시된
+기록의 같은 파일에 비해 `store.CountFell`보다 많이 줄어든 후보를 거부하며, 파일마다 두 숫자를 이름 댑니다.
+지나가는 방법은 `--force`입니다. `ALPINE_SECDB_ENABLE=0`으로 한 빌드는 파일을 하나도 읽지 않으므로 패키지 수
+가드가 거부합니다. 이 기록이 없는 게시 아티팩트(이 변경 뒤 첫 게시까지의 모든 아티팩트, 오늘 것 포함)는 이
+기록으로 아무것도 비교하지 않습니다. 후보가 읽지 않은 파일은 패키지 수 가드만 보고하고, 읽었지만 세지 않은
+파일은 기록 이전의 바이너리가 만든 것처럼 거부합니다.
+
+측정 근거: 2026-12-14의 파일 47개는 패키지 10,451개를 이름 대고, 그중 10,293개가 CVE 수정을 이름 댑니다
+(v3.25 main 304개 중 298개, community 523개 중 512개). 2026-12-07부터의 실제 한 주 동안 그때의 사본이 있는 네
+파일 어디에서도 이 개수는 줄지 않았고(v3.25/community 509개에서 512개), 파일에서 가장 긴 이력 하나 또는 셋을
+잘라 내는 모의 실험은 이 개수를 0~0.39% 움직였습니다. `Fetch`로 재생하면 v3.25 community의 가장 긴 이력 셋
+(vim, go, qt6-qtwebengine)을 잘라 내도 512개 그대로였고, 위의 망가뜨린 두 파일은 460개로 읽혀 거부됩니다.
+그대로인 것: 패키지 수 가드와 그 허용 오차, 그 메시지; 빌드는 시드와 아무것도 비교하지 않음; JSON 스캔 보고서,
+`db status --output json`, `schemaVersion`은 바뀌지 않습니다. 여전히 보지 못하는 것: 모든 패키지가 CVE 수정을
+하나씩 남긴 채 수정을 줄이는 파일, 즉 패키지의 수정 일부가 지워지거나 바뀌거나 "0"이 되고 다른 하나는 남는
+파일은 어느 개수도 움직이지 않으며, CVE 수정을 이름 대는 패키지의 ceil(5%) 이내의 손실은 통과합니다.
+2026-12-16에 읽은 바로는 Grype도 Trivy도 게시를 소스별 기록에 붙들지 않습니다. grype-db는 고정한 이미지 열 개
+(그중 하나가 Alpine)에 대한 스캔 비교로 게시를 막고, trivy-db의 cron 워크플로에는 게시 전 검사가 없습니다.
+테스트: `TestFetch_D190_EachSecDBFileRecordsThePackagesThatNameACVEFix`,
+`TestPush_D190_RefusesACandidateWhoseSecDBFilesLostTheirCVEFixes`,
+`TestPush_D190_APublishedArtifactWithoutTheFixRecordComparesNothing`.
 
 ### D191 — 이미지 스캔은 OS 패키지가 설치하지 않은 언어 런타임의 이름을 댄다
 
