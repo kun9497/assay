@@ -2907,7 +2907,8 @@ value adds no size and answered a kernel name in 0.17 s where this takes 7.1 s, 
 the database schema, the published artifact and what a released binary can read: not built,
 recorded in `docs/deferred-decisions.md`. Tests: `TestLookup_AnswersWithTheKeysOwnEntries`,
 `TestLookup_DoesNotBuildOtherPackagesEntries` (an allocation bound), and
-`TestDecodeForKey_NamesAndSpellings`; eight mutations, all caught.
+`TestDecodeForKey_NamesAndSpellings`; seven mutations, all caught, one of them after a row
+was added for an entry of another ecosystem that is not spelled as Marshal spells it.
 
 ### D68 — Four language ecosystems, and the comparers that carry them
 

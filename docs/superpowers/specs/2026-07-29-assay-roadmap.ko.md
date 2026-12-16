@@ -2672,7 +2672,8 @@ ID 목록 전체를 다시 읽고, unmarshal하고, 훑고, 다시 썼으므로 
 0.17초에 답했지만(이 방법은 7.1초), 데이터베이스 스키마와 게시 아티팩트, 릴리스된 바이너리가 읽을 수 있는
 것이 바뀝니다. 만들지 않았고 `docs/deferred-decisions.md`에 기록했습니다. 테스트:
 `TestLookup_AnswersWithTheKeysOwnEntries`, `TestLookup_DoesNotBuildOtherPackagesEntries`(할당 수 상한),
-`TestDecodeForKey_NamesAndSpellings`. 변이 여덟 개를 모두 잡았습니다.
+`TestDecodeForKey_NamesAndSpellings`. 변이 일곱 개를 모두 잡았고, 그중 하나는 Marshal의 표기와 다르게 적힌
+다른 ecosystem 항목의 행을 추가한 뒤에 잡혔습니다.
 
 ### D68 — 언어 생태계 넷, 그리고 그것을 떠받치는 comparer들
 
