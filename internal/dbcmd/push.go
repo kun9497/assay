@@ -455,6 +455,8 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		why = eolReleaseRegression(cur, incoming)
 	case secdbFileRegression(cur, incoming) != "":
 		why = secdbFileRegression(cur, incoming)
+	case secdbFixRegression(cur, incoming) != "":
+		why = secdbFixRegression(cur, incoming)
 	case ratingsUntilRegression(cur, incoming) != "":
 		why = ratingsUntilRegression(cur, incoming)
 	case cur.RatingCount == 0:
@@ -611,6 +613,50 @@ func secdbFileRegression(cur, incoming dbartifact.Meta) string {
 		"or were not read (ALPINE_SECDB_ENABLE=0, or a file secdb stopped serving): %s", strings.Join(lost, ", "))
 }
 
+// secdbFixRegression refuses a candidate whose secdb files name markedly
+// fewer packages that hold a CVE fix than the published artifact's build
+// recorded for the same files (D190, revised 2026-12-16), beyond
+// store.CountFell's tolerance. secdbFileRegression holds the packages a
+// file names, and a file that keeps naming them while its CVE rows are
+// rewritten into other identifiers, or its fixed versions turned into "0",
+// passed it with the supplement gone. Measured on the 47 files of
+// 2026-12-14: 10,293 of 10,451 packages hold a CVE fix; over the week from
+// 2026-12-07 the count did not fall on any file with a copy from then
+// (v3.25/community 509 -> 512), and a simulated trim of a file's one or
+// three longest histories, the shape of secdb's own trims, moved it 0-0.39%.
+//
+// Compared only where both sides have a record: a published artifact
+// without one (every artifact before this record, today's included) has
+// nothing to compare, and the package-count guard runs as before. A file
+// the candidate did not read is secdbFileRegression's to refuse, and it is
+// passed over here so it is not reported twice (the switch above reaches
+// this only when that guard passed, so the skip changes no verdict today).
+// A file the candidate read and did not count -- a database built by a
+// binary before the record -- is refused: the fix it would hold is unknown.
+func secdbFixRegression(cur, incoming dbartifact.Meta) string {
+	var fell []string
+	for _, file := range sortedKeys(cur.SecDBFixBearing) {
+		if _, read := incoming.SecDBFiles[file]; !read {
+			continue
+		}
+		before := cur.SecDBFixBearing[file]
+		after, ok := incoming.SecDBFixBearing[file]
+		switch {
+		case !ok:
+			fell = append(fell, fmt.Sprintf("%s %d -> not counted", file, before))
+		case store.CountFell(before, after):
+			fell = append(fell, fmt.Sprintf("%s %d -> %d", file, before, after))
+		}
+	}
+	if len(fell) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Alpine secdb files the published artifact's build read name fewer packages that name a CVE fix here, "+
+		"beyond a 5%% tolerance, while still naming their packages (CVE rows rewritten into other identifiers, or fixed versions "+
+		"turned into \"0\"): %s; --force publishes it if secdb's change is real (a build with ALPINE_SECDB_ENABLE=0 is no way "+
+		"past this: its files are refused as not read)", strings.Join(fell, ", "))
+}
+
 // ratingsUntilRegression refuses a candidate whose rating window, for any
 // source the published artifact recorded an end for, stops earlier than the
 // published one did (QA 2026-12-02 B8). RatingsSince guards the start; a
@@ -691,13 +737,19 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 			withdrawals[name] = p.Withdrawn
 		}
 	}
-	var secdbFiles map[string]int
+	var secdbFiles, secdbFixBearing map[string]int
 	for _, name := range sortedKeys(m.Providers) {
 		for file, n := range m.Providers[name].SecDBFiles {
 			if secdbFiles == nil {
 				secdbFiles = map[string]int{}
 			}
 			secdbFiles[file] = n
+		}
+		for file, n := range m.Providers[name].SecDBFixBearing {
+			if secdbFixBearing == nil {
+				secdbFixBearing = map[string]int{}
+			}
+			secdbFixBearing[file] = n
 		}
 	}
 	renamed, err := renamedKeys(m.Providers)
@@ -718,6 +770,7 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		RatingsUntil:      ratingsUntil(m),
 		EOLReleases:       eolReleases(m.EOL),
 		SecDBFiles:        secdbFiles,
+		SecDBFixBearing:   secdbFixBearing,
 	}, nil
 }
 

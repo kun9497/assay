@@ -2682,17 +2682,18 @@ at build time that keeps the rest of the supplement.
 
 ### A secdb file that keeps its packages and loses part of their fixes
 
-`db push` holds each Alpine secdb file to the packages it names (D190, revised 2026-12-14), and
-`db build` refuses a null, blank or padded name, version key or identifier (revised
-2026-12-15). A file that still names every package and has versions or rows removed outright
-passes both, and a database published from it lacks those supplement records.
+`db push` holds each Alpine secdb file to the packages it names (D190, revised 2026-12-14) and,
+since 2026-12-16, to the packages in it that name a CVE fix; `db build` refuses a null, blank or
+padded name, version key or identifier (revised 2026-12-15). What is now seen: a file whose
+packages lose every CVE fix -- rows rewritten into other identifiers, versions turned into "0"
+or removed -- in more than ceil(5%) of the file's packages that name one. What is not: a file
+that trims fixes while every package keeps one CVE fix, which moves neither count, and a loss
+within the tolerance; a database published from either lacks those supplement records.
 
-**Why deferred.** A per-file count of the packages that name at least one CVE fix was measured
-as the guard: across a week of real changes to four files it did not fall, and a simulated trim
-of a file's one or three longest histories took 2.11% to 18.38% of its fix pairs and at most
-0.39% of those packages. It would see a package that loses every CVE fix and not one that loses
-some, and a count of fix pairs would refuse secdb's own history trims. It is proposed, not
-built.
+**Why deferred.** A count of fix pairs would refuse secdb's own history trims: trimming a file's
+one or three longest histories takes 2.11% to 18.38% of its pairs on healthy data, where the
+count of packages that name a CVE fix moved at most 0.39%. Nothing measured yet tells a trim
+from a package losing part of its fixes.
 
 **Revisit when** a published database is found to have lost supplement records this way, or
 secdb's history trims are understood well enough to hold fix pairs.

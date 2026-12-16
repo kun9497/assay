@@ -1266,6 +1266,9 @@ exited 0 while 24 findings went unmentioned.
       2026-12-16) — Docker Hub's `oraclelinux:9` had exited 2 on an empty second database
 - [x] A lookup decodes the affected entries of its own key (D67 revised 2026-12-16) — one
       Ubuntu kernel package had cost a scan 4.5 GiB; 0.37 GiB now, the report unchanged
+- [x] A secdb file that keeps its packages and loses their CVE fixes is refused at push (D190
+      revised 2026-12-16) — the packages that name a CVE fix are recorded per file (10,293 of
+      10,451) and held to 5%; a package keeping one fix while losing others is still not seen
 - [x] A package location names its nesting levels (D201 revised 2026-12-15) —
       `locations[].entryPath`, schema 42; the matcher's key, SARIF `logicalLocations` and
       `--explain` tell `a.jar!b.jar` from `b.jar` inside `a.jar`

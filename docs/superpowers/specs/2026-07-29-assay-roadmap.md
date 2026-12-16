@@ -11768,6 +11768,43 @@ and it would see a package that loses every CVE fix, not one that loses some
 (`docs/deferred-decisions.md`). Test: `TestFetch_D190_TheIdentifierShapesSecDBWritesBuild`, with
 the null, blank and padded rows in `alpine_secdb_loss_test.go`.
 
+**Revised 2026-12-16: the packages that name a CVE fix are counted too.** The record `db push`
+holds counted the packages a file names, and a file that keeps naming them while their CVE rows
+are rewritten into other identifiers, or their fixed versions turned into "0", did not move it.
+Replaying the 2026-12-14 archive and its 47 files with v3.25's community file damaged either way
+in 52 of its 512 packages that name a CVE fix (10%), the build passed with the file at 523
+packages and both push guards published it. Each file read now also records the distinct
+packages in it that name at least one CVE fix: an identifier the reader takes as a CVE (rules 3,
+4 and 8) under a version other than "0". The version "0", identifiers that are not CVEs (XSA-,
+GHSA- and the rest) and tokens written as a CVE and not one make no package count, and a package
+counts whether or not the archive already has its fix or another file named it first. The record is `Provenance.SecDBFixBearing` (Meta JSON `secdb_fix_bearing`)
+and the annotation `dev.assay.secdb-fix-bearing`, always written; `secdb_files` and
+`dev.assay.secdb-files` keep their type and values, because released binaries and the artifact
+published today read them as file to package count. `db push` refuses a candidate whose count
+for a file fell beyond `store.CountFell` against the published record of the same file, naming
+each file with both numbers. `--force` is the way through; a build with `ALPINE_SECDB_ENABLE=0`
+reads no file and is refused by the package-count guard. A published artifact without the record
+(every one until the first publish after this change, today's included) compares nothing for it.
+A file the candidate did not read is reported by the package-count guard alone, and a file read
+and not counted, as by a binary before the record, is refused.
+
+The measured basis: the 47 files of 2026-12-14 name 10,451 packages, of which 10,293 name a CVE
+fix (v3.25's main 298 of 304, community 512 of 523). Over the real week from 2026-12-07 the count
+fell on none of the four files with a copy from then (v3.25/community 509 to 512), and a
+simulated trim of a file's one or three longest histories moved it 0-0.39%. Replayed through
+`Fetch`, a trim of v3.25 community's three longest histories (vim, go, qt6-qtwebengine) left it
+at 512, and the two damaged files above read 460 and are refused. What stays: the package-count
+guard, its tolerance and its message; the build compares nothing with its seed; the JSON scan
+report, `db status --output json` and `schemaVersion` are unchanged. Still not seen: a file that
+trims fixes while every package keeps one CVE fix -- some of a package's fixes removed, rewritten
+or zeroed while another stays -- moves neither count, and a loss within ceil(5%) of a file's
+packages that name a CVE fix passes. As read on 2026-12-16, neither Grype nor Trivy holds a
+publish to a per-source record: grype-db gates a publish on a scan comparison over ten pinned
+images, one of them Alpine, and trivy-db's cron workflow has no pre-publish check. Tests:
+`TestFetch_D190_EachSecDBFileRecordsThePackagesThatNameACVEFix`,
+`TestPush_D190_RefusesACandidateWhoseSecDBFilesLostTheirCVEFixes` and
+`TestPush_D190_APublishedArtifactWithoutTheFixRecordComparesNothing`.
+
 ### D191 — an image scan names the language runtimes no OS package installed
 
 **Decision (2026-12-11, the owner's: disclose only, for now).** An image scan lists the

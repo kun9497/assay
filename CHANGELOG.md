@@ -433,6 +433,14 @@ All notable changes to this project are documented here. The format follows
   publish guard did not move while v3.25's community file lost 125 of its 198 supplement rows
   (192 supplement records to 142). None of the 47 files of 2026-12-14 holds one. A file that
   keeps its packages and loses some of their fixes outright is still not seen.
+- `db push` refuses a database whose Alpine secdb file still names its packages but more than
+  5% fewer of them name a CVE fix than in the published build (D190 revised 2026-12-16). CVE
+  rows rewritten into other identifiers, or fixed versions turned into "0", in 52 of v3.25
+  community's 512 such packages had built and published. The count is recorded beside the
+  package count (`providers.osv.secdb_fix_bearing`, annotation `dev.assay.secdb-fix-bearing`;
+  10,293 of 10,451 packages on 2026-12-14); `secdb_files` is unchanged, and the artifact
+  published today, which has no such record, compares nothing. A file whose packages each keep
+  one CVE fix while losing others is still not seen.
 - `db build` trims the Photon (`cve_id`, `pkg`, `res_ver`, `status`) and Amazon Linux (update id)
   fields its release check reads, as Azure Linux's `<evr>` already was (D199 revised). A padded
   `8.0.2-1.ph3 ` or ` ALAS2023-...` of another release had been stored under the URL's release;

@@ -77,3 +77,43 @@ func TestProvenanceSecDBFiles_RoundTripsAndIsAdditive(t *testing.T) {
 		t.Errorf("a struct without the field cannot read one with it: %v", err)
 	}
 }
+
+// SecDBFixBearing rides in Meta beside SecDBFiles as an additive field:
+// written by SetMeta, read back; a Provenance written before it reads nil;
+// and one written with it is read by a Provenance that has only the older
+// field -- what a released binary's plain json.Unmarshal does -- with the
+// package counts intact.
+func TestProvenanceSecDBFixBearing_RoundTripsAndIsAdditive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	w, err := Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]int{"v3.25/main": 304}
+	bearing := map[string]int{"v3.25/main": 298}
+	if err := w.SetMeta(Meta{Providers: map[string]Provenance{"osv": {SecDBFiles: files, SecDBFixBearing: bearing}}}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := w.Meta()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+	if !maps.Equal(m.Providers["osv"].SecDBFixBearing, bearing) || !maps.Equal(m.Providers["osv"].SecDBFiles, files) {
+		t.Errorf("SecDBFixBearing = %v, SecDBFiles = %v", m.Providers["osv"].SecDBFixBearing, m.Providers["osv"].SecDBFiles)
+	}
+	var old Provenance
+	if err := json.Unmarshal([]byte(`{"source":"x","secdb_files":{"v3.25/main":304}}`), &old); err != nil || old.SecDBFixBearing != nil {
+		t.Errorf("a Provenance without the field: %v, %v", old.SecDBFixBearing, err)
+	}
+	data, err := json.Marshal(m.Providers["osv"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var released struct {
+		SecDBFiles map[string]int `json:"secdb_files,omitempty"`
+	}
+	if err := json.Unmarshal(data, &released); err != nil || !maps.Equal(released.SecDBFiles, files) {
+		t.Errorf("a reader with only secdb_files: %v, %v (from %s)", released.SecDBFiles, err, data)
+	}
+}
