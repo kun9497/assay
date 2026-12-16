@@ -108,7 +108,8 @@ func TestDecodeForKey_NamesAndSpellings(t *testing.T) {
 		{"ecosystem":"PyPI","name":"django_extra","versions":["2.0"]},
 		{"ecosystem":"PyPI","name":"DJANGO","versions":["3.0"]},
 		{"ecosystem":"PyPI:x","name":"django","versions":["4.0"]},
-		{"ecosystem":"npm","name":"django","versions":["5.0"]}]}`)
+		{"ecosystem":"npm","name":"django","versions":["5.0"]},
+		{"name":"django","ecosystem":"npm","versions":["6.0"]}]}`)
 	a, err := decodeForKey(blob, "PyPI", "django")
 	if err != nil {
 		t.Fatal(err)
