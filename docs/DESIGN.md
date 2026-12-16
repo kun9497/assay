@@ -1262,6 +1262,8 @@ exited 0 while 24 findings went unmentioned.
       TOML line that is no assignment, an empty `poetry.lock` without `[metadata]`, null
       categories and frameworks, NuGet version 3, unplaced deps.json targets, and blank or
       padded names and versions, each by its format's rule
+- [x] Of two rpm databases in an image, the one that holds a package is read (D170 revised
+      2026-12-16) — Docker Hub's `oraclelinux:9` had exited 2 on an empty second database
 - [x] A lookup decodes the affected entries of its own key (D67 revised 2026-12-16) — one
       Ubuntu kernel package had cost a scan 4.5 GiB; 0.37 GiB now, the report unchanged
 - [x] A package location names its nesting levels (D201 revised 2026-12-15) —
