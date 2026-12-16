@@ -1269,8 +1269,9 @@ exited 0 while 24 findings went unmentioned.
       `--explain` tell `a.jar!b.jar` from `b.jar` inside `a.jar`
 - [x] A package whose own qualifier names another distribution is not judged under the declared
       one (D202) — a Wolfi zlib under an Alpine declaration had 0 findings and exit 0; now not
-      evaluated, except for the measured pairs (RHEL rebuilds, Chainguard/Wolfi,
-      Alpaquita/BellSoft, SLES/Leap); no real-tool SBOM of 127 changed
+      evaluated, except for the measured pairs (Rocky and AlmaLinux under RHEL, Chainguard/Wolfi,
+      Alpaquita/BellSoft, SLES/Leap; Oracle Linux under RHEL left out, 10.5% lost on a real
+      image); no real-tool SBOM of 127 changed
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then

@@ -3685,8 +3685,10 @@ an epoch-bearing source clears an epoch-less fix, and the apk join. Trivy's SPDX
 generators that state no source at all are a recorded gap (`docs/deferred-decisions.md`).
 
 **Narrowed (2026-12-16, D202).** The OS component wins a disagreement only within one
-distribution family or a pair D202's relation lists (an Oracle purl under RHEL still keys
-`Red Hat:9`); a qualifier naming another covered distribution is now not evaluated.
+distribution family or a pair D202's relation lists (a Rocky purl under RHEL still keys
+`Red Hat:9`); a qualifier naming another covered distribution is now not evaluated. That
+includes this entry's own Oracle example: an Oracle purl under RHEL is not evaluated, because
+a real Oracle Linux 9 image loses 43 of its 409 findings (10.5%) under Red Hat's records.
 
 ---
 
@@ -12448,7 +12450,8 @@ which outranks 1 (D11); without a strict gate it exits on its findings.
 (D83): an Oracle purl under a RHEL declaration is `Red Hat:9`. Red Hat's `repository_id`
 names a RHEL major for an rpm and nothing else. A distro purl with no release named is
 unkeyed and reported as before. Application packages (npm, PyPI, Maven and the rest) never
-pass through this.
+pass through this. D202 (2026-12-16) changed this for Oracle: an Oracle purl under a RHEL
+declaration is now not evaluated, and a Rocky or AlmaLinux purl is the standing example.
 
 **What it cannot see.** The purl is the only statement of the package's format. Trivy
 0.74.0, given the same mixed image, wrote all 111 packages as deb (and all as apk for the
@@ -12915,13 +12918,14 @@ fixed version its own key records so that later advisories still apply, scanned 
 their own qualifier and once under the other declaration. "Lost" is a (package, CVE) finding
 the own key reports and the declaration's does not; a "silent" package had findings under its
 own key and none under the declaration, so it was counted evaluated and clean. An entry is in
-the relation when at most 7 of the 150 went silent and at most 10% of the findings were lost:
-the shape D83's own Oracle case has, and about what another release of one family already loses
-under D83 (Alpine 3.20 builds under 3.19: 8 silent, 8.6% lost).
+the relation when at most 7 of the 150 went silent and at most 10% of the findings were lost,
+about what another release of one family already loses under D83 (Alpine 3.20 builds under
+3.19: 8 silent, 8.6% lost), and when the real installed set of a public base image also stays
+inside the same bar (measured 2026-12-16, below).
 
 | Declaration ← package's qualifier | Silent | Lost | Gained | In the relation |
 |---|---|---|---|---|
-| Red Hat 9 ← Oracle Linux 9 (D83) | 6 | 230 of 3,218 (7.1%) | 11,563 | yes |
+| Red Hat 9 ← Oracle Linux 9 (D83) | 6 | 230 of 3,218 (7.1%) | 11,563 | no: passed here, lost 10.5% on a real set (2026-12-16) |
 | Red Hat 9 ← Rocky Linux 9 (D71) | 0 | 14 of 2,247 (0.6%) | 42,944 | yes |
 | Red Hat 9 ← AlmaLinux 9 (D72) | 1 | 78 of 4,442 (1.8%) | 35,047 | yes |
 | Chainguard ← Wolfi (D88) | 0 | 0 of 3,354 | 26 | yes |
@@ -12935,14 +12939,47 @@ under D83 (Alpine 3.20 builds under 3.19: 8 silent, 8.6% lost).
 | Debian 12 ← Ubuntu 22.04 | 22 | 2,772 of 3,525 (78.6%) | 858 | no |
 | Red Hat 9 ← Amazon Linux 2023 | 53 | 5,369 of 6,115 (87.8%) | 494 | no |
 
-Most of what Red Hat's key gains over a rebuild's are Red Hat's no-fix statements (9,214 of
-11,563 for Oracle, 42,489 of 42,944 for Rocky, 33,233 of 35,047 for AlmaLinux): Rocky's and
-AlmaLinux's own archives record fixes only. The relation is directional because the reverse of
-every entry but SLES and Leap measured far outside the bar. D50's recorded hazard, AlmaLinux's
-`.alma` suffix and `module_el` spelling against Red Hat's versions, did not show at this size;
-it is the entry to measure again first. CleanStart ← Alpine misses the bar by half a point and
-gains 672 fixed-state findings on 707; it stays out until someone measures it on real
-CleanStart images. Every pair and its counts are in the code beside `vendorCompatible`.
+Most of what Red Hat's key gains over a rebuild's are Red Hat's no-fix statements (42,489 of
+42,944 for Rocky, 33,233 of 35,047 for AlmaLinux, and 9,214 of 11,563 for Oracle, which is not
+in the relation): Rocky's and AlmaLinux's own archives record fixes only. The relation is
+directional because the reverse of every entry but SLES and Leap measured far outside the bar.
+D50's recorded hazard, AlmaLinux's `.alma` suffix and `module_el` spelling against Red Hat's
+versions, did not show at this size; it is the entry to measure again first. CleanStart ←
+Alpine misses the bar by half a point and gains 672 fixed-state findings on 707; it stays out
+until someone measures it on real CleanStart images. Every pair and its counts are in the code
+beside `vendorCompatible`.
+
+**Measured again on real installed sets (2026-12-16).** 17 public base images were scanned
+anonymously, and each image's real OS package list was declared again under the other
+distribution, with the binary of main before D202. Same definitions as above:
+
+| Declaration ← real installed set | Packages | Lost | Share | Silent |
+|---|---|---|---|---|
+| Red Hat 9 ← Oracle Linux 9 | 186 | 43 of 409 | 10.5% | 0 |
+| Red Hat 9 ← Rocky Linux 9 | 146 | 0 of 116 | 0% | 0 |
+| Red Hat 9 ← AlmaLinux 9 | 158 | 0 of 135 | 0% | 0 |
+| Chainguard ← Wolfi (three images) | 20, 31, 2 | 0 of 7, 0 of 16, 0 of 0 | 0% | 0 |
+| Alpaquita ← BellSoft Hardened Containers (two images) | 9, 39 | 0 of 0, 0 of 10 | 0% | 0 |
+| SLES 15 SP6 ← openSUSE Leap 15.6 | 135 | 1 of 450 | 0.2% | 1 |
+| openSUSE Leap 15.6 ← SLES 15 SP6 | 138 | 6 of 578 | 1.0% | 2 |
+
+Oracle Linux, D83's own case, passed the first measure and fails this one, and the owner took
+it out of the relation (2026-12-16); six entries remain. The loss is structural, not a
+sample's accident: all 43 are fixed-state findings on builds Oracle modified, the `.0.1`
+releases (`krb5-libs` 1.21.1-10.0.1.el9_8 with 19, `vim-minimal` with 9, `python3` with 4).
+Red Hat's fix for `krb5` is spelled 1.21.1-10.el9_9.2, and rpm sorts `10.0.1` above `10.el9`,
+so the vulnerable Oracle build reads as past Red Hat's fix. The crafted table above
+reproduces exactly on the current main, so the two measures differ in their sets, not in the
+code. Caveats: the freshly built Rocky, AlmaLinux and Chainguard images have only 1 to 22
+packages with findings, so their zeros are weak support; no public image declares itself
+Chainguard, so that row is Wolfi's set under a Chainguard declaration; the Oracle set is an
+August 2026 layout. Rocky ↔ AlmaLinux and Rocky or AlmaLinux under an Oracle declaration
+would pass on the real sets (0 of 116 and 0 of 135 lost between Rocky and AlmaLinux; 6 of 116
+and 6 of 135 lost under Oracle) but failed or were not measured on the crafted ones, and stay
+out. The rule itself behaved as intended on the real sets: pairs in the
+relation gave reports identical to the pre-D202 binary's, every package of a pair outside it
+was not evaluated with a reason naming both and exit 2, and the image scans were unchanged
+apart from `provenance.tool`.
 
 **The rule.** `pkgmeta.ResolveDistroPURL` resolves the key as before (D83), holds it to the
 purl's format (`heldToItsFormat`, D198), and only when that passes holds it to the qualifier's
@@ -13005,8 +13042,9 @@ holding when a vendor changes its feed. A pair a user considers compatible and t
 listed now fails a strict gate where it was judged; the remedy is to measure the pair and add
 it, or to declare the package's own distribution.
 
-**Not built, not measured.** The relation was measured on synthetic installed sets (each
-package at its own lowest recorded fix), not on real installed systems. The real-tool corpus
+**Not built, not measured.** The relation was first measured on synthetic installed sets
+(each package at its own lowest recorded fix); the real installed sets above, one to three
+images per pair, are the second measure, not a survey. The real-tool corpus
 held no Syft or Trivy SBOM of a Wolfi, Rocky or SUSE image, so how often a real document
 carries a qualifier that disagrees with its declaration on those families is not known. No
 option or flag lifts the refusal.
@@ -13018,12 +13056,16 @@ and none; `TestRun_D202_NoDeclarationKeysByTheQualifier` (CycloneDX and SPDX) an
 `TestRun_D202_AnUnkeyedDeclarationIsNotContradicted` hold the last two. One existing
 expectation changed: `TestRun_VEXDebianCodenamePURLs` placed an `ubuntu-22.04` purl under
 Debian 12.15 and asserted that a Debian point statement did not apply; that row now asserts the
-package is not evaluated, exit 2, with no finding kept or suppressed. Thirteen mutations, all
-caught: deleting the CycloneDX reader's use of `VendorConflict` or the resolver's call to
-`heldToItsVendor` turns `TestRun_D202_AQualifierNamingAnotherDistribution` and the VEX row red;
-deleting any one of the seven relation entries turns the first red (the Oracle entry also D83's
-`TestParse_OSComponentWinsOverDisagreeingQualifier` and `TestRun_D198_WhatIsNotAConflict`); so
-does making the relation symmetric, dropping the same-family exemption, dropping the
+package is not evaluated, exit 2, with no finding kept or suppressed. Two more changed on
+2026-12-16, for the measured reason above: D83's
+`TestParse_OSComponentWinsOverDisagreeingQualifier` now holds a Rocky purl under RHEL keyed
+`Red Hat:9` and an Oracle purl under RHEL as a conflict, and the "another vendor of the same
+format" row of `TestRun_D198_WhatIsNotAConflict` uses a Rocky purl; the Oracle row of the
+first test now expects the conflict. Thirteen mutations, all caught: deleting the CycloneDX
+reader's use of `VendorConflict` or the resolver's call to `heldToItsVendor` turns
+`TestRun_D202_AQualifierNamingAnotherDistribution` and the VEX row red; deleting any one of the
+relation entries (seven when the mutations were run, six since Oracle left) turns the first
+red; so does making the relation symmetric, dropping the same-family exemption, dropping the
 unkeyed-declaration guard, or treating an unread qualifier as a conflict. The `!hasDocDistro`
 half of the first guard is an equivalent, and the code says so.
 

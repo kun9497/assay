@@ -1192,8 +1192,9 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] 패키지 위치는 중첩 단계를 이름 댐 (D201 개정 2026-12-15) — `locations[].entryPath`, 스키마 42;
       매처의 키, SARIF `logicalLocations`, `--explain`이 `a.jar!b.jar`와 `a.jar` 안의 `b.jar`를 구별함
 - [x] 자기 한정자가 다른 배포판을 지목하는 패키지는 선언된 배포판 아래에서 판정하지 않음 (D202) — Alpine
-      선언 아래의 Wolfi zlib이 finding 0개, exit 0이었음; 이제 측정한 쌍(RHEL 재빌드, Chainguard/Wolfi,
-      Alpaquita/BellSoft, SLES/Leap)을 빼고는 미평가; 실제 도구 SBOM 127개 중 바뀐 것은 없음
+      선언 아래의 Wolfi zlib이 finding 0개, exit 0이었음; 이제 측정한 쌍(RHEL 아래의 Rocky와 AlmaLinux,
+      Chainguard/Wolfi, Alpaquita/BellSoft, SLES/Leap. RHEL 아래의 Oracle Linux는 실제 이미지에서 10.5%를
+      잃어 제외)을 빼고는 미평가; 실제 도구 SBOM 127개 중 바뀐 것은 없음
 - [ ] `pom.properties`가 없는 Java 아카이브 (D193) — 피어들처럼 매니페스트, 파일 이름, 해시로
       이름 지을지 결정; Maven Central에 대해 채점하면 Trivy는 50개 중 47개, Grype는 24개를 맞힘;
       그때까지 평가하지 않은 것으로 센다
