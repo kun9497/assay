@@ -1231,3 +1231,16 @@ func TestCatalogFromImage_TwoRPMDatabasesBesideAnotherInventory(t *testing.T) {
 		t.Errorf("not read = %+v, want the one second package database", img.Unresolved())
 	}
 }
+
+// With no database that holds a package the preferred one is the one read,
+// so its own failure is what the scan reports, not the second one's.
+func TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers(t *testing.T) {
+	real, empty := fixtureBytes(t, rpmFixture), fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-no-packages.sqlite")
+	img := rpmImage(t, map[string]string{
+		osReleasePath: osReleaseRHEL9, "usr/lib/sysimage/rpm/rpmdb.sqlite": real[:len(real)/2], "var/lib/rpm/rpmdb.sqlite": empty,
+	})
+	_, _, _, err := catalogFromImage(context.Background(), "test-image", img)
+	if err == nil || !strings.Contains(err.Error(), "usr/lib/sysimage/rpm/rpmdb.sqlite") || strings.Contains(err.Error(), "holds an rpm database") {
+		t.Errorf("err = %v, want the preferred database's own read error", err)
+	}
+}
