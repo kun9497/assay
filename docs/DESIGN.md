@@ -1262,6 +1262,8 @@ exited 0 while 24 findings went unmentioned.
       TOML line that is no assignment, an empty `poetry.lock` without `[metadata]`, null
       categories and frameworks, NuGet version 3, unplaced deps.json targets, and blank or
       padded names and versions, each by its format's rule
+- [x] A lookup decodes the affected entries of its own key (D67 revised 2026-12-16) — one
+      Ubuntu kernel package had cost a scan 4.5 GiB; 0.37 GiB now, the report unchanged
 - [x] A package location names its nesting levels (D201 revised 2026-12-15) —
       `locations[].entryPath`, schema 42; the matcher's key, SARIF `logicalLocations` and
       `--explain` tell `a.jar!b.jar` from `b.jar` inside `a.jar`

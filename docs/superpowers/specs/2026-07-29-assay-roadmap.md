@@ -2884,6 +2884,31 @@ bootstrap must carry.
 
 ---
 
+**Revised 2026-12-16: a lookup decodes the entries of its own key.** The record is stored
+whole, once, and `Lookup` decoded it whole for every key that reaches it. One Ubuntu kernel
+CVE holds an entry for every kernel flavour of every release, each listing its versions: a
+lookup of `linux` under `Ubuntu:24.04:LTS` decoded 12,341 records, 1,085 MiB of JSON, into
+1,897,954 affected entries and 43,631,920 version strings, to use the 12,341 entries of its
+own key (0.65%); `kernel` under `Red Hat:9` used 0.52% of 2,166,237. A scan of one Ubuntu
+kernel package held 4.47 GiB and took 11.7 s, and five passed a 9 GiB cap, on the database of
+2026-12-14; Grype on the same two SBOMs held 0.43 GiB and 1.9 GiB. Found when a crafted
+150-package SBOM took 44 GiB; every release has it. The rule: `decodeForKey` splits a record's
+`affected` array without decoding it, passes over an entry that `json.Marshal` wrote for
+another ecosystem on its opening bytes, reads any other for its two names, and decodes in
+full only an entry whose ecosystem and normalized name are the key's, in stored order. The
+matcher read no other entry (its own filter is the same test), so the report is the same:
+one kernel package 0.37 GiB and 7.1 s, five 1.75 GiB and 33 s, the 12,290 findings identical.
+What stays: the record is stored whole (D13) and `Advisory(id)` returns it whole; the index
+and the database are unchanged, so no rebuild. Three options were measured. Caching decoded
+records by id did not lower the memory (4.67 GiB and 7.14 GiB). Storing a trimmed copy of the
+record under every key would take the 4,503 MiB of record JSON to 9,804 MiB (16,972,138 keys,
+5,834 MiB of repeated headers). Storing the header once and each key's entries in its index
+value adds no size and answered a kernel name in 0.17 s where this takes 7.1 s, but it changes
+the database schema, the published artifact and what a released binary can read: not built,
+recorded in `docs/deferred-decisions.md`. Tests: `TestLookup_AnswersWithTheKeysOwnEntries`,
+`TestLookup_DoesNotBuildOtherPackagesEntries` (an allocation bound), and
+`TestDecodeForKey_NamesAndSpellings`; eight mutations, all caught.
+
 ### D68 — Four language ecosystems, and the comparers that carry them
 
 **Decision.** Maven, RubyGems, NuGet and Packagist are ingested from OSV and matched with

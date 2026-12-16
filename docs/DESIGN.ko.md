@@ -1187,6 +1187,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] 어떤 도구도 쓰지 않는 lockfile과 필드는 깨끗한 것으로 읽지 않음 (D200 개정 2026-12-15) — 대입이 아닌
       TOML 줄, `[metadata]` 없는 빈 `poetry.lock`, null 카테고리와 프레임워크, NuGet 버전 3, 자리가 정해지지
       않은 deps.json 대상, 비었거나 공백이 붙은 이름과 버전을 각각 그 형식의 규칙으로
+- [x] 조회는 자기 키의 영향 항목만 디코드함 (D67 개정 2026-12-16) — Ubuntu 커널 패키지 하나가 스캔에
+      4.5 GiB를 쓰던 것이 0.37 GiB가 됐고 보고서는 그대로
 - [x] 패키지 위치는 중첩 단계를 이름 댐 (D201 개정 2026-12-15) — `locations[].entryPath`, 스키마 42;
       매처의 키, SARIF `logicalLocations`, `--explain`이 `a.jar!b.jar`와 `a.jar` 안의 `b.jar`를 구별함
 - [ ] `pom.properties`가 없는 Java 아카이브 (D193) — 피어들처럼 매니페스트, 파일 이름, 해시로
