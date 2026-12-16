@@ -1240,7 +1240,7 @@ func TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers(t *t
 		osReleasePath: osReleaseRHEL9, "usr/lib/sysimage/rpm/rpmdb.sqlite": real[:len(real)/2], "var/lib/rpm/rpmdb.sqlite": empty,
 	})
 	_, _, _, err := catalogFromImage(context.Background(), "test-image", img)
-	if err == nil || !strings.Contains(err.Error(), "usr/lib/sysimage/rpm/rpmdb.sqlite") || strings.Contains(err.Error(), "holds an rpm database") {
+	if err == nil || !strings.Contains(err.Error(), "unreadable sqlite rpmdb") || strings.Contains(err.Error(), "holds an rpm database") {
 		t.Errorf("err = %v, want the preferred database's own read error", err)
 	}
 }
