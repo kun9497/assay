@@ -240,8 +240,21 @@ All notable changes to this project are documented here. The format follows
   - Syft writes such purls for an image that holds a second package manager's database
     (`pkg:apk/debian/busybox...?distro=debian-11.11`). A scan of that SBOM newly exits 2 under
     a strict gate, and loses the findings that were another distribution's.
-  - A release of the same format from another vendor still decides the key, as before: an
-    Oracle purl under a RHEL declaration is judged as RHEL.
+  - A release of the same format from another vendor still decides the key where D202's
+    relation lists the pair: an Oracle purl under a RHEL declaration is judged as RHEL.
+
+- **An SBOM package whose own `distro` qualifier names another distribution than the document's
+  operating-system declaration is reported not evaluated, where it had been judged by the
+  declared distribution's records (D202). Affects v0.21.2 and earlier.** A Wolfi `zlib` with 5
+  findings had none, and exit 0 under `--fail-on high --fail-on-incomplete`, under an Alpine
+  declaration: it was keyed `Alpine:v3.19` and found in no record. An Ubuntu `openssl` under a
+  Debian declaration got 79 Debian findings. Such a document now newly exits 2 under
+  `--fail-on-incomplete` or `=target`, the package in `skipped[]` with a reason naming both.
+  Rebuilds and subsets stay judged under the declaration: Oracle Linux, Rocky Linux and
+  AlmaLinux under RHEL, Wolfi under Chainguard, BellSoft Hardened Containers under Alpaquita,
+  and SLES and openSUSE Leap under each other. Another release of the same distribution, a
+  qualifier with no release, and SPDX documents are unchanged. Real Syft and Trivy output was
+  unaffected: none of 127 such SBOMs from earlier reviews changed.
 
 - **SARIF no longer calls a finding Debian has not judged "affected" (D188, D197).** The
   message said `<id> affects <package>` and then that the distribution has not determined

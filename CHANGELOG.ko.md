@@ -226,8 +226,19 @@
   - Syft는 두 번째 패키지 관리자의 데이터베이스를 가진 이미지에 그런 purl을 적습니다
     (`pkg:apk/debian/busybox...?distro=debian-11.11`). 그 SBOM의 스캔은 strict 게이트에서 새로
     exit 2가 되며, 다른 배포판의 것이던 finding을 잃습니다.
-  - 다른 벤더의 같은 형식 릴리스는 전과 같이 키를 정합니다. RHEL 선언 아래의 Oracle purl은 RHEL로
-    판정합니다.
+  - 다른 벤더의 같은 형식 릴리스는 D202의 호환 관계가 그 쌍을 나열할 때 키를 정합니다. RHEL 선언
+    아래의 Oracle purl은 RHEL로 판정합니다.
+
+- **자기 `distro` 한정자가 문서의 운영체제 선언과 다른 배포판을 지목하는 SBOM 패키지는, 선언된
+  배포판의 레코드로 판정되던 것을 이제 미평가로 보고합니다(D202). v0.21.2 이하에 해당합니다.** finding이
+  5개인 Wolfi `zlib`이 Alpine 선언 아래에서는 하나도 없고 `--fail-on high --fail-on-incomplete`에서
+  exit 0이었습니다. `Alpine:v3.19` 키가 붙어 어느 레코드에서도 발견되지 않았기 때문입니다. Debian 선언
+  아래의 Ubuntu `openssl`은 Debian finding 79개를 받았습니다. 이제 그런 문서는 `--fail-on-incomplete`나
+  `=target`에서 새로 exit 2가 되고, 패키지는 둘 다 이름 대는 사유와 함께 `skipped[]`에 들어갑니다.
+  재빌드와 부분집합은 선언 아래에서 계속 판정합니다. RHEL 아래의 Oracle Linux, Rocky Linux, AlmaLinux,
+  Chainguard 아래의 Wolfi, Alpaquita 아래의 BellSoft Hardened Containers, 서로의 아래에 놓인 SLES와
+  openSUSE Leap입니다. 같은 배포판의 다른 릴리스, 릴리스 없는 한정자, SPDX 문서는 그대로입니다. 실제
+  Syft와 Trivy 출력은 영향을 받지 않았습니다. 이전 리뷰의 그런 SBOM 127개 중 바뀐 것은 없습니다.
 
 - **SARIF는 더 이상 Debian이 판단하지 않은 finding을 "affected"라고 부르지 않습니다(D188, D197).**
   메시지는 `<id> affects <package>`라고 한 뒤 배포판이 패키지가 영향받는지 판단하지 않았다고

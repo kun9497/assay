@@ -3684,6 +3684,10 @@ name alone for apk, as D84 does. The purl's own statement is never overridden. H
 an epoch-bearing source clears an epoch-less fix, and the apk join. Trivy's SPDX output and
 generators that state no source at all are a recorded gap (`docs/deferred-decisions.md`).
 
+**Narrowed (2026-12-16, D202).** The OS component wins a disagreement only within one
+distribution family or a pair D202's relation lists (an Oracle purl under RHEL still keys
+`Red Hat:9`); a qualifier naming another covered distribution is now not evaluated.
+
 ---
 
 ### D84 — SPDX, the format vendors actually publish
@@ -12462,8 +12466,7 @@ so a namespace mismatch alone is not a contradiction. Options, none taken here: 
 D83 as it is; (b) report not evaluated when the purl's own `distro` qualifier resolves to a
 key of another family and the two families are not in one stated lineage group; (c) key
 such a package by its own qualifier. (b) needs the lineage groups written down and measured
-against real SBOMs first. A candidate rule and its measurements exist on an unmerged branch;
-the policy is undecided.
+against real SBOMs first. Decided 2026-12-16 as (b), with the relation measured: see D202.
 
 **Tests.** `TestRun_D198_APackageIsNotJudgedUnderAnotherFormatsDistribution` drives the scan
 over four formats by four kinds of distribution, stated by an operating-system component
@@ -12884,6 +12887,145 @@ pair. Tests: `TestRun_NestedPackageLocationsTellNestingFromAName`,
 `TestLocationKey_DistinguishesNestingLevels`, `TestLocation_EntrySpelling`,
 `TestPackages_LocationCarriesItsLevels` and
 `TestSARIF_ALevellessResultKeepsItsFingerprintBesideANestedOne`.
+
+### D202 — a package whose own qualifier names another distribution is not judged under the declared one
+
+**Decision (2026-12-16, the owner's, after measurement and a comparison with Grype and Trivy).**
+D198 left one case open: a CycloneDX distro package of the declared release's own format whose
+`distro` qualifier names another distribution. Option (b) of that entry is taken. Where a
+package sits under an operating-system declaration and its own `distro` qualifier resolves to a
+covered key of another distribution, and that pair is not in the compatibility relation below,
+the package is keyed to neither side and reported not evaluated with a reason naming both
+(`OSConflict`, D168's path, as D198): counted once in `notEvaluated` and `targetIncomplete`,
+cause `target`, exit 2 under `--fail-on-incomplete` and `=target`. No JSON schema change: the
+package is in `skipped[]`. D83's rule that the declaration outranks one package's qualifier
+now holds only inside one family or a listed pair.
+
+**Why.** A Wolfi `zlib` reports 5 findings alone. Under an Alpine 3.19 operating-system
+component it was keyed `Alpine:v3.19`, found in no record of Alpine's and counted evaluated: 0
+findings, exit 0 under `--fail-on high --fail-on-incomplete` (second Codex review,
+2026-12-14). An Ubuntu 22.04 `openssl` under a Debian 12 declaration was judged by Debian's
+records: 79 Debian findings where Ubuntu's own key gives 84, exit 1, every one of them about
+another distribution's build.
+
+**The relation, and what each entry rests on.** Measured 2026-12-15 against the published
+database built 2026-12-14 (`ghcr.io/kun9497/assay-db:v9`, `sha256:4f6cea0a...`): 150 of one
+key's real builds (79 for BellSoft Hardened Containers, all it has), each package at the lowest
+fixed version its own key records so that later advisories still apply, scanned once keyed by
+their own qualifier and once under the other declaration. "Lost" is a (package, CVE) finding
+the own key reports and the declaration's does not; a "silent" package had findings under its
+own key and none under the declaration, so it was counted evaluated and clean. An entry is in
+the relation when at most 7 of the 150 went silent and at most 10% of the findings were lost:
+the shape D83's own Oracle case has, and about what another release of one family already loses
+under D83 (Alpine 3.20 builds under 3.19: 8 silent, 8.6% lost).
+
+| Declaration ← package's qualifier | Silent | Lost | Gained | In the relation |
+|---|---|---|---|---|
+| Red Hat 9 ← Oracle Linux 9 (D83) | 6 | 230 of 3,218 (7.1%) | 11,563 | yes |
+| Red Hat 9 ← Rocky Linux 9 (D71) | 0 | 14 of 2,247 (0.6%) | 42,944 | yes |
+| Red Hat 9 ← AlmaLinux 9 (D72) | 1 | 78 of 4,442 (1.8%) | 35,047 | yes |
+| Chainguard ← Wolfi (D88) | 0 | 0 of 3,354 | 26 | yes |
+| Alpaquita ← BellSoft Hardened Containers (D95) | 0 of 79 | 0 of 2,021 | 5 | yes |
+| SLES 15 SP6 ← openSUSE Leap 15.6 (D108) | 7 | 49 of 848 (5.8%) | 0 | yes |
+| openSUSE Leap 15.6 ← SLES 15 SP6 (D108) | 0 | 3 of 11,695 | 46 | yes |
+| CleanStart ← Alpine 3.19 | 2 | 74 of 707 (10.5%) | 672 | no, the nearest left out |
+| Oracle Linux 9 ← Red Hat 9 | 67 | 16,723 of 18,204 (91.9%) | 91 | no |
+| Wolfi ← Chainguard | 87 | 3,494 of 4,805 (72.7%) | 0 | no |
+| Alpine 3.19 ← Wolfi | 98 | 3,354 of 3,354 (100%) | 14 | no |
+| Debian 12 ← Ubuntu 22.04 | 22 | 2,772 of 3,525 (78.6%) | 858 | no |
+| Red Hat 9 ← Amazon Linux 2023 | 53 | 5,369 of 6,115 (87.8%) | 494 | no |
+
+Most of what Red Hat's key gains over a rebuild's are Red Hat's no-fix statements (9,214 of
+11,563 for Oracle, 42,489 of 42,944 for Rocky, 33,233 of 35,047 for AlmaLinux): Rocky's and
+AlmaLinux's own archives record fixes only. The relation is directional because the reverse of
+every entry but SLES and Leap measured far outside the bar. D50's recorded hazard, AlmaLinux's
+`.alma` suffix and `module_el` spelling against Red Hat's versions, did not show at this size;
+it is the entry to measure again first. CleanStart ← Alpine misses the bar by half a point and
+gains 672 fixed-state findings on 707; it stays out until someone measures it on real
+CleanStart images. Every pair and its counts are in the code beside `vendorCompatible`.
+
+**The rule.** `pkgmeta.ResolveDistroPURL` resolves the key as before (D83), holds it to the
+purl's format (`heldToItsFormat`, D198), and only when that passes holds it to the qualifier's
+distribution (`heldToItsVendor`). The qualifier is read through `CanonicalDistroQualifier` and
+`EcosystemForDistroQualifier`, the same functions that key a package with no declaration, so a
+codename names its release here as everywhere (`distro=jammy` is Ubuntu 22.04). Two keys are
+one family when they share the part before the first colon (`Red Hat:9` and `Red Hat:8`;
+CBL-Mariner and Azure Linux are already one key family). The CycloneDX reader sets
+`OSConflict` from `VendorConflict` when there is no format conflict; the reason names the
+package, the qualifier's key and spelling, the declared key, and that the declared family's
+advisories are not known to describe the qualifier's family's builds.
+
+**When it does not fire.** Each of these keeps D83's key, the declaration's:
+
+- no `distro` qualifier;
+- a qualifier with no release (`distro=wolfi`), which keys nothing;
+- a distribution this build does not key (`distro=centos-9`) or a release it builds no key from
+  (`distro=alpine-edge`);
+- another release of the same family (`distro=alpine-3.20.3` under Alpine 3.19);
+- Trivy's bare-version qualifier (`distro=3.19.9`), which names no distribution;
+- the namespace alone (`pkg:deb/ubuntu/...?distro=debian-12` under Debian 12): the namespace
+  is not stable across producers (syft 0.84.1 writes `rhel`, 1.51.0 `redhat`) and is never read;
+- a declaration whose release builds no key (`alpine` `edge`): there is no key to contradict,
+  and the package is D168's uncovered release (cause `coverage`) as before;
+- SPDX, and a CycloneDX document with no operating-system component: there is no declaration,
+  and the qualifier is the only statement and keys the package (D83, D84).
+
+**How Grype and Trivy treat the same documents.** The same three shapes, each beside its own
+declaration as a control, through Grype (the build on this machine) and Trivy 0.74.0 with
+`--fail-on high` and the equivalent Trivy flags (`peers/matrix/summary.json` of the 2026-12-15
+review):
+
+| Document | assay before | assay now | Grype | Trivy |
+|---|---|---|---|---|
+| Wolfi `zlib` under Alpine 3.19 | `Alpine:v3.19`, 0 findings, exit 0 | not evaluated, exit 2 | 10 matches under `wolfi:distro:wolfi:rolling`, as alone | 0 packages in the alpine result, exit 0 |
+| Ubuntu 22.04 `openssl` under Debian 12 | `Debian:12`, 79 findings, exit 1 | not evaluated, exit 2 | 84 matches under `ubuntu:distro:ubuntu:22.04`, as alone | 0 packages in the debian result, exit 0 |
+| Rocky 9 `openssl-libs` under RHEL 9.3 | `Red Hat:9`, 90 findings, exit 1 | unchanged | 90 matches under `redhat:distro:redhat:9` | no result, exit 0 |
+
+Grype judges such a package by its own qualifier, which is option (c). Trivy reads none of
+these packages and exits 0, the silent outcome D198 and this entry exist to prevent. assay
+refuses the pair and says why. (c) was not taken because a package's qualifier and the
+document's declaration contradicting each other is itself the finding: which one is wrong is
+not something the scanner can know, and keying by the qualifier would let one mislabelled
+package choose another distribution's records for itself.
+
+**Measured impact.** Main's binary and this one over 377 documents: the 127 distinct real-tool
+(Syft and Trivy) SBOMs of earlier review sets, the reviewer sets, the OS audit, the inference
+sweep and the 13 comparison documents above, `--output json --list-all-pkgs --fail-on high
+--fail-on-incomplete`. The full JSON except `provenance.tool`, or the exit code, changed on five
+documents, all hand-made: three copies of the Wolfi-under-Alpine shape exit 2 where they exited
+0, and two of the Ubuntu-under-Debian shape lose their 79 Debian findings and exit 2 where they
+exited 1. Beside `skipped[]` and the summary, those five reports lose the declared key's
+`coverage[]` row, the refused package's `packages[].ecosystem` is empty, and the Wolfi copies
+lose Alpine's `assessmentScope` note (D179), since nothing is judged under Alpine any more. No
+real-tool SBOM changed, and `schemaVersion` is the same.
+
+**What it costs.** The relation has to be maintained: a new distribution assay keys is a
+conflict with every other until an entry says otherwise, and an entry that holds today can stop
+holding when a vendor changes its feed. A pair a user considers compatible and that is not
+listed now fails a strict gate where it was judged; the remedy is to measure the pair and add
+it, or to declare the package's own distribution.
+
+**Not built, not measured.** The relation was measured on synthetic installed sets (each
+package at its own lowest recorded fix), not on real installed systems. The real-tool corpus
+held no Syft or Trivy SBOM of a Wolfi, Rocky or SUSE image, so how often a real document
+carries a qualifier that disagrees with its declaration on those families is not known. No
+option or flag lifts the refusal.
+
+**Tests.** `TestRun_D202_AQualifierNamingAnotherDistribution` drives `Run` over 23 shapes (the
+conflicts, every relation entry, a codename, and the first six cases above where the rule does
+not fire), each with the declaration before the package and after it, under both strict gates
+and none; `TestRun_D202_NoDeclarationKeysByTheQualifier` (CycloneDX and SPDX) and
+`TestRun_D202_AnUnkeyedDeclarationIsNotContradicted` hold the last two. One existing
+expectation changed: `TestRun_VEXDebianCodenamePURLs` placed an `ubuntu-22.04` purl under
+Debian 12.15 and asserted that a Debian point statement did not apply; that row now asserts the
+package is not evaluated, exit 2, with no finding kept or suppressed. Thirteen mutations, all
+caught: deleting the CycloneDX reader's use of `VendorConflict` or the resolver's call to
+`heldToItsVendor` turns `TestRun_D202_AQualifierNamingAnotherDistribution` and the VEX row red;
+deleting any one of the seven relation entries turns the first red (the Oracle entry also D83's
+`TestParse_OSComponentWinsOverDisagreeingQualifier` and `TestRun_D198_WhatIsNotAConflict`); so
+does making the relation symmetric, dropping the same-family exemption, dropping the
+unkeyed-declaration guard, or treating an unread qualifier as a conflict. The `!hasDocDistro`
+half of the first guard is an equivalent, and the code says so.
 
 ## 6. Benchmarking notes
 
