@@ -608,6 +608,21 @@ type Provenance struct {
 	// true answer for a database built before the field, or with
 	// ALPINE_SECDB_ENABLE=0 -- no file was recorded, and nothing is compared.
 	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
+	// SecDBFixBearing is, per secdb file recorded in SecDBFiles, how many of
+	// the packages it named hold at least one CVE fix: a CVE identifier
+	// under a version other than "0" (D190, revised 2026-12-16). The
+	// package count does not move when a file keeps its packages and loses
+	// their fixes -- CVE rows rewritten into other identifiers, versions
+	// turned into "0" -- and this does; a trimmed history that leaves each
+	// package its newest fix moves neither. 10,293 of the 10,451 packages
+	// the 47 files named on 2026-12-14. `db push` holds it as it holds
+	// SecDBFiles (CountFell).
+	//
+	// A field of its own, not a change to SecDBFiles: released binaries and
+	// the artifacts already published read that one as file -> int. Additive
+	// Meta JSON with no schema bump; nil on a database built before the
+	// field, which the push guard reads as nothing to compare.
+	SecDBFixBearing map[string]int `json:"secdb_fix_bearing,omitempty"`
 }
 
 // CountFell reports whether a count that is expected to hold or grow from

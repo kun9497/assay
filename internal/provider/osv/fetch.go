@@ -350,6 +350,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 			fmt.Fprintln(p.progress, "osv: "+s.String())
 			fmt.Fprintln(p.progress, "osv: "+s.recordLine())
 			prov.SecDBFiles = s.perFile
+			prov.SecDBFixBearing = s.fixBearing
 			n += s.records
 		}
 		// There is no discovery step left to fail instead (release discovery
