@@ -290,18 +290,24 @@ func distroFamily(eco string) string {
 // package's own key reports and the declaration's does not; a "silent"
 // package had findings under its own key and none under the declaration,
 // counted evaluated and clean. An entry is here when at most 7 of the 150
-// packages went silent and at most 10% of the findings were lost -- the
-// shape D83's own Oracle case has, and about what another release of the
-// same family already loses under D83 (Alpine 3.20 builds under 3.19: 8 of
-// 150 silent, 8.6% lost). The nearest pair left out: Alpine builds under a
-// CleanStart declaration, 2 silent and 10.5% lost, with 672 fixed-state
-// findings gained on 707.
+// packages went silent and at most 10% of the findings were lost -- about
+// what another release of the same family already loses under D83 (Alpine
+// 3.20 builds under 3.19: 8 of 150 silent, 8.6% lost) -- AND the real
+// installed set of a public base image, measured 2026-12-16, stays inside
+// the same bar. The nearest pair left out by the first measure: Alpine
+// builds under a CleanStart declaration, 2 silent and 10.5% lost, with 672
+// fixed-state findings gained on 707.
+//
+// Red Hat <- Oracle Linux, D83's own case, is NOT here. It passed the
+// first measure (6 of 150 silent, 230 of 3,218 lost, 7.1%) and failed the
+// second: of an Oracle Linux 9 image's 409 (package, CVE) findings, 43 are
+// lost under a Red Hat declaration (10.5%), all on builds Oracle modified.
+// The cause is in how the two spell a release: Oracle's modified build of
+// krb5 is 1.21.1-10.0.1.el9_8 and Red Hat's fix is 1.21.1-10.el9_9.2, and
+// rpm sorts "10.0.1" above "10.el9", so the vulnerable Oracle build reads
+// as past Red Hat's fix. That is every package Oracle rebuilds with a
+// ".0.1" release, not a sample's accident.
 var vendorCompatible = map[[2]string]string{
-	// D83's own case, held by TestParse_OSComponentWinsOverDisagreeingQualifier
-	// and TestRun_D198_WhatIsNotAConflict. Oracle rebuilds Red Hat's
-	// sources: 6 of 150 silent, 230 of 3,218 lost (7.1%). Gained 11,563, of
-	// which 9,214 are Red Hat's no-fix statements.
-	{"Red Hat", "Oracle Linux"}: "rebuild of Red Hat's sources (D83)",
 	// D71's rebuild. 0 of 150 silent, 14 of 2,247 lost (0.6%). Gained
 	// 42,944, of which 42,489 are Red Hat's no-fix statements: Rocky's own
 	// archive records fixes only.

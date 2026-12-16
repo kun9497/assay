@@ -94,12 +94,15 @@ func TestRun_D202_AQualifierNamingAnotherDistribution(t *testing.T) {
 			[]string{"Alpine:v3.19", "places it under CleanStart"}},
 
 		// The relation's entries.
-		"a Rocky package under RHEL":         {"rhel", "9.3", "pkg:rpm/rocky/pkg@1?arch=x86_64&distro=rocky-9.3", "Red Hat:9", nil},
-		"an AlmaLinux package under RHEL":    {"rhel", "9.3", "pkg:rpm/almalinux/pkg@1?arch=x86_64&distro=almalinux-9.3", "Red Hat:9", nil},
-		"a Leap package under SLES":          {"sles", "15.6", "pkg:rpm/opensuse/pkg@1?arch=x86_64&distro=opensuse-leap-15.6", "SLES:15.SP6", nil},
-		"a SLES package under Leap":          {"opensuse-leap", "15.6", "pkg:rpm/suse/pkg@1?arch=x86_64&distro=sles-15.6", "openSUSE Leap:15.6", nil},
-		"an Oracle package under RHEL (D83)": {"rhel", "9.8", "pkg:rpm/oracle/pkg@1?arch=x86_64&distro=ol-9.8", "Red Hat:9", nil},
-		"a Wolfi package under Chainguard":   {"chainguard", "20230214", "pkg:apk/wolfi/pkg@1?arch=x86_64&distro=wolfi-20230201", "Chainguard", nil},
+		"a Rocky package under RHEL":      {"rhel", "9.3", "pkg:rpm/rocky/pkg@1?arch=x86_64&distro=rocky-9.3", "Red Hat:9", nil},
+		"an AlmaLinux package under RHEL": {"rhel", "9.3", "pkg:rpm/almalinux/pkg@1?arch=x86_64&distro=almalinux-9.3", "Red Hat:9", nil},
+		"a Leap package under SLES":       {"sles", "15.6", "pkg:rpm/opensuse/pkg@1?arch=x86_64&distro=opensuse-leap-15.6", "SLES:15.SP6", nil},
+		"a SLES package under Leap":       {"opensuse-leap", "15.6", "pkg:rpm/suse/pkg@1?arch=x86_64&distro=sles-15.6", "openSUSE Leap:15.6", nil},
+		// D83's own case until 2026-12-16: the real Oracle Linux 9 set loses
+		// 10.5% of its findings under Red Hat's advisories.
+		"an Oracle package under RHEL": {"rhel", "9.8", "pkg:rpm/oracle/pkg@1?arch=x86_64&distro=ol-9.8", "",
+			[]string{"Oracle Linux:9", "places it under Red Hat:9"}},
+		"a Wolfi package under Chainguard": {"chainguard", "20230214", "pkg:apk/wolfi/pkg@1?arch=x86_64&distro=wolfi-20230201", "Chainguard", nil},
 		"a BellSoft Hardened Containers package under Alpaquita": {"alpaquita", "stream",
 			"pkg:apk/bellsoft-hardened-containers/pkg@1?arch=x86_64&distro=bellsoft-hardened-containers-stream", "Alpaquita:stream", nil},
 
