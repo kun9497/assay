@@ -768,8 +768,19 @@ func (b *Bolt) setSchemaForTest(v int) error {
 // substring-collision class, moved into the key space). bytes.HasPrefix on
 // every step is what stops the walk at the end of this package's own run of
 // keys instead of continuing into the next package's.
+//
+// Each advisory is returned with only the affected entries of the key asked
+// for (decodeForKey). The record is stored whole, once (D13, D67), and one
+// kernel CVE of Ubuntu's holds an entry for every kernel flavour of every
+// release, each listing its versions: decoded whole, a lookup of "linux"
+// under Ubuntu:24.04:LTS built 1,897,954 entries and 43,631,920 version
+// strings to use 12,341 of the entries, and one kernel package cost a scan
+// 4.5 GiB (2026-12-16, on the database of 2026-12-14). The matcher reads no
+// other entry: it keeps the ones whose ecosystem and normalized name are
+// the key's, which is this function's own test.
 func (b *Bolt) Lookup(ecosystem, name string) ([]advisory.Advisory, error) {
 	prefix := []byte(advisoryIndexPrefix(ecosystem, name))
+	want := pkgmeta.NormalizeName(ecosystem, name)
 	var out []advisory.Advisory
 	err := b.db.View(func(tx *bolt.Tx) error {
 		byID := tx.Bucket(bucketByID)
@@ -783,8 +794,8 @@ func (b *Bolt) Lookup(ecosystem, name string) ([]advisory.Advisory, error) {
 				// "fewer vulnerabilities".
 				return fmt.Errorf("index %q references missing advisory %q", k, id)
 			}
-			var a advisory.Advisory
-			if err := json.Unmarshal(blob, &a); err != nil {
+			a, err := decodeForKey(blob, ecosystem, want)
+			if err != nil {
 				return fmt.Errorf("decode advisory %q: %w", id, err)
 			}
 			out = append(out, a)
@@ -792,6 +803,59 @@ func (b *Bolt) Lookup(ecosystem, name string) ([]advisory.Advisory, error) {
 		return nil
 	})
 	return out, err
+}
+
+// decodeForKey decodes a stored advisory, keeping of its affected entries
+// only those of ecosystem and the normalized name want, in their stored
+// order. Every other field is decoded as json.Unmarshal decodes it.
+//
+// The entries are first split without being decoded. One that Marshal wrote
+// (ecosystem is Affected's first field) is passed over on its opening bytes
+// when it names another ecosystem; any other spelling is read for its two
+// names, and only an entry of the key is decoded in full.
+func decodeForKey(blob []byte, ecosystem, want string) (advisory.Advisory, error) {
+	// The outer Affected shadows the embedded one: encoding/json gives a
+	// name to the shallowest field that claims it.
+	type bare advisory.Advisory
+	var doc struct {
+		*bare
+		Affected []json.RawMessage `json:"affected"`
+	}
+	doc.bare = new(bare)
+	if err := json.Unmarshal(blob, &doc); err != nil {
+		return advisory.Advisory{}, err
+	}
+	a := advisory.Advisory(*doc.bare)
+	a.Affected = nil
+	ecoJSON, err := json.Marshal(ecosystem)
+	if err != nil {
+		return advisory.Advisory{}, err
+	}
+	// The opening of an entry whose ecosystem is a string. One that is
+	// not is no entry at all, and is decoded so that it fails as it did.
+	const opening = `{"ecosystem":"`
+	mine := append(append([]byte(`{"ecosystem":`), ecoJSON...), `,"name":`...)
+	for _, raw := range doc.Affected {
+		if bytes.HasPrefix(raw, []byte(opening)) && !bytes.HasPrefix(raw, mine) {
+			continue
+		}
+		var key struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &key); err != nil {
+			return advisory.Advisory{}, err
+		}
+		if key.Ecosystem != ecosystem || pkgmeta.NormalizeName(key.Ecosystem, key.Name) != want {
+			continue
+		}
+		var aff advisory.Affected
+		if err := json.Unmarshal(raw, &aff); err != nil {
+			return advisory.Advisory{}, err
+		}
+		a.Affected = append(a.Affected, aff)
+	}
+	return a, nil
 }
 
 // RatingsFor answers every authority's opinion about one CVE, sorted by
