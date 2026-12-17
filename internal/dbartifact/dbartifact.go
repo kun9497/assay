@@ -365,7 +365,7 @@ func MetaOf(img v1.Image) (Meta, error) {
 		}
 		for _, n := range m.UbuntuFixStates {
 			if n < 0 {
-				return Meta{}, fmt.Errorf("invalid Ubuntu fix-state count %d", n)
+				return Meta{}, fmt.Errorf("invalid %s annotation: count %d", AnnotationUbuntuFixStates, n)
 			}
 		}
 	}
@@ -375,7 +375,7 @@ func MetaOf(img v1.Image) (Meta, error) {
 		}
 		for _, n := range m.RatingCounts {
 			if n < 0 {
-				return Meta{}, fmt.Errorf("invalid rating count %d", n)
+				return Meta{}, fmt.Errorf("invalid %s annotation: count %d", AnnotationRatingCounts, n)
 			}
 		}
 	}
@@ -404,7 +404,7 @@ func MetaOf(img v1.Image) (Meta, error) {
 		}
 		for _, n := range m.SecDBFiles {
 			if n < 0 {
-				return Meta{}, fmt.Errorf("invalid secdb package count %d", n)
+				return Meta{}, fmt.Errorf("invalid %s annotation: package count %d", AnnotationSecDBFiles, n)
 			}
 		}
 	}
@@ -414,7 +414,7 @@ func MetaOf(img v1.Image) (Meta, error) {
 		}
 		for _, n := range m.SecDBFixBearing {
 			if n < 0 {
-				return Meta{}, fmt.Errorf("invalid secdb fix-bearing package count %d", n)
+				return Meta{}, fmt.Errorf("invalid %s annotation: package count %d", AnnotationSecDBFixBearing, n)
 			}
 		}
 	}
@@ -423,11 +423,11 @@ func MetaOf(img v1.Image) (Meta, error) {
 			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationAdvisories)
 		}
 		if m.Advisories.Total < 0 || m.Advisories.Counts == nil {
-			return Meta{}, fmt.Errorf("invalid advisory counts")
+			return Meta{}, fmt.Errorf("invalid %s annotation: negative total or no keys", AnnotationAdvisories)
 		}
 		for _, n := range m.Advisories.Counts {
 			if n < 0 || n > m.Advisories.Total {
-				return Meta{}, fmt.Errorf("invalid advisory count %d", n)
+				return Meta{}, fmt.Errorf("invalid %s annotation: count %d", AnnotationAdvisories, n)
 			}
 		}
 	}
