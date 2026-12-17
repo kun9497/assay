@@ -464,6 +464,13 @@ All notable changes to this project are documented here. The format follows
   10,293 of 10,451 packages on 2026-12-14); `secdb_files` is unchanged, and the artifact
   published today, which has no such record, compares nothing. A file whose packages each keep
   one CVE fix while losing others is still not seen.
+- `db push` publishes one database under one layer digest. The same unchanged database had
+  reached a registry under three digests in twelve pushes: the compaction before packing let
+  bbolt lay two buckets out in map order. The content was the same each time (`db verify`
+  passed), but a republish could need a new signature. The compaction now commits before each
+  bucket. The first publish after this change has a new digest even if the data is unchanged.
+- `db push` no longer holds the database and its gzip in memory while packing (9.3 GB on a
+  7.5 GB database, 59 MB now). The layer's bytes are the same.
 - `db push --force` no longer publishes past every check when the published manifest holds an
   annotation that does not read. That case had been treated as a comparison that could not be
   made: refused with no remedy, and under `--force` published with one warning that named no

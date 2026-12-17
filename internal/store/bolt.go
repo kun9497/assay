@@ -693,7 +693,7 @@ func StripEnrichment(path string) error {
 }
 
 // compactTxMaxSize bounds one write transaction during CompactInto, so a
-// 244 MB database does not have to fit in a single transaction's memory.
+// multi-gigabyte database does not have to fit in a single transaction's memory.
 // bbolt commits and reopens whenever the running total would exceed it.
 const compactTxMaxSize = 64 << 10
 
@@ -731,7 +731,7 @@ func CompactInto(dst, src string) error {
 	if err != nil {
 		return fmt.Errorf("create %s to compact into: %w", dst, err)
 	}
-	if err := bolt.Compact(dstDB, srcDB, compactTxMaxSize); err != nil {
+	if err := compactFlat(dstDB, srcDB, compactTxMaxSize); err != nil {
 		dstDB.Close()
 		return fmt.Errorf("compact %s into %s: %w", src, dst, err)
 	}
@@ -742,6 +742,77 @@ func CompactInto(dst, src string) error {
 		return fmt.Errorf("close %s after compacting: %w", dst, err)
 	}
 	return nil
+}
+
+// compactFlat is bolt.Compact with one change: a write transaction never
+// holds two top-level buckets. bbolt spills the buckets a transaction
+// touched by ranging over a map (Bucket.spill, `for name, child := range
+// b.buckets`), so when one transaction ends bucket A and starts bucket B the
+// order their pages are allocated in -- and so the bytes of the file --
+// varies from run to run. bolt.Compact commits only on size, so every bucket
+// boundary inside a transaction was a coin toss, and the same database
+// published under differing layer digests (2026-12-16: 2 of 12 pushes).
+// Committing before each bucket leaves one dirty bucket per transaction,
+// whose spill order is a sorted walk.
+//
+// Flat buckets only: the store has no nested bucket, and one appearing is
+// refused rather than copied under a rule this function does not apply to it.
+func compactFlat(dst, src *bolt.DB, txMaxSize int64) error {
+	tx, err := dst.Begin(true)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if tx != nil {
+			tx.Rollback() // ErrTxClosed after a commit; nothing to undo then
+		}
+	}()
+	var size int64
+	next := func() error {
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		var err error
+		tx, err = dst.Begin(true)
+		size = 0
+		return err
+	}
+	first := true
+	if err := src.View(func(stx *bolt.Tx) error {
+		return stx.ForEach(func(name []byte, sb *bolt.Bucket) error {
+			if !first {
+				if err := next(); err != nil {
+					return err
+				}
+			}
+			first = false
+			b, err := tx.CreateBucket(name)
+			if err != nil {
+				return err
+			}
+			if err := b.SetSequence(sb.Sequence()); err != nil {
+				return err
+			}
+			b.FillPercent = 1.0
+			return sb.ForEach(func(k, v []byte) error {
+				if v == nil {
+					return fmt.Errorf("bucket %q holds a nested bucket %q, which compaction does not copy", name, k)
+				}
+				if sz := int64(len(k) + len(v)); size+sz > txMaxSize && size > 0 {
+					if err := next(); err != nil {
+						return err
+					}
+					b = tx.Bucket(name)
+					b.FillPercent = 1.0
+				}
+				size += int64(len(k) + len(v))
+				return b.Put(k, v)
+			})
+		})
+	}); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (b *Bolt) setSchemaForTest(v int) error {
