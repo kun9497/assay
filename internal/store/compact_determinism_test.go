@@ -90,3 +90,58 @@ func TestCompactInto_RefusesANestedBucket(t *testing.T) {
 		t.Fatalf("err = %v, want the nested bucket named", err)
 	}
 }
+
+// The store uses no bucket sequence today; bolt.Compact carried one across
+// and so does this, so that a bucket that starts using one does not lose it
+// in the published copy alone.
+func TestCompactInto_KeepsABucketSequence(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src.db"), filepath.Join(dir, "dst.db")
+	db, err := bolt.Open(src, 0o600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(func(tx *bolt.Tx) error {
+		for i, name := range []string{"first", "second"} {
+			bk, err := tx.CreateBucket([]byte(name))
+			if err != nil {
+				return err
+			}
+			if err := bk.SetSequence(uint64(41 + i)); err != nil {
+				return err
+			}
+			if err := bk.Put([]byte("k"), []byte(name)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	if err := CompactInto(dst, src); err != nil {
+		t.Fatal(err)
+	}
+	out, err := bolt.Open(dst, 0o600, &bolt.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	if err := out.View(func(tx *bolt.Tx) error {
+		for i, name := range []string{"first", "second"} {
+			bk := tx.Bucket([]byte(name))
+			if bk == nil {
+				t.Fatalf("bucket %q is missing", name)
+			}
+			if got := bk.Sequence(); got != uint64(41+i) {
+				t.Errorf("bucket %q sequence = %d, want %d", name, got, 41+i)
+			}
+			if got := string(bk.Get([]byte("k"))); got != name {
+				t.Errorf("bucket %q holds %q", name, got)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

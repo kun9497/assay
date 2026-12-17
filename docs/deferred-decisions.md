@@ -2715,6 +2715,65 @@ node-semver and NuGet were; this round read those three only.
 
 ---
 
+### A CycloneDX subject that is an operating system does not key the top-level packages
+
+`metadata.component` of type `operating-system` names the report's target and keys its own
+children (D166); packages at the top level of `components[]` are keyed by an operating-system
+component beside them, or by their own `distro` qualifier, and not by the subject. Trivy reads
+the same document with the subject as the packages' OS. Measured 2026-12-17 on main 2c89e2e3
+(2,660 CycloneDX documents): none of the 154 written by a tool has such a subject. Syft, Trivy
+and Grype write a `container`, `file` or `application` subject and put the OS in
+`components[]`; the 54 documents that have an OS subject are hand-written QA inputs.
+
+An experimental build that gave the subject to the top level changed 17 of the 24 hand-written
+documents with the shape. Three gained a key, and one of those went from exit 2 to exit 0 with
+no finding, because its purl names no source package (D8). Ten lost a key their own qualifier
+had given them, to D198. Three subtests of
+`TestRun_CDXBareListingJoinsItsQualifierOnlyUncoveredTwin` failed: a listing of another
+release beside the subject was judged as the subject's release.
+
+**Why deferred.** No tool measured writes the shape, the package is reported not evaluated
+today rather than passed, and the change turns one loud result into a silent one.
+
+**Revisit when** a tool that writes an operating-system subject with top-level packages is
+found (cdxgen, Microsoft's sbom-tool, Docker Scout, `trivy vm` and Red Hat's CycloneDX output
+were not measured).
+
+---
+
+### Which of two rpm databases is the image's
+
+Of two rpm databases that hold packages, the first in the preferred order is read and the
+other is listed in `unread[]` (D170 revised 2026-12-16), which `--fail-on-incomplete` turns
+into exit 2. rpm itself reads the one `%_dbpath` names; assay does not read the image's rpm
+macros. None of the 25 official images measured holds two databases with packages -- Docker
+Hub's `oraclelinux:9` holds an empty one beside the real one -- so the case was reached with
+constructed images only.
+
+**Why deferred.** `%_dbpath` is set across `/usr/lib/rpm/macros`, `/usr/lib/rpm/macros.d`,
+`/etc/rpm` and a vendor directory, with macro expansion; reading it is a second parser whose
+mistakes would choose the wrong inventory silently, where today's rule reports the one it left.
+
+**Revisit when** a real image with two rpm databases that both hold packages turns up.
+
+---
+
+### `db push` checks the candidate after staging it
+
+`db push` copies, strips and compacts the database before it compares the candidate with the
+published artifact, so a push that is refused still spends the minutes the compaction takes
+(4 to 7 on a 7.5 GB database, 2026-12-17). The comparison needs only metadata the live file
+already holds: measured, it is the same value before and after staging.
+
+**Why deferred.** `db push` does not take the writer lock (D116), so a check made on the live
+file could be of other bytes than the ones packed; the annotations are written from the packed
+snapshot and would have to be held to the early values. A refused push is rare and its cost is
+time alone since Pack stopped holding the file in memory.
+
+**Revisit when** refused pushes become routine, or `db push` takes the writer lock.
+
+---
+
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.
