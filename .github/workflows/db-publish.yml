@@ -31,7 +31,7 @@ on:
         # narrower annotation the guard cannot tell from a tracker that
         # stopped parsing. The D114 gate above Publish still runs and still
         # refuses: this overrides db push's count comparisons, nothing else.
-        description: "true = pass --force to db push, overriding its coverage and Ubuntu fix-state (D157) refusals for this one run; the regression gate still holds"
+        description: "true = pass --force to db push, overriding EVERY comparison it makes with the published artifact (advisory and rating counts, Ubuntu fix states D157, Alpine secdb files D190, EOL rows, build order, rating windows) for this one run; read every line of the refusal first. The regression gate still holds"
         type: boolean
         default: false
 

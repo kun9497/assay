@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
@@ -191,8 +192,9 @@ var compactInto = store.CompactInto
 // compaction writes the file that is actually packed.
 //
 // Streamed rather than read whole: dbartifact.Pack already holds the file and
-// its gzip in memory, and a ~244 MB database does not need a third copy of
-// itself alongside them.
+// its gzip in memory, and the database (about 4 GiB on 2026-12-16, 244 MB
+// when this was written) does not need a third copy of itself alongside
+// them.
 func stagedCopy(dbPath string) (path string, cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "assay-push-")
 	if err != nil {
@@ -334,12 +336,13 @@ func totalRatings(m store.Meta) int {
 // Two different failures exit 2, and they are not the same thing. A check
 // that could not be PERFORMED goes through coverageCheckFailed: an
 // unreachable registry, an auth or server error, any lookup failure that is
-// not a typed 404, unreadable published metadata, a baseline that cannot be
-// unpacked. A check that WAS performed and failed -- a detected advisory or
-// rating-count regression, or a narrowed rating window -- is refused instead
-// by the block at the end of this function, which names the artifact compared
-// against and the drop it found. Both honour --force, so both exit 2 unless
-// --force was given explicitly. The guard used to proceed on any lookup
+// not a typed 404, a baseline that cannot be unpacked. (An annotation that
+// does not read is NOT one of these since 2026-12-17: the comparison runs
+// against the layer.) A check that WAS performed and failed -- a detected
+// advisory or rating-count regression, or a narrowed rating window -- is
+// refused instead by the block at the end of this function, which names the
+// artifact compared against and every drop it found. Both honour --force, so
+// both exit 2 unless --force was given explicitly. The guard used to proceed on any lookup
 // error, which made a registry outage indistinguishable from a first publish
 // and let a push through with no check at all.
 func refuseCoverageRegression(ctx context.Context, target name.Reference, incoming dbartifact.Meta, force bool, stderr io.Writer) int {
@@ -385,22 +388,25 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 			target, prev)
 	}
 	cur, err := dbartifact.MetaOf(published)
-	if err != nil {
-		return coverageCheckFailed(err, force, stderr)
-	}
-	if cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil || cur.RatingsUntil == nil || cur.EOLReleases == nil {
+	switch {
+	case err != nil:
+		// An annotation that does not read is not a comparison that cannot be
+		// made: the layer under the manifest holds everything the annotations
+		// were written from. Treated as unperformable, this was refused with
+		// no remedy, and under --force it published past every check below
+		// with one line naming none of them (review of main 19a5dacb,
+		// 2026-12-16: a secdb file's loss went out that way).
+		baseline, berr := baselineFromLayer(published)
+		if berr != nil {
+			return coverageCheckFailed(fmt.Errorf("%v; and its layer gives no baseline either: %v", err, berr), force, stderr)
+		}
+		fmt.Fprintf(stderr, "%s: %v; comparing against a baseline unpacked from its layer (%s)\n",
+			compared, err, baselineSummary(baseline))
+		cur = baseline
+	case cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil || cur.RatingsUntil == nil || cur.EOLReleases == nil:
 		// Existing schema tags predate these annotations. Read their bytes
 		// once so the first upgraded publisher has a real baseline too.
-		dir, err := os.MkdirTemp("", "assay-coverage-")
-		if err != nil {
-			return coverageCheckFailed(err, force, stderr)
-		}
-		defer os.RemoveAll(dir)
-		path := filepath.Join(dir, "baseline.db")
-		if err := dbartifact.Unpack(published, path); err != nil {
-			return coverageCheckFailed(err, force, stderr)
-		}
-		baseline, err := artifactMetaFromDB(path)
+		baseline, err := baselineFromLayer(published)
 		if err != nil {
 			return coverageCheckFailed(err, force, stderr)
 		}
@@ -408,8 +414,8 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// not otherwise prove ran, and the first publish after the
 		// annotations landed is exactly when a reader wants to know the
 		// baseline came from real bytes rather than a missing field.
-		fmt.Fprintf(stderr, "%s lacks a coverage annotation; comparing against a baseline unpacked from its layer (%d advisories, %d rating source(s), %d Ubuntu key(s) with fix states, %d rating window end(s), %d end-of-life release(s))\n",
-			compared, baseline.Advisories.Total, len(baseline.RatingCounts), len(baseline.UbuntuFixStates), len(baseline.RatingsUntil), len(baseline.EOLReleases))
+		fmt.Fprintf(stderr, "%s lacks a coverage annotation; comparing against a baseline unpacked from its layer (%s)\n",
+			compared, baselineSummary(baseline))
 		if cur.Advisories == nil {
 			cur.Advisories = baseline.Advisories
 		}
@@ -427,38 +433,96 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		}
 	}
 
-	var why string
+	// Every check that fails is named, not the first: --force overrides what
+	// the operator read, and a refusal that stopped at one check let a forced
+	// push go past the others unseen.
+	var whys []string
+	if sameTag {
+		whys = appendIf(whys, builtBefore(cur, incoming))
+	}
+	whys = appendIf(whys, advisoryRegression(cur.Advisories, incoming.Advisories))
+	// Fewer, not merely none. The first version only refused zero, and
+	// that hole was found by walking into it: a 2,903-rating artifact
+	// replaced a 23,433-rating one on the live registry, during the very
+	// run that was demonstrating this guard. Zero is the loudest case,
+	// not the only one.
+	//
+	// A drop is not ambiguous in normal operation. A seeded build
+	// carries the published NVD ratings forward and adds to them, so
+	// that count only ever grows; a smaller number means the seed was
+	// not used, or covered less. Both are exactly what this refuses.
+	// The EPSS and KEV snapshots are the one exception
+	// ratingCountRegression makes (perishableRatingSources): they are
+	// re-fetched whole every build and may legitimately shrink, but a
+	// source that vanishes altogether is still refused.
+	whys = appendIf(whys, ratingCountRegression(cur, incoming))
+	whys = appendIf(whys, ubuntuFixStateRegression(cur, incoming))
+	whys = appendIf(whys, eolReleaseRegression(cur, incoming))
+	whys = appendIf(whys, secdbFileRegression(cur, incoming))
+	whys = appendIf(whys, secdbFixRegression(cur, incoming))
+	whys = appendIf(whys, ratingsUntilRegression(cur, incoming))
+	whys = appendIf(whys, ratingsSinceRegression(cur, incoming))
+	if len(whys) == 0 {
+		return 0
+	}
+
+	if force {
+		if len(whys) == 1 {
+			fmt.Fprintf(stderr, "warning: %s; publishing anyway because --force was given\n", whys[0])
+			return 0
+		}
+		for _, why := range whys {
+			fmt.Fprintf(stderr, "warning: %s\n", why)
+		}
+		fmt.Fprintf(stderr, "warning: publishing anyway because --force was given (%d checks against %s overridden)\n", len(whys), compared)
+		return 0
+	}
+	fmt.Fprintf(stderr, "error: this would narrow published coverage against %s: %s\n",
+		compared, whys[0])
+	for _, why := range whys[1:] {
+		fmt.Fprintf(stderr, "  and: %s\n", why)
+	}
+	fmt.Fprintln(stderr, "  a narrower artifact becomes the seed every later build layers onto,")
+	fmt.Fprintln(stderr, "  so what it drops is not recovered by the next run")
+	fmt.Fprintln(stderr, "  pass --force if you mean to replace it; it overrides every check named above")
+	return 2
+}
+
+func appendIf(whys []string, why string) []string {
+	if why == "" {
+		return whys
+	}
+	return append(whys, why)
+}
+
+// baselineFromLayer is the published artifact's metadata read from the
+// database in its layer, not from its manifest.
+func baselineFromLayer(published v1.Image) (dbartifact.Meta, error) {
+	dir, err := os.MkdirTemp("", "assay-coverage-")
+	if err != nil {
+		return dbartifact.Meta{}, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "baseline.db")
+	if err := dbartifact.Unpack(published, path); err != nil {
+		return dbartifact.Meta{}, err
+	}
+	return artifactMetaFromDB(path)
+}
+
+func baselineSummary(m dbartifact.Meta) string {
+	total := 0
+	if m.Advisories != nil {
+		total = m.Advisories.Total
+	}
+	return fmt.Sprintf("%d advisories, %d rating source(s), %d Ubuntu key(s) with fix states, %d rating window end(s), %d end-of-life release(s), %d Alpine secdb file(s)",
+		total, len(m.RatingCounts), len(m.UbuntuFixStates), len(m.RatingsUntil), len(m.EOLReleases), len(m.SecDBFiles))
+}
+
+// ratingsSinceRegression refuses a candidate whose rating window opens later
+// than the published one's.
+func ratingsSinceRegression(cur, incoming dbartifact.Meta) string {
 	switch {
-	case sameTag && builtBefore(cur, incoming) != "":
-		why = builtBefore(cur, incoming)
-	case advisoryRegression(cur.Advisories, incoming.Advisories) != "":
-		why = advisoryRegression(cur.Advisories, incoming.Advisories)
-	case ratingCountRegression(cur, incoming) != "":
-		// Fewer, not merely none. The first version only refused zero, and
-		// that hole was found by walking into it: a 2,903-rating artifact
-		// replaced a 23,433-rating one on the live registry, during the very
-		// run that was demonstrating this guard. Zero is the loudest case,
-		// not the only one.
-		//
-		// A drop is not ambiguous in normal operation. A seeded build
-		// carries the published NVD ratings forward and adds to them, so
-		// that count only ever grows; a smaller number means the seed was
-		// not used, or covered less. Both are exactly what this refuses.
-		// The EPSS and KEV snapshots are the one exception
-		// ratingCountRegression makes (perishableRatingSources): they are
-		// re-fetched whole every build and may legitimately shrink, but a
-		// source that vanishes altogether is still refused.
-		why = ratingCountRegression(cur, incoming)
-	case ubuntuFixStateRegression(cur, incoming) != "":
-		why = ubuntuFixStateRegression(cur, incoming)
-	case eolReleaseRegression(cur, incoming) != "":
-		why = eolReleaseRegression(cur, incoming)
-	case secdbFileRegression(cur, incoming) != "":
-		why = secdbFileRegression(cur, incoming)
-	case secdbFixRegression(cur, incoming) != "":
-		why = secdbFixRegression(cur, incoming)
-	case ratingsUntilRegression(cur, incoming) != "":
-		why = ratingsUntilRegression(cur, incoming)
 	case cur.RatingCount == 0:
 		// A published artifact with NO ratings has no coverage window to
 		// narrow, whatever its RatingsSince says. Zero means "no lower
@@ -470,16 +534,16 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// NVD_ENABLE, and every nightly publish after it was refused for
 		// narrowing a window the seed did not have.
 		//
-		// The rating-count check above still applies and is the one that
-		// matters here: an incoming artifact cannot hold FEWER than zero, so
-		// nothing is being let through that the count would have caught.
-		return 0
+		// The rating-count check still applies and is the one that matters
+		// here: an incoming artifact cannot hold FEWER than zero, so nothing
+		// is being let through that the count would have caught.
+		return ""
 	case !cur.RatingsSinceKnown || !incoming.RatingsSinceKnown:
 		// One side does not record its coverage, so the dates cannot be
-		// compared. The rating-count check above still applies.
-		return 0
+		// compared. The rating-count check still applies.
+		return ""
 	case cur.RatingsSince.IsZero() && !incoming.RatingsSince.IsZero():
-		why = fmt.Sprintf("the published artifact covers the whole feed and this one starts at %s",
+		return fmt.Sprintf("the published artifact covers the whole feed and this one starts at %s",
 			incoming.RatingsSince.UTC().Format("2006-01-02"))
 	// Truncated to the second before comparing, because that is the precision
 	// the published annotation carries: dbartifact writes it with time.RFC3339,
@@ -495,22 +559,10 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 	// the previous day's push wrote one. Every incremental publish after that
 	// would have been refused.
 	case !cur.RatingsSince.IsZero() && incoming.RatingsSince.Truncate(time.Second).After(cur.RatingsSince):
-		why = fmt.Sprintf("the published artifact covers from %s and this one only from %s",
+		return fmt.Sprintf("the published artifact covers from %s and this one only from %s",
 			cur.RatingsSince.UTC().Format("2006-01-02"), incoming.RatingsSince.UTC().Format("2006-01-02"))
-	default:
-		return 0
 	}
-
-	if force {
-		fmt.Fprintf(stderr, "warning: %s; publishing anyway because --force was given\n", why)
-		return 0
-	}
-	fmt.Fprintf(stderr, "error: this would narrow published coverage against %s: %s\n",
-		compared, why)
-	fmt.Fprintln(stderr, "  a narrower artifact becomes the seed every later build layers onto,")
-	fmt.Fprintln(stderr, "  so what it drops is not recovered by the next run")
-	fmt.Fprintln(stderr, "  pass --force if you mean to replace it")
-	return 2
+	return ""
 }
 
 // builtBefore refuses a candidate built before the artifact the tag holds
@@ -693,7 +745,10 @@ func missingArtifact(err error) bool {
 
 func coverageCheckFailed(err error, force bool, stderr io.Writer) int {
 	if force {
-		fmt.Fprintf(stderr, "warning: cannot verify published coverage: %v; publishing because --force was given\n", err)
+		// Said in as many words: nothing was compared, so --force is not
+		// overriding a refusal the operator read but every one there might
+		// have been.
+		fmt.Fprintf(stderr, "warning: cannot verify published coverage: %v; publishing because --force was given, with NO comparison against the published artifact made\n", err)
 		return 0
 	}
 	fmt.Fprintf(stderr, "error: push: cannot verify published coverage: %v\n", err)

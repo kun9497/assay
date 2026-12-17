@@ -585,8 +585,12 @@ counts per source. Missing advisory providers/releases, an empty replacement, or
 advisory drop greater than 20% overall or within an ecosystem require `--force`.
 Smaller withdrawals and shrinking EPSS/KEV snapshots are allowed; losing a rating source
 or reducing NVD ratings is refused. Legacy artifacts without counts are downloaded for
-comparison. Registry read/metadata errors stop publication unless `--force` explicitly
-overrides the check. These counts detect large losses, not every semantic regression.
+comparison. Registry read errors stop publication unless `--force` explicitly
+overrides the check, and the forced push then says that nothing was compared. Since
+2026-12-17 a published manifest whose annotation does not read is not such an error: the
+comparison runs against a baseline unpacked from the published layer, and a refusal (or a
+forced push's warnings) names every check that failed, not the first. These counts detect
+large losses, not every semantic regression.
 Since 2026-12-03 three more losses need `--force`: a candidate built before the artifact the
 same tag holds (a republish of that build is not older; the first push to a new schema's tag
 is not ordered against the previous schema's), a rating window whose recorded end stops
