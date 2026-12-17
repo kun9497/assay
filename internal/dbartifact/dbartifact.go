@@ -10,8 +10,10 @@
 package dbartifact
 
 import (
-	"bytes"
+	"bufio"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,7 +24,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
-	"github.com/google/go-containerregistry/pkg/v1/static"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
@@ -202,28 +203,22 @@ type AdvisoryCoverage struct {
 }
 
 // Pack reads the database at dbPath and returns a single-layer OCI image.
+//
+// The layer is written beside the database, at dbPath+".layer.gz", and the
+// image reads it from there: the caller keeps that file until the image has
+// been written and removes it with the database (Push's scratch directory).
+// Streamed, not held: the publishable database is 4 GiB, and reading it whole
+// and gzipping it into a buffer was 4.5 GB of heap a push did not need.
 func Pack(dbPath string, m Meta) (v1.Image, error) {
-	raw, err := os.ReadFile(dbPath)
+	layer, err := gzipLayer(dbPath, dbPath+".layer.gz")
 	if err != nil {
-		return nil, fmt.Errorf("read database: %w", err)
-	}
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(raw); err != nil {
-		return nil, fmt.Errorf("compress database: %w", err)
-	}
-	// Closed explicitly rather than deferred: gzip writes its footer on
-	// Close, and a deferred Close runs after buf has already been handed
-	// to static.NewLayer -- producing a layer that is missing its last
-	// bytes and fails to decompress only on the puller's machine.
-	if err := zw.Close(); err != nil {
-		return nil, fmt.Errorf("compress database: %w", err)
+		return nil, err
 	}
 
 	img := mutate.MediaType(empty.Image, types.OCIManifestSchema1)
 	img = mutate.ConfigMediaType(img, types.MediaType(MediaTypeConfig))
 	img, err = mutate.Append(img, mutate.Addendum{
-		Layer:     static.NewLayer(buf.Bytes(), types.MediaType(MediaTypeLayer)),
+		Layer:     layer,
 		MediaType: types.MediaType(MediaTypeLayer),
 	})
 	if err != nil {
@@ -307,6 +302,77 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 	}
 	return out, nil
 }
+
+// gzipLayer compresses src into dst, hashing the compressed bytes as they are
+// written, and returns a layer that reads dst. The bytes are what the
+// in-memory Pack produced: compress/gzip at its default level with a zero
+// header, whose output does not depend on how the input is chunked.
+func gzipLayer(src, dst string) (v1.Layer, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return nil, fmt.Errorf("read database: %w", err)
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return nil, fmt.Errorf("create layer: %w", err)
+	}
+	h := sha256.New()
+	// Buffered: flate hands its writer a few hundred bytes at a time, and on
+	// Windows each of those was its own WriteFile -- four times slower.
+	bw := bufio.NewWriterSize(out, 1<<20)
+	cw := &countingWriter{w: io.MultiWriter(bw, h)}
+	zw := gzip.NewWriter(cw)
+	if _, err := io.Copy(zw, in); err != nil {
+		out.Close()
+		return nil, fmt.Errorf("compress database: %w", err)
+	}
+	// Closed before the file, and checked: gzip writes its footer on Close,
+	// and a layer missing it fails to decompress only on the puller's machine.
+	if err := zw.Close(); err != nil {
+		out.Close()
+		return nil, fmt.Errorf("compress database: %w", err)
+	}
+	if err := bw.Flush(); err != nil {
+		out.Close()
+		return nil, fmt.Errorf("write layer: %w", err)
+	}
+	if err := out.Close(); err != nil {
+		return nil, fmt.Errorf("write layer: %w", err)
+	}
+	return &fileLayer{
+		path:   dst,
+		digest: v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(h.Sum(nil))},
+		size:   cw.n,
+	}, nil
+}
+
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// fileLayer is static.NewLayer's contract over a file: the bytes are the
+// layer verbatim, and DiffID is the digest, because the config is not an
+// image config and records no diff ids.
+type fileLayer struct {
+	path   string
+	digest v1.Hash
+	size   int64
+}
+
+func (l *fileLayer) Digest() (v1.Hash, error)             { return l.digest, nil }
+func (l *fileLayer) DiffID() (v1.Hash, error)             { return l.digest, nil }
+func (l *fileLayer) Compressed() (io.ReadCloser, error)   { return os.Open(l.path) }
+func (l *fileLayer) Uncompressed() (io.ReadCloser, error) { return os.Open(l.path) }
+func (l *fileLayer) Size() (int64, error)                 { return l.size, nil }
+func (l *fileLayer) MediaType() (types.MediaType, error)  { return MediaTypeLayer, nil }
 
 // unboundedRatings is what AnnotationRatingsSince carries when no rating
 // source was limited. A word rather than an empty string, because an empty
