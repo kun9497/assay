@@ -1,10 +1,16 @@
 package dbcmd
 
 import (
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
@@ -12,6 +18,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
 	"github.com/kun9497/assay/internal/dbartifact"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // setAnnotation republishes the image at ref with one manifest annotation
@@ -141,5 +148,31 @@ func TestPush_EveryFailedCheckIsNamed(t *testing.T) {
 	}
 	if n := strings.Count(errOut, "publishing anyway because --force was given"); n != 1 {
 		t.Errorf("the forced push says it publishes %d time(s), want once:\n%s", n, errOut)
+	}
+}
+
+// A comparison that could not be made at all -- the registry answers the
+// manifest read with a server error -- is refused, and --force publishes
+// saying that nothing was compared: the override is then of every check
+// there might have been, not of one the operator read.
+func TestPush_ForcedPastAnUnreachableBaselineSaysNothingWasCompared(t *testing.T) {
+	reg := registry.New(registry.Logger(log.New(io.Discard, "", 0)))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/manifests/") {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		reg.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	ref := strings.TrimPrefix(srv.URL, "http://") + "/assay-db:v" + strconv.Itoa(store.SchemaVersion)
+	files := map[string]int{"v3.25/main": 304}
+	code, errOut := pushTo(t, publishDB(t, files, 100, 20), ref, false)
+	if code != 2 || !strings.Contains(errOut, "cannot verify published coverage") || strings.Contains(errOut, "pushing to") {
+		t.Fatalf("Push = %d, want 2 without a push\n%s", code, errOut)
+	}
+	code, errOut = pushTo(t, publishDB(t, files, 100, 20), ref, true)
+	if code != 0 || !strings.Contains(errOut, "NO comparison against the published artifact made") {
+		t.Errorf("Push --force = %d, want 0 saying no comparison was made\n%s", code, errOut)
 	}
 }

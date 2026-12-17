@@ -192,8 +192,9 @@ var compactInto = store.CompactInto
 // compaction writes the file that is actually packed.
 //
 // Streamed rather than read whole: dbartifact.Pack already holds the file and
-// its gzip in memory, and a ~244 MB database does not need a third copy of
-// itself alongside them.
+// its gzip in memory, and the database (about 4 GiB on 2026-12-16, 244 MB
+// when this was written) does not need a third copy of itself alongside
+// them.
 func stagedCopy(dbPath string) (path string, cleanup func(), err error) {
 	dir, err := os.MkdirTemp("", "assay-push-")
 	if err != nil {
