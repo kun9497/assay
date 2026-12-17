@@ -2619,8 +2619,23 @@ main 2c89e2e3에서 측정했습니다(CycloneDX 문서 2,660개). 도구가 쓴
 **미룬 이유.** 측정한 도구 중 이 형태를 쓰는 것이 없고, 지금은 그 패키지가 통과가 아니라 미평가로
 보고되며, 바꾸면 드러나던 결과 하나가 조용한 결과가 됩니다.
 
-**다시 볼 때.** 운영체제 주체와 최상위 패키지를 함께 쓰는 도구가 발견되면(cdxgen, Microsoft sbom-tool,
-Docker Scout, `trivy vm`, Red Hat의 CycloneDX 출력은 측정하지 않았습니다).
+**나머지 생산 도구, 2026-12-17 main 2050eecc.** Microsoft sbom-tool은 SPDX만 씁니다. `trivy vm`(0.74.0,
+디스크 이미지 2개로 실행)은 주체를 `container`로 씁니다. Red Hat은 SPDX만 게시합니다. 지침 저장소의
+CycloneDX 예시에는 operating-system 주체가 있지만 최상위에 operating-system 컴포넌트도 함께 있습니다.
+Docker Scout는 실행하지 못했습니다(Docker와 로그인이 필요합니다). cdxgen도 실행하지 못했습니다.
+`-t os` 모드는 실행한 호스트를 조사하며, 아래 내용은 관찰이 아니라 소스와 cdxgen 자신의
+`docs/OBOM_LESSONS.md`에서 읽은 것입니다. 그렇게 읽으면 cdxgen은 operating-system 주체를 쓰고 패키지를
+최상위에 둡니다. 13.4.0까지는(12.9.3이 아직 `@cyclonedx/cdxgen`의 `latest`입니다) deb와 rpm purl에
+네임스페이스도 `distro` qualifier도 없어 바로 이 형태이고, 13.5부터는 purl마다
+`distro=<ID>-<VERSION_ID>`가 있어 그것으로 키를 얻습니다. cdxgen 자신의 osquery 테스트 행을 옛 표기로
+옮겨 만든 문서에서는 모든 패키지가 키를 얻지 못했습니다(deb 14개 중 14개, rpm 13개 중 13개). 그것만
+있으면 exit 2이고, 평가된 패키지 하나가 곁에 있으면 게이트 없이도 `--fail-on-incomplete=target`에서도
+exit 0이며(원인이 `coverage`입니다), 값 없는 플래그에서는 exit 2입니다. Grype는 같은 문서에서 아무것도
+보고하지 않고 exit 0입니다. 그 purl은 소스 패키지도 말하지 않으므로, 주체의 키만 주면 바이너리를
+바이너리 이름으로 판정하게 됩니다(D8).
+
+**다시 볼 때.** 이 형태의 실제 문서가 나올 때. Linux 호스트에서 돌린 cdxgen `-t os`의 출력이든 다른
+도구의 것이든.
 
 ---
 
