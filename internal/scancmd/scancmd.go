@@ -437,23 +437,73 @@ type foundRPMDB struct {
 // one: Docker Hub's oraclelinux:9 of 2026-12 ships an rpmdb.sqlite with no
 // package in it at usr/lib/sysimage/rpm (212,992 bytes) beside the real one
 // at var/lib/rpm (18 MB), and the preferred, empty one was read: "none of
-// [...] holds an rpm database", exit 2, on an official base image. Reading
-// a second database to choose costs nothing on the image that has one. With
+// [...] holds an rpm database", exit 2, on an official base image. With
 // none that holds a package the first is kept, and the read reports it as
 // before.
-func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, bool) {
+//
+// The databases not chosen are returned with what each is, for the caller
+// to report (D170: a second database with something in it is reported not
+// read). Measured on main 19a5dacb with images built from real databases:
+// a second one holding 186 packages, and a preferred one that did not read
+// beside a second that did, were both passed over without a word, exit 0
+// under --fail-on-incomplete. Two are left out because neither is a second
+// inventory: one that reads and lists no package (oraclelinux:9's), and
+// one whose bytes are the chosen one's -- the same file reached through
+// the var/lib/rpm link every relocated image has.
+func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []rpmDBNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
-		return foundRPMDB{}, false
+		return foundRPMDB{}, nil, false
 	}
-	if len(cands) > 1 {
-		for _, c := range cands {
-			if holdsAPackage(files, c) {
-				return c, true
-			}
+	if len(cands) == 1 {
+		return cands[0], nil, true
+	}
+	chosen, held := -1, make([]rpmDBHeld, len(cands))
+	for i, c := range cands {
+		held[i] = holdsAPackage(files, c)
+		if chosen < 0 && held[i].err == nil && held[i].packages > 0 {
+			chosen = i
 		}
 	}
-	return cands[0], true
+	if chosen < 0 {
+		return cands[0], nil, true
+	}
+	var others []rpmDBNotRead
+	for i, c := range cands {
+		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
+			continue
+		}
+		switch {
+		case held[i].err != nil:
+			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
+				"a second rpm database, which could not be read (%v); the one at %s was read as this image's inventory", held[i].err, cands[chosen].path())})
+		case held[i].packages+held[i].skipped > 0:
+			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
+				"a second rpm database holding %d package record(s); the one at %s was read as this image's inventory and this one was not", held[i].packages+held[i].skipped, cands[chosen].path())})
+		}
+	}
+	return cands[chosen], others, true
+}
+
+// rpmDBNotRead is an rpm database the scan found and did not read.
+type rpmDBNotRead struct{ path, reason string }
+
+// rpmDBHeld is what reading a candidate database showed.
+type rpmDBHeld struct {
+	packages int // records read as packages: what makes it an inventory
+	skipped  int // records that are there and did not parse
+	err      error
+}
+
+// path is the file the database is read from.
+func (db foundRPMDB) path() string {
+	switch {
+	case db.bdbPath != "":
+		return db.bdbPath
+	case db.ndbPath != "":
+		return db.ndbPath
+	}
+	return db.sqlitePath
 }
 
 // rpmDBCandidates is every rpm database among the probed files, in the
@@ -483,10 +533,9 @@ func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 	return out
 }
 
-// holdsAPackage reports whether a candidate database reads and lists a
-// package. One that does not read is passed over here and, if it is the
-// one kept, fails where it is read.
-func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) bool {
+// holdsAPackage reads a candidate database and reports how many package
+// records it lists, or why it did not read.
+func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) rpmDBHeld {
 	var (
 		res rpmdb.Result
 		err error
@@ -499,7 +548,7 @@ func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) bool {
 	default:
 		res, err = rpmdb.ReadSQLite(files[db.sqlitePath].Data, db.walSize, "", db.sqlitePath)
 	}
-	return err == nil && len(res.Packages) > 0
+	return rpmDBHeld{packages: len(res.Packages), skipped: len(res.Skipped), err: err}
 }
 
 // findAPKDB picks the apk database out of the probed files, preferring the
@@ -1880,7 +1929,7 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 	// switch below, so it can also gate the pacman probe further down
 	// without paying for a second full layer pass on every image that is
 	// neither Debian nor Arch.
-	rpmFound, hasRPM := findRPMDB(files)
+	rpmFound, rpmOthers, hasRPM := findRPMDB(files)
 	apkFound, apkPath, hasAPK := findAPKDB(files)
 
 	// Only when the single-file database is absent, so an ordinary Debian
@@ -2003,12 +2052,13 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			}
 		}
 	}
-	rpmPath := rpmFound.bdbPath
-	if rpmPath == "" {
-		rpmPath = rpmFound.ndbPath
-	}
-	if rpmPath == "" {
-		rpmPath = rpmFound.sqlitePath
+	rpmPath := rpmFound.path()
+	if use == dbRPM {
+		// The rpm database is the inventory: what else is an rpm database
+		// with something in it was not read, and is said so.
+		for _, o := range rpmOthers {
+			img.NoteUnresolved(o.path, o.reason)
+		}
 	}
 	for _, other := range []struct{ db, path string }{
 		{dbAPK, apkPath}, {dbDpkg, dpkgDBPath}, {dbStatusD, dpkgStatusDir}, {dbRPM, rpmPath}, {dbPacman, pacmanLocalDir},

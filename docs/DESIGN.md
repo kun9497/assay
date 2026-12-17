@@ -1264,6 +1264,8 @@ exited 0 while 24 findings went unmentioned.
       padded names and versions, each by its format's rule
 - [x] Of two rpm databases in an image, the one that holds a package is read (D170 revised
       2026-12-16) — Docker Hub's `oraclelinux:9` had exited 2 on an empty second database
+- [x] An rpm database that was not read is reported not read when it holds packages or does
+      not read (D170 revised again 2026-12-16) — a second one of 186 packages had gone unsaid
 - [x] A lookup decodes the affected entries of its own key (D67 revised 2026-12-16) — one
       Ubuntu kernel package had cost a scan 4.5 GiB; 0.37 GiB now, the report unchanged
 - [x] A secdb file that keeps its packages and loses their CVE fixes is refused at push (D190

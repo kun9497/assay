@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/severity"
 	"github.com/kun9497/assay/internal/source"
 	"github.com/kun9497/assay/internal/store"
@@ -1125,5 +1126,121 @@ func TestCatalogFromImage_ADatabaseWithNoPackageDoesNotHideTheOneThatHasThem(t *
 				break
 			}
 		}
+	}
+}
+
+// D170 revised again. On main 19a5dacb an image with two rpm databases
+// that both held packages was read from the preferred one and the other was
+// never mentioned: 186 installed packages unjudged, exit 0 under
+// --fail-on-incomplete. And a preferred database that did not read was
+// passed over for a second one in the same silence, where alone it stops the
+// scan. Both are reported not read; an empty one and the same file reached
+// through a link are not a second inventory and stay unreported.
+func TestCatalogFromImage_ASecondRPMDatabaseIsReportedNotRead(t *testing.T) {
+	const sys, vlr = "usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/rpm/rpmdb.sqlite"
+	real, empty := fixtureBytes(t, rpmFixture), fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-no-packages.sqlite")
+	other := fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-files.sqlite")
+	bdb := fixtureBytes(t, "../cataloger/rpmdb/testdata/Packages")
+	broken := real[:len(real)/2]
+	for name, tc := range map[string]struct {
+		files      map[string]string
+		read       string
+		unread     string // "" when nothing is to be reported
+		wantReason string
+	}{
+		"two that hold packages":          {map[string]string{sys: real, vlr: other}, sys, vlr, "a second rpm database holding"},
+		"the same two, the other way":     {map[string]string{sys: other, vlr: real}, sys, vlr, "a second rpm database holding"},
+		"SQLite beside a BerkeleyDB":      {map[string]string{vlr: real, "var/lib/rpm/Packages": bdb}, vlr, "var/lib/rpm/Packages", "a second rpm database holding"},
+		"the preferred one is unreadable": {map[string]string{sys: broken, vlr: real}, vlr, sys, "which could not be read"},
+		"the second one is unreadable":    {map[string]string{sys: real, vlr: broken}, sys, vlr, "which could not be read"},
+		"an empty one is no inventory":    {map[string]string{sys: empty, vlr: real}, vlr, "", ""},
+		"one file under both names":       {map[string]string{sys: real, vlr: real}, sys, "", ""},
+		"one database":                    {map[string]string{vlr: real}, vlr, "", ""},
+	} {
+		tc.files[osReleasePath] = osReleaseRHEL9
+		img := rpmImage(t, tc.files)
+		target, stats, _, err := catalogFromImage(context.Background(), "test-image", img)
+		if err != nil || stats.Cataloged == 0 {
+			t.Errorf("%s: %d cataloged, %v; want the packages of %s", name, stats.Cataloged, err, tc.read)
+			continue
+		}
+		if got := target.Packages[0].Locations[0].Path; got != tc.read {
+			t.Errorf("%s: read from %s, want %s", name, got, tc.read)
+		}
+		un := img.Unresolved()
+		if tc.unread == "" {
+			if len(un) != 0 {
+				t.Errorf("%s: reported not read: %+v, want nothing", name, un)
+			}
+			continue
+		}
+		if len(un) != 1 || un[0].Path != tc.unread || !strings.Contains(un[0].Reason, tc.wantReason) || !strings.Contains(un[0].Reason, "the one at "+tc.read+" was read") {
+			t.Errorf("%s: not read = %+v, want %s (%s), naming %s as read", name, un, tc.unread, tc.wantReason, tc.read)
+		}
+	}
+}
+
+// The same through the command: the line on stderr, unread[] and exit 2
+// under --fail-on-incomplete=target, which is what a pipeline sees; and the
+// same file under both names, every relocated image's shape, stays exit 0.
+func TestRun_ASecondRPMDatabaseTripsTheIncompleteGate(t *testing.T) {
+	const sys, vlr = "usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/rpm/rpmdb.sqlite"
+	real := fixtureBytes(t, rpmFixture)
+	other := fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-files.sqlite")
+	db := vexDB(t, "Red Hat:9", vexAdv{"RHSA-2031:0101", "CVE-2031-0101", "no-such-package", "99.0-1"})
+	for name, tc := range map[string]struct {
+		second string
+		exit   int
+	}{"a second database": {other, 2}, "one file under both names": {real, 0}} {
+		tarPath := filepath.Join(t.TempDir(), "image.tar")
+		writeImageTar(t, tarPath, map[string]string{osReleasePath: osReleaseRHEL9, sys: real, vlr: tc.second})
+		var out, errOut bytes.Buffer
+		code := Run(context.Background(), db, "docker-archive:"+tarPath, Options{Output: "json", FailOnIncomplete: true, FailOnIncompleteTarget: true}, &out, &errOut)
+		var doc report.Document
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%s: decode: %v (stderr: %s)", name, err, errOut.String())
+		}
+		said := strings.Contains(errOut.String(), "not read: "+vlr+" (a second rpm database holding")
+		if code != tc.exit || (len(doc.Unread) == 1) != (tc.exit == 2) || said != (tc.exit == 2) {
+			t.Errorf("%s: exit %d, unread %+v, said on stderr %v; want exit %d\n%s", name, code, doc.Unread, said, tc.exit, errOut.String())
+		}
+		if tc.exit == 2 && (len(doc.Unread) != 1 || doc.Unread[0].Path != vlr) {
+			t.Errorf("%s: unread = %+v, want %s", name, doc.Unread, vlr)
+		}
+	}
+}
+
+// Where another format is the inventory, no rpm database was read, so none
+// is said to have been: the chosen one is the second package database, as
+// before, and the other is not described against it.
+func TestCatalogFromImage_TwoRPMDatabasesBesideAnotherInventory(t *testing.T) {
+	img := rpmImage(t, map[string]string{
+		osReleasePath: osReleaseDebian12Bookworm, dpkgDBPath: dpkgOpensslAndGlibc,
+		"usr/lib/sysimage/rpm/rpmdb.sqlite": fixtureBytes(t, rpmFixture),
+		"var/lib/rpm/rpmdb.sqlite":          fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-files.sqlite"),
+	})
+	if _, _, _, err := catalogFromImage(context.Background(), "test-image", img); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range img.Unresolved() {
+		if strings.Contains(u.Reason, "second rpm database") || strings.Contains(u.Reason, "was read as this image's inventory and") && !strings.Contains(u.Reason, "dpkg") {
+			t.Errorf("not read: %+v, which names an rpm database as read where dpkg's was", u)
+		}
+	}
+	if len(img.Unresolved()) != 1 {
+		t.Errorf("not read = %+v, want the one second package database", img.Unresolved())
+	}
+}
+
+// With no database that holds a package the preferred one is the one read,
+// so its own failure is what the scan reports, not the second one's.
+func TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers(t *testing.T) {
+	real, empty := fixtureBytes(t, rpmFixture), fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-no-packages.sqlite")
+	img := rpmImage(t, map[string]string{
+		osReleasePath: osReleaseRHEL9, "usr/lib/sysimage/rpm/rpmdb.sqlite": real[:len(real)/2], "var/lib/rpm/rpmdb.sqlite": empty,
+	})
+	_, _, _, err := catalogFromImage(context.Background(), "test-image", img)
+	if err == nil || !strings.Contains(err.Error(), "unreadable sqlite rpmdb") || strings.Contains(err.Error(), "holds an rpm database") {
+		t.Errorf("err = %v, want the preferred database's own read error", err)
 	}
 }
