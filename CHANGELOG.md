@@ -471,6 +471,13 @@ All notable changes to this project are documented here. The format follows
   bucket. The first publish after this change has a new digest even if the data is unchanged.
 - `db push` no longer holds the database and its gzip in memory while packing (9.3 GB on a
   7.5 GB database, 59 MB now). The layer's bytes are the same.
+- `db push --force` no longer publishes past every check when the published manifest holds an
+  annotation that does not read. That case had been treated as a comparison that could not be
+  made: refused with no remedy, and under `--force` published with one warning that named no
+  loss, while a secdb file's lost packages went out. The comparison now runs against the
+  database in the published layer. A refusal, and a forced push's warnings, name every check
+  that failed and not the first one; a forced push past a registry that could not be read says
+  that no comparison was made. Each metadata error names its annotation.
 - `db build` trims the Photon (`cve_id`, `pkg`, `res_ver`, `status`) and Amazon Linux (update id)
   fields its release check reads, as Azure Linux's `<evr>` already was (D199 revised). A padded
   `8.0.2-1.ph3 ` or ` ALAS2023-...` of another release had been stored under the URL's release;
