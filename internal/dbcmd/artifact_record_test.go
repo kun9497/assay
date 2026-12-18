@@ -231,7 +231,28 @@ func TestPull_ARefusedPullLeavesTheInstalledRecordAlone(t *testing.T) {
 	}
 }
 
-// `db status` prints the record (D127): the first thing a user asking "is
+// A pull by digest records a reference that already holds the digest, and
+// `db status` had printed it twice: `repo@sha256:x@sha256:x`.
+func TestStatus_APullByDigestNamesTheDigestOnce(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "vulnerability.db")
+	ref := published(t, store.SchemaVersion)
+	r, digest := digestOf(t, ref)
+	pinned := r.Context().String() + "@" + digest
+	if code := Pull(context.Background(), dst, pinned, false, &bytes.Buffer{}, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("Pull = %d, want 0", code)
+	}
+	var out, errOut bytes.Buffer
+	if code := Status(dst, &out, &errOut); code != 0 {
+		t.Fatalf("Status = %d, want 0 (stderr: %s)", code, errOut.String())
+	}
+	if want := "pulled:     " + pinned + " at "; !strings.Contains(out.String(), want) {
+		t.Errorf("status does not name the pulled artifact as %q:\n%s", want, out.String())
+	}
+	if n := strings.Count(out.String(), digest); n != 1 {
+		t.Errorf("status names the digest %d times, want once:\n%s", n, out.String())
+	}
+}
+
 // this the nightly I think it is?" wants, and otherwise visible only by
 // running a scan. A built database prints no such line.
 func TestStatus_PrintsThePulledArtifact(t *testing.T) {

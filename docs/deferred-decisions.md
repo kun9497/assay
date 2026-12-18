@@ -2736,8 +2736,10 @@ release beside the subject was judged as the subject's release.
 today rather than passed, and the change turns one loud result into a silent one.
 
 **The other producers, 2026-12-17 on main 2050eecc.** Microsoft's sbom-tool writes SPDX only.
-`trivy vm` (0.74.0, run on two disk images) writes a `container` subject. Red Hat publishes
-SPDX only; the CycloneDX examples in its guidelines repository have an operating-system subject
+`trivy vm` (0.74.0) writes a `container` subject: on a Debian 12 cloud image (2026-12-18) the
+operating system is a top-level component and each of the 324 deb packages carries
+`distro=debian-12.15`, so all 324 are keyed today; rpm and apk images were not read by it here.
+Red Hat publishes SPDX only; the CycloneDX examples in its guidelines repository have an operating-system subject
 and also an operating-system component at the top level. Docker Scout was not run (it needs
 Docker and a login). cdxgen was not run either: its `-t os` mode inventories the host it runs
 on, and this was read from its source and its own `docs/OBOM_LESSONS.md`, not observed. Read
@@ -2792,6 +2794,17 @@ time alone since Pack stopped holding the file in memory.
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.
+
+**A layer packed on Windows has another digest than the same database packed on Linux.**
+bbolt on Windows extends the file to the size of its memory map, so the compacted database
+ends in zeros the Linux file does not have (938 MB of them on the 2026-12-17 database). The
+content is equal: every bucket hashes the same, the first 6,577,635,328 bytes are the
+published file byte for byte, and gzipping only those bytes gives the published layer digest
+`8f003686…`. Measured 2026-12-18 by pulling the published artifact and pushing it to a local
+registry from Windows. The nightly publishes from Linux, so the published digest is one; a
+publish from a Windows machine would be a second digest for the same content and would need
+its own signature. Revisit: pack only up to bbolt's high-water page if a publish ever runs on
+Windows.
 
 **The Fedora release list is kept by hand.** `fedora.DefaultReleases` changes about twice a year
 and nothing compares it with Bodhi; it missed Fedora 45 until QA 2026-11-20. Check it against

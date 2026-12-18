@@ -464,6 +464,8 @@ All notable changes to this project are documented here. The format follows
   10,293 of 10,451 packages on 2026-12-14); `secdb_files` is unchanged, and the artifact
   published today, which has no such record, compares nothing. A file whose packages each keep
   one CVE fix while losing others is still not seen.
+- `db status` names the digest of a database pulled by digest once. The `pulled:` line had
+  printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had
   reached a registry under three digests in twelve pushes: the compaction before packing let
   bbolt lay two buckets out in map order. The content was the same each time (`db verify`

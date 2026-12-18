@@ -965,7 +965,13 @@ func Status(dbPath string, stdout, stderr io.Writer) int {
 	// and otherwise visible only by running a scan. Absent for a database
 	// built locally, which names none rather than guessing.
 	if a := m.Artifact; a != nil {
-		fmt.Fprintf(stdout, "pulled:     %s@%s at %s\n", a.Reference, a.Digest, a.PulledAt.UTC().Format(time.RFC3339))
+		// A pull by digest records a reference that already ends in the
+		// digest; printing both said it twice.
+		named := a.Reference
+		if !strings.HasSuffix(named, "@"+a.Digest) {
+			named += "@" + a.Digest
+		}
+		fmt.Fprintf(stdout, "pulled:     %s at %s\n", named, a.PulledAt.UTC().Format(time.RFC3339))
 		// D137: what verified it. A record with neither field predates
 		// signing and prints nothing rather than a guess either way.
 		switch {
