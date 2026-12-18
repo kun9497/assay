@@ -2735,9 +2735,24 @@ release beside the subject was judged as the subject's release.
 **Why deferred.** No tool measured writes the shape, the package is reported not evaluated
 today rather than passed, and the change turns one loud result into a silent one.
 
-**Revisit when** a tool that writes an operating-system subject with top-level packages is
-found (cdxgen, Microsoft's sbom-tool, Docker Scout, `trivy vm` and Red Hat's CycloneDX output
-were not measured).
+**The other producers, 2026-12-17 on main 2050eecc.** Microsoft's sbom-tool writes SPDX only.
+`trivy vm` (0.74.0, run on two disk images) writes a `container` subject. Red Hat publishes
+SPDX only; the CycloneDX examples in its guidelines repository have an operating-system subject
+and also an operating-system component at the top level. Docker Scout was not run (it needs
+Docker and a login). cdxgen was not run either: its `-t os` mode inventories the host it runs
+on, and this was read from its source and its own `docs/OBOM_LESSONS.md`, not observed. Read
+that way, it writes an operating-system subject with the packages at the top level; up to
+13.4.0 (12.9.3 is still the `latest` of `@cyclonedx/cdxgen`) a deb or rpm purl carries no
+namespace and no `distro` qualifier, which is the shape, and from 13.5 each carries
+`distro=<ID>-<VERSION_ID>` and is keyed by it. Documents built from cdxgen's own osquery test
+rows in the older spelling left every package unkeyed (14 of 14 deb, 13 of 13 rpm): exit 2
+alone; beside one evaluated package, exit 0 with no gate and under
+`--fail-on-incomplete=target` (the cause is `coverage`), exit 2 under the bare flag. Grype
+reports nothing on the same documents and exits 0. Those purls name no source package either,
+so the subject's key alone would judge binaries on binary names (D8).
+
+**Revisit when** a real document of this shape is seen, from cdxgen's `-t os` on a Linux host
+or from any other tool.
 
 ---
 
