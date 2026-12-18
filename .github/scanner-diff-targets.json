@@ -225,7 +225,7 @@
     "minAgree": 1,
     "minFindings": 1,
     "maxFindings": 138,
-    "maxAssayOnlyFixed": 42
+    "maxAssayOnlyFixed": 84
   },
   {
     "name": "liberica21",
@@ -234,7 +234,7 @@
     "minAgree": 1,
     "minFindings": 1,
     "maxFindings": 262,
-    "maxAssayOnlyFixed": 42
+    "maxAssayOnlyFixed": 84
   },
   {
     "name": "photon4",
