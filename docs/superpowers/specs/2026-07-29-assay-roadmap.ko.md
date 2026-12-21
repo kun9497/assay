@@ -8989,7 +8989,11 @@ purl들이 같은 설치 패키지로 해석되면 각 purl이 밝힌 내용(소
 적고(`os-image`, `5.15.0-203-generic`), 그 곁의 패키지는 각자 `distro=debian-12`를 밝히는데도 413개
 중 하나도 평가되지 않았다(2026-12-18 cdxgen 13.10.1에서 측정, 게이트 없이 exit 0). Syft가 밝힌 ID는
 os-release의 것이므로 알든 모르든 정체성으로 남고, 아는 배포판의 키 없는 릴리스(`debian` `sid`,
-`alpine` `edge`)도 그렇다. 주체와 그 자식에도 같은 규칙을 적용한다. 함께, `distro=redhat-<버전>`을
+`alpine` `edge`)도 그렇다. 그런 컴포넌트는 qualifier 대체 경로만 되돌려 줄 뿐이다. 진짜 선언 곁에
+있으면 그 수준은 여전히 모호하고, 부모로든 자식 사이에든 그것을 가진 가지는 바깥 가지의 키를
+받지 않는다(그러지 않으면 Ubuntu 문서 안의 표시 이름 가지 아래 Debian 빌드가 Ubuntu로 키를 얻고
+깨끗하다고 판정됐다). 주체의 자식에도 같은 규칙이며, 리포트의 `distro` 필드는 전과 같이 주체를 적힌
+대로 적는다. purl에 버전이 없으면 컴포넌트 버전의 epoch 모순도 같이 읽는다. 함께, `distro=redhat-<버전>`을
 `rhel-<버전>`으로 읽고(purl 네임스페이스를 벤더로 적은 것), purl의 버전과 qualifier에 두 번 적힌
 epoch는 하나의 epoch로 보며 두 값이 다르면 판정하지 않고, 소스는 `cdx:deb:source`와
 `cdx:rpm:sourceRpm`에서 Trivy 속성과 같은 조건으로 읽는다(QA 2026-11-20): purl이 밝히지 않은 경우에만,

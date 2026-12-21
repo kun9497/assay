@@ -60,12 +60,16 @@ func scanOBOM(t *testing.T, db, doc string) (code, evaluated, findings int, skip
 func TestRun_OBOMADisplayNameIsNotTheOperatingSystem(t *testing.T) {
 	db := vexDB(t, "Debian:12", vexAdv{"DEBIAN-2031-31", "CVE-2031-9031", "apt", "2.6.99"})
 	const apt = "pkg:deb/debian/apt@2.6.1?arch=amd64&distro=debian-12"
+	const realDebian = `{"type":"operating-system","name":"debian","version":"12"}` // the real declaration
+	const displayOther = `{"type":"operating-system","name":"Devuan GNU/Linux","version":"5"}`
+	const bare = "pkg:deb/debian/apt@2.6.1?arch=amd64"
 	statedID := `{"type":"operating-system","name":"os-image","version":"5.15.0-203-generic","properties":[{"name":"syft:distro:id","value":"os-image"}]}`
-	subject := func(os string) string {
+	subjectOf := func(os, purl string) string {
 		// The operating system as the subject, its packages nested in it.
 		return `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":` +
-			strings.TrimSuffix(os, "}") + `,"components":[` + obomPkg(apt) + `]}},"components":[]}`
+			strings.TrimSuffix(os, "}") + `,"components":[` + obomPkg(purl) + `]}},"components":[]}`
 	}
+	subject := func(os string) string { return subjectOf(os, apt) }
 	for _, tc := range []struct {
 		name, doc                 string
 		exit, evaluated, findings int
@@ -84,6 +88,23 @@ func TestRun_OBOMADisplayNameIsNotTheOperatingSystem(t *testing.T) {
 		{"a stated id as the subject", subject(statedID), 2, 0, 0},
 		{"a known distribution's uncovered release", obom(`{"type":"operating-system","name":"debian","version":"sid"}`, obomPkg(apt)), 2, 0, 0},
 		{"an uncovered release as the subject", subject(`{"type":"operating-system","name":"debian","version":"sid"}`), 2, 0, 0},
+		// A display name is still a statement that something else is here
+		// (review of 4598344f). Beside a real declaration the level holds
+		// two systems and a package that names neither is ambiguous, in
+		// either order; a branch under one takes no outer key. Read as
+		// nothing at all, the Debian build was keyed Ubuntu and judged
+		// clean.
+		{"a display name beside a real declaration", obom(realDebian, displayOther, obomPkg(bare)), 2, 0, 0},
+		{"the real declaration second", obom(displayOther, realDebian, obomPkg(bare)), 2, 0, 0},
+		{"a display name beside a version-less family", obom(`{"type":"operating-system","name":"ubuntu"}`, displayOther, obomPkg(bare)), 2, 0, 0},
+		{"a display-named branch takes no outer key", obom(realDebian, strings.TrimSuffix(displayOther, "}")+`,"components":[`+obomPkg(bare)+`]}`), 2, 0, 0},
+		{"a display name among a branch's children", obom(realDebian, `{"type":"application","name":"rootfs","components":[`+displayOther+`,`+obomPkg(bare)+`]}`), 2, 0, 0},
+		// The subject is the one parent that inherits a context it is not
+		// itself a sibling in: the top level's.
+		{"a display-named subject under a top-level declaration", strings.Replace(subjectOf(displayOther, bare), `"components":[]}`, `"components":[`+realDebian+`]}`, 1), 2, 0, 0},
+		// Control: the same package under the real declaration alone is
+		// D83's, keyed and judged.
+		{"control: the real declaration alone", obom(realDebian, obomPkg(bare)), 1, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, evaluated, findings, skips := scanOBOM(t, db, tc.doc)
@@ -92,6 +113,25 @@ func TestRun_OBOMADisplayNameIsNotTheOperatingSystem(t *testing.T) {
 					code, evaluated, findings, tc.exit, tc.evaluated, tc.findings, skips)
 			}
 		})
+	}
+
+	// Beside a real declaration, or a version-less family, the package is
+	// reported as ambiguous between two systems, the reason it had before:
+	// with no context at all it would be a package of no ecosystem, which
+	// names no cause the document's author can act on.
+	const ambiguous = "the SBOM declares multiple OS families or releases in the context of apt 2.6.1"
+	for name, doc := range map[string]string{
+		"beside a real declaration":    obom(realDebian, displayOther, obomPkg(bare)),
+		"beside a version-less family": obom(`{"type":"operating-system","name":"ubuntu"}`, displayOther, obomPkg(bare)),
+	} {
+		if _, _, _, skips := scanOBOM(t, db, doc); len(skips) != 1 || !strings.HasPrefix(skips[0], ambiguous) {
+			t.Errorf("%s: skips %q, want the ambiguity named", name, skips)
+		}
+	}
+	// Alone at its level it is no second system, and the package is simply
+	// one no release was named for.
+	if _, _, _, skips := scanOBOM(t, db, obom(displayOther, obomPkg(bare))); len(skips) != 1 || strings.HasPrefix(skips[0], ambiguous) {
+		t.Errorf("alone: skips %q, want no ambiguity", skips)
 	}
 }
 
@@ -153,6 +193,24 @@ func TestRun_OBOMEpochWrittenTwiceIsOneEpoch(t *testing.T) {
 	}
 }
 
+// The same contradiction when the version is the component's and the purl
+// has none: the component says epoch 2, the qualifier 1.
+func TestRun_OBOMTwoEpochsInTheComponentVersion(t *testing.T) {
+	db := vexDB(t, "Red Hat:9", vexAdv{"RHSA-2031:0041", "CVE-2031-9041", "dbus", "1:1.12.20-11.el9"})
+	comp := func(version, epoch string) string {
+		return fmt.Sprintf(`{"type":"library","name":"dbus","version":%q,"purl":"pkg:rpm/redhat/dbus?arch=x86_64&distro=rhel-9.9&epoch=%s"}`, version, epoch)
+	}
+	code, evaluated, findings, skips := scanOBOM(t, db, obom(comp("2:1.12.20-10.el9", "1")))
+	if code != 2 || evaluated != 0 || findings != 0 || len(skips) != 1 || !strings.Contains(skips[0], "epoch 2 in its version 2:1.12.20-10.el9 and epoch 1 in its purl's epoch qualifier") {
+		t.Fatalf("two epochs: exit %d, evaluated %d, findings %d, skips %q; want 2, 0, 0 and both named", code, evaluated, findings, skips)
+	}
+	// Control: one epoch said twice is judged, below the fix.
+	code, evaluated, findings, skips = scanOBOM(t, db, obom(comp("1:1.12.20-10.el9", "1")))
+	if code != 1 || evaluated != 1 || findings != 1 {
+		t.Fatalf("one epoch: exit %d, evaluated %d, findings %d; want 1, 1, 1\nskips %q", code, evaluated, findings, skips)
+	}
+}
+
 // Two different epochs contradict each other. Neither is picked: at epoch 1
 // the build is at the fix, at epoch 2 above it, at epoch 0 below.
 func TestRun_OBOMTwoEpochsAreNotJudged(t *testing.T) {
@@ -166,7 +224,7 @@ func TestRun_OBOMTwoEpochsAreNotJudged(t *testing.T) {
  "externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":%q}]}]}`, purl)
 			}
 			code, rep, stderr := runSBOMJSON(t, db, writeSBOM(t, format, doc))
-			want := "states epoch 1 in its version 1:1.12.20-11.el9 and epoch " + q + " in its epoch qualifier"
+			want := "states epoch 1 in its version 1:1.12.20-11.el9 and epoch " + q + " in its purl's epoch qualifier"
 			if code != 2 || rep.Summary.Evaluated != 0 || len(rep.Findings) != 0 || len(rep.Skipped) != 1 || !strings.Contains(rep.Skipped[0].Reason, want) {
 				t.Errorf("%s epoch=%s: exit %d, evaluated %d, findings %d, skips %+v; want 2, 0, 0 and %q\n%s",
 					format, q, code, rep.Summary.Evaluated, len(rep.Findings), rep.Skipped, want, stderr)

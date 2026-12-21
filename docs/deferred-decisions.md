@@ -2768,9 +2768,10 @@ observed.
   image scan).
 - 12.9.3 is the shape, as read from the source: `pkg:deb/adduser@3.134`,
   `pkg:rpm/acl@2.4.0`, with no namespace, no `distro` qualifier, no source and, for rpm, no
-  release in the version. 413 deb and 301 rpm packages are reported not evaluated; with other
-  packages evaluated beside them the scan exits 0 with no gate and 2 under either
-  `--fail-on-incomplete` form. Keying them from the subject alone would judge an rpm on a
+  release in the version. 413 deb and 301 rpm packages are reported not evaluated, cause
+  `coverage`: beside other evaluated packages that is exit 0 with no gate, and
+  `--fail-on-incomplete=target` does not gate on them (the real documents exit 2 under it for
+  their components that have no purl); the bare flag exits 2. Keying them from the subject alone would judge an rpm on a
   version without its release. By the owner's decision of 2026-12-21 this spelling is not
   read.
 

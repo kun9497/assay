@@ -1818,6 +1818,9 @@ func contextFor(siblings []component, inherited osContext) osContext {
 	var uncoveredReleases map[string]bool
 	var conflict string
 	mixedVendors := false
+	// displayOnly is whether a versioned operating-system component under a
+	// name this build knows as no distribution was among the siblings.
+	displayOnly := false
 	// codename is what the declarations of the one release found agree its
 	// codename is; two that state different ones contradict each other and
 	// the release carries none (PR #323 review: the first declaration's had
@@ -1866,6 +1869,13 @@ func contextFor(siblings []component, inherited osContext) osContext {
 			// evaluated, exit 0 with no gate (measured 2026-12-18, cdxgen
 			// 13.10.1). An ID syft states in syft:distro:id is os-release's
 			// own and stays the document's identity, known or not, as before.
+			//
+			// It is still a statement that something else is here, and keeps
+			// the two powers it had over other declarations (review of
+			// 4598344f): beside a real declaration the level is ambiguous,
+			// and a branch that holds one does not take an outer branch's
+			// key. Only the qualifier fallback is given back.
+			displayOnly = true
 			continue
 		}
 		if err != nil && d.VersionID == "" {
@@ -1923,6 +1933,16 @@ func contextFor(siblings []component, inherited osContext) osContext {
 	}
 	if mixedVendors || (found != nil && family != nil && !strings.EqualFold(found.ID, family.ID)) {
 		return osContext{mixedRelease: true, uncoveredReleases: uncoveredReleases}
+	}
+	if displayOnly {
+		if found != nil || family != nil {
+			return osContext{mixedRelease: true, uncoveredReleases: uncoveredReleases}
+		}
+		// Alone at its level: no context, and none inherited. The
+		// uncovered releases ride along as on every other return; they
+		// label a package for the twin-joining pass and change no verdict
+		// here, so a mutation dropping them survives (2026-12-21).
+		return osContext{uncoveredReleases: uncoveredReleases}
 	}
 	if found == nil {
 		if family != nil {
@@ -1986,10 +2006,14 @@ func childContextOf(parent component, inherited osContext) osContext {
 			// inherited FAMILY of another ID is not refused: a family keys
 			// nothing, so the children read the same either way.
 			inherited = osContext{family: d}
-		} else if err != nil && d.VersionID != "" && (r.idStated || pkgmeta.KnownDistroID(d.ID)) {
+		} else if err != nil && d.VersionID != "" && !r.idStated && !pkgmeta.KnownDistroID(d.ID) {
+			// A display name this build knows as no distribution, as among
+			// siblings (contextFor): its children take no outer key, and
+			// their own qualifiers are left to key them.
+			inherited = osContext{}
+		} else if err != nil && d.VersionID != "" {
 			// A release no key is built from: the document's identity, as
-			// a sibling OS of that shape is (contextFor) -- and, as there,
-			// not a display name this build knows as no distribution.
+			// a sibling OS of that shape is (contextFor).
 			inherited = osContext{distro: d}
 		}
 	}

@@ -1,6 +1,7 @@
 package pkgmeta
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -208,9 +209,13 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		}
 	} else if p.Type == "rpm" || p.Type == "deb" {
 		version = EVROf(p)
-		if q := p.Qualifiers["epoch"]; q != "" && hasEpoch(p.Version) && !sameEpoch(p.Version[:strings.IndexByte(p.Version, ':')], q) {
-			res.EpochConflict = fmt.Sprintf("the purl for %s states epoch %s in its version %s and epoch %s in its epoch qualifier; it is not judged on either",
-				p.Name, p.Version[:strings.IndexByte(p.Version, ':')], p.Version, q)
+	}
+	// The version as written, in the purl or failing that the component:
+	// either may carry an epoch the qualifier then contradicts.
+	if written := cmp.Or(p.Version, componentVersion); p.Type == "rpm" || p.Type == "deb" {
+		if q := p.Qualifiers["epoch"]; q != "" && hasEpoch(written) && !sameEpoch(written[:strings.IndexByte(written, ':')], q) {
+			res.EpochConflict = fmt.Sprintf("%s states epoch %s in its version %s and epoch %s in its purl's epoch qualifier; it is not judged on either",
+				p.Name, written[:strings.IndexByte(written, ':')], written, q)
 		}
 	}
 	res.Version = version
