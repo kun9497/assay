@@ -53,6 +53,8 @@ func TestEVROf(t *testing.T) {
 		purl, want, why string
 	}{
 		{"pkg:rpm/redhat/nginx@1.30.4-2.hum1?arch=x86_64&epoch=2", "2:1.30.4-2.hum1", "a non-zero epoch is prefixed"},
+		{"pkg:rpm/redhat/dbus@1:1.12.20-10.el9_9.1?arch=x86_64&epoch=1", "1:1.12.20-10.el9_9.1", "an epoch already in the version is not prefixed again (cdxgen 13.x)"},
+		{"pkg:rpm/redhat/dbus@1:1.12.20-10.el9_9.1?arch=x86_64", "1:1.12.20-10.el9_9.1", "an epoch in the version alone is kept as written"},
 		{"pkg:rpm/suse/xz@5.6.2-1.1?epoch=0&upstream=xz-5.6.2-1.1.src.rpm", "5.6.2-1.1", "a zero epoch is omitted, as rpmdb omits it"},
 		{"pkg:rpm/redhat/freetype@2.14.3-1.2.hum1?arch=x86_64", "2.14.3-1.2.hum1", "no epoch qualifier: none is borrowed or assumed"},
 		{"pkg:rpm/redhat/freetype@2.14.3-1.2.hum1?epoch=", "2.14.3-1.2.hum1", "an empty epoch qualifier is no epoch"},

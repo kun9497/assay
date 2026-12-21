@@ -2753,8 +2753,31 @@ alone; beside one evaluated package, exit 0 with no gate and under
 reports nothing on the same documents and exits 0. Those purls name no source package either,
 so the subject's key alone would judge binaries on binary names (D8).
 
-**Revisit when** a real document of this shape is seen, from cdxgen's `-t os` on a Linux host
-or from any other tool.
+**cdxgen observed, 2026-12-18, and what was built, 2026-12-21.** cdxgen 12.9.3 and 13.10.1
+were run with `-t os` inside Debian 12 and RHEL 9 UBI containers. Both write the
+operating-system subject as a display name (`Debian GNU/Linux`, version `12 (bookworm)`), the
+packages at the top level, and beside them one operating-system component that is no
+distribution: the running kernel image, `os-image`, version `5.15.0-203-generic`. `trivy vm` on
+a Rocky 9 cloud image writes a `container` subject and `distro=rocky-9.9` on each of 421 rpm
+packages, all keyed; it detects no operating system in an Alpine cloud image, so apk was not
+observed.
+
+- 13.10.1 is not the shape: every purl carries `distro=`. Its packages were unkeyed for
+  another reason, the kernel image read as the document's operating system, and are evaluated
+  since 2026-12-21 (the CHANGELOG entry gives the four readings and the comparison with an
+  image scan).
+- 12.9.3 is the shape, as read from the source: `pkg:deb/adduser@3.134`,
+  `pkg:rpm/acl@2.4.0`, with no namespace, no `distro` qualifier, no source and, for rpm, no
+  release in the version. 413 deb and 301 rpm packages are reported not evaluated, cause
+  `coverage`: beside other evaluated packages that is exit 0 with no gate, and
+  `--fail-on-incomplete=target` does not gate on them (the real documents exit 2 under it for
+  their components that have no purl); the bare flag exits 2. Keying them from the subject alone would judge an rpm on a
+  version without its release. By the owner's decision of 2026-12-21 this spelling is not
+  read.
+
+**Revisit when** a tool other than cdxgen up to 13.4.0 is seen writing this shape, or a user
+needs the older cdxgen spelling read (its properties carry the release, epoch and source the
+purl lacks).
 
 ---
 

@@ -82,6 +82,15 @@ func CanonicalDistroQualifier(q string) string {
 			return "debian-" + point
 		}
 	}
+	// "redhat" is the purl namespace Red Hat's rpms are written under, and
+	// cdxgen 13.x writes it as the qualifier's vendor too (distro=redhat-9.9
+	// on every rpm of a RHEL 9 UBI container, measured 2026-12-18), where
+	// os-release's ID is rhel. It names the one distribution: no os-release
+	// says ID=redhat, and Hummingbird, the other distribution under that
+	// namespace, is qualified hummingbird-<n> (OSPackagePURL).
+	if family == "redhat" && name != "" {
+		return "rhel-" + name
+	}
 	if KnownDistroID(family) {
 		return strings.ToLower(q)
 	}

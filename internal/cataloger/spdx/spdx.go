@@ -9,6 +9,7 @@
 package spdx
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"regexp"
@@ -639,7 +640,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 			// package that disagree on it are a contradiction
 			// (mergePURLEvidence), not a first-listed-wins choice.
 			Arch:        p.Qualifiers["arch"],
-			Unevaluable: p.ConflictReason(p.Name, res.Version),
+			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict),
 			// D198: a distro qualifier or repository_id naming a release
 			// its package format is not judged under.
 			OSConflict: res.FormatConflict,

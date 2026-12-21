@@ -219,7 +219,12 @@ family, the namespace alone and SPDX keep D83's key. Since D190's revision of 20
 secdb file also records the packages in it that name a CVE fix (`secdb_fix_bearing`,
 annotation `dev.assay.secdb-fix-bearing`), and `db push` refuses a candidate whose count for
 a file fell beyond `store.CountFell`, comparing nothing against an artifact published before
-the record. Findings
+the record. Since D166's revision of 2026-12-21 a CycloneDX operating-system component whose
+name is no known distribution and that carries no `syft:distro:id` declares nothing even with
+a version (cdxgen's `os-image` kernel component had switched every package's `distro`
+qualifier off), `distro=redhat-N` is read as RHEL, an epoch written in both a purl's version
+and its qualifier is one epoch, and cdxgen's `cdx:deb:source` / `cdx:rpm:sourceRpm` properties
+give the source; cdxgen up to 13.4.0 is not read. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

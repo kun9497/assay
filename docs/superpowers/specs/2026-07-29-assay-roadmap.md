@@ -9645,6 +9645,30 @@ component's repeated `aquasecurity:trivy:Src*` properties are read in full; two 
 one property leave it unjudged (F3). An unjudged listing stays unjudged through the
 subject/component merge.
 
+**Revised (2026-12-21, the owner's decision, on cdxgen's real output).** An operating-system
+component declares an operating system by an identity, and a name is one only when this build
+knows it as a distribution. A component whose name it does not know and that carries no
+`syft:distro:id` declares nothing, with or without a version: before, one with a version was
+the document's identity and switched the purl qualifier off. cdxgen's `-t os` lists the running
+kernel image that way (`os-image`, `5.15.0-203-generic`) beside packages that each state
+`distro=debian-12`, and none of 413 was evaluated (measured 2026-12-18 on cdxgen 13.10.1,
+exit 0 with no gate). An ID Syft states is os-release's own and stays the identity, known or
+not; so does a known distribution at a release no key is built from (`debian` `sid`,
+`alpine` `edge`). Such a component gives back the qualifier fallback and nothing else: beside a
+real declaration the level is still ambiguous, and a branch that holds one, as its parent or
+among its children, takes no outer branch's key (a Debian build under a display-named branch
+inside an Ubuntu document had otherwise been keyed Ubuntu and judged clean). The rule is the
+same for the subject's children; the report's `distro` field still names a subject as written.
+An epoch contradiction is read from the component's version too when the purl has none. With it,
+`distro=redhat-<version>` is read as `rhel-<version>` (the purl namespace written as the
+vendor), an epoch written in a purl's version and again in its qualifier is one epoch and two
+different ones leave the package unjudged, and the source is read from `cdx:deb:source` and
+`cdx:rpm:sourceRpm` on the terms Trivy's properties are (QA 2026-11-20): only where the purl
+names none, two values unjudged. Both 13.10.1 documents then agree with a scan of their image
+(390 of 390 deb, 295 of 301 rpm; six module builds state no stream and are not evaluated).
+cdxgen up to 13.4.0 writes purls with no qualifier, source or rpm release and is not read
+(`docs/deferred-decisions.md`).
+
 ---
 
 ### D167 — The differential floors each probed ecosystem's application packages (`minApplicationPackages`)
