@@ -1353,6 +1353,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// formatConflict is why a distro purl was keyed to nothing although
 		// a release was named for it (D198).
 		formatConflict string
+		// epochConflict is a purl whose version and epoch qualifier state
+		// two epochs (pkgmeta.DistroPURLResult.EpochConflict).
+		epochConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1390,6 +1393,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			formatConflict = res.VendorConflict
 		}
 		version = res.Version
+		epochConflict = res.EpochConflict
 		source = res.Source
 		upstream = res.Upstream
 		moduleStream = res.ModuleStream
@@ -1514,6 +1518,25 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
 		}
 	}
+	// cdxgen (13.x) states the source in properties of its own, as Trivy
+	// does, and fills in on the same terms: only where neither the purl nor
+	// Trivy's properties named one. A package Trivy's properties already
+	// made unevaluable is left alone -- for the reader: it is judged on
+	// nothing either way, so a mutation dropping that check survives
+	// (2026-12-21).
+	if pkg.Source == nil && pkg.Unevaluable == "" && (p.Type == "deb" || p.Type == "rpm") {
+		src, srpm, conflict := cdxgenSource(c, p.Type)
+		pkg.Source = src
+		if srpm != "" {
+			pkg.Upstream = srpm
+		}
+		if conflict != "" {
+			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
+		}
+	}
+	if epochConflict != "" && pkg.Unevaluable == "" {
+		pkg.Unevaluable = epochConflict
+	}
 	// A qualifier repeated with different values (arch=aarch64&arch=x86_64)
 	// leaves only the order to choose between them; judged on neither.
 	if r := p.ConflictReason(name, version); r != "" && pkg.Unevaluable == "" {
@@ -1611,6 +1634,70 @@ func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conf
 		}
 	}
 	return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+}
+
+// cdxgenSource is the source package a cdxgen document states for an OS
+// package, or nil when it states none. cdxgen 13.x writes what the package
+// database recorded as one property per format and never in the purl
+// (measured 2026-12-18 on cdxgen 13.10.1, `-t os` inside Debian 12 and RHEL
+// 9 containers: 357 of 413 deb packages carry cdx:deb:source, 301 of 301
+// rpm packages cdx:rpm:sourceRpm; no purl carries an upstream qualifier):
+//
+//   - cdx:deb:source is dpkg's Source field as written, "openssl" or
+//     "util-linux (2.38.1-5+deb12u3)". A bare name states no version, which
+//     the matcher reads as the binary's own (D8); the parenthesised one is
+//     the source version a source-keyed fix is compared with (D41).
+//   - cdx:rpm:sourceRpm is the source rpm's file name,
+//     "openssl-3.5.10-1.el9_9.src.rpm": name and version-release as the
+//     purl's upstream qualifier gives them, returned as srpm too so the
+//     caller keeps it for the epoch pass (D153), which the name lacks.
+//
+// Without them libssl3 was looked up under its own name alone: the D8 false
+// negative, silent and counted as evaluated. Every value is read and two
+// different ones are a conflict, as for Trivy's (trivySource). A value that
+// does not parse states nothing.
+//
+// The rpm version returned here is recomputed by the epoch pass from srpm
+// whenever a scan runs it, so through a scan dropping it is an equivalent
+// (mutation-tested 2026-12-21, as the purl path's was on 2026-11-02); it is
+// set for Parse's other callers, for the reason given there.
+func cdxgenSource(c component, purlType string) (src *pkgmeta.SourcePackage, srpm, conflict string) {
+	switch purlType {
+	case "deb":
+		raw, conflict := soleProp(c, "cdx:deb:source")
+		if raw == "" {
+			return nil, "", conflict
+		}
+		name, rest, hasVersion := strings.Cut(strings.TrimSpace(raw), " ")
+		if name == "" {
+			return nil, "", ""
+		}
+		src = &pkgmeta.SourcePackage{Name: name}
+		if hasVersion {
+			v, ok := strings.CutPrefix(strings.TrimSpace(rest), "(")
+			if ok {
+				v, ok = strings.CutSuffix(v, ")")
+			}
+			if !ok || strings.TrimSpace(v) == "" {
+				// A name followed by something that is no version: not
+				// dpkg's field, and half of it is not taken.
+				return nil, "", ""
+			}
+			src.Version = strings.TrimSpace(v)
+		}
+		return src, "", ""
+	case "rpm":
+		raw, conflict := soleProp(c, "cdx:rpm:sourceRpm")
+		if raw == "" {
+			return nil, "", conflict
+		}
+		name := pkgmeta.SourceRPMName(raw)
+		if name == "" {
+			return nil, "", ""
+		}
+		return &pkgmeta.SourcePackage{Name: name, Version: pkgmeta.SourceRPMVersion(raw)}, raw, ""
+	}
+	return nil, "", ""
 }
 
 // soleProp is the one value a component states for a property: "" when it
@@ -1768,6 +1855,19 @@ func contextFor(siblings []component, inherited osContext) osContext {
 		if mixedVendors {
 			continue
 		}
+		if err != nil && !r.idStated && !pkgmeta.KnownDistroID(d.ID) {
+			// A component NAME this build knows as no distribution is a
+			// display name, not an os-release ID, and declares nothing even
+			// when it carries a version: cdxgen's `-t os` lists the running
+			// kernel image as an operating-system component named os-image
+			// (version 5.15.0-203-generic) beside 413 deb packages that each
+			// state distro=debian-12, and read as the document's identity it
+			// switched every one of those qualifiers off -- no OS package
+			// evaluated, exit 0 with no gate (measured 2026-12-18, cdxgen
+			// 13.10.1). An ID syft states in syft:distro:id is os-release's
+			// own and stays the document's identity, known or not, as before.
+			continue
+		}
 		if err != nil && d.VersionID == "" {
 			// No release stated and none needed for a key -- Wolfi, Arch
 			// and the other release-less ecosystems key from the ID alone
@@ -1886,9 +1986,10 @@ func childContextOf(parent component, inherited osContext) osContext {
 			// inherited FAMILY of another ID is not refused: a family keys
 			// nothing, so the children read the same either way.
 			inherited = osContext{family: d}
-		} else if err != nil && d.VersionID != "" {
+		} else if err != nil && d.VersionID != "" && (r.idStated || pkgmeta.KnownDistroID(d.ID)) {
 			// A release no key is built from: the document's identity, as
-			// a sibling OS of that shape is (contextFor).
+			// a sibling OS of that shape is (contextFor) -- and, as there,
+			// not a display name this build knows as no distribution.
 			inherited = osContext{distro: d}
 		}
 	}
@@ -2079,6 +2180,10 @@ type osRead struct {
 	// it is kept off distro, and still a statement another declaration's
 	// codename can contradict (documentCodename).
 	unlentCodename string
+	// idStated is whether distro.ID was read from syft:distro:id, the
+	// os-release ID, and not from the component's name, which a producer is
+	// free to write as a display name ("Debian GNU/Linux", "os-image").
+	idStated bool
 }
 
 // D94: Microsoft's distribution has two os-release IDs for the same
@@ -2123,6 +2228,7 @@ func readOS(c component) osRead {
 		sort.Strings(ids)
 		id := ids[0]
 		r.distro.ID = id
+		r.idStated = true
 		r.ubuntu = r.ubuntu || slices.Contains(ids, "ubuntu")
 		for _, other := range ids[1:] {
 			if !sameDeclaredID(id, other) {

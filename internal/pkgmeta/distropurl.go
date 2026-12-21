@@ -52,6 +52,11 @@ type DistroPURLResult struct {
 	// CycloneDX document with no operating-system component): there the
 	// qualifier is the only statement and keys the package (D83/D84).
 	VendorConflict string
+	// EpochConflict is set when an rpm or deb purl states two epochs: one
+	// inside its version ("1:3.5.10-1.el9") and another in its epoch
+	// qualifier. Version then carries the version's own and the caller
+	// reports the package not evaluated; neither is picked.
+	EpochConflict string
 	// Skip is true for a purl that must never become a package at all:
 	// gpg-pubkey, a keyring entry rather than an installed package (mirrors
 	// rpmdb's isPubkey, header.go), or an arch=src SRPM riding alongside its
@@ -203,9 +208,25 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		}
 	} else if p.Type == "rpm" || p.Type == "deb" {
 		version = EVROf(p)
+		if q := p.Qualifiers["epoch"]; q != "" && hasEpoch(p.Version) && !sameEpoch(p.Version[:strings.IndexByte(p.Version, ':')], q) {
+			res.EpochConflict = fmt.Sprintf("the purl for %s states epoch %s in its version %s and epoch %s in its epoch qualifier; it is not judged on either",
+				p.Name, p.Version[:strings.IndexByte(p.Version, ':')], p.Version, q)
+		}
 	}
 	res.Version = version
 	return res
+}
+
+// sameEpoch reports whether two epoch spellings are one number: "01" and "1"
+// are, and so are "0" and "00".
+func sameEpoch(a, b string) bool {
+	trim := func(s string) string {
+		if t := strings.TrimLeft(s, "0"); t != "" {
+			return t
+		}
+		return "0"
+	}
+	return trim(a) == trim(b)
 }
 
 // formatOfEcosystem is the package format the advisories under an ecosystem
@@ -407,6 +428,15 @@ func hasEpoch(v string) bool {
 func EVROf(p PURL) string {
 	if p.Version == "" {
 		return ""
+	}
+	// A version that already names its epoch is not given a second one.
+	// The purl specification keeps the epoch out of the version, and cdxgen
+	// 13.x writes it in both places (pkg:rpm/redhat/dbus@1:1.12.20-10.el9_9.1
+	// ?epoch=1, measured 2026-12-18): prefixed again that read
+	// 1:1:1.12.20-10.el9_9.1, which no comparer orders. Two different
+	// epochs are a contradiction ResolveDistroPURL reports (EpochConflict).
+	if hasEpoch(p.Version) {
+		return p.Version
 	}
 	if epoch, ok := p.Qualifiers["epoch"]; ok && epoch != "" && epoch != "0" {
 		return epoch + ":" + p.Version

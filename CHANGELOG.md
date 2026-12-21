@@ -464,6 +464,30 @@ All notable changes to this project are documented here. The format follows
   10,293 of 10,451 packages on 2026-12-14); `secdb_files` is unchanged, and the artifact
   published today, which has no such record, compares nothing. A file whose packages each keep
   one CVE fix while losing others is still not seen.
+- A cdxgen `-t os` document (cdxgen 13.5 and later) has its OS packages evaluated. On cdxgen
+  13.10.1's document of a Debian 12 container none of the 413 deb packages was evaluated, and
+  none of the 301 rpm packages of a RHEL 9 one; both exited 0 with no gate. Each now agrees
+  with a scan of the image it was taken in, package for package: 390 of 390 deb packages at
+  the same version, 295 of 301 rpm packages. The other six are module builds whose stream the
+  document does not state, and are still counted not evaluated. Four readings changed:
+  - An operating-system component whose name is no distribution this build knows, and that
+    carries no `syft:distro:id`, declares no operating system even when it has a version.
+    cdxgen lists the running kernel image as one, named `os-image`, and it had switched every
+    package's own `distro` qualifier off. An ID Syft states, and a known distribution at a
+    release with no advisory key (`debian` `sid`), are the document's operating system as
+    before.
+  - `distro=redhat-<version>` is read as RHEL. Beside a declaration of another distribution
+    it is held to D202 as `rhel-<version>` is.
+  - An epoch written in a purl's version and again in its `epoch` qualifier
+    (`dbus@1:1.12.20-10.el9_9.1?epoch=1`) is one epoch; it had read
+    `1:1:1.12.20-10.el9_9.1`. Two different epochs leave the package not evaluated, in
+    CycloneDX and SPDX.
+  - The source package is read from cdxgen's `cdx:deb:source` and `cdx:rpm:sourceRpm`
+    properties where the purl names none.
+
+  The older spelling (cdxgen up to 13.4.0; 12.9.3 is still npm's `latest` of
+  `@cyclonedx/cdxgen`) puts no `distro` qualifier, no source and no rpm release in a purl.
+  Its OS packages are reported not evaluated, as before.
 - `db status` names the digest of a database pulled by digest once. The `pulled:` line had
   printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had

@@ -27,6 +27,10 @@ func TestCanonicalDistroQualifier(t *testing.T) {
 		"debian-12":       "debian-12",
 		"ubuntu-22.04":    "ubuntu-22.04",
 		"rhel-9.4":        "rhel-9.4",
+		"redhat-9.9":      "rhel-9.9", // cdxgen 13.x: the purl namespace as the vendor
+		"RedHat-9":        "rhel-9",
+		"redhat-":         "redhat-", // no release: names nothing
+		"redhat":          "redhat",
 		"alpine-3.19":     "alpine-3.19",
 		"ubuntu-bookworm": "ubuntu-bookworm",
 		"debian-jammy":    "debian-jammy",
