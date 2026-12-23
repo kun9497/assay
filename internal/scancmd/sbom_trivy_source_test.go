@@ -2,6 +2,7 @@ package scancmd
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -150,25 +151,95 @@ func TestRun_TrivySBOMRPMIsJudgedThroughItsSourcePackage(t *testing.T) {
 	}
 }
 
-// Trivy states the source's epoch, and it is the one the source version
-// carries: dbus-libs 1:1.12.20-10.el9 is built from dbus at epoch 1, which
-// sorts above an epoch-less fix of 99.0-1.el9 and below 1:1.12.20-11.el9.
-// With SrcEpoch dropped the first row reports and with it invented the
-// second does not.
-func TestRun_TrivySBOMRPMSourceCarriesItsEpoch(t *testing.T) {
-	const purl = "pkg:rpm/rocky/dbus-libs@1.12.20-10.el9?arch=x86_64&distro=rocky-9.9&epoch=1"
-	sbom := writeSBOM(t, "cyclonedx", trivyBOM("rocky", "9.9", purl, "dbus-libs", "1.12.20-10.el9",
-		trivyProps("dbus", "1.12.20", "10.el9", "1")))
-
-	db := vexDB(t, "Rocky Linux:9", vexAdv{"RLSA-2031:0052", "CVE-2031-9052", "dbus", "99.0-1.el9"})
-	code, doc, stderr := runSBOMJSON(t, db, sbom)
-	if code != 0 || len(doc.Findings) != 0 || len(doc.Skipped) != 0 {
-		t.Fatalf("epoch-less fix: exit=%d findings=%d skips=%d, want 0/0/0 (stderr=%s)", code, len(doc.Findings), len(doc.Skipped), stderr)
+// Trivy's SrcEpoch is the epoch of the BINARY (rpm.go of 0.74.0: "use epoch
+// of binary package as epoch of src package"), so it says nothing about the
+// source, whose epoch is placed from the document's other packages as a syft
+// upstream qualifier's is (D153). Measured on ubi8/php-74: perl-IO and
+// perl-Errno, at epoch 0, are built from perl at epoch 4, and were reported
+// for the five fixes that installed perl carries.
+//
+// Each case is scanned twice: from Trivy's properties and with the same
+// source as an upstream qualifier. The two must agree.
+func TestRun_TrivySBOMRPMSourceEpochIsPlacedNotRead(t *testing.T) {
+	type rpm struct{ name, version, epoch, src, srcVersion, srcRelease string }
+	perlIO := rpm{"perl-IO", "1.38-423.el9", "", "perl", "5.26.3", "423.el9"}
+	perlLibs := rpm{"perl-libs", "5.26.3-423.el9", "4", "perl", "5.26.3", "423.el9"}
+	modSSL := rpm{"mod_ssl", "2.4.62-1.el9", "1", "httpd", "2.4.62", "1.el9"}
+	httpd := rpm{"httpd", "2.4.62-1.el9", "", "httpd", "2.4.62", "1.el9"}
+	dbusLibs := rpm{"dbus-libs", "1.12.20-10.el9", "1", "dbus", "1.12.20", "10.el9"}
+	for _, tc := range []struct {
+		label       string
+		adv         vexAdv
+		rpms        []rpm
+		findings    []string
+		unevaluated string
+	}{
+		{"the source's epoch, from a sibling: at the fix",
+			vexAdv{"RLSA-2031:0052", "CVE-2031-9052", "perl", "4:5.26.3-423.el9"}, []rpm{perlIO, perlLibs}, nil, ""},
+		{"the source's epoch, from a sibling: below the fix",
+			vexAdv{"RLSA-2031:0053", "CVE-2031-9053", "perl", "4:5.26.3-424.el9"}, []rpm{perlIO, perlLibs}, []string{"perl-IO", "perl-libs"}, ""},
+		{"an epoch of the binary's own is not the source's",
+			vexAdv{"RLSA-2031:0054", "CVE-2031-9054", "httpd", "2.4.62-5.el9"}, []rpm{modSSL, httpd}, []string{"httpd", "mod_ssl"}, ""},
+		{"no other package of the source: the binary's own, below the fix",
+			vexAdv{"RLSA-2031:0055", "CVE-2031-9055", "dbus", "1:1.12.20-11.el9"}, []rpm{dbusLibs}, []string{"dbus-libs"}, ""},
+		{"no other package of the source: the binary's own, above the fix",
+			vexAdv{"RLSA-2031:0056", "CVE-2031-9056", "dbus", "99.0-1.el9"}, []rpm{dbusLibs}, nil, ""},
+		{"the source listed at two epochs is not chosen between",
+			vexAdv{"RLSA-2031:0057", "CVE-2031-9057", "httpd", "9:1-1.el9"},
+			[]rpm{modSSL, httpd, {"httpd", "2.4.62-1.el9", "3", "httpd", "2.4.62", "1.el9"}}, []string{"httpd", "httpd"}, "with epoch 0 and with epoch 3"},
+	} {
+		db := vexDB(t, "Rocky Linux:9", tc.adv)
+		for _, spelling := range []string{"properties", "upstream"} {
+			var comps []string
+			for _, r := range tc.rpms {
+				purl := "pkg:rpm/rocky/" + r.name + "@" + r.version + "?arch=x86_64&distro=rocky-9.9"
+				if r.epoch != "" {
+					purl += "&epoch=" + r.epoch
+				}
+				props := ""
+				if spelling == "upstream" {
+					purl += "&upstream=" + r.src + "-" + r.srcVersion + "-" + r.srcRelease + ".src.rpm"
+				} else {
+					props = trivyProps(r.src, r.srcVersion, r.srcRelease, r.epoch)
+				}
+				comps = append(comps, fmt.Sprintf(`{"type":"library","name":%q,"version":%q,"purl":%q,"properties":[%s]}`, r.name, r.version, purl, props))
+			}
+			_, doc, stderr := runSBOMJSON(t, db, writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.6","components":[`+
+				`{"type":"operating-system","name":"rocky","version":"9.9"},`+strings.Join(comps, ",")+`]}`))
+			var got []string
+			for _, f := range doc.Findings {
+				got = append(got, f.Package.Name)
+			}
+			slices.Sort(got)
+			skipped := ""
+			if len(doc.Skipped) > 0 {
+				skipped = doc.Skipped[0].Reason
+			}
+			if !slices.Equal(got, tc.findings) || (tc.unevaluated == "") != (len(doc.Skipped) == 0) || !strings.Contains(skipped, tc.unevaluated) {
+				t.Errorf("%s, %s: findings %v skipped %q, want %v and %q\nstderr: %s", tc.label, spelling, got, skipped, tc.findings, tc.unevaluated, stderr)
+			}
+		}
 	}
-	db = vexDB(t, "Rocky Linux:9", vexAdv{"RLSA-2031:0053", "CVE-2031-9053", "dbus", "1:1.12.20-11.el9"})
-	code, doc, stderr = runSBOMJSON(t, db, sbom)
-	if code != 1 || len(doc.Findings) != 1 {
-		t.Fatalf("fix under the same epoch: exit=%d findings=%d, want 1/1 (stderr=%s)", code, len(doc.Findings), stderr)
+}
+
+// SrcEpoch is not read at all for an rpm, so two of them are no
+// contradiction, and a source with no release -- no source rpm has such a
+// name -- lends its name and version and takes no part in the epoch pass.
+func TestRun_TrivySBOMRPMSourceEpochIsNoStatement(t *testing.T) {
+	db := vexDB(t, "Rocky Linux:9", vexAdv{"RLSA-2031:0058", "CVE-2031-9058", "my-lib", "2.0-1.el9"})
+	const purl = "pkg:rpm/rocky/gadget@7.0-1.el9?arch=x86_64&distro=rocky-9.9&epoch=3"
+	for label, props := range map[string]string{
+		"two epochs": trivyProps("my-lib", "1.0", "1.el9", "3") + `,{"name":"aquasecurity:trivy:SrcEpoch","value":"4"}`,
+		"no release": trivyProps("my-lib", "1.0", "", "3"),
+	} {
+		// The binary's own epoch 3 would sort above the fix; only its
+		// two-epoch row reaches the pass, and there nothing else is
+		// installed, so the epoch is the binary's and the package is clean.
+		want := map[string]int{"two epochs": 0, "no release": 1}[label]
+		_, doc, stderr := runSBOMJSON(t, db, writeSBOM(t, "cyclonedx", trivyBOM("rocky", "9.9", purl, "gadget", "7.0-1.el9", props)))
+		if len(doc.Findings) != want || len(doc.Skipped) != 0 {
+			t.Errorf("%s: findings %d skipped %+v, want %d and none\nstderr: %s", label, len(doc.Findings), doc.Skipped, want, stderr)
+		}
 	}
 }
 

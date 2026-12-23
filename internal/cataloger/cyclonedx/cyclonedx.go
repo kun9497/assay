@@ -1561,18 +1561,14 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	// rpm was left out until 2026-12-23: on a real `trivy vm` document of
 	// Rocky 9 all 421 rpm packages state SrcName and none was read, so a
 	// subpackage was looked up under its own name alone (openssl-libs
-	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). Trivy
-	// states the source's epoch itself, so the version is taken as written
-	// and D153's pass, which infers an epoch from the other listings, is
-	// not asked (it reads Upstream, which stays empty) -- except on the
-	// keys whose fixed versions carry no epoch, where D153 drops it.
+	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). An rpm's
+	// source goes on as the source rpm's file name too, so that D153's pass
+	// places its epoch, as it does for the purl's upstream qualifier.
 	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk" || p.Type == "rpm") {
-		var conflict string
-		pkg.Source, conflict = trivySource(c, p.Type)
-		if pkg.Source != nil && p.Type == "rpm" && pkgmeta.EpochlessRPMFeed(pkg.Ecosystem) {
-			if i := strings.IndexByte(pkg.Source.Version, ':'); i >= 0 {
-				pkg.Source.Version = pkg.Source.Version[i+1:]
-			}
+		src, srpm, conflict := trivySource(c, p.Type)
+		pkg.Source = src
+		if srpm != "" {
+			pkg.Upstream = srpm
 		}
 		if conflict != "" {
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
@@ -1680,6 +1676,14 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // source-keyed fix is compared with (D41), binNMU or not. An apk source
 // carries no version for the reason given at the syft property below.
 //
+// An rpm's SrcEpoch is not read. For a deb it is the source's own, parsed
+// from dpkg's Source field; for an rpm Trivy writes the binary's there ("use
+// epoch of binary package as epoch of src package", rpm.go of v0.74.0),
+// because SOURCERPM has none. Read as the source's (2026-12-23), it compared
+// perl-IO, epoch 0, with the fixes of a perl at epoch 4, and a patched
+// ubi8/php-74 got ten findings. The source comes back as srpm too, its file
+// name, for the pass that places the epoch (D153).
+//
 // Every value of each property is read, not the first (QA 2026-12-02, F3):
 // one component stating SrcName apt and SrcName qa-image was judged on
 // whichever the document listed first -- 2 findings one way round, none the
@@ -1687,36 +1691,39 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // different values of one property contradict each other, and conflict
 // names them (sorted, so it reads the same in either order) for the caller
 // to report the package not evaluated rather than pick one.
-func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conflict string) {
+func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, srpm, conflict string) {
 	// soleProp gives no value with a conflict, so this returns either.
 	name, conflict := soleProp(c, "aquasecurity:trivy:SrcName")
 	if name == "" {
-		return nil, conflict
+		return nil, "", conflict
 	}
 	if purlType == "apk" {
-		return &pkgmeta.SourcePackage{Name: name}, ""
+		return &pkgmeta.SourcePackage{Name: name}, "", ""
 	}
 	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion")
 	if conflict != "" {
-		return nil, conflict
+		return nil, "", conflict
 	}
 	if version != "" {
 		release, conflict := soleProp(c, "aquasecurity:trivy:SrcRelease")
 		if conflict != "" {
-			return nil, conflict
+			return nil, "", conflict
 		}
 		if release != "" {
 			version += "-" + release
 		}
+		if purlType == "rpm" {
+			return &pkgmeta.SourcePackage{Name: name, Version: version}, pkgmeta.SourceRPMFile(name, version), ""
+		}
 		epoch, conflict := soleProp(c, "aquasecurity:trivy:SrcEpoch")
 		if conflict != "" {
-			return nil, conflict
+			return nil, "", conflict
 		}
 		if epoch != "" && epoch != "0" {
 			version = epoch + ":" + version
 		}
 	}
-	return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+	return &pkgmeta.SourcePackage{Name: name, Version: version}, "", ""
 }
 
 // cdxgenSource is the source package a cdxgen document states for an OS
