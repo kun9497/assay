@@ -9674,9 +9674,13 @@ kernel image that way (`os-image`, `5.15.0-203-generic`) beside packages that ea
 exit 0 with no gate). An ID Syft states is os-release's own and stays the identity, known or
 not; so does a known distribution at a release no key is built from (`debian` `sid`,
 `alpine` `edge`). Such a component gives back the qualifier fallback and nothing else: beside a
-real declaration the level is still ambiguous, and a branch that holds one, as its parent or
-among its children, takes no outer branch's key (a Debian build under a display-named branch
-inside an Ubuntu document had otherwise been keyed Ubuntu and judged clean). The rule is the
+real declaration the level is still ambiguous, and a branch that holds one among its children,
+or whose parent is one that states a version, takes no outer branch's key (a Debian build under
+a display-named branch inside an Ubuntu document had otherwise been keyed Ubuntu and judged
+clean). A parent of that kind with no version at all states no release either and leaves what
+its children inherit as it was, the rule PR #270 set and
+`TestRun_PR270_AmbiguousTwinAndOSParent` holds (corrected 2026-12-23: this paragraph had said
+"as its parent" without the condition). The rule is the
 same for the subject's children; the report's `distro` field still names a subject as written.
 An epoch contradiction is read from the component's version too when the purl has none. With it,
 `distro=redhat-<version>` is read as `rhel-<version>` (the purl namespace written as the

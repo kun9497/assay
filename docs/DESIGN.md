@@ -608,8 +608,11 @@ A build run with `EPSS_ENABLE=0` or `KEV_ENABLE=0` carries no key for that sourc
 its annotator is the only writer of those rows, and neither the seeded copy nor
 `--ratings-only` preserves them — so `db push` refuses that artifact against a baseline that
 held them. This is not confined to `--ratings-only`: any build does it. An annotator that
-runs and rates nothing is a different state and is allowed, because it leaves a present entry
-with a count of 0. The nightly is unaffected, both sources being on by default. `--force` is
+runs and rates nothing leaves a present entry with a count of 0, and that is refused as well
+since the D190 revision of 2026-12-14: `db push` refuses a candidate whose EPSS or KEV count
+fell by more than 5% from the published one (`store.CountFell`), and a fall to 0 is always
+such a fall. Until then a present entry with a count of 0 was allowed. The nightly is
+unaffected, both sources being on by default. `--force` is
 the explicit escape; a build cannot fail earlier on this, because it is given no push
 reference and so cannot know what it will be compared against.
 

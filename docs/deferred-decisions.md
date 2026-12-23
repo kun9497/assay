@@ -750,7 +750,10 @@ publish again with one ecosystem removed → exit 2, `published ecosystem "retir
 missing`; the same push with `--force` → exit 0; the same push again WITHOUT `--force` →
 exit 0, because the forced artifact is now the baseline.
 
-**The operating procedure, because no workflow can perform it.** Nothing under
+**The operating procedure, because no workflow can perform it.** (As written on 2026-09-23.
+No longer true of the workflow: since 2026-11-05 `db-publish.yml`'s `workflow_dispatch` has a
+`force` input that passes `--force` to `db push` for that one run; a scheduled run never does.
+`docs/DESIGN.md` describes it.) Nothing under
 `.github/workflows` passes `--force`: `db-publish.yml` and `db-backfill.yml` both run
 `assay db push <ref>` bare, and `db-publish.yml`'s `workflow_dispatch` declares only the D110
 `seed` input, never a force switch. The one-time transition is a MANUAL operator action. (1) Confirm the retirement is real — the key

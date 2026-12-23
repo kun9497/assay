@@ -746,7 +746,10 @@ annotation이 생기기 전의 아티팩트라면 그 레이어를 한 번 scrat
 "retired" is missing`; 같은 push를 `--force`로 → exit 0; `--force` 없이 같은 push를 다시 → exit
 0, 강제로 발행된 아티팩트가 이제 기준선이 되었기 때문입니다.
 
-**어떤 workflow도 대신할 수 없기에 필요한 운영 절차.** `.github/workflows` 아래 어디에도
+**어떤 workflow도 대신할 수 없기에 필요한 운영 절차.** (2026-09-23에 쓴 그대로입니다. 지금의
+workflow와는 다릅니다. 2026-11-05부터 `db-publish.yml`의 `workflow_dispatch`에 `force` 입력이 있어
+그 한 번의 실행에서 `db push`에 `--force`를 넘깁니다. 정기 실행은 넘기지 않습니다. `docs/DESIGN.md`가
+이를 설명합니다.) `.github/workflows` 아래 어디에도
 `--force`를 넘기는 곳이 없습니다: `db-publish.yml`과 `db-backfill.yml` 둘 다 `assay db push
 <ref>`를 맨몸으로 실행하고, `db-publish.yml`의 `workflow_dispatch`는 D110의 `seed` 입력
 하나만 선언할 뿐 force 스위치는 선언하지 않습니다. 그래서 이 한 번뿐인 전환은 **사람이 손으로
