@@ -96,27 +96,41 @@ func mainOnlyStepProblem(steps []map[string]any) string {
 	return ""
 }
 
+// publishRefProblemsUnder checks every workflow in dir, under both of the
+// extensions GitHub runs, and returns the publishing jobs per file.
+func publishRefProblemsUnder(dir string) (problems []string, publishers map[string][]string, err error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	publishers = map[string][]string{}
+	for _, e := range entries {
+		if ext := filepath.Ext(e.Name()); ext != ".yml" && ext != ".yaml" {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		ps, jobs, err := publishRefProblems(e.Name(), src)
+		if err != nil {
+			return nil, nil, err
+		}
+		problems = append(problems, ps...)
+		if len(jobs) > 0 {
+			publishers[e.Name()] = jobs
+		}
+	}
+	return problems, publishers, nil
+}
+
 func TestEveryPublishingWorkflowRunsFromMainOnly(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join(repoRoot, ".github", "workflows", "*.yml"))
+	problems, got, err := publishRefProblemsUnder(filepath.Join(repoRoot, ".github", "workflows"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string][]string{}
-	for _, f := range files {
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		problems, publishers, err := publishRefProblems(filepath.Base(f), src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, p := range problems {
-			t.Error(p)
-		}
-		if len(publishers) > 0 {
-			got[filepath.Base(f)] = publishers
-		}
+	for _, p := range problems {
+		t.Error(p)
 	}
 	// Named, because a reader that found no publishing job would pass them
 	// all. The status and alert jobs of the same files narrow their own
@@ -126,6 +140,25 @@ func TestEveryPublishingWorkflowRunsFromMainOnly(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("publishing jobs = %v, want %v", got, want)
+	}
+}
+
+// GitHub runs *.yaml too, and a publishing workflow added under that name was
+// held by nothing.
+func TestPublishRefGuardReadsBothExtensions(t *testing.T) {
+	dir := t.TempDir()
+	const src = "permissions:\n  packages: write\njobs:\n  p:\n    steps:\n      - uses: actions/checkout@v4\n"
+	for _, name := range []string{"one.yml", "two.yaml", "notes.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, publishers, err := publishRefProblemsUnder(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "map[one.yml:[p] two.yaml:[p]]"; len(problems) != 2 || fmt.Sprint(publishers) != want {
+		t.Errorf("publishers %v with problems %q, want %s with one each", publishers, problems, want)
 	}
 }
 
