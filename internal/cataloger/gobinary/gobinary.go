@@ -6,7 +6,6 @@ package gobinary
 import (
 	"bytes"
 	"debug/buildinfo"
-	"errors"
 	"fmt"
 	"os"
 
@@ -114,12 +113,9 @@ func readHeld(data []byte) (*buildinfo.BuildInfo, error) {
 	if err == nil {
 		return bi, nil
 	}
-	vers, mod, why := heldBuildInfo(data)
-	if errors.Is(why, ErrNotGo) {
-		return nil, fmt.Errorf("%w (%v)", ErrNotGo, err)
-	}
-	if why != nil {
-		return nil, why
+	vers, mod, err := heldBuildInfo(data)
+	if err != nil {
+		return nil, err
 	}
 	return infoOf(vers, mod)
 }
