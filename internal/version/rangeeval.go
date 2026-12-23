@@ -159,7 +159,7 @@ func AffectsVersion(c Comparer, v string, a advisory.Affected) (bool, Evidence, 
 		listed     bool
 	)
 	for _, known := range a.Versions {
-		cmp, err := c.Compare(v, known)
+		cmp, err := c.Compare(inclusiveOperand(c, v, known), known)
 		if err != nil {
 			unreadable = append(unreadable, known)
 			continue
@@ -371,7 +371,7 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 			}
 
 		case e.LastAffected != "":
-			cmp, err := c.Compare(v, e.LastAffected)
+			cmp, err := c.Compare(inclusiveOperand(c, v, e.LastAffected), e.LastAffected)
 			if err != nil {
 				return false, Evidence{}, unreadablePackageVersion(c, v, "last_affected", e.LastAffected, err)
 			}
@@ -403,7 +403,16 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 		if !ge {
 			continue
 		}
-		cmp, err := c.Compare(v, w.close)
+		// For the reader: taking the label off for an exclusive close as
+		// well changes nothing -- a window taken out here opens and closes
+		// at one version, v is already at or above the open, and with or
+		// without its label it is not below the close. A mutation doing so
+		// survives; the condition says which bound the rule is about.
+		closeOperand := v
+		if w.inclusive {
+			closeOperand = inclusiveOperand(c, v, w.close)
+		}
+		cmp, err := c.Compare(closeOperand, w.close)
 		if err != nil {
 			bound := "fixed"
 			if w.inclusive {
@@ -891,4 +900,31 @@ func unsettled(best Evidence, cand, why string) Evidence {
 	best.Reason += fmt.Sprintf("; the advised fix %s does not clear the advisory: %s, so no fixed version can be named", cand, why)
 	best.Fixed = ""
 	return best
+}
+
+// inclusiveOperand is v as it is held against a bound that INCLUDES the
+// bound itself: a listed version, a last_affected, the close of a
+// one-version window.
+//
+// PEP 440 orders 2.0.0+cu118 above 2.0.0, and that order is right for
+// sorting and for an exclusive `fixed` bound (a locally labelled build of
+// the fixed release is fixed). Used as an equality or as "at most", it put
+// every locally labelled build of an affected release outside the record:
+// torch 2.0.0+cu118 was not "2.0.0" in a version list and was above
+// last_affected 2.0.0, so it was judged not affected with nothing counted
+// (review of 2026-12-23). PEP 440's own rule for these two comparisons is
+// that a candidate's local label is ignored when the specifier is a public
+// version ("Version matching"; `packaging` strips it for `<=` as well). A
+// bound that states a local label of its own is compared as written.
+//
+// Compare itself is not changed: the order is what `fixed` and the event
+// sort rest on.
+func inclusiveOperand(c Comparer, v, bound string) string {
+	if _, ok := c.(PEP440); !ok || strings.Contains(bound, "+") {
+		return v
+	}
+	if i := strings.IndexByte(v, '+'); i >= 0 {
+		return v[:i]
+	}
+	return v
 }

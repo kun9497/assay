@@ -488,6 +488,12 @@ All notable changes to this project are documented here. The format follows
   The older spelling (cdxgen up to 13.4.0; 12.9.3 is still npm's `latest` of
   `@cyclonedx/cdxgen`) puts no `distro` qualifier, no source and no rpm release in a purl.
   Its OS packages are reported not evaluated, as before.
+- A PyPI build with a local version label (`torch 2.0.0+cu118`) is matched by a record that
+  lists its public version or ends at it with `last_affected`. PEP 440 orders `2.0.0+cu118`
+  above `2.0.0`, and that order was used for "is listed" and "at most" as well, so the build
+  was judged not affected and nothing was counted. The local label is now left out of those
+  comparisons when the record's version has none, which is PEP 440's own matching rule. An
+  exclusive `fixed` bound is unchanged: `2.0.0+cu118` is still fixed by `2.0.0`.
 - `db status` names the digest of a database pulled by digest once. The `pulled:` line had
   printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had
