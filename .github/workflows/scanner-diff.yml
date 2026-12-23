@@ -232,9 +232,15 @@ jobs:
   # D138: one pinned issue per failing ops workflow, closed by the next
   # success. always(), so it runs when the job it watches failed; a
   # skipped run is ignored by the script and a cancelled one is a failure.
+  # Only a run on main speaks for main. This workflow is dispatched on
+  # branches all the time, to try a change against the floors, and the issue
+  # has one title: a green branch run closed the issue while main was still
+  # red (#507, closed by a run on a re-band branch that carried its own
+  # ceilings), and a red branch run opened one about a main that was fine
+  # (#479).
   alert:
     needs: [diff]
-    if: always()
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
