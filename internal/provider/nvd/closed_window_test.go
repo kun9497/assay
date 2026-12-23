@@ -89,3 +89,22 @@ func TestAnnotate_AnEmptyWindowClosedInThePastIsCoverage(t *testing.T) {
 		})
 	}
 }
+
+// The run reads the clock once. Judged by a clock read per window, or per
+// retry, a window ending just inside the 24 hours is refused, waits its
+// retry out, and is taken as empty.
+func TestAnnotate_ARetryDoesNotCloseTheWindow(t *testing.T) {
+	now := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+	old, calls := nowUTC, 0
+	nowUTC = func() time.Time { calls++; return now.Add(time.Duration(calls) * time.Hour) }
+	t.Cleanup(func() { nowUTC = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[]}`)
+	}))
+	defer srv.Close()
+	// 23.5 hours before the first reading, 24.5 before the second.
+	p := New(Options{BaseURL: srv.URL, Since: now.AddDate(0, 0, -10), Until: now.Add(-22*time.Hour - 30*time.Minute), Pause: durPtr(0)})
+	if _, err := p.Annotate(context.Background(), func(advisory.Rating) error { return nil }); err == nil || !strings.Contains(err.Error(), "totalResults 0 for") {
+		t.Errorf("err = %v, want the empty window refused", err)
+	}
+}
