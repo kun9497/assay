@@ -2825,6 +2825,36 @@ time alone since Pack stopped holding the file in memory.
 
 ---
 
+### Red Hat's `under_investigation` product status is not read
+
+Red Hat's CSAF VEX lists a product under `under_investigation` while it has not established
+whether the product is affected. The provider reads `known_affected` and `fixed`. It leaves
+`known_not_affected` out on purpose, because the store records what is affected, and passes
+over `under_investigation` as well, so such a package is not reported for that CVE until Red
+Hat moves it to one of the two it reads.
+
+Measured 2026-12-23 on the archive of 2026-12-20 (82,994 documents). 928 documents use the
+status, for 11,092 product ids. 6,980 of the ids resolve to a key assay stores, as 6,156
+(document, key, package, module stream) pairs, and 6,150 of the pairs have no other statement
+in their document; they are in 393 documents, 73 of which are CVEs assay stores no record for
+at all. By key: RHEL 6 2,141, RHEL 9 1,215, RHEL 8 1,081, RHEL 10 979, RHEL 7 612, RHEL 5 95,
+Hummingbird 23, RHEL 4 4. RHEL 8, 9 and 10 together are 3,275 pairs in 133 CVEs. It is not an
+old backlog: 3,697 of the pairs are in CVEs of 2026 and 525 in CVEs of 2025. SUSE's archive of
+2026-12-23 (81,880 documents) does not use the status at all.
+
+**Why deferred.** Reading it is a new reporting state on Red Hat keys, not a repair. The
+candidate is D188's `undetermined`, which Debian's tracker word already maps to: reported,
+counted, passed over by `--fail-on <band>` alone. It would add findings to every RHEL scan
+that the differential has never counted, so its assay-only ceilings would have to be re-seeded
+from a measured run, and some of the pairs name things no rpm database holds
+(`rhel10/firefox-flatpak`). That is a decision about what a RHEL report shows, to be taken on
+these numbers and a measured differential, and was not taken inside a review's fix round.
+
+**Revisit when** it is decided to report them, or a CVE that sat under investigation for a
+RHEL 8, 9 or 10 package turns out to affect it and a scan in between said nothing.
+
+---
+
 ## Known hazards
 
 Not deferred decisions — traps to handle when the relevant code is written.

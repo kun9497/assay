@@ -55,8 +55,9 @@ func (s *resettingServer) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if p == "csaf-vex/"+changesFile {
-			// An empty changes.csv, so the delta step is a no-op and these
-			// tests are about the archive alone.
+			// Nothing newer than the archive, so the delta step is a no-op
+			// and these tests are about the archive alone.
+			_, _ = w.Write([]byte(unchangedSince))
 			return
 		}
 		if p != archiveName {

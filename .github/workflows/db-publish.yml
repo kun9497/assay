@@ -83,6 +83,15 @@ jobs:
       # so the notice would only repeat once per trivy target in the log.
       TRIVY_DISABLE_VEX_NOTICE: "true"
     steps:
+      # First, before any tool is installed or any secret is read: a dispatch
+      # can name any branch, and this job writes the artifact every client
+      # pulls. internal/ciguard holds every publishing workflow to this step.
+      - name: Refuse to publish from anywhere but main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = refs/heads/main ] && exit 0
+          echo "::error::this workflow publishes, so it runs from refs/heads/main only, not from '$REF'"; exit 2
       - uses: actions/checkout@v4
       - name: Check the seed input's shape (QA 2026-11-02 #16)
         # The input is dispatcher-written and this job holds the signing key
@@ -363,7 +372,7 @@ jobs:
   # run -- success or failure, so lastSuccess ages visibly when nights fail.
   status:
     needs: [publish]
-    if: always() && needs.publish.result != 'skipped'
+    if: always() && needs.publish.result != 'skipped' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # A checkout, a Go setup and one small commit: minutes. Without a cap a
     # hang here (a stuck push to the status branch) ran to GitHub's 360
@@ -385,9 +394,12 @@ jobs:
   # D138: one pinned issue per failing ops workflow, closed by the next
   # success. always(), so it runs when the job it watches failed; a
   # skipped run is ignored by the script and a cancelled one is a failure.
+  # Neither this job nor the status job runs for another ref: a dispatch
+  # there is refused in the first job's first step, and that refusal says
+  # nothing about main.
   alert:
     needs: [publish, status]
-    if: always()
+    if: always() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read

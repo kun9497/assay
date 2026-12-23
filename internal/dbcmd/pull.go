@@ -261,7 +261,8 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 // Two differences from Pull, both narrowed to what a --seed input alone
 // needs, and both left OUT of Pull itself deliberately:
 //
-//   - On a fetch error for ref whose message names MANIFEST_UNKNOWN, it
+//   - On a fetch error for ref whose message names MANIFEST_UNKNOWN, and
+//     only when ref is this binary's own schema tag (isSchemaTag), it
 //     retries ONCE against the previous schema's tag (previousSchemaRef,
 //     push.go, D60) and says so on stderr, in the same voice D60 already
 //     uses there. Any other fetch error, or MANIFEST_UNKNOWN on the fallback
@@ -290,11 +291,16 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 		remote.WithContext(ctx),
 		remote.WithTransport(bodyTransport{remote.DefaultTransport}),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain))
-	if fetchErr != nil && strings.Contains(fetchErr.Error(), "MANIFEST_UNKNOWN") {
+	if fetchErr != nil && isSchemaTag(target) && strings.Contains(fetchErr.Error(), "MANIFEST_UNKNOWN") {
 		// D60's own bootstrap case, one door over: the tag moves on a schema
 		// bump, so the FIRST seed pull of a new schema has nothing at its own
 		// tag yet. Falling back to the previous schema's tag is exactly the
 		// baseline a bootstrap seed should carry forward from.
+		//
+		// That tag only. A digest or another tag that does not exist is a
+		// reference somebody wrote, and answering it with a different
+		// database seeded a recovery build from the wrong one with exit 0
+		// (review of c68ec056).
 		if prev, perr := previousSchemaRef(target); perr == nil {
 			fmt.Fprintf(stderr, "%s does not exist yet; seeding from %s, the previous schema\n",
 				target, prev)
@@ -397,6 +403,12 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 		}
 	}
 	return 0
+}
+
+// isSchemaTag reports whether ref is the tag this binary's schema version
+// publishes to, in whatever repository: what Ref returns, on ghcr or a mirror.
+func isSchemaTag(ref name.Reference) bool {
+	return ref.Name() == Ref(ref.Context().Name())
 }
 
 // verifyPulled checks the signature on the artifact at target (manifest

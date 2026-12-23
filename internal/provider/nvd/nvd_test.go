@@ -17,12 +17,21 @@ import (
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // durPtr takes the address of a duration literal, for Options.Pause: a
 // *time.Duration cannot be constructed with & directly against a literal or
 // a constant expression.
 func durPtr(d time.Duration) *time.Duration { return &d }
+
+// onePage is a whole answer holding one rated CVE, for a test that is about
+// the request rather than the records. It is not an empty page because an
+// empty page for a day or more of NVD is refused (see emptyWindowLimit).
+func onePage(timestamp string) string {
+	return `{"totalResults":1,"timestamp":"` + timestamp + `","vulnerabilities":[{"cve":{"id":"CVE-2026-1","metrics":{` +
+		`"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}]}}}]}`
+}
 
 // New resolves Options.Pause without ever sleeping: a nil Pause gets the
 // rate-limit default (6.5s unauthenticated, 0.65s with a key), and a set
@@ -265,7 +274,7 @@ func TestAnnotate_APIKeyIsOptionalAndSentAsAHeader(t *testing.T) {
 				// all.
 				seenPresent = len(r.Header.Values("apiKey")) > 0
 				seenOK = true
-				io.WriteString(w, `{"totalResults":0,"vulnerabilities":[]}`)
+				io.WriteString(w, onePage("2026-08-03T00:00:00.000"))
 			}))
 			defer srv.Close()
 			p := New(Options{BaseURL: srv.URL, APIKey: tc.key, PageSize: 100, Pause: durPtr(0)})
@@ -445,7 +454,7 @@ func TestAnnotate_SinceBoundsTheWindow(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-03T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-03T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -856,7 +865,7 @@ func TestAnnotate_ClampsAWindowThatGrewPastNVDsMaximum(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-04T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-04T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -903,7 +912,7 @@ func TestAnnotate_ClampsAWindowThatGrewPastNVDsMaximum(t *testing.T) {
 // disclosure observable.
 func TestAnnotate_DisclosesTheClampedWindowNotTheRequestedOne(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-04T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-04T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -944,7 +953,7 @@ func TestAnnotate_LeavesAWindowInsideTheMaximumAlone(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-04T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-04T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -1030,7 +1039,7 @@ func TestAnnotate_TheWindowIsPinnedAcrossPages(t *testing.T) {
 // of it (D20).
 func TestAnnotate_ReportsWhatWindowItActuallyCovered(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-03T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-03T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -1074,7 +1083,7 @@ func TestAnnotate_AZeroSinceSendsNoWindowAtAll(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
-		io.WriteString(w, `{"totalResults":0,"vulnerabilities":[],"timestamp":"2026-08-03T00:00:00.000"}`)
+		io.WriteString(w, onePage("2026-08-03T00:00:00.000"))
 	}))
 	defer srv.Close()
 	p := New(Options{BaseURL: srv.URL, PageSize: 100, Pause: durPtr(0)})
@@ -1204,7 +1213,7 @@ func TestAnnotate_UntilBoundsTheRequestedWindow(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotStart = r.URL.Query().Get("lastModStartDate")
 		gotEnd = r.URL.Query().Get("lastModEndDate")
-		io.WriteString(w, `{"totalResults":0,"timestamp":"2026-01-01T00:00:00.000","vulnerabilities":[]}`)
+		io.WriteString(w, onePage("2026-01-01T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -1245,7 +1254,7 @@ func TestAnnotate_NoUntilRecordsTheRequestEndpoint(t *testing.T) {
 	nowUTC = func() time.Time { return now }
 	t.Cleanup(func() { nowUTC = oldNow })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"totalResults":0,"timestamp":"2026-01-01T00:00:00.000","vulnerabilities":[]}`)
+		io.WriteString(w, onePage("2026-01-01T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -1284,7 +1293,7 @@ func TestAnnotate_FutureUntilIsClampedToNow(t *testing.T) {
 	var gotEnd string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotEnd = r.URL.Query().Get("lastModEndDate")
-		io.WriteString(w, `{"totalResults":0,"timestamp":"2026-01-01T00:00:00.000","vulnerabilities":[]}`)
+		io.WriteString(w, onePage("2026-01-01T00:00:00.000"))
 	}))
 	defer srv.Close()
 
@@ -1381,5 +1390,71 @@ func TestAnnotate_A200ThatIsNotACVEPageIsRefused(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "is not a CVE page") {
 			t.Errorf("%s: err = %v, want it refused", body, err)
 		}
+	}
+}
+
+// NVD modifies records every day, so a window of a day or more that holds
+// none is a failed answer (review of c68ec056): accepted, it emitted nothing
+// and recorded CoversUntil as the request's end, and the next delta resumed
+// from there past eleven days of ratings nobody had read.
+func TestAnnotate_AnEmptyLongWindowIsNotCoverage(t *testing.T) {
+	now := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+	old := nowUTC
+	nowUTC = func() time.Time { return now }
+	t.Cleanup(func() { nowUTC = old })
+	const empty = `{"totalResults":0,"timestamp":"2026-12-23T06:00:00.000","vulnerabilities":[]}`
+
+	for _, tc := range []struct {
+		name  string
+		since time.Time // zero: the whole feed
+		seed  time.Time // the seed's CoversUntil, if any
+		// bodies[i] answers request i; the last one answers every later one.
+		bodies  []string
+		refused bool
+		rated   int // when not refused
+	}{
+		{"widened to a seed ten days old", now.AddDate(0, 0, -3), now.AddDate(0, 0, -10), []string{empty}, true, 0},
+		{"exactly 24 hours", now.Add(-24 * time.Hour), time.Time{}, []string{empty}, true, 0},
+		{"the whole feed", time.Time{}, time.Time{}, []string{empty}, true, 0},
+		// The first 120 days answered, the remaining 31 did not.
+		{"the second of two windows", now.AddDate(0, 0, -3), now.AddDate(0, 0, -150), []string{onePage("2026-12-23T06:00:00.000"), empty}, true, 0},
+		// Controls. Nothing modified in an hour or two is ordinary, alone or
+		// as the remainder after a full 120-day window.
+		{"a second short of 24 hours", now.Add(-24*time.Hour + time.Second), time.Time{}, []string{empty}, false, 0},
+		{"a two-hour remainder", now.AddDate(0, 0, -3), now.Add(-maxWindow + 22*time.Hour), []string{onePage("2026-12-23T06:00:00.000"), empty}, false, 1},
+		// One bad answer is retried like any other.
+		{"empty once, then answered", now.AddDate(0, 0, -3), time.Time{}, []string{empty, onePage("2026-12-23T06:00:00.000")}, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, tc.bodies[min(calls, len(tc.bodies)-1)])
+				calls++
+			}))
+			defer srv.Close()
+			p := New(Options{BaseURL: srv.URL, Since: tc.since, Pause: durPtr(0)})
+			if !tc.seed.IsZero() {
+				if err := p.ResumeFrom(store.Provenance{CoversUntil: tc.seed, CoversUntilKnown: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rated := 0
+			prov, err := p.Annotate(context.Background(), func(advisory.Rating) error { rated++; return nil })
+			if tc.refused {
+				if err == nil || !strings.Contains(err.Error(), "totalResults 0 for") {
+					t.Fatalf("err = %v, want the empty window refused", err)
+				}
+				if prov.CoversUntilKnown || !prov.CoversUntil.IsZero() {
+					t.Errorf("CoversUntil = %v recorded for a window that was not read", prov.CoversUntil)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !prov.CoversUntil.Equal(now) || rated != tc.rated {
+				t.Errorf("CoversUntil = %v with %d rated, want %v with %d", prov.CoversUntil, rated, now, tc.rated)
+			}
+		})
 	}
 }

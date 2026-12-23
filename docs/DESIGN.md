@@ -468,7 +468,9 @@ found" against an old tag rather than a database it would misinterpret.
   publish (`.github/workflows/db-publish.yml`) fit inside GitHub Actions' six-hour job cap: it
   seeds from the previous artifact and layers three days of fresh NVD changes on top. A
   `--seed` reference that cannot be read fails the build outright — exit 2, never a silent
-  fall-through to building from empty. Since 2026-12-03 so does a seed whose entries are not
+  fall-through to building from empty. One that is not there falls back to the previous
+  schema's tag only when it is this binary's own schema tag, the first build of a new schema
+  (D60); since 2026-12-23 any other missing reference fails the build. Since 2026-12-03 so does a seed whose entries are not
   what its build recorded (D173; `--ratings-only` checks its copy); a seed without digests is
   carried with a warning.
 - **`assay db push <ref>`** — publishes the local database as an OCI artifact. Prints
@@ -577,6 +579,14 @@ one day of overlap, widening the configured window when needed. Recovery ranges 
 keep their requested bounds. Legacy seeds use NVD's `DataAsOf` as the checkpoint;
 an undated seed is refused instead of silently skipping an unknown interval.
 
+An NVD answer of zero records is not taken as a window's content where it cannot be one
+(D65 revised 2026-12-23). For a window of 24 hours or more that ends within 24 hours of the
+run, and from any page after one that held records, the answer is asked for again and then
+fails the build. A slice that closed longer ago may be empty at its first request: NVD
+filters on each record's current `lastModified`, so an old period empties as its records are
+edited again, and such a slice is recorded as covered, which is what lets the backfill reach
+the feed's start.
+
 `--ratings-only` clears seeded EPSS and KEV rows before fetching their current snapshots,
 including when either annotator is disabled. NVD ratings remain incremental.
 
@@ -591,8 +601,9 @@ comparison. Registry read errors stop publication unless `--force` explicitly
 overrides the check, and the forced push then says that nothing was compared. Since
 2026-12-17 a published manifest whose annotation does not read is not such an error: the
 comparison runs against a baseline unpacked from the published layer, and a refusal (or a
-forced push's warnings) names every check that failed, not the first. These counts detect
-large losses, not every semantic regression.
+forced push's warnings) names every check that failed, not the first. Since 2026-12-23 each
+check names every loss it found (the total, each missing provider and ecosystem, each key that
+fell). These counts detect large losses, not every semantic regression.
 Since 2026-12-03 three more losses need `--force`: a candidate built before the artifact the
 same tag holds (a republish of that build is not older; the first push to a new schema's tag
 is not ordered against the previous schema's), a rating window whose recorded end stops
@@ -602,9 +613,16 @@ published before either annotation is compared from its layer; a window whose en
 recorded is not compared. And `db push` holds the snapshot it packs to the digests its build
 recorded (D173), as `db update` holds the download before installing it — that refusal is not
 waived by `--force`; a database built before digests were recorded passes with a warning.
+Since 2026-12-23 every push states when the database's advisories were built
+(`dev.assay.advisories-built-at`), and a candidate whose advisories are earlier than the
+published artifact's needs `--force`: a `--ratings-only` build carries its seed's advisories
+under its own build time, so the build-time check alone let older advisories replace newer
+ones. A tag published before the annotation is not compared on it.
 The nightly workflow passes `--force` only when dispatched with its boolean `force` input
 (2026-11-05, after D157 refused two nights over a real Canonical batch); a schedule run never
-does, and the D114 regression gate runs either way.
+does, and the D114 regression gate runs either way. Since 2026-12-23 `db-publish.yml`,
+`db-backfill.yml` and `db-sign.yml` stop in their first step when dispatched on any ref but
+`main`, and such a run writes nothing to `status.json` and opens no issue (D138 revised).
 
 A build run with `EPSS_ENABLE=0` or `KEV_ENABLE=0` carries no key for that source at all —
 its annotator is the only writer of those rows, and neither the seeded copy nor

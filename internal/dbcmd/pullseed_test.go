@@ -341,3 +341,42 @@ func TestPullSeed_FallbackToAnUnsignedPreviousSchemaIsRefused(t *testing.T) {
 		t.Error("an unsigned previous-schema seed was installed")
 	}
 }
+
+// The fallback is for the one reference that cannot exist yet, this binary's
+// own schema tag before its first publish. Any reference an operator wrote
+// that does not exist is an error (review of c68ec056): a recovery build
+// seeded from a mistyped digest fell back to the previous schema's tag and
+// carried its data forward with exit 0. The control, the schema tag itself,
+// is TestPullSeed_FallsBackToThePreviousSchema... above.
+func TestPullSeed_AMissingReferenceOtherThanTheSchemaTagIsNotReplaced(t *testing.T) {
+	host := registryHost(t)
+	repo := host + "/assay-db"
+	publishOldShapedArtifact(t, fmt.Sprintf("%s:v%d", repo, store.SchemaVersion-1), store.SchemaVersion-1,
+		[]advisory.Advisory{{ID: "GHSA-old-shape", Database: "GHSA", Source: "osv", Kind: advisory.KindVulnerability,
+			Affected: []advisory.Affected{{Ecosystem: "Go", Name: "old"}}}},
+		[]advisory.Rating{{CVE: "CVE-2026-1", Source: "NVD"}})
+	absent := "@sha256:" + strings.Repeat("0", 64)
+	for name, suffix := range map[string]string{
+		"digest":                        absent,
+		"digest beside the schema tag":  fmt.Sprintf(":v%d%s", store.SchemaVersion, absent),
+		"custom tag":                    ":nightly",
+		"a later schema's tag":          fmt.Sprintf(":v%d", store.SchemaVersion+1),
+		"a tag beginning as the schema": fmt.Sprintf(":v%d-rc1", store.SchemaVersion),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var out, errOut bytes.Buffer
+			code := PullSeed(context.Background(), filepath.Join(dir, "seed.db"), repo+suffix, &out, &errOut)
+			if code != 2 {
+				t.Errorf("PullSeed = %d, want 2: %s", code, errOut.String())
+			}
+			missing := repo + suffix
+			if msg := errOut.String(); !strings.Contains(msg, "error: fetch "+missing+":") || strings.Contains(msg, "previous schema") {
+				t.Errorf("stderr does not name %s as the reference that is missing:\n%s", missing, msg)
+			}
+			if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+				t.Errorf("the refused seed left %v (err %v)", left, err)
+			}
+		})
+	}
+}

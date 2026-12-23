@@ -403,6 +403,11 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		fmt.Fprintf(stderr, "%s: %v; comparing against a baseline unpacked from its layer (%s)\n",
 			compared, err, baselineSummary(baseline))
 		cur = baseline
+		// The layer records a time whether or not the manifest states one,
+		// and advisoriesBuiltBefore compares only a stated one.
+		if !statesAdvisoriesTime(published) {
+			cur.AdvisoriesBuiltAt = time.Time{}
+		}
 	case cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil || cur.RatingsUntil == nil || cur.EOLReleases == nil:
 		// Existing schema tags predate these annotations. Read their bytes
 		// once so the first upgraded publisher has a real baseline too.
@@ -439,6 +444,7 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 	var whys []string
 	if sameTag {
 		whys = appendIf(whys, builtBefore(cur, incoming))
+		whys = appendIf(whys, advisoriesBuiltBefore(cur, incoming))
 	}
 	whys = appendIf(whys, advisoryRegression(cur.Advisories, incoming.Advisories))
 	// Fewer, not merely none. The first version only refused zero, and
@@ -590,6 +596,36 @@ func builtBefore(cur, incoming dbartifact.Meta) string {
 		cur.BuiltAt.UTC().Format(time.RFC3339), incoming.BuiltAt.UTC().Format(time.RFC3339))
 }
 
+// advisoriesBuiltBefore refuses a candidate whose advisories were built
+// before the published artifact's (review of c68ec056). builtBefore cannot
+// see it: a --ratings-only build is new by BuiltAt and holds its seed's
+// advisories, so one seeded from an old database replaced the tag's with
+// ones ten days older, and every client took it as an update.
+//
+// Compared only where both state a time. An artifact published before the
+// annotation states none, and is held to builtBefore alone. Equal times
+// pass, which is every backfill slice: it is seeded from the tag it is
+// pushed to. Not truncated, for builtBefore's reason -- the annotation only
+// rounds the published side down.
+func advisoriesBuiltBefore(cur, incoming dbartifact.Meta) string {
+	if incoming.AdvisoriesBuiltAt.IsZero() || !incoming.AdvisoriesBuiltAt.Before(cur.AdvisoriesBuiltAt) {
+		return ""
+	}
+	return fmt.Sprintf("the published artifact's advisories were built %s and this one's %s, earlier; a --ratings-only build carries its seed's advisories, so seed it from the published artifact",
+		cur.AdvisoriesBuiltAt.UTC().Format(time.RFC3339), incoming.AdvisoriesBuiltAt.UTC().Format(time.RFC3339))
+}
+
+// statesAdvisoriesTime reports whether the manifest carries the annotation
+// advisoriesBuiltBefore compares.
+func statesAdvisoriesTime(img v1.Image) bool {
+	mf, err := img.Manifest()
+	if err != nil {
+		return false
+	}
+	_, ok := mf.Annotations[dbartifact.AnnotationAdvisoriesBuiltAt]
+	return ok
+}
+
 // eolReleaseRegression refuses a candidate whose end-of-life catalog lacks a
 // release the published one holds a row for (QA 2026-12-02 G4). The scan
 // reads a missing row as "EOL unknown", a warning, so a policy that failed on
@@ -718,16 +754,17 @@ func secdbFixRegression(cur, incoming dbartifact.Meta) string {
 // end not recorded is not a narrower one. Compared untruncated, for
 // builtBefore's reason.
 func ratingsUntilRegression(cur, incoming dbartifact.Meta) string {
+	var lost []string
 	for _, name := range sortedKeys(cur.RatingsUntil) {
 		before := cur.RatingsUntil[name]
 		after, ok := incoming.RatingsUntil[name]
 		if !ok || !after.Before(before) {
 			continue
 		}
-		return fmt.Sprintf("the published artifact's %s ratings run to %s and this one's only to %s",
-			name, before.UTC().Format("2006-01-02"), after.UTC().Format("2006-01-02"))
+		lost = append(lost, fmt.Sprintf("the published artifact's %s ratings run to %s and this one's only to %s",
+			name, before.UTC().Format("2006-01-02"), after.UTC().Format("2006-01-02")))
 	}
-	return ""
+	return joinLosses(lost)
 }
 
 func missingArtifact(err error) bool {
@@ -812,12 +849,16 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		return dbartifact.Meta{}, err
 	}
 	asOf, source := oldestDataAsOf(m)
+	advisoriesBuiltAt := m.AdvisoriesBuiltAt
+	if advisoriesBuiltAt.IsZero() {
+		advisoriesBuiltAt = m.BuiltAt
+	}
 	fixStates, err := ubuntuFixStates(db, m.Ecosystems)
 	if err != nil {
 		return dbartifact.Meta{}, err
 	}
 	return dbartifact.Meta{
-		SchemaVersion: m.Schema, BuiltAt: m.BuiltAt, DataAsOf: asOf, DataAsOfSource: source,
+		SchemaVersion: m.Schema, BuiltAt: m.BuiltAt, AdvisoriesBuiltAt: advisoriesBuiltAt, DataAsOf: asOf, DataAsOfSource: source,
 		RatingsSince: ratingBound(m), RatingsSinceKnown: ratingBoundKnown(m), RatingCount: totalRatings(m), RatingCounts: ratingCounts,
 		RatingWithdrawals: withdrawals,
 		Advisories:        &dbartifact.AdvisoryCoverage{Total: total, Counts: coveredCounts, Ecosystems: m.Ecosystems, Providers: sortedKeys(m.Providers), Renamed: renamed},
@@ -939,6 +980,15 @@ func renamedKeys(providers map[string]store.Provenance) (map[string]string, erro
 	return out, nil
 }
 
+// joinLosses is one check's message for everything it found, "" for nothing.
+// Every loss is in it, for the reason refuseCoverageRegression names every
+// check: --force overrides what the operator read, and a check that stopped
+// at its first loss let the others go out unseen (review of c68ec056). One
+// loss reads as it does alone.
+func joinLosses(lost []string) string {
+	return strings.Join(lost, "; ")
+}
+
 func ratingCountRegression(cur, incoming dbartifact.Meta) string {
 	if cur.RatingCounts == nil || incoming.RatingCounts == nil {
 		if incoming.RatingCount < cur.RatingCount {
@@ -946,6 +996,7 @@ func ratingCountRegression(cur, incoming dbartifact.Meta) string {
 		}
 		return ""
 	}
+	var lost []string
 	for _, name := range sortedKeys(cur.RatingCounts) {
 		before := cur.RatingCounts[name]
 		after, present := incoming.RatingCounts[name]
@@ -959,7 +1010,7 @@ func ratingCountRegression(cur, incoming dbartifact.Meta) string {
 			// to store.CountFell: across the 12 published artifacts kept
 			// locally, 2026-10-29 to 2026-12-14, neither count fell once.
 			if store.CountFell(before, after) {
-				return fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s, more than a 5%% fall in a snapshot that has grown at every measured publish", before, after, name)
+				lost = append(lost, fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s, more than a 5%% fall in a snapshot that has grown at every measured publish", before, after, name))
 			}
 			continue
 		}
@@ -971,13 +1022,14 @@ func ratingCountRegression(cur, incoming dbartifact.Meta) string {
 		// of zero is the loudest case this guard exists for.
 		withdrawn := incoming.RatingWithdrawals[name]
 		if after == 0 || after < before-withdrawn {
+			why := fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s", before, after, name)
 			if withdrawn > 0 {
-				return fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s (%d withdrawn on the source's word, which does not cover the difference)", before, after, name, withdrawn)
+				why += fmt.Sprintf(" (%d withdrawn on the source's word, which does not cover the difference)", withdrawn)
 			}
-			return fmt.Sprintf("the published artifact holds %d rating(s) and this one holds %d from %s", before, after, name)
+			lost = append(lost, why)
 		}
 	}
-	return ""
+	return joinLosses(lost)
 }
 
 // Small withdrawals are normal. Losing a source, a release, all records, or
@@ -989,14 +1041,16 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 	if incoming == nil {
 		return "incoming artifact has no advisory coverage"
 	}
+	var lost []string
 	if incoming.Total == 0 || float64(incoming.Total) < float64(cur.Total)*0.8 {
-		return fmt.Sprintf("advisories dropped from %d to %d (more than 20%%)", cur.Total, incoming.Total)
+		lost = append(lost, fmt.Sprintf("advisories dropped from %d to %d (more than 20%%)", cur.Total, incoming.Total))
 	}
-	// renamedAway is each published ecosystem the candidate lacks but
-	// legitimately renamed (D115); the per-key count loop below skips them,
-	// since an old key's count in the candidate is always 0 and the
-	// rename's own count check has already compared it with its successor.
-	renamedAway := map[string]bool{}
+	// absent is each published ecosystem the candidate lacks, judged in the
+	// first loop: named missing, or accepted as renamed (D115). The per-key
+	// count loop skips them, since an absent key's count is always 0 -- the
+	// same loss a second time, or a rename whose own count check has already
+	// compared the key with its successor.
+	absent := map[string]bool{}
 	for _, pair := range []struct {
 		kind          string
 		before, after []string
@@ -1007,30 +1061,34 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 		for _, name := range pair.after {
 			present[name] = true
 		}
-		for _, name := range pair.before {
+		for _, name := range pair.before { // sorted by the push that wrote them
 			if present[name] {
 				continue
 			}
 			if pair.kind == "ecosystem" {
-				if why := renameRegression(cur, incoming, name, present); why != "" {
-					return why
-				}
-				renamedAway[name] = true
+				lost = appendIf(lost, renameRegression(cur, incoming, name, present))
+				absent[name] = true
 				continue
 			}
-			return fmt.Sprintf("published %s %q is missing", pair.kind, name)
+			lost = append(lost, fmt.Sprintf("published %s %q is missing", pair.kind, name))
 		}
 	}
 	for _, eco := range sortedKeys(cur.Counts) {
-		if renamedAway[eco] {
+		if absent[eco] {
 			continue
 		}
 		before, after := cur.Counts[eco], incoming.Counts[eco]
+		// The published artifact's only key repeats the total's own numbers,
+		// said above if they fell. With a second key it is news: records
+		// that each touch every key give each of them the total's numbers.
+		if len(cur.Counts) == 1 && before == cur.Total && after == incoming.Total {
+			continue
+		}
 		if before > 0 && (after == 0 || float64(after) < float64(before)*0.8) {
-			return fmt.Sprintf("%s advisories dropped from %d to %d (more than 20%%)", eco, before, after)
+			lost = append(lost, fmt.Sprintf("%s advisories dropped from %d to %d (more than 20%%)", eco, before, after))
 		}
 	}
-	return ""
+	return joinLosses(lost)
 }
 
 // renameRegression judges one published ecosystem the candidate does not

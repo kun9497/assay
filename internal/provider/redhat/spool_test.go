@@ -77,11 +77,12 @@ func (s *resettingServer) handler(t *testing.T) http.Handler {
 			_, _ = w.Write([]byte("csaf_vex_2026-08-09.tar.zst"))
 			return
 		}
-		// An empty changes.csv, so the delta step is a no-op and these tests
-		// are about the archive alone. Without it the archive body is served
+		// Nothing newer than the archive, so the delta step is a no-op and
+		// these tests are about the archive alone. Without it the archive body is served
 		// here too and the CSV reader fails on compressed bytes - which is a
 		// real failure, just not the one under test.
 		if strings.HasSuffix(r.URL.Path, ".csv") {
+			_, _ = w.Write([]byte(unchangedSince))
 			return
 		}
 		if !s.modified.IsZero() {

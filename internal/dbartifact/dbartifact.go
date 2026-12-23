@@ -66,6 +66,13 @@ const (
 	AnnotationSchema   = "dev.assay.schema-version"
 	AnnotationBuiltAt  = "dev.assay.built-at"
 	AnnotationDataAsOf = "dev.assay.data-as-of"
+	// AnnotationAdvisoriesBuiltAt is when the advisories inside were built,
+	// which built-at is not for a `db build --ratings-only`: that build
+	// carries its seed's advisories under its own time, and the publish
+	// guard has to order the two apart (review of c68ec056). Written
+	// whenever the database records a time, so an absent one is an artifact
+	// published before the annotation existed.
+	AnnotationAdvisoriesBuiltAt = "dev.assay.advisories-built-at"
 	// AnnotationDataAsOfSource names the provider whose DataAsOf set the
 	// floor above — attribution, not data: absent on artifacts published
 	// before it existed, and a reader treats absence as "unattributed", never
@@ -128,6 +135,10 @@ type Meta struct {
 	// the former reports stale data as fresh.
 	BuiltAt  time.Time
 	DataAsOf time.Time
+	// AdvisoriesBuiltAt is when the advisories were built: BuiltAt, except
+	// in a ratings-only build, which carries older ones. Zero means the
+	// artifact does not say.
+	AdvisoriesBuiltAt time.Time
 	// DataAsOfSource is which provider's Provenance set DataAsOf ("amazon").
 	// Empty on artifacts published before the annotation existed.
 	DataAsOfSource string
@@ -230,6 +241,9 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 		AnnotationBuiltAt:     m.BuiltAt.UTC().Format(time.RFC3339),
 		AnnotationDataAsOf:    m.DataAsOf.UTC().Format(time.RFC3339),
 		AnnotationRatingCount: strconv.Itoa(m.RatingCount),
+	}
+	if !m.AdvisoriesBuiltAt.IsZero() {
+		anns[AnnotationAdvisoriesBuiltAt] = m.AdvisoriesBuiltAt.UTC().Format(time.RFC3339)
 	}
 	// Attribution rides only when known: an empty value would be
 	// indistinguishable from a malformed one to a reader, and the field is
@@ -410,6 +424,9 @@ func MetaOf(img v1.Image) (Meta, error) {
 	// trade a real capability for a cosmetic guarantee.
 	if t, err := time.Parse(time.RFC3339, mf.Annotations[AnnotationBuiltAt]); err == nil {
 		m.BuiltAt = t
+	}
+	if t, err := time.Parse(time.RFC3339, mf.Annotations[AnnotationAdvisoriesBuiltAt]); err == nil {
+		m.AdvisoriesBuiltAt = t
 	}
 	if t, err := time.Parse(time.RFC3339, mf.Annotations[AnnotationDataAsOf]); err == nil {
 		m.DataAsOf = t

@@ -589,3 +589,38 @@ func TestDelta_CancellationLeavesNoGoroutineBehind(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// changes.csv lists every document published, 62,989 rows when measured, so
+// one with no rows is a failed answer and not "nothing changed since the
+// archive" (review of c68ec056): read as the latter it built a database that
+// held only the archive and said "0 changed since the archive".
+func TestDelta_AChangesFileWithNoRowsFailsTheFetch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		feed *feed
+		want string // empty: the fetch succeeds
+	}{
+		{"zero bytes", &feed{changesEmpty: true}, "changes.csv lists no documents"},
+		{"blank lines only", &feed{changes: nl + nl}, "changes.csv lists no documents"},
+		// The controls: rows, none of them newer than the archive.
+		{"one older row", &feed{changes: changesCSV([2]string{"2020/cve-2020-1111.json", "2020-01-01T00:00:00+00:00"})}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.feed
+			f.pointer, f.archive = "csaf_vex_2026-08-05.tar.zst", archiveWith(t)
+			got, progress, err := fetchAll(t, serve(t, f))
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || !strings.Contains(progress, "0 changed since the archive") {
+				t.Errorf("%d advisories, progress %q; want the archive's one and an empty delta", len(got), progress)
+			}
+		})
+	}
+}

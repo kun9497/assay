@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -1195,43 +1196,81 @@ func trainOf(evr string) (ev, train string) {
 // glibc 2.34-83.el9_3 is held to 2.34-83.0.1.el9_3.7 and 2.34-60.0.3.el9_2.7
 // is not. An unfixed build between two trains (a 2.6.0) falls
 // in neither window; that is the one thing this gives up, recorded in D144.
+//
+// Lowest is by rpm's order, not by spelling: "5.el9_4" and "5.el9.4" are one
+// release, so an entry fixing either owns the boundary, under the spelling
+// its own advisory gives. Compared as text, the one the map yielded second
+// was superseded by its equal, and which that was changed between two calls.
+//
+// A train is one by rpm's order as well, and so is the epoch:version two
+// trains are told apart by: "1.0-5" and "1.00-5", or "1.0-5" and "1.0-05",
+// are one train under two spellings. Told apart as text, a second spelling
+// was a train of its own, and the train above it then opened at the bare
+// version, as if the version had changed, so its window held the build the
+// train below had fixed (review of the equal-fix rule, 2026-12-23).
 func windowsFor(own, group map[string]bool) []advisory.Event {
 	lowest := map[string]string{}
 	evOf := map[string]string{}
-	for e := range group {
+	var trains []string // by lowest fix, since the fixes come in order
+	for _, e := range inOrder(group) {
 		ev, t := trainOf(e)
-		evOf[t] = ev
-		if cur, ok := lowest[t]; !ok || rpmLess(e, cur) {
-			lowest[t] = e
+		if _, ok := lowest[t]; ok {
+			continue
 		}
-	}
-	trains := make([]string, 0, len(lowest))
-	for t := range lowest {
+		// The fixes come in order, so a train's are together: one spelled
+		// another way than the train before it is that train's, not a new one.
+		if n := len(trains); n > 0 && rpmSame(trains[n-1], t) {
+			continue
+		}
+		lowest[t], evOf[t] = e, ev
 		trains = append(trains, t)
 	}
-	sort.Slice(trains, func(i, j int) bool { return rpmLess(lowest[trains[i]], lowest[trains[j]]) })
+	mine := inOrder(own)
 
 	var events []advisory.Event
 	for i, t := range trains {
-		if !own[lowest[t]] {
+		at := slices.IndexFunc(mine, func(e string) bool { return rpmSame(e, lowest[t]) })
+		if at < 0 {
 			continue
 		}
 		start := "0"
 		if i > 0 {
 			start = t
-			if evOf[trains[i-1]] != evOf[t] {
+			if !rpmSame(evOf[trains[i-1]], evOf[t]) {
 				start = evOf[t]
 			}
 		}
-		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: lowest[t]})
+		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: mine[at]})
 	}
 	return events
+}
+
+// inOrder is evrs in rpm's order, equal ones by their spelling, so that
+// nothing derived from it hangs on the map's order. (An unstable sort of the
+// spelling-sorted slice is as repeatable; which spelling comes first is all
+// that stability settles, and a mutation to sort.Slice survives.)
+func inOrder(evrs map[string]bool) []string {
+	out := slices.Sorted(maps.Keys(evrs))
+	sort.SliceStable(out, func(i, j int) bool { return rpmLess(out[i], out[j]) })
+	return out
 }
 
 // rpmLess orders two EVRs orderable has already accepted.
 func rpmLess(a, b string) bool {
 	c, _ := (version.RPM{}).Compare(a, b)
 	return c < 0
+}
+
+// rpmSame reports whether rpm reads a and b as one EVR, whatever their
+// spelling. Two the comparer does not read are not the same, so they stay
+// apart as text kept them. That cannot happen here -- every EVR was accepted
+// by orderable, and the train and epoch:version cut from one (trainOf) read
+// wherever the EVR does -- so dropping the check changes no result. It is
+// kept because of what the other answer would cost: "the same" merges two
+// trains, and the upper one's window is then gone without a word.
+func rpmSame(a, b string) bool {
+	c, err := (version.RPM{}).Compare(a, b)
+	return err == nil && c == 0
 }
 
 func sameEvents(a, b []advisory.Event) bool {

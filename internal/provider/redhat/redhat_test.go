@@ -95,15 +95,22 @@ func docJSON(t *testing.T, cve string, cpes map[string]string, fixed, affected [
 	return string(b)
 }
 
+// unchangedSince is a changes.csv whose one row is older than every fixture
+// archive. The real file lists every document published, so "nothing changed"
+// is old rows, never no rows.
+var unchangedSince = changesCSV([2]string{"1999/cve-1999-0001.json", "1999-12-31T00:00:00+00:00"})
+
 // feed is a whole Red Hat CSAF endpoint: the pointer file, the archive it
 // names, the changes list, and the individual documents a delta pass fetches.
 type feed struct {
 	pointer string
 	archive []byte
-	// changes is the body served at changes.csv. Empty means "one header-less
-	// file with no rows", which is what a test that does not care about the
-	// delta wants.
+	// changes is the body served at changes.csv. Empty means unchangedSince:
+	// the file as it is when nothing changed since the archive, which is what
+	// a test that does not care about the delta wants.
 	changes string
+	// changesEmpty serves a changes.csv of zero bytes with a 200 instead.
+	changesEmpty bool
 	// docs are served at their own paths; anything listed in changes and
 	// absent here 404s, which is the withdrawn-between-files race.
 	docs map[string]string
@@ -154,7 +161,13 @@ func serve(t *testing.T, f *feed) *httptest.Server {
 		case p == pointerFile:
 			fmt.Fprint(w, f.pointer+nl)
 		case p == changesFile:
-			fmt.Fprint(w, f.changes)
+			switch {
+			case f.changesEmpty:
+			case f.changes == "":
+				fmt.Fprint(w, unchangedSince)
+			default:
+				fmt.Fprint(w, f.changes)
+			}
 		case f.docs[p] != "":
 			fmt.Fprint(w, f.docs[p])
 		case strings.HasSuffix(p, ".json"):
