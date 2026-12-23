@@ -93,6 +93,19 @@ func Discover(dir string) (string, bool) {
 	return "", false
 }
 
+// onlyCommentsAndBlanks reports whether every line of a file is blank or a
+// comment. The YAML reader agrees that such a file holds no document, except
+// where a tab stands on one of those lines: it refuses a tab as the start of
+// a token before it sees that no token follows.
+func onlyCommentsAndBlanks(body string) bool {
+	for line := range strings.Lines(strings.TrimPrefix(body, string(rune(0xFEFF)))) {
+		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
+			return false
+		}
+	}
+	return true
+}
+
 // Load reads and validates a config file. Every rule is checked here, not at
 // apply time: a malformed ignore file is a mistake the user wants told about
 // before a scan runs on it, not one that silently waives nothing (or
@@ -106,9 +119,17 @@ func Load(path string) (*Config, error) {
 	var c Config
 	// KnownFields so a mistyped key ("vulnerabilty:", "reasn:") is an error
 	// rather than a rule that silently matches nothing or everything.
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+	body := string(data)
+	if onlyCommentsAndBlanks(body) {
+		body = ""
+	}
+	dec := yaml.NewDecoder(strings.NewReader(body))
 	dec.KnownFields(true)
-	if err := dec.Decode(&c); err != nil {
+	// io.EOF from the first Decode is a file that holds no document -- empty,
+	// or nothing but comments -- which asks for nothing, as "ignore: []" does.
+	// Refused, it ended every scan in the directory with exit 2 once the last
+	// rule of a discovered .assay.yaml was commented out (review 2026-12-23).
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("parse ignore config %s: %w", path, err)
 	}
 	// The config is one document. Decode reads only the first, so a second
