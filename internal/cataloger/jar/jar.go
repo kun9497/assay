@@ -119,7 +119,8 @@ const (
 	ReasonPomUnreadable = "pom-properties-unreadable"
 	// ReasonPomInvalid: a pom.properties the JVM itself refuses to load.
 	ReasonPomInvalid = "pom-properties-invalid"
-	// ReasonPomIncomplete: a pom.properties without groupId, artifactId or version.
+	// ReasonPomIncomplete: a pom.properties without groupId, artifactId or
+	// version, or with a Maven expression where one belongs (noIdentity).
 	ReasonPomIncomplete = "pom-properties-incomplete"
 	// ReasonNestedUnreadable: a nested archive could not be read or is no whole zip.
 	ReasonNestedUnreadable = "nested-archive-unreadable"
@@ -484,7 +485,7 @@ func (p *parser) componentFrom(data []byte, location string, levels []string, en
 	groupID := props["groupId"]
 	artifactID := props["artifactId"]
 	version := props["version"]
-	if groupID == "" || artifactID == "" || version == "" {
+	if noIdentity(groupID) || noIdentity(artifactID) || noIdentity(version) {
 		// D70: never partially guess an identity from two of the three keys.
 		// A pom.properties missing one is counted and skipped, not patched
 		// with a fabricated value.
@@ -512,6 +513,14 @@ func (p *parser) componentFrom(data []byte, location string, levels []string, en
 		PURL:      "pkg:maven/" + groupID + "/" + artifactID + "@" + version,
 		Locations: []pkgmeta.Location{loc},
 	})
+}
+
+// noIdentity reports whether a pom.properties value names nothing: it is
+// absent, or it holds a Maven expression the build did not fill in
+// ("${revision}"). Read as a version, an expression sorts below every number,
+// and log4j-core showed 3 of its 8 findings with nothing counted.
+func noIdentity(value string) bool {
+	return value == "" || strings.Contains(value, "${")
 }
 
 // readEntry reads f's full decompressed content, refusing anything larger
