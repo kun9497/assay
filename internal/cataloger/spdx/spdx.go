@@ -447,7 +447,7 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 		}
 		anyParsed = true
 
-		candidate, status := resolvePURL(parsed, raw)
+		candidate, status := resolvePURL(parsed, raw, p.Name)
 		switch status {
 		case statusOK:
 			key := tuple{candidate.Ecosystem, candidate.Name, candidate.Version}
@@ -624,7 +624,11 @@ const (
 // leaves out. componentVersion is passed "" to the shared core below for
 // exactly that reason — SPDX has no trustworthy per-component fallback the
 // way CycloneDX's component.Version field is.
-func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
+//
+// documentName is the SPDX package's own name, read only for the Go module a
+// purl does not spell (pkgmeta.GoModuleName, the same call cyclonedx.go
+// makes).
+func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, purlStatus) {
 	loc := []pkgmeta.Location{{Path: pkgmeta.SBOMLocation}}
 
 	switch p.Type {
@@ -677,6 +681,9 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 				sep = ":"
 			}
 			name = p.Namespace + sep + p.Name
+		}
+		if p.Type == "golang" {
+			name = pkgmeta.GoModuleName(p, raw, documentName)
 		}
 		version := p.Version
 		if p.Type == "gem" {

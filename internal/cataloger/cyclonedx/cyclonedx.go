@@ -67,6 +67,9 @@ type component struct {
 	Version string `json:"version"`
 	PURL    string `json:"purl"`
 	BOMRef  string `json:"bom-ref"`
+	// Group is the first part of a name the producer split in two; read only
+	// to join it back (ownName).
+	Group string `json:"group"`
 	// CycloneDX lets a component carry its own components array. Reading only
 	// the top level would make those packages invisible — not skipped, but
 	// absent from every counter, which is worse than a counted skip because
@@ -77,6 +80,15 @@ type component struct {
 	// decoding (number): what tells one operating-system component from
 	// another that declares the same release.
 	ord int
+}
+
+// ownName is the component's own name, the group in front of it when the
+// document splits it.
+func (c component) ownName() string {
+	if c.Group == "" {
+		return c.Name
+	}
+	return c.Group + "/" + c.Name
 }
 
 // number gives every component of the document its own ord, from 1.
@@ -1469,6 +1481,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			sep = ":"
 		}
 		name = p.Namespace + sep + p.Name
+	}
+	if p.Type == "golang" {
+		name = pkgmeta.GoModuleName(p, c.PURL, c.ownName())
 	}
 
 	loc := pkgmeta.Location{Path: pkgmeta.SBOMLocation}
