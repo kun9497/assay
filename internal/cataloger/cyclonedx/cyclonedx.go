@@ -6,6 +6,7 @@
 package cyclonedx
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1631,10 +1632,25 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// string-splitting itself is the moved, shared helper
 		// (pkgmeta.ModuleStreamFromLabel), only the property read stays
 		// here.
-		if label := propValue(c, "syft:metadata:modularityLabel"); label != "" {
-			if ms := pkgmeta.ModuleStreamFromLabel(label); ms != "" {
-				pkg.ModuleStream = ms
+		label := propValue(c, "syft:metadata:modularityLabel")
+		if ms := pkgmeta.ModuleStreamFromLabel(label); ms != "" {
+			pkg.ModuleStream = ms
+		}
+		// Trivy states the label in the purl (the shared core reads it) and
+		// again in a property, which is read where nothing else states one.
+		// Where something does, the two must agree: a component carrying two
+		// labels is judged on neither, as one naming two sources is.
+		// rpmmod against syft's property is not compared here: the property
+		// has always won, and no producer writes both.
+		trivy, conflict := soleProp(c, "aquasecurity:trivy:Modularitylabel")
+		if conflict == "" {
+			stated := cmp.Or(label, p.Qualifiers["rpmmod"])
+			if stated, conflict = pkgmeta.SoleModuleLabel(stated, p.Qualifiers["modularitylabel"], trivy); pkg.ModuleStream == "" {
+				pkg.ModuleStream = pkgmeta.ModuleStreamFromLabel(stated)
 			}
+		}
+		if conflict != "" && pkg.Unevaluable == "" {
+			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
 		}
 	}
 	target.Packages = append(target.Packages, pkg)

@@ -36,6 +36,10 @@ type DistroPURLResult struct {
 	// place the source's epoch (D153), which the file name does not carry.
 	Upstream     string
 	ModuleStream string
+	// ModuleConflict is set when an rpm purl states two different module
+	// labels, in its rpmmod and its modularitylabel qualifier. ModuleStream
+	// is then "" and the caller reports the package not evaluated.
+	ModuleConflict string
 	// FormatConflict is why the purl is keyed to nothing although a release
 	// was named for it (D198): the release is one whose advisories are
 	// written for another package format, an apk under a Debian operating
@@ -124,7 +128,14 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		// shape off a syft property (cyclonedx.go's own modularityLabel
 		// handling), so this is a genuine alternate source for the one
 		// caller that has it, not a duplicate of that path.
-		if label := p.Qualifiers["rpmmod"]; label != "" {
+		//
+		// Trivy writes the same label as the modularitylabel qualifier
+		// (measured 2026-12-23, Trivy 0.74.0: all 8 modular rpms of
+		// ubi8/nodejs-18), in CycloneDX and in SPDX. It is read where there
+		// is no rpmmod.
+		if label, conflict := SoleModuleLabel(p.Qualifiers["rpmmod"], p.Qualifiers["modularitylabel"]); conflict != "" {
+			res.ModuleConflict = fmt.Sprintf("the purl states %s, for %s %s; it is not judged on either", conflict, p.Name, p.Version)
+		} else {
 			res.ModuleStream = ModuleStreamFromLabel(label)
 		}
 	case "deb":
@@ -567,6 +578,24 @@ func distroFromQualifier(s string) (Distro, bool) {
 		return Distro{}, false
 	}
 	return Distro{ID: s[:i], VersionID: s[i+1:]}, true
+}
+
+// SoleModuleLabel is the one module label among those a package's listing
+// states in different places, "" when none states one, and a conflict naming
+// two that differ. The whole label is compared, not the stream it names: two
+// builds' labels on one package are two statements about it.
+func SoleModuleLabel(labels ...string) (label, conflict string) {
+	for _, l := range labels {
+		switch {
+		case l == "" || l == label:
+		case label == "":
+			label = l
+		default:
+			a, b := min(label, l), max(label, l)
+			return "", fmt.Sprintf("two different module labels, %s and %s", a, b)
+		}
+	}
+	return label, ""
 }
 
 // ModuleStreamFromLabel keeps only NAME:STREAM from a colon-separated RPM

@@ -654,7 +654,7 @@ func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, pur
 			// package that disagree on it are a contradiction
 			// (mergePURLEvidence), not a first-listed-wins choice.
 			Arch:        p.Qualifiers["arch"],
-			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict),
+			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict, res.ModuleConflict),
 			// D198: a distro qualifier or repository_id naming a release
 			// its package format is not judged under.
 			OSConflict: res.FormatConflict,
