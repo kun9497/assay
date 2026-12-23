@@ -253,6 +253,11 @@ func combineImageRefs(fromPURL, fromID imageRef) imageRef {
 			out.alsoTag = fromID.tag
 		}
 	case fromID.digest == "":
+		// The purl's digest decides; the @id's tag is not kept. Keeping it
+		// would change no verdict -- matches reads a digest before any tag,
+		// so a mutation letting the case above take this one survives
+		// (verified 2026-12-23) -- but the value would say something it does
+		// not mean.
 	case out.digest == "":
 		out = fromID
 	case !strings.EqualFold(out.digest, fromID.digest):
