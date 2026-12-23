@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -1195,25 +1196,33 @@ func trainOf(evr string) (ev, train string) {
 // glibc 2.34-83.el9_3 is held to 2.34-83.0.1.el9_3.7 and 2.34-60.0.3.el9_2.7
 // is not. An unfixed build between two trains (a 2.6.0) falls
 // in neither window; that is the one thing this gives up, recorded in D144.
+//
+// Lowest is by rpm's order, not by spelling: "5.el9_4" and "5.el9.4" are one
+// release, so an entry fixing either owns the boundary, under the spelling
+// its own advisory gives. Compared as text, the one the map yielded second
+// was superseded by its equal, and which that was changed between two calls.
 func windowsFor(own, group map[string]bool) []advisory.Event {
 	lowest := map[string]string{}
 	evOf := map[string]string{}
-	for e := range group {
+	var trains []string // by lowest fix, since the fixes come in order
+	for _, e := range inOrder(group) {
 		ev, t := trainOf(e)
-		evOf[t] = ev
-		if cur, ok := lowest[t]; !ok || rpmLess(e, cur) {
-			lowest[t] = e
+		if _, ok := lowest[t]; !ok {
+			lowest[t], evOf[t] = e, ev
+			trains = append(trains, t)
 		}
 	}
-	trains := make([]string, 0, len(lowest))
-	for t := range lowest {
-		trains = append(trains, t)
-	}
-	sort.Slice(trains, func(i, j int) bool { return rpmLess(lowest[trains[i]], lowest[trains[j]]) })
+	mine := inOrder(own)
 
 	var events []advisory.Event
 	for i, t := range trains {
-		if !own[lowest[t]] {
+		// Two spellings of one version (1.0, 1.00) are two trains by text
+		// with one lowest fix, and the first train's window holds it.
+		if i > 0 && !rpmLess(lowest[trains[i-1]], lowest[t]) {
+			continue
+		}
+		at := slices.IndexFunc(mine, func(e string) bool { return !rpmLess(e, lowest[t]) && !rpmLess(lowest[t], e) })
+		if at < 0 {
 			continue
 		}
 		start := "0"
@@ -1223,9 +1232,17 @@ func windowsFor(own, group map[string]bool) []advisory.Event {
 				start = evOf[t]
 			}
 		}
-		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: lowest[t]})
+		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: mine[at]})
 	}
 	return events
+}
+
+// inOrder is evrs in rpm's order, equal ones by their spelling, so that
+// nothing derived from it hangs on the map's order.
+func inOrder(evrs map[string]bool) []string {
+	out := slices.Sorted(maps.Keys(evrs))
+	sort.SliceStable(out, func(i, j int) bool { return rpmLess(out[i], out[j]) })
+	return out
 }
 
 // rpmLess orders two EVRs orderable has already accepted.
