@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -197,5 +198,40 @@ func TestRead_RecordsMayHoldAsManyBytesAsTheFile(t *testing.T) {
 				t.Errorf("past the bound: %v, want it refused", err)
 			}
 		})
+	}
+}
+
+// A record whose first page is no overflow page costs nothing by the length
+// it claims: each had allocated that length, up to the file's size, before
+// the page was looked at, so twice the records were twice the memory out of
+// one 209 KB file.
+func TestReadBDB_AClaimedLengthAllocatesNothingBeforeItsChain(t *testing.T) {
+	allocated := func(k int, pageType, used byte) uint64 {
+		db := sharedBDB(t, [][]byte{bigHeader("one", 197000)}, []int{k})
+		db[2*4096+bdbHashMetaAtOff] = pageType
+		if used > 0 {
+			// An overflow page that holds one byte and ends its chain, and
+			// nothing in the pages the chain went on to.
+			clear(db[3*4096:])
+			copy(db[2*4096+16:], []byte{0, 0, 0, 0, 0, 0, used, 0})
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		res, err := ReadBDB(db, "RHEL:8", "Packages")
+		runtime.ReadMemStats(&after)
+		if err != nil || len(res.Packages) != 0 || len(res.Skipped) != k {
+			t.Fatalf("%d records: %d packages, %d skipped, %v; want every record skipped", k, len(res.Packages), len(res.Skipped), err)
+		}
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, page := range map[string][2]byte{
+		"a hash page":                {bdbHash, 0},
+		"an overflow page of 1 byte": {bdbOverflow, 1},
+	} {
+		small, large := allocated(90, page[0], page[1]), allocated(180, page[0], page[1])
+		t.Logf("%s: %d bytes for 90 records, %d for 180", name, small, large)
+		if small > 4<<20 || large > 4<<20 {
+			t.Errorf("%s: allocated %d bytes for 90 records and %d for 180, claiming 197,000 each", name, small, large)
+		}
 	}
 }

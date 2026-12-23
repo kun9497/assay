@@ -354,7 +354,10 @@ func (f *bdbFile) overflow(pgno, tlen uint32) ([]byte, error) {
 	if int64(tlen) > int64(len(f.data)) {
 		return nil, fmt.Errorf("item claims %d bytes, more than the whole file", tlen)
 	}
-	out := make([]byte, 0, tlen)
+	// Grown by append, never allocated from tlen: tlen is what the item says,
+	// up to the file's size, and any number of items can say it over a chain
+	// that holds nothing.
+	var out []byte
 	seen := map[uint32]bool{}
 	for uint32(len(out)) < tlen {
 		if pgno == 0 {
