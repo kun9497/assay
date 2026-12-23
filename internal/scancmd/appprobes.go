@@ -615,8 +615,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// modules this scan does not know, said like one the stream
 			// could not finish. It was dropped below as "not a Go binary",
 			// and a scan that read none of its modules was a clean one.
-			goFound = true
-			unreadGo++
+			unreadGo++ // the Go record reads partial from this alone
 			noteUnreadGo(img, b.path, errors.Unwrap(err).Error())
 			continue
 		}
