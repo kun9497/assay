@@ -1395,6 +1395,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// epochConflict is a purl whose version and epoch qualifier state
 		// two epochs (pkgmeta.DistroPURLResult.EpochConflict).
 		epochConflict string
+		// moduleConflict is an rpm purl whose two module qualifiers state
+		// two labels (pkgmeta.DistroPURLResult.ModuleConflict).
+		moduleConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1433,6 +1436,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		}
 		version = res.Version
 		epochConflict = res.EpochConflict
+		moduleConflict = res.ModuleConflict
 		source = res.Source
 		upstream = res.Upstream
 		moduleStream = res.ModuleStream
@@ -1651,6 +1655,14 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		}
 		if conflict != "" && pkg.Unevaluable == "" {
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
+		}
+		// The purl's own two labels were compared above only where no syft
+		// property stood in for the rpmmod: with one that agreed with the
+		// modularitylabel, a purl that contradicts itself was judged, where
+		// the same purl in an SPDX document is not. The shared core's finding
+		// is the SPDX reader's too, so the two formats say one thing.
+		if moduleConflict != "" && pkg.Unevaluable == "" {
+			pkg.Unevaluable = moduleConflict
 		}
 	}
 	target.Packages = append(target.Packages, pkg)
