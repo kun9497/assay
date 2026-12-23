@@ -44,13 +44,17 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		inSpecs bool   // whether "  specs:" has been seen since the last header
 		// sawSource is whether any source section's header was read.
 		sawSource bool
+		// stray is the first unindented line that is no section header.
+		stray error
 	)
 
 	// Split in memory rather than through bufio.Scanner: a Scanner stops at
 	// its first line over 64 KiB, which drops every spec after it while Parse
 	// reports success (QA 2026-10-30). The whole file is already held. A
 	// trailing CR is removed, as ScanLines removes it.
+	n := 0
 	for raw := range bytes.Lines(data) {
+		n++
 		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -65,6 +69,14 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 			// current.
 			section = strings.TrimSpace(line)
 			inSpecs = false
+			if !headers[section] && stray == nil {
+				// Not what Bundler writes: a merge conflict's marker, say.
+				// Taken for a section it ended the specs before it, and
+				// every gem below was neither cataloged nor counted (62
+				// findings became 0, exit 0). The file is unread, never the
+				// part of it above the line (D200).
+				stray = fmt.Errorf("parse %s: line %d: %.60q is no section header Bundler writes; not a Gemfile.lock as Bundler leaves it", path, n, section)
+			}
 			if sourceSections[section] {
 				sawSource = true
 			}
@@ -138,11 +150,25 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		// scan (Codex review of db37d0c3, N-META-2).
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: no GEM, GIT, PATH or PLUGIN SOURCE section; not a Gemfile.lock", path)
 	}
+	if stray != nil {
+		return nil, cyclonedx.Stats{}, stray
+	}
 	return pkgs, stats, nil
 }
 
 // sourceSections are the unindented headers bundler writes a source under.
 var sourceSections = map[string]bool{"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true}
+
+// headers is every unindented line bundler writes: the source sections and
+// the constants beside them in its lockfile_parser.rb (PLATFORMS,
+// DEPENDENCIES, RUBY, BUNDLED and, since Bundler 2.5, CHECKSUMS). Stated
+// from knowledge of that file, 2026-12-23; a section a later Bundler adds
+// makes the file unread until it is listed here, which is said, where
+// passing over it would not be.
+var headers = map[string]bool{
+	"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true,
+	"PLATFORMS": true, "DEPENDENCIES": true, "RUBY VERSION": true, "BUNDLED WITH": true, "CHECKSUMS": true,
+}
 
 // leadingSpaces counts the space characters at the start of line. Gemfile.lock
 // is bundler's own output and is always space-indented, never tabs.
