@@ -19,6 +19,7 @@ func TestResultFileURI(t *testing.T) {
 		// A colon in a relative reference's first segment would be a scheme.
 		{"an entry with a colon", `app.jar!a:b.jar`, `app.jar`, "app.jar", true, "app.jar%21a%3Ab.jar"},
 		{"another file whose name starts the same", drive + "x", drive, driveURI, true, "C%3A%5Cwork%5Capp.jarx"},
+		{"not a file target, a name that starts with the entry mark", "!x/go.mod", "", driveURI, true, "%21x/go.mod"},
 		{"not a file target", "services/app/go.mod", "", driveURI, true, "services/app/go.mod"},
 		// The target has no file URI every reader opens as this file: the
 		// result keeps the location it had rather than losing it.
