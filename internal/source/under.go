@@ -24,8 +24,11 @@ import (
 // optional here either. Layers are walked NEWEST FIRST so a later layer's copy
 // of a stanza wins; a whiteout hides entries in the layers still to be read but
 // not its own layer's; and an opaque marker on the directory hides everything
-// beneath it in lower layers. A distroless image built by copying one base's
-// status.d over another's is exactly where those rules decide the inventory.
+// beneath it in lower layers. So does anything but a directory at dir or at an
+// ancestor of it: a later layer that made var/lib/dpkg a link replaced the
+// status.d beneath it, and where the link leads is not followed. A distroless
+// image built by copying one base's status.d over another's is exactly where
+// those rules decide the inventory.
 //
 // DIRECT children only. status.d is flat, and recursing would let some future
 // image shape contribute files this cataloger would then try to parse as dpkg
@@ -203,6 +206,16 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 	// package directory an upper layer replaced with a symlink still read
 	// its old manifest as installed (QA 2026-11-11).
 	replaced := map[string]bool{}
+	// atRoot is each root and every ancestor of one. match and scope speak of
+	// what is beneath a root, so neither sees an entry here, and a link an
+	// upper layer put at var/lib/dpkg left the status.d of the layers below
+	// it in the collection (review of 2026-12-23).
+	atRoot := map[string]bool{}
+	for _, root := range roots {
+		for p := root; p != "." && p != "/" && p != ""; p = path.Dir(p) {
+			atRoot[p] = true
+		}
+	}
 
 	for i := len(img.Layers) - 1; i >= 0; i-- {
 		l := img.Layers[i]
@@ -213,6 +226,10 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 		// link at, whether or not an upper layer decided the name again
 		// (found): it still replaced what lower layers hold beneath it.
 		layerNonDir := map[string]bool{}
+		// rootNonDir is every atRoot name whose last entry in this layer is
+		// not a directory. The last, as in Files: a link and then a directory
+		// at one name leave a directory, which hides nothing.
+		rootNonDir := map[string]bool{}
 
 		err := img.readLayer(ctx, i, func(name string, h *tar.Header, r io.Reader) error {
 			if underReplaced(name, replaced) {
@@ -243,6 +260,9 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 				// stand whether the marker comes before or after them. The
 				// same rule for every layer, whatever its media type (fromV1).
 				return nil
+			}
+			if atRoot[name] {
+				rootNonDir[name] = h.Typeflag != tar.TypeDir
 			}
 			matched := match(name, h)
 			if !matched && !(scope != nil && scope(name)) {
@@ -338,6 +358,14 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 		// layers only.
 		for name := range layerNonDir {
 			replaced[name] = true
+		}
+		// The same for a root or an ancestor of one. What this layer or one
+		// above it holds beneath the name stands, as beside a whiteout; where
+		// a link there leads is not followed.
+		for name, nonDir := range rootNonDir {
+			if nonDir {
+				replaced[name] = true
+			}
 		}
 		for name, hit := range last {
 			// An ancestor mark for a name an upper layer already decided.
@@ -538,10 +566,9 @@ func (img *Image) FilesProbedLinks(ctx context.Context, roots, exact []string, m
 // file at its name (A10), and a directory implied by an entry beneath it
 // shadows a lower layer's file at the directory's name. Under the roots
 // that was already so; outside them it is what keeps a tree an upper layer
-// replaced with a symlink from being read as installed. One consequence
-// reaches the roots: a root's own ancestor replaced by a link in an upper
-// layer (`usr/sbin -> bin`) now hides the lower layer's files beneath the
-// old name, where the rooted pass, which never saw the ancestor, kept them.
+// replaced with a symlink from being read as installed. A root or an ancestor
+// of one replaced by a link (`usr/sbin -> bin`) hides the lower layer's files
+// beneath the old name in every pass, rooted or not (collectWith's atRoot).
 //
 // It costs no extra pass. It holds a map entry per non-directory name in
 // the image instead of per name under the roots.
