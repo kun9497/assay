@@ -10401,6 +10401,36 @@ bundles, a record's own CVE that it also relates to). `soleCVE` and the alias ma
 of their own. Sixteen mutations, sixteen caught, two of them only after a row was added (the
 names of a finding folded into another, and the subtraction within one record).
 
+**Revised (2026-12-23), CVEs in upstream, and what a GHSA id still takes.** The third review
+round of the same day held this entry against the published database and found two more
+shapes.
+
+An AlmaLinux or Rocky Linux errata carries its CVEs in `upstream`, which is where OSV writes
+them (D3), and a record's upstream was counted among the names of what the record itself is.
+Such an errata therefore bundled nothing, and a waiver naming one of its CVEs named the
+errata: a rule for CVE-2022-4203 suppressed ALSA-2023:0946 with CVE-2023-0286 and six more.
+This entry names ALSA and RLSA among the errata it covers, and they were not covered. A
+record that is no CVE itself and names more than one distinct CVE, in its aliases and its
+upstream together, now bundles them (`bundlesCVEs`). 3,232 ALSA and 2,870 RLSA records of the
+published database do, and so do the RXSA, DTSA, CGA and CLEANSTART records that name two or
+more. One CVE named alone is still the record's own name. Which records join into one finding
+does not change: upstream is not identity (`identifiers`), so an errata and the record that
+is one of its CVEs stay two findings.
+
+Not closed: a GHSA record that OSV lists as an alias of another GHSA record. OSV exports
+aliases as a closure, so where one Go report covers two advisories, each GHSA record carries
+both CVEs and the other record's id. The two join into one finding, each reads as a record
+that bundles both CVEs, and the id of either is a name of the whole finding. In
+`github.com/swaggo/http-swagger` a rule for GHSA-49w7-5r33-jm9m (moderate) suppresses the
+finding whose displayed record is GHSA-xg75-q3q5-cqmv (high). 175 pairs of live GHSA records in
+the Go, PyPI, crates.io, RubyGems, Packagist and Maven archives share a package and several
+CVEs. Naming the CVE waives that CVE alone, as above; naming the GHSA id does not. Which CVE a
+GHSA record is cannot be read from closed aliases, so either the record becomes the unit of a
+waiver or two records of one database stay two findings. Both change how findings group
+(D25); neither is made here, and the shape is recorded in deferred-decisions, Known hazards.
+The CHANGELOG sentence that a GHSA id waives its CVE alone holds for a record that names one
+CVE.
+
 ### D172 — A distributor notice whose every CVE is reported is not a second finding
 
 **Decision (2026-11-23).** A finding that is only a USN, DSA or DLA is removed when every CVE its

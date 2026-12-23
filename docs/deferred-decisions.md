@@ -2846,6 +2846,21 @@ Authenticode-signed: what is signed is the checksums file, which `install.ps1` v
 user reports the binary quarantined, the things to check are that the file matches the signed
 checksum, and whether the vendor has been asked to re-analyse that release's hash.
 
+**A waiver naming one GHSA id takes the GHSA records OSV aliases to it.** OSV exports
+aliases as a closure. Where one upstream report covers two advisories (a Go vulnerability
+report that names two GHSA ids), each GHSA record carries both CVEs and the other record's id,
+the two join into one finding (D25), and each reads as a record that bundles both CVEs (D171).
+The id of either is then a name of the whole finding. In `github.com/swaggo/http-swagger`
+v1.2.5 an ignore rule or a VEX statement for GHSA-49w7-5r33-jm9m, the moderate one, suppresses
+the finding whose displayed record is the high GHSA-xg75-q3q5-cqmv, and exit 1 becomes exit 0.
+argo-cd's GHSA-2vgg-9h6w-m454 takes the critical GHSA-x32m-mvfj-52xv the same way. Measured
+2026-12-23: 175 pairs of live GHSA records in the Go, PyPI, crates.io, RubyGems, Packagist and
+Maven archives share a package and several CVEs. Naming the CVE waives that CVE alone and
+keeps the finding (D171 revised), so the CVE is what to name. Closing it means keeping two
+records of one database as two findings, or making the record the unit of a waiver; both
+change how findings group. Revisit: with a decision on D25's grouping, or sooner if a waiver
+of this shape is found to have hidden a finding in use.
+
 **~~Azure Linux and Photon feeds carry no usable epoch~~ — resolved by D153, measured
 2026-10-27 (found the same day).** Azure Linux's OVAL writes every fixed version with epoch
 `0:`, including packages whose spec has an Epoch (perl's is 4), and Photon's feed writes no

@@ -304,9 +304,13 @@
   CVE 하나에 대한 무시 규칙이나 VEX 진술이 finding과 형제 CVE를 모두 억제했고 exit 1이 exit 0이
   됐습니다. 게시된 데이터베이스에서는 Arch의 `openssl`이 그랬습니다. CVE-2016-7055에 대한 규칙이
   AVG-154의 다른 CVE 둘을 판정에서 뺐습니다. 이제 그 CVE만 면제되고(`findings[].waived`), finding은
-  묶인 CVE가 모두 면제될 때까지 보고됩니다. 단일 레코드를 그 자신의 id(GHSA id, AVG-67)로 지목해도
-  같은 방식으로 그 CVE만 면제됩니다. 묶는 레코드 자신의 id를 지목하면 D171대로 여전히 finding을
-  억제합니다.
+  묶인 CVE가 모두 면제될 때까지 보고됩니다. CVE 하나인 레코드를 그 자신의 id(AVG-67, 또는 CVE 하나를
+  이름 짓는 GHSA id)로 지목해도 같은 방식으로 그 CVE만 면제됩니다. OSV가 CVE를 `upstream`에 적는
+  AlmaLinux와 Rocky Linux의 errata는 아예 묶음으로 읽히지 않았습니다. CVE 하나에 대한 규칙이
+  ALSA-2023:0946과 그것이 고치는 다른 CVE 일곱 개를 억제했습니다. 이제 묶음으로 읽습니다(ALSA
+  3,232건, RLSA 2,870건). 묶는 레코드 자신의 id를 지목하면 D171대로 여전히 finding을 억제하고,
+  OSV가 같은 finding의 다른 GHSA id의 별칭으로 적은 GHSA id를 지목해도 그렇습니다. 그 경우에는 CVE를
+  지목하십시오(`docs/deferred-decisions.md`, 알려진 함정).
 - **finding이 이름 짓는 수정은 묶인 모든 레코드를 해소합니다(D185, JSON 스키마 32, 추가).**
   `path-to-regexp` 0.1.7은 취약점 두 개에 "fixed 0.1.10" 행 하나였고, 두 번째는 0.1.13에서 수정되었습니다.
   이제 FIXED IN, SARIF의 "Fixed in", 해결 안내 문구가 0.1.13을 말합니다. JSON은 `evidence.fixed` 옆에

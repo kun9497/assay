@@ -324,9 +324,14 @@ All notable changes to this project are documented here. The format follows
   the finding and every sibling: exit 1 became exit 0. In the published database Arch's
   `openssl` does it, where a rule for CVE-2016-7055 took two other CVEs of AVG-154 out of the
   verdict. The CVE is now waived alone (`findings[].waived`) and the finding is reported until
-  every CVE it bundles is waived. Naming the single record by its own id (a GHSA id, AVG-67)
-  waives that CVE in the same way. Naming the bundling record's own id still suppresses the
-  finding, as D171 says.
+  every CVE it bundles is waived. Naming a record that is one CVE by its own id (AVG-67, or a
+  GHSA id that names one CVE) waives that CVE in the same way. An AlmaLinux or Rocky Linux
+  errata, whose CVEs OSV writes in `upstream`, was not read as a bundle at all: a rule for one
+  CVE suppressed ALSA-2023:0946 and the seven other CVEs it fixes. It is read as one now (3,232
+  ALSA and 2,870 RLSA records). Naming the bundling record's own id still suppresses the
+  finding, as D171 says, and so does naming a GHSA id that OSV lists as an alias of another
+  GHSA id in the same finding: name the CVE there (`docs/deferred-decisions.md`, Known
+  hazards).
 - **The fix a finding names clears every record grouped into it (D185, JSON schema 32,
   additive).** `path-to-regexp` 0.1.7 was one row "fixed 0.1.10" for two vulnerabilities, the
   second fixed at 0.1.13. FIXED IN, SARIF's "Fixed in" and the remediation text now name
