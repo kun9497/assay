@@ -583,7 +583,11 @@ var moduleStreamSeverityPrefix = regexp.MustCompile(`^(?:Critical|Important|Mode
 // module COMPONENT name (Judy under mariadb, not mariadb itself), so
 // attribution can only ever be read here, at the record level, never per
 // entry.
-var moduleStreamTokenRe = regexp.MustCompile(`([A-Za-z][\w-]*):([A-Za-z0-9][\w.]*)`)
+//
+// The name may begin with a digit: 389-ds is a module. Held to a letter, and
+// unanchored, this read "389-ds:1.4" as "ds:1.4", a stream no package has,
+// and the matcher passes over another stream's entry in silence.
+var moduleStreamTokenRe = regexp.MustCompile(`([A-Za-z0-9][\w-]*):([A-Za-z0-9][\w.]*)`)
 
 // moduleStreamTokens extracts every distinct "name:stream" token from a
 // Rocky/AlmaLinux summary, in first-seen order. Zero tokens (no colon left
