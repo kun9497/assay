@@ -1007,6 +1007,9 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		Image:                image,
 		Provenance:           prov,
 	}
+	if kind == source.TargetGoBinary || kind == source.TargetJar {
+		cov.TargetFile = path
+	}
 	// D179. On stderr for the table, JSON and SARIF runs; --explain prints it
 	// under the Alpine finding it explains instead, since that output is
 	// about one package and may be about another ecosystem's.

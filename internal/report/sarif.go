@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +38,10 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	sum := Summarize(res, cat, unread, cov)
 	// Where the run-level results point: the target, as a URI (QA 2026-12-08).
 	targetURI := targetLocationURI(target, localPath)
+	// Where a finding, a skip or an unread path points.
+	resultURI := func(p string) string {
+		return resultFileURI(p, cov.TargetFile, targetURI, runtime.GOOS == "windows")
+	}
 	// A target the caller found no safe file URI for gets no location at
 	// all. The first version wrote a placeholder (`target`, `sbom`, `image`,
 	// the ecosystem key), which is a relative path like any other: scanned
@@ -90,7 +95,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			Message: sarifText{Text: findingMessage(f, target)},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
+					ArtifactLocation: sarifArtifact{URI: locationURI(f, resultURI)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
 				LogicalLocations: nestedLogicalLocations(f),
@@ -127,7 +132,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			Suppressions: &[]sarifSuppression{{Kind: "external", Justification: s.Reason}},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
+					ArtifactLocation: sarifArtifact{URI: locationURI(f, resultURI)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
 				LogicalLocations: nestedLogicalLocations(f),
@@ -163,7 +168,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				Message: sarifText{Text: msg},
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
-						ArtifactLocation: sarifArtifact{URI: skipURI(s)},
+						ArtifactLocation: sarifArtifact{URI: skipURI(s, resultURI)},
 						Region:           &sarifRegion{StartLine: 1},
 					},
 				}},
@@ -236,7 +241,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				// that is not there.
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
-						ArtifactLocation: sarifArtifact{URI: pathURI(u.Path)},
+						ArtifactLocation: sarifArtifact{URI: resultURI(u.Path)},
 					},
 				}},
 				// Keyed on the path alone, not the reason: the OS or parser
@@ -841,18 +846,18 @@ func fixSentence(f matcher.Finding) string {
 	}
 }
 
-func locationURI(f matcher.Finding) string {
+func locationURI(f matcher.Finding, fileURI func(string) string) string {
 	if len(f.Package.Locations) > 0 && f.Package.Locations[0].Path != "" {
-		return pathURI(f.Package.Locations[0].Path)
+		return fileURI(f.Package.Locations[0].Path)
 	}
 	// Every result needs a location or GitHub drops it, and a package with no
 	// recorded path still has an identity worth pointing at.
 	return f.Package.Ecosystem + "/" + f.Package.Name
 }
 
-func skipURI(s matcher.Skipped) string {
+func skipURI(s matcher.Skipped, fileURI func(string) string) string {
 	if len(s.Package.Locations) > 0 && s.Package.Locations[0].Path != "" {
-		return pathURI(s.Package.Locations[0].Path)
+		return fileURI(s.Package.Locations[0].Path)
 	}
 	if s.Package.Ecosystem != "" {
 		return s.Package.Ecosystem + "/" + s.Package.Name
@@ -882,7 +887,8 @@ func hash(parts ...string) string {
 // so the colon is encoded there too; an ecosystem fallback such as
 // "Debian:12/curl" is one. Only paths go through here: the run-level results
 // that name the scanned target go through targetLocationURI, which keeps a
-// registry reference as the caller typed it.
+// registry reference as the caller typed it, and so, on Windows, do the
+// results located at a scanned file (resultFileURI).
 func pathURI(p string) string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {

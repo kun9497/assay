@@ -74,6 +74,32 @@ func targetLocationURIFor(target, localPath string, windows bool) string {
 	return target
 }
 
+// resultFileURI is the location path p of a finding, a skip or an unread part
+// as a URI (review 2026-12-23). file is the path of the one file the scan
+// read, "" when it read anything else, and target the URI the run-level
+// results give that file.
+//
+// p is that file, or an entry in it ("app.jar!BOOT-INF/lib/x.jar"), exactly
+// as the target was typed. On Windows the typed path is not one a URI can be
+// split from: `C:\work\app.jar` came out as the one segment
+// C%3A%5Cwork%5Capp.jar while the same document's run-level results said
+// file:///C:/work/app.jar. It is written as they write it, with the entry
+// behind it as before. Every other host keeps the path as typed, encoded.
+//
+// A file with no URI every reader opens as itself (NoFileLocation; target is
+// "") keeps the encoded path too. A run-level result goes without a location
+// then, but a finding without one is a finding code scanning drops.
+func resultFileURI(p, file, target string, windows bool) string {
+	if !windows || file == "" || target == "" {
+		return pathURI(p)
+	}
+	entry, ok := strings.CutPrefix(p, file)
+	if !ok || entry != "" && entry[0] != '!' {
+		return pathURI(p)
+	}
+	return target + pathURI(entry)
+}
+
 // fileURI is a path on this machine as a URI reference that resolves to the
 // same path. A relative path stays relative, and an absolute POSIX path stays
 // an absolute-path reference, so a path with nothing to encode is written

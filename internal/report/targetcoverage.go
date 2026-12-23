@@ -501,6 +501,10 @@ type Coverage struct {
 	// or pom.properties the scan counted and could not name as a Maven
 	// package: what cat.SkippedNoVersion counts for archives, by path.
 	UnidentifiedArchives []UnidentifiedArchive
+	// TargetFile is the path of the one file a Go binary or jar scan read,
+	// as its packages' locations spell it, and "" for every other kind of
+	// target. SARIF alone reads it (resultFileURI).
+	TargetFile string
 	// NothingRead is a directory scan in which no manifest could be read: it
 	// exits 2, and Summary cannot tell it from an empty directory.
 	NothingRead bool
