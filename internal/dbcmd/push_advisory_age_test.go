@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/dbartifact"
 	"github.com/kun9497/assay/internal/store"
@@ -63,6 +65,12 @@ func TestPush_RefusesAdvisoriesOlderThanTheTags(t *testing.T) {
 			wantCode: 2, wantPublished: "2026-11-20T00:00:00Z", wantRefused: "2026-11-10T00:00:00Z"},
 		{name: "the tag itself holds a ratings-only build", pubBuilt: nov(20), pubAdvisories: nov(15), candBuilt: nov(22), candAdvisories: nov(14),
 			wantCode: 2, wantPublished: "2026-11-15T00:00:00Z", wantRefused: "2026-11-14T00:00:00Z"},
+		// The manifest states it and another annotation does not read, so the
+		// comparison runs against the layer.
+		{name: "older than a tag read from its layer", pubBuilt: nov(20), candBuilt: nov(22), candAdvisories: nov(10),
+			strip:    []string{dbartifact.AnnotationSchema},
+			wantCode: 2, wantPublished: "2026-11-20T00:00:00Z", wantRefused: "2026-11-10T00:00:00Z"},
+		{name: "exactly the tag's time", pubBuilt: nov(20), candBuilt: nov(22), candAdvisories: nov(20)},
 		// db-backfill seeds from the live tag: the same advisories, whose
 		// time the database keeps to the nanosecond and the manifest does not.
 		{name: "seeded from the tag", pubBuilt: nov(20).Add(ns), candBuilt: nov(22), candAdvisories: nov(20).Add(ns)},
@@ -161,6 +169,17 @@ func TestPush_StatesWhenTheAdvisoriesWereBuilt(t *testing.T) {
 		m := publishedMeta(t, ref)
 		if !m.AdvisoriesBuiltAt.Equal(tc.want) || !m.BuiltAt.Equal(tc.built) {
 			t.Errorf("%s: the manifest says advisories %v, built %v; want %v, %v", tc.name, m.AdvisoriesBuiltAt, m.BuiltAt, tc.want, tc.built)
+		}
+		img, err := remote.Image(mustRef(t, ref))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mf, err := img.Manifest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, ok := mf.Annotations["dev.assay.advisories-built-at"]; ok == tc.want.IsZero() {
+			t.Errorf("%s: the annotation is %q (present %v)", tc.name, raw, ok)
 		}
 	}
 }
