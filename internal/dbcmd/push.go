@@ -1002,8 +1002,7 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 		return "incoming artifact has no advisory coverage"
 	}
 	var lost []string
-	totalFell := incoming.Total == 0 || float64(incoming.Total) < float64(cur.Total)*0.8
-	if totalFell {
+	if incoming.Total == 0 || float64(incoming.Total) < float64(cur.Total)*0.8 {
 		lost = append(lost, fmt.Sprintf("advisories dropped from %d to %d (more than 20%%)", cur.Total, incoming.Total))
 	}
 	// absent is each published ecosystem the candidate lacks, judged in the
@@ -1022,7 +1021,7 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 		for _, name := range pair.after {
 			present[name] = true
 		}
-		for _, name := range slices.Sorted(slices.Values(pair.before)) {
+		for _, name := range pair.before { // sorted by the push that wrote them
 			if present[name] {
 				continue
 			}
@@ -1039,8 +1038,8 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 			continue
 		}
 		before, after := cur.Counts[eco], incoming.Counts[eco]
-		if totalFell && before == cur.Total && after == incoming.Total {
-			continue // the total's own numbers, already said
+		if before == cur.Total && after == incoming.Total {
+			continue // the total's own numbers, said above if they fell
 		}
 		if before > 0 && (after == 0 || float64(after) < float64(before)*0.8) {
 			lost = append(lost, fmt.Sprintf("%s advisories dropped from %d to %d (more than 20%%)", eco, before, after))

@@ -106,6 +106,8 @@ func TestPush_NamesEveryLossOfACheck(t *testing.T) {
 			lossDB{counts: counts{big: 5}, ratings: counts{"NVD": 5, "GHSA": 5, "RHSA": 5}, until: map[string]time.Time{"NVD": nov(19), "GHSA": nov(18), "RHSA": nov(17)}},
 			lossDB{counts: counts{big: 5}, ratings: counts{"NVD": 5, "GHSA": 5, "RHSA": 5}, until: map[string]time.Time{"NVD": nov(9), "GHSA": nov(8), "RHSA": nov(17)}},
 			`the published artifact's GHSA ratings run to 2026-11-18 and this one's only to 2026-11-08; the published artifact's NVD ratings run to 2026-11-19 and this one's only to 2026-11-09`},
+		{"the only key fell further than the total", lossDB{counts: counts{"Aaa:1": 10}}, lossDB{counts: counts{"Aaa:1": 1, "New:1": 2}},
+			`advisories dropped from 10 to 3 (more than 20%); Aaa:1 advisories dropped from 10 to 1 (more than 20%)`},
 
 		// One loss: today's text, to the byte.
 		{"one provider", lossDB{counts: counts{big: 5}, providers: []string{"yak"}}, lossDB{counts: counts{big: 5}}, `published provider "yak" is missing`},
