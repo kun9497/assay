@@ -1319,7 +1319,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// scan, and counting it here would inflate the component total.
 		return
 	}
-	if c.Type == "file" {
+	if c.Type == "file" && c.PURL == "" {
 		// Modern syft emits thousands of purl-less "file" components per
 		// image — content-scanned files, not packages (6,161 of 6,306
 		// top-level components measured on a real rockylinux:9 syft 1.51.0
@@ -1330,6 +1330,12 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// than adding a Stats field for a bucket nothing needs to gate on —
 		// the least new machinery, and consistent with the one exclusion
 		// this file already had.
+		//
+		// Only a file that states no purl. One that does names a package, and
+		// is cataloged, or counted as a skip, as its "library" twin would be:
+		// excluded by its type alone, log4j-core 2.14.1 written as a file was
+		// in no counter and gave 0 findings and exit 0 where the library gave
+		// 8 and exit 1 (review 2026-12-23).
 		return
 	}
 	stats.Components++
