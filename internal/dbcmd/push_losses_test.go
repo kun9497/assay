@@ -126,6 +126,9 @@ func TestPush_NamesEveryLossOfACheck(t *testing.T) {
 		{"one ecosystem", lossDB{counts: counts{"Aaa:1": 10, big: 400}}, lossDB{counts: counts{big: 400}}, `published ecosystem "Aaa:1" is missing`},
 		{"one key's count", lossDB{counts: counts{"Aaa:1": 10, big: 400}}, lossDB{counts: counts{"Aaa:1": 1, big: 400}}, `Aaa:1 advisories dropped from 10 to 1 (more than 20%)`},
 		{"the only key's count is the total's", lossDB{counts: counts{"Aaa:1": 10}}, lossDB{counts: counts{"Aaa:1": 1}}, `advisories dropped from 10 to 1 (more than 20%)`},
+		// The published artifact's keys are the ones counted: a key the
+		// candidate gained does not make the only published one news.
+		{"the only key, in a candidate with a second one", lossDB{counts: counts{"Aaa:1": 10}}, lossDB{shared: 1, counts: counts{"Aaa:1": 0, "New:1": 0}}, `advisories dropped from 10 to 1 (more than 20%)`},
 		{"one rating source", lossDB{counts: counts{big: 5}, ratings: counts{"NVD": 10, "KEV": 7}}, lossDB{counts: counts{big: 5}, ratings: counts{"NVD": 9, "KEV": 7}},
 			`the published artifact holds 10 rating(s) and this one holds 9 from NVD`},
 		{"one rating window", lossDB{counts: counts{big: 5}, ratings: counts{"NVD": 5}, until: map[string]time.Time{"NVD": nov(19)}},
