@@ -196,9 +196,12 @@ func ownIdentifiers(f matcher.Finding) []string {
 // avoids one warning per finding for a scan with many findings and one bad
 // statement.
 type liveProduct struct {
-	isPURL  bool
-	purl    pkgmeta.PURL
-	exactID string
+	isPURL bool
+	purl   pkgmeta.PURL
+	// goModule is the module path a pkg:golang product names, its subpath
+	// joined on (pkgmeta.GoPURLPath). Read by goModuleMatches alone.
+	goModule string
+	exactID  string
 	// isSource marks a package product that declares itself a SOURCE
 	// package — arch=src on an rpm purl (Red Hat), arch=source on a deb purl
 	// (Canonical) — which applies to every installed binary built from it
@@ -259,6 +262,9 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 		}
 		lp.isPURL = true
 		lp.purl = parsed
+		if parsed.Type == "golang" {
+			lp.goModule = pkgmeta.GoPURLPath(parsed, docPurlStr)
+		}
 		if img, ok := imageFromPURL(parsed); ok {
 			if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
 				img = imageAlsoNamedByID(img, p.ID, warn)
@@ -398,7 +404,7 @@ func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource, 
 		}
 	case lp.isPURL:
 		if s.ok && !s.pkg.MixedDebVendors {
-			if m, vl := purlPatternMatches(lp.purl, &s); m {
+			if m, vl := purlPatternMatches(lp, &s); m {
 				return true, vl, "", ""
 			}
 		}
@@ -610,16 +616,24 @@ func rpmEpoch(e string) string {
 // equality). Subpath is not part of pkgmeta.PURL at all — ParsePURL discards
 // it during parsing — so two purls differing only in #subpath compare equal
 // here, which row 19 of the rules table asserts is the intended behavior,
-// not an oversight.
+// not an oversight. The one exception is a Go module the package purl does
+// not spell (goModuleMatches).
 //
 // D121 relaxes two comparisons, each to a spelling the same package already
 // has: the namespace compares case-insensitively for apk, deb and rpm
 // (syft's own ELF-note cataloger writes pkg:deb/Debian/…), and qualifiers go
 // through qualifierMatches, where an rpm epoch of 0 equals no epoch and an
 // Ubuntu package's distro also answers to the release codename.
-func purlPatternMatches(doc pkgmeta.PURL, s *subject) (matched, versionless bool) {
-	pkg := s.parsed
-	if doc.Type != pkg.Type || !namespaceEqual(doc.Type, doc.Namespace, pkg.Namespace) || !nameEqual(doc.Type, doc.Name, pkg.Name) {
+func purlPatternMatches(lp liveProduct, s *subject) (matched, versionless bool) {
+	doc, pkg := lp.purl, s.parsed
+	if doc.Type != pkg.Type {
+		return false, false
+	}
+	named := namespaceEqual(doc.Type, doc.Namespace, pkg.Namespace) && nameEqual(doc.Type, doc.Name, pkg.Name)
+	if doc.Type == "golang" {
+		named = goModuleMatches(lp.goModule, named, s)
+	}
+	if !named {
 		return false, false
 	}
 	versionless = doc.Version == ""
@@ -634,6 +648,30 @@ func purlPatternMatches(doc pkgmeta.PURL, s *subject) (matched, versionless bool
 		}
 	}
 	return true, versionless
+}
+
+// goModuleMatches decides whether a golang product names the module a finding
+// is judged under. samePath is the comparison every other type gets, purl
+// path with purl path, and it stands wherever the package's purl spells its
+// module. An SBOM's may not (pkgmeta.GoModuleName, review 2026-12-23), and
+// then the module is Package.Name:
+//
+//   - syft 1.3 to 1.20 writes containerd/v2 as containerd with the subpath
+//     v2. The purl's path is another module's, so a statement about
+//     containerd waived the finding on containerd/v2 and one about
+//     containerd/v2 did not match. The product's own path decides, module,
+//     with its subpath joined on: "containerd#v2" is that same spelling.
+//   - Trivy lower-cases the path. The module's own spelling matches, and so
+//     does the path as the document writes it, which names no other module.
+//
+// A package with no name (a Finding built without one; every scan names its
+// packages) has nothing but its purl to go by.
+func goModuleMatches(module string, samePath bool, s *subject) bool {
+	path := pkgmeta.GoPURLPath(s.parsed, "")
+	if s.pkg.Name == "" || s.pkg.Name == path {
+		return samePath
+	}
+	return module == s.pkg.Name || (samePath && strings.EqualFold(path, s.pkg.Name))
 }
 
 // namespaceEqual compares purl namespaces: case-insensitively for the three

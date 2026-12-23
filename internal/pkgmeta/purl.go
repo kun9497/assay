@@ -216,6 +216,22 @@ func GoModuleName(p PURL, raw, documentName string) string {
 	return path
 }
 
+// GoPURLPath is the module path a pkg:golang purl spells: its namespace and
+// name, and the subpath joined on where raw, the purl p was parsed from, has
+// one. Whether that subpath is part of a module's path or a package inside
+// the module the purl alone does not say (GoModuleName); the caller compares
+// the whole with a module path it knows.
+func GoPURLPath(p PURL, raw string) string {
+	path := p.Name
+	if p.Namespace != "" {
+		path = p.Namespace + "/" + path
+	}
+	if sub := purlSubpath(raw); sub != "" {
+		path += "/" + sub
+	}
+	return path
+}
+
 // purlSubpath is a purl's subpath, its segments percent-decoded and the
 // slashes around it dropped, or "" when it has none or it does not decode.
 // ParsePURL discards it: it identifies nothing a package is looked up by.
