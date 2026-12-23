@@ -53,6 +53,7 @@ func TestRun_VEXTagOnEitherIdentifierNarrowsTheProduct(t *testing.T) {
 
 		// An @id that does not name the purl's repository narrows nothing:
 		// the purl's reading stands.
+		{"a label shorter than a scheme", "app", repoPURL + "&tag=one", true, false},
 		{"product label @id, tag purl", "myproduct:release", repoPURL + "&tag=one", true, false},
 		{"product label @id, repository purl", "myproduct:release", repoPURL, true, true},
 		{"another repository's tag, tag purl", ar.host + "/qa/another:two", repoPURL + "&tag=one", true, false},
