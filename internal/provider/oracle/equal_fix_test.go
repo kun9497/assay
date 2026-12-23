@@ -13,13 +13,18 @@ import (
 )
 
 // fixesOf is one definition per EVR, ELSA-2026-7001 onwards, each fixing foo
-// for the same CVE on Oracle Linux 9.
+// for the same CVE on Oracle Linux 9. An EVR with a space in it is a
+// definition that names two.
 func fixesOf(evrs ...string) string {
 	o := &ovalBuilder{}
 	var defs []string
 	for i, evr := range evrs {
+		crit := o.platformCriterion(9)
+		for _, one := range strings.Fields(evr) {
+			crit += o.fixCriterion("foo", one)
+		}
 		defs = append(defs, definitionXML(fmt.Sprintf("ELSA-2026-%d", 7001+i), "elsa", "foo security update",
-			[]cveFixture{{"CVE-2026-0001", ""}}, "IMPORTANT", o.platformCriterion(9)+o.fixCriterion("foo", evr)))
+			[]cveFixture{{"CVE-2026-0001", ""}}, "IMPORTANT", crit))
 	}
 	return o.doc(defs...)
 }
@@ -47,11 +52,15 @@ func TestNormalize_EqualFixesAreOneFixOnEveryRun(t *testing.T) {
 		// Equal, and cut into two trains by the text of the version.
 		{"two spellings of one version", []string{"0:1.0-5.el9_4", "0:1.00-5.el9_4"},
 			"7001[0,0:1.0-5.el9_4) 7002[0,0:1.00-5.el9_4) superseded=0"},
+		{"one advisory with both spellings", []string{"0:1.0-5.el9_4 0:1.0-5.el9.4"},
+			"7001[0,0:1.0-5.el9.4) superseded=0"},
 		// D144 as it was: a fix above its train's lowest is superseded, by
 		// an equal pair as by one, and two trains are two windows.
 		{"a higher fix of the pair's train", []string{"0:1.0-5.el9_4", "0:1.0-5.el9.4", "0:1.0-5.el9_5"},
 			"7001[0,0:1.0-5.el9_4) 7002[0,0:1.0-5.el9.4) superseded=1"},
 		{"one train", []string{"0:1.0-5.el9_4", "0:1.0-5.el9_5"}, "7001[0,0:1.0-5.el9_4) superseded=1"},
+		// "el9_10" sorts before "el9_9" as text.
+		{"one train, by rpm's order", []string{"0:1.0-5.el9_10", "0:1.0-5.el9_9"}, "7002[0,0:1.0-5.el9_9) superseded=1"},
 		{"two trains", []string{"0:1.0-5.el9_4", "0:1.0-6.el9_4"},
 			"7001[0,0:1.0-5.el9_4) 7002[0:1.0-6,0:1.0-6.el9_4) superseded=0"},
 	} {
