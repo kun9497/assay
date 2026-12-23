@@ -97,14 +97,32 @@ func Discover(dir string) (string, bool) {
 // comment. The YAML reader agrees that such a file holds no document, except
 // where a tab stands on one of those lines: it refuses a tab as the start of
 // a token before it sees that no token follows.
+//
+// A line and a blank are the YAML reader's own, not Go's. It ends a line at a
+// carriage return, a line feed, and Unicode's next-line mark, line separator
+// and paragraph separator; split at line feeds alone, a file written with
+// another of them and opened by a comment was one long comment, so its rules
+// were dropped without a word and a rule that must be refused was accepted.
+// And only a space and a tab are white space to it: whatever else Unicode
+// calls a space starts a scalar or is a character it does not allow, and a
+// file holding one was refused before this check existed (review of the
+// check, 2026-12-23).
 func onlyCommentsAndBlanks(body string) bool {
-	for line := range strings.Lines(strings.TrimPrefix(body, string(rune(0xFEFF)))) {
-		if line = strings.TrimSpace(line); line != "" && line[0] != '#' {
+	for _, line := range strings.FieldsFunc(strings.TrimPrefix(body, string(rune(0xFEFF))), yamlBreak) {
+		if line = strings.TrimLeftFunc(line, yamlBlank); line != "" && line[0] != '#' {
 			return false
 		}
 	}
 	return true
 }
+
+// yamlBreak reports whether the YAML reader ends a line at r.
+func yamlBreak(r rune) bool {
+	return r == 0x0A || r == 0x0D || r == 0x85 || r == 0x2028 || r == 0x2029
+}
+
+// yamlBlank reports whether r is white space to the YAML reader.
+func yamlBlank(r rune) bool { return r == 0x20 || r == 0x09 }
 
 // Load reads and validates a config file. Every rule is checked here, not at
 // apply time: a malformed ignore file is a mistake the user wants told about
