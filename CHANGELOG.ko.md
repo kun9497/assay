@@ -453,6 +453,13 @@
 
   옛 표기(cdxgen 13.4.0까지. 12.9.3이 아직 npm에서 `@cyclonedx/cdxgen`의 `latest`입니다)는 purl에
   `distro` qualifier도, 소스도, rpm 릴리스도 없습니다. 그 OS 패키지는 전과 같이 미평가로 보고합니다.
+- Trivy CycloneDX 문서의 rpm 패키지를 소스 패키지로 판정합니다. Trivy는 소스를
+  `aquasecurity:trivy:Src*` property에 적는데 이것을 deb와 apk에서만 읽었습니다. 그래서 rpm
+  하위 패키지는 자기 이름으로만 조회되고 evaluated로 집계됐습니다. 실제 `trivy vm` Rocky 9
+  문서에서 rpm 421개가 모두 소스를 적었고 읽힌 것은 0개였습니다. `openssl-libs` 3.0.7-24.el9는
+  소스 `openssl`의 발견 12건 중 2건만 보였습니다. 소스 버전은 Trivy가 적은
+  `[epoch:]version-release`이고, Azure Linux와 Photon 키에서는 epoch를 뺍니다(D153). purl 자신의
+  `upstream` qualifier가 있으면 전처럼 그것을 씁니다.
 - `db status`는 다이제스트로 받은 데이터베이스의 다이제스트를 한 번만 씁니다. `pulled:` 줄이
   `repo@sha256:…@sha256:…`로 나왔습니다.
 - `db push`는 한 데이터베이스를 한 레이어 다이제스트로 게시합니다. 바뀌지 않은 같은 데이터베이스가 push

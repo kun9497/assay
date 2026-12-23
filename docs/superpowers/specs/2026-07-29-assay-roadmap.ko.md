@@ -3429,6 +3429,16 @@ deb 와 apk 에 대해 이 property 를 읽는다. deb 는 버전의 세 조각�
 source 는 epoch 없는 fix 를 넘는다, 그리고 apk 의 join. Trivy 의 SPDX 출력과 source 를 아예 적지 않는
 생성기는 기록된 공백이다(`docs/deferred-decisions.md`).
 
+**개정 (2026-12-23), rpm.** "deb 와 apk 에 대해"는 이유를 적지 않은 채 rpm 을 빼놓았는데, Trivy 가
+나열하는 모든 rpm 에 같은 property 가 있다. 실제 `trivy vm` Rocky 9 문서에서 rpm 421 개가 모두
+`SrcName` 을 적었고(221 개는 자기 이름과 다른 이름) 읽힌 것은 0 개였다. 하위 패키지는 자기
+이름으로만 조회됐다. Rocky 9 아래의 `openssl-libs` 3.0.7-24.el9 는 소스가 가진 finding 12 건 중
+2 건만 보였고 evaluated 로 집계됐다. 이제 rpm 도 같은 방식으로 읽는다. 버전은 Trivy 가 적은
+`[epoch:]version-release` 그대로다. 다른 목록에서 소스 epoch 를 추론하는 D153 의 패스는 거치지
+않는다. Trivy 가 epoch 를 직접 적기 때문이다(`Upstream` 은 비워 둔다). fixed 버전에 epoch 가 없는
+키(Azure Linux, Photon)에서는 D153 과 같이 epoch 를 뺀다. `Run` 을 통해 Rocky 문서로 지킨다: fix
+아래와 fix 위치, purl 의 `upstream` 유지, 적힌 epoch, Azure Linux 키에서 epoch 없음.
+
 **좁힘 (2026-12-16, D202).** 불일치에서 OS 컴포넌트가 이기는 것은 한 배포판 계열 안이나 D202의 호환
 관계가 나열한 쌍에서뿐이다(RHEL 아래의 Rocky purl은 여전히 `Red Hat:9` 키를 받는다). 지원되는 다른
 배포판을 지목하는 한정자는 이제 미평가다. 이 항목의 Oracle 예도 그렇다. RHEL 아래의 Oracle purl은

@@ -488,6 +488,13 @@ All notable changes to this project are documented here. The format follows
   The older spelling (cdxgen up to 13.4.0; 12.9.3 is still npm's `latest` of
   `@cyclonedx/cdxgen`) puts no `distro` qualifier, no source and no rpm release in a purl.
   Its OS packages are reported not evaluated, as before.
+- A Trivy CycloneDX document's rpm packages are judged through their source package. Trivy
+  states it in the `aquasecurity:trivy:Src*` properties, which were read for deb and apk only,
+  so an rpm subpackage was looked up under its own name alone and counted evaluated. On a real
+  `trivy vm` document of Rocky 9, 421 of 421 rpm packages state a source and none was read;
+  `openssl-libs` 3.0.7-24.el9 showed 2 of the 12 findings its source `openssl` has. The source
+  version is `[epoch:]version-release` as Trivy states it, without the epoch on Azure Linux
+  and Photon keys (D153). The purl's own `upstream` qualifier is still kept over it.
 - `db status` names the digest of a database pulled by digest once. The `pulled:` line had
   printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had
