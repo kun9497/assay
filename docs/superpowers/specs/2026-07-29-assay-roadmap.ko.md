@@ -3497,7 +3497,24 @@ purl은 건드리지 않으므로 문서가 `stdlib`의 이름을 바꿀 수는 
 4개가 틀리고 finding이 45건이었는데, 이제 10개 중 10개가 맞고 디렉터리 스캔과 같은 47건이다. 가지고
 있는 바이너리인 syft 0.84.1과 1.50.0은 경로 전체를 쓰며 47건 그대로다. 따라서 subpath 형태는 syft의
 소스에 맞춰 쓴 문서로 지키며, syft가 쓴 문서로 지키는 것이 아니다. `Package.PURL`은 문서가 쓴
-그대로이고, VEX product가 비교되는 것도 이 값이다(deferred-decisions, 알려진 함정).
+그대로다. VEX product는 finding이 판정되는 모듈에 맞춘다. 이름이 purl의 경로가 아닌 곳에서는,
+product 자신의 경로에 자신의 subpath를 이어 붙인 것이 정확히 그 이름이거나, product가 문서 자신의 purl
+경로이면서 이름과 대소문자만 다를 때 맞는다. 전처럼 purl과 비교하면, syft의 subpath 형태로 쓴
+문서에서 `github.com/containerd/containerd`에 대한 문장이 다른 모듈인 `.../containerd/v2`의 finding을
+억제했다(같은 날의 세 번째 검토).
+
+**개정 (2026-12-23), Trivy의 소스 epoch는 바이너리의 것이다.** 위의 "rpm" 개정은 Trivy의 `SrcEpoch`를
+소스 패키지의 epoch로 받아들였고, 그래서 D153의 패스에 묻지 않았다. Trivy의 rpm 분석기는 거기에
+바이너리 패키지의 epoch를 쓴다(v0.74.0의 `pkg/fanal/analyzer/pkg/rpm/rpm.go`: `SrcEpoch:
+pkg.EpochNum(), // NOTE: use epoch of binary package as epoch of src package`). 그래서 epoch가 소스의
+것과 다른 하위 패키지는 틀린 epoch로 비교됐다. 패치된 `ubi8/php-74`에서 perl-IO와 perl-Errno(epoch 0,
+소스 perl은 epoch 4)는 설치된 빌드가 자기 자신보다 낮다고 말하는 finding 10건을 달고 있었다. rpm에서는
+이 property를 더 이상 읽지 않는다. 소스는 `SrcVersion-SrcRelease`의 `SrcName`이고, syft의 `upstream`
+이름처럼 D153의 패스에 넘긴다. 그 패스가 문서의 다른 목록에서 epoch를 놓고, epoch가 없는 키에서는
+뺀다. 그 문서는 finding 7,586건에서 7,576건이 되며, 이것은 그 이미지를 직접 스캔한 rpm finding과
+같다. 위 개정의 Rocky 9 문서는 90건 그대로다. 적힌 epoch를 소스의 것으로 붙잡던 테스트는, 놓인
+epoch를 붙잡는 테스트로 바꿨다. deb는 바뀌지 않는다. deb에서 이 property는 dpkg의 `Source:` 필드에서
+읽은 소스 자신의 epoch다.
 
 ---
 
@@ -3592,6 +3609,21 @@ syft의 property(CycloneDX), `rpmmod` 한정자, `modularitylabel` 한정자, Tr
 비교하므로 한 스트림의 두 빌드도 다른 것이다. `rpmmod`와 `modularitylabel`이 다른 purl은 두 형식
 모두에서 그런 컴포넌트다. 한 쌍은 전과 같이 비교하지 않는다. 컴포넌트에 syft의 property가 있고 purl에
 `rpmmod`가 있으면, `rpmmod`가 무엇이든 property가 레이블이다. 둘을 모두 쓰는 생성기는 없다.
+
+**개정 (2026-12-23), Trivy의 SPDX는 소스를 sourceInfo에 적는다.** Trivy의 SPDX 문서에는 `upstream`
+qualifier가 없다. OS 패키지 각각의 소스는 `sourceInfo`에 `built package from: <name> <version>`으로
+있다. 이것을 읽지 않았으므로 하위 패키지는 자기 이름만으로 조회되고 evaluated로 집계됐다.
+`debian:12.4-slim`은 Trivy의 CycloneDX에서 finding 370건, SPDX에서 40건이었다(Trivy 0.74.0. 이것을
+측정하지 않았다고 한 보류 항목은 닫는다). Trivy의 계열 이름을 읽게 되면서(D166) CBL-Mariner의 SPDX
+문서도 exit 2의 거부에서, finding 151건 중 60건이 빠진 채 평가되는 쪽으로 바뀌어 있었다. 이제 deb,
+apk, rpm 유형의 SPDX 패키지가 다른 방법으로 소스를 적지 않았고(`upstream` qualifier 또는 GENERATES
+간선, D143) `sourceInfo`가 정확히 그 문장이면 거기서 소스를 가져온다. deb는 이름과 버전, apk는 이름,
+rpm은 이름과 version-release이며 epoch는 D153의 패스가 놓는다. 적힌 epoch는 바이너리의 것이기
+때문이다(D83, 같은 날짜의 개정). 다른 문장은 읽지 않는다. 그러면 한 이미지의 두 형식이 같은 finding을
+낸다. Debian 370건, Mariner core 151건, `ubi8/php-74` 7,576건이다. 닫지 못한 것: Trivy는 apk purl에
+배포판 이름 없이 릴리스만 있는 `distro=3.18.2`를 쓰고, SPDX에는 어느 배포판인지 말해 줄
+operating-system 컴포넌트가 없다. 그래서 그 패키지들은 키가 없고 전처럼 미평가로 보고된다(gitea
+이미지에서 79개, traefik에서 17개).
 
 ---
 
@@ -9016,9 +9048,11 @@ subject이면 qualifier가 있는 busybox를 Debian으로 읽어 51건), 패키�
 `amazonlinux:2`에서 107개, CBL-Mariner 2.0에서 69개다. 이제 각각을 그것이 가리키는
 배포판(`almalinux`, `ol`, `amzn`, `mariner`, `rhel`)으로 읽는다. 컴포넌트의 이름과 qualifier의
 공급자 부분 모두에서 그러하며, D198의 형식 검사, D202의 공급자 검사, 이 항목 자신의 규칙보다 먼저
-읽고 그것들은 모두 그대로 적용된다. Trivy의 표기에서 Amazon의 릴리스는 문장이며, 측정한 두 가지만
-정확히 읽는다. `2023.N.YYYYMMDD (Amazon Linux)`는 2023으로, `2 (Karoo)`는 2로 읽는다. 다른 글자는
-키를 주지 않는다. `redhat`은 qualifier에서는 이미 읽고 있었다(2026-12-21 개정). 컴포넌트의
+읽고 그것들은 모두 그대로 적용된다. Trivy의 표기에서 Amazon의 릴리스는 문장이며, 측정한 세 가지만
+정확히 읽는다. `2023.N.YYYYMMDD (Amazon Linux)`와 `2023 (Amazon Linux)`는 2023으로, `2 (Karoo)`는 2로
+읽는다. 다른 글자는 키를 주지 않는다. 두 번째는 처음에 놓쳤다. Trivy는 2023.0.20230315.0과
+2023.3.20240108.0 이미지에 이것을 쓰고, 그 문서들은 세 번째 검토가 찾을 때까지 103개 중 0개 평가,
+exit 2로 남아 있었다. 이제 이미지 스캔과 같은 finding 292건을 낸다. `redhat`은 qualifier에서는 이미 읽고 있었다(2026-12-21 개정). 컴포넌트의
 이름에서도 읽으므로, RHEL 이미지의 Trivy 보고서는 이제 배포판과 지원 종료일을 밝힌다. 전에는 키는
 맞았고 배포판은 null이었다. Rocky, Azure Linux, Photon, SLES, Leap, Wolfi 문서는 가지던 키를
 유지한다. 저장해 둔 SBOM 2,036개 가운데 2,034개의 보고서는 provenance를 빼면 전후가 같다. 다른 둘은

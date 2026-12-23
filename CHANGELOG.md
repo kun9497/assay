@@ -462,7 +462,8 @@ All notable changes to this project are documented here. The format follows
   component's own name is now the module when it agrees with the purl. On a ten-module
   `go.mod`, Trivy 0.74.0's CycloneDX and SPDX documents had 4 of 10 names wrong and 45
   findings; they now give the 47 a directory scan gives. A VEX product for such a package
-  still has to spell the purl as the SBOM does.
+  matches by the module's own path, or by the document's purl where that differs in letter
+  case alone.
 - **A Trivy SBOM of AlmaLinux, Oracle Linux, Amazon Linux or CBL-Mariner is evaluated (D166
   revised). Such a scan gains its OS findings; `--fail-on` can newly exit 1.** Trivy names
   these `alma`, `oracle`, `amazon` and `cbl-mariner`, which were no distribution assay knew,
@@ -476,6 +477,12 @@ All notable changes to this project are documented here. The format follows
   modular rpm had no stream and was not evaluated: 8 of the 291 rpms of `ubi8/nodejs-18`, now
   all evaluated, with 6 more findings. A component that states two different labels is not
   evaluated, in CycloneDX and SPDX alike.
+- **A Trivy SPDX document's OS packages are judged through their source package (D84
+  revised).** Trivy's SPDX states the source in `sourceInfo`, which was not read, so a
+  subpackage was looked up under its own name alone: `debian:12.4-slim` gave 40 findings from
+  Trivy's SPDX and 370 from its CycloneDX. Both formats now give the same findings (Debian
+  370, CBL-Mariner core 151, `ubi8/php-74` 7,576). apk packages in a Trivy SPDX document are
+  still not evaluated, and say so: their purls name a release and no distribution.
 - A CycloneDX `file` component that states a purl is read as a package (D83 revised). It was
   dropped, uncounted, with the purl-less file listings syft writes. One whose purl is
   `pkg:generic`, as cdxgen writes for an executable, is still a file listing.
@@ -546,8 +553,11 @@ All notable changes to this project are documented here. The format follows
   so an rpm subpackage was looked up under its own name alone and counted evaluated. On a real
   `trivy vm` document of Rocky 9, 421 of 421 rpm packages state a source and none was read;
   `openssl-libs` 3.0.7-24.el9 showed 2 of the 12 findings its source `openssl` has. The source
-  version is `[epoch:]version-release` as Trivy states it, without the epoch on Azure Linux
-  and Photon keys (D153). The purl's own `upstream` qualifier is still kept over it.
+  version is Trivy's version-release, and its epoch is placed from the document's other
+  listings (D153), with none on Azure Linux and Photon keys. The epoch Trivy writes beside it
+  is the binary package's and is not used: read as the source's for a few hours of
+  2026-12-23, it gave a patched `ubi8/php-74` 10 false perl findings. The purl's own
+  `upstream` qualifier is still kept over it.
 - A PyPI build with a local version label (`torch 2.0.0+cu118`) is matched by a record that
   lists its public version or ends at it with `last_affected`. PEP 440 orders `2.0.0+cu118`
   above `2.0.0`, and that order was used for "is listed" and "at most" as well, so the build

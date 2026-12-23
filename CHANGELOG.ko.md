@@ -431,7 +431,7 @@
   조회되고 평가된 것으로 세어졌습니다. 이제 컴포넌트 자신의 이름이 purl과 일치하면 그것이
   모듈입니다. 모듈 열 개짜리 `go.mod`에서 Trivy 0.74.0의 CycloneDX와 SPDX 문서는 이름 10개 중 4개가
   틀리고 finding이 45개였는데, 이제 디렉터리 스캔과 같은 47개를 냅니다. 그런 패키지의 VEX product는
-  여전히 SBOM이 적은 대로 purl을 적어야 합니다.
+  모듈 자신의 경로로 맞추거나, 문서의 purl이 대소문자만 다를 때 그 purl로 맞춥니다.
 - **AlmaLinux, Oracle Linux, Amazon Linux, CBL-Mariner의 Trivy SBOM을 평가합니다(D166 개정). 그런
   스캔에는 OS finding이 새로 생기며, `--fail-on`이 새로 exit 1이 될 수 있습니다.** Trivy는 이들을
   `alma`, `oracle`, `amazon`, `cbl-mariner`라고 부르는데 assay가 아는 배포판이 아니어서 모든 OS
@@ -443,6 +443,12 @@
   `modularitylabel`과 property로 적습니다. 어느 쪽도 읽지 않았으므로 모듈 rpm은 스트림이 없어
   평가되지 않았습니다. `ubi8/nodejs-18`의 rpm 291개 중 8개이며, 이제 모두 평가되고 finding이 6개
   늘어납니다. 서로 다른 레이블 둘을 적은 컴포넌트는 CycloneDX와 SPDX 모두에서 평가하지 않습니다.
+- **Trivy SPDX 문서의 OS 패키지를 소스 패키지로 판정합니다(D84 개정).** Trivy의 SPDX는 소스를
+  `sourceInfo`에 적는데 이것을 읽지 않아, 하위 패키지가 자기 이름만으로 조회됐습니다.
+  `debian:12.4-slim`은 Trivy의 SPDX에서 finding 40개, CycloneDX에서 370개였습니다. 이제 두 형식이
+  같은 finding을 냅니다(Debian 370개, CBL-Mariner core 151개, `ubi8/php-74` 7,576개). Trivy SPDX
+  문서의 apk 패키지는 여전히 평가되지 않으며 그렇다고 알립니다. 그 purl은 릴리스만 적고 배포판을
+  적지 않습니다.
 - purl을 적은 CycloneDX `file` 컴포넌트를 패키지로 읽습니다(D83 개정). syft가 쓰는 purl 없는 파일
   목록과 함께 세지도 않고 버렸습니다. cdxgen이 실행 파일에 쓰는 것처럼 purl이 `pkg:generic`인 것은
   여전히 파일 목록입니다.
@@ -504,9 +510,11 @@
   `aquasecurity:trivy:Src*` property에 적는데 이것을 deb와 apk에서만 읽었습니다. 그래서 rpm
   하위 패키지는 자기 이름으로만 조회되고 evaluated로 집계됐습니다. 실제 `trivy vm` Rocky 9
   문서에서 rpm 421개가 모두 소스를 적었고 읽힌 것은 0개였습니다. `openssl-libs` 3.0.7-24.el9는
-  소스 `openssl`의 발견 12건 중 2건만 보였습니다. 소스 버전은 Trivy가 적은
-  `[epoch:]version-release`이고, Azure Linux와 Photon 키에서는 epoch를 뺍니다(D153). purl 자신의
-  `upstream` qualifier가 있으면 전처럼 그것을 씁니다.
+  소스 `openssl`의 발견 12건 중 2건만 보였습니다. 소스 버전은 Trivy의 version-release이고, epoch는
+  문서의 다른 목록에서 놓습니다(D153). Azure Linux와 Photon 키에는 epoch가 없습니다. Trivy가 옆에 적는
+  epoch는 바이너리 패키지의 것이라 쓰지 않습니다. 2026-12-23의 몇 시간 동안 이것을 소스의 것으로
+  읽었고, 그때 패치된 `ubi8/php-74`에 perl 거짓 발견 10건이 나왔습니다. purl 자신의 `upstream`
+  qualifier가 있으면 전처럼 그것을 씁니다.
 - 로컬 버전 표기가 붙은 PyPI 빌드(`torch 2.0.0+cu118`)가, 그 공개 버전을 나열하거나
   `last_affected`로 그 버전에서 끝나는 레코드에 맞습니다. PEP 440은 `2.0.0+cu118`을 `2.0.0`보다
   위로 정렬하는데, 이 순서를 "목록에 있다"와 "이하"에도 그대로 써서 그 빌드가 영향 없음으로

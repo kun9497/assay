@@ -2230,21 +2230,24 @@ libnghttp2, sssd-krb5, nspr, keyutils-libs 등). 그중 185 개는 문서 다른
 
 Debian 과 Alpine 의 advisory 는 source 이름으로 키가 걸린다(D8). SBOM 입력에서 source 는 syft 의
 표기(purl 의 `upstream` 한정자, `syft:metadata:originPackage`)에서 읽고, QA 2026-11-20 부터는 Trivy 의
-CycloneDX property(`aquasecurity:trivy:SrcName` 과 그 버전 조각들)에서도 읽는다. 아직 읽지 않는 모양이
-둘 있다:
+CycloneDX property(`aquasecurity:trivy:SrcName` 과 그 버전 조각들)에서도 읽는다. 2026-12-23 부터는 Trivy
+SPDX 의 `sourceInfo` 문장(`built package from: <name> <version>`)에서도 읽는다(D84 개정: Trivy 0.74.0
+으로 측정했고, Debian 12 이미지는 SPDX 문서에서 finding 40건, CycloneDX 문서에서 370건이었다). 아직
+읽지 않는 모양이 하나 있다:
 
-- **Trivy 의 SPDX 출력.** 패키지의 `sourceInfo` 문장에 source 를 적는 것으로 알고 있으나 SPDX 리더는
-  그것을 파싱하지 않는다. 측정하지 않았다: Trivy 저장소에는 OS 이미지의 SPDX golden 이 없고, 그런 문서를
-  수집한 적도 없다.
 - **source 를 아예 적지 않는 생성기.** source 진술이 없는 deb·apk 컴포넌트는 source 이름이 자기 이름과
   같은 컴포넌트와 구별할 수 없다. 후자가 흔한 경우이고 올바르게 판정된다.
 
-**보류 이유.** 두 번째 모양은 문서 안에 정직한 신호가 없다: source 없는 deb 를 모두 not evaluated 로
-보고하면 올바른 syft SBOM 의 대부분이 미평가로 표시된다. syft 는 이름이 같을 때 `upstream` 을 생략하기
-때문이다. 첫 번째는 기억에 의존해 문장 형식을 파싱하기 전에 실제 문서가 필요하다.
+읽기는 하지만 아직 판정하지 못하는 것도 하나 있다. Trivy SPDX 문서의 apk 패키지다. 그 purl 은 배포판
+이름 없이 릴리스만 있는 `distro=3.18.2` 를 적고, SPDX 에는 배포판을 이름 지어 줄 operating-system
+컴포넌트가 없다. 그래서 그 패키지는 키가 없고 not evaluated 로 보고된다.
 
-**다시 볼 때.** Debian 또는 Alpine 이미지의 Trivy SPDX 문서를 수집했을 때, 또는 이미지 스캔은 내는
-finding 을 그 이미지의 SBOM 은 내지 않는다는 사용자 보고가 들어올 때.
+**보류 이유.** source 가 없는 모양은 문서 안에 정직한 신호가 없다: source 없는 deb 를 모두 not
+evaluated 로 보고하면 올바른 syft SBOM 의 대부분이 미평가로 표시된다. syft 는 이름이 같을 때 `upstream`
+을 생략하기 때문이다. 이름 없는 릴리스를 Alpine 의 키로 삼는 것은 문서가 뒷받침하지 않는 추측이다.
+
+**다시 볼 때.** 이미지 스캔은 내는 finding 을 그 이미지의 SBOM 은 내지 않는다는 사용자 보고가 들어올 때,
+또는 이름 없는 릴리스가 어느 배포판의 것인지 적은 문서가 나올 때.
 
 ---
 
@@ -2874,15 +2877,14 @@ exit 2입니다. Go 바이너리 하나를 대상으로 하면 여전히 `gobina
 읽지 못합니다. **다시 볼 때는** 커널이 든 이미지의 스캔 시간이 보고될 때, 또는 다른 이유로 스키마가
 바뀔 때입니다.
 
-**Go 모듈의 VEX product는 SBOM이 적은 대로 purl을 적어야 한다.** 2026-12-23의 D83 개정 이후 SBOM의
-Go 패키지는 문서가 이름 댄 모듈로 불리지만 purl은 문서가 쓴 그대로이며, VEX product는 대소문자까지
-포함해 그 purl과 비교됩니다. Trivy는 Go purl을 소문자로 바꾸므로, Trivy 문서에서는
-`pkg:golang/github.com/Azure/azure-sdk-for-go/sdk/azidentity@v1.5.1`에 대한 문장이 아무것과도 맞지
-않고 `pkg:golang/github.com/azure/...`에 대한 문장이 억제합니다. 같은 프로젝트의 디렉터리 스캔에서는
-그 반대입니다. 맞지 않았다는 사실은 알려 주고(`1 of 1 statement(s) matched no finding`) finding은
-보고된 채로 남으므로, 잃는 것은 면제이지 finding이 아닙니다. 어느 표기든 받아들이면 대소문자만 다른
-두 모듈이 product 하나가 됩니다. **다시 볼 때는** 생성기의 VEX 문서와 SBOM이 대소문자에서 으레
-어긋나는 것으로 드러날 때입니다.
+**product 범위의 VEX 문장은 Go 컴포넌트를 purl 경로로 비교한다.** 2026-12-23의 D83 개정 이후 SBOM의
+Go 패키지는 문서가 이름 댄 모듈로 불리고, finding 자신의 패키지에 대해서는 VEX product를 그 모듈에
+맞춥니다. product 범위 문장의 product 노드와 subcomponent 노드(`internal/vex/product_scope.go`)는
+여전히 SBOM의 컴포넌트를 purl 경로로 비교합니다. syft 1.3에서 1.20이 Go purl을 쓰는 방식, 곧 모듈
+경로의 나머지를 subpath에 둔 문서에서는, product가 `github.com/containerd/containerd`인 문장이
+`.../containerd/v2` 컴포넌트를 그 product로 받아들일 수 있습니다. 코드를 읽어 확인한 것이고 실행하지는
+않았습니다. 그런 형태의 문서를 수집한 적도 없습니다. **다시 볼 때는** product 범위 처리를 다음에 고칠
+때, 또는 그런 문서가 나올 때입니다.
 
 ---
 

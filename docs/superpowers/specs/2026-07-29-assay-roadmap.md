@@ -3758,8 +3758,28 @@ keeps the purl's, and a purl with no namespace is left alone, so a document cann
 0.74.0's CycloneDX and SPDX documents had 4 of 10 names wrong and 45 findings, and now have 10
 of 10 and 47, the directory scan's count. syft 0.84.1 and 1.50.0, the binaries on hand, write
 the whole path and are unchanged at 47, so the subpath form is held by documents written to
-syft's source and not by one syft wrote. `Package.PURL` stays as the document wrote it, which
-is what a VEX product is compared with (deferred-decisions, Known hazards).
+syft's source and not by one syft wrote. `Package.PURL` stays as the document wrote it. A VEX
+product is held to the module the finding is judged under: where the name is not the purl's
+path, a product matches when its own path, with its subpath joined on, is exactly that name,
+or when it is the document's own purl path and differs from the name in letter case alone.
+Compared with the purl as before, a statement about `github.com/containerd/containerd`
+suppressed the finding of `.../containerd/v2`, another module, in a document of syft's
+subpath form (third review round of the same day).
+
+**Revised (2026-12-23), Trivy's source epoch is the binary's.** The "rpm" revision above took
+Trivy's `SrcEpoch` for the source package's epoch and for that reason did not ask D153's pass.
+Trivy's rpm analyzer writes the binary package's epoch there (`pkg/fanal/analyzer/pkg/rpm/rpm.go`
+at v0.74.0: `SrcEpoch: pkg.EpochNum(), // NOTE: use epoch of binary package as epoch of src
+package`), so a subpackage whose epoch is not its source's was compared at the wrong one. On a
+patched `ubi8/php-74`, perl-IO and perl-Errno (epoch 0, their source perl at epoch 4) carried
+10 findings saying the installed build was below itself. For rpm the property is no longer
+read. The source is `SrcName` at `SrcVersion-SrcRelease`, given to D153's pass as a syft
+`upstream` name is: the pass places the epoch from the document's other listings and leaves
+it off on the keys that carry none. That document goes from 7,586 findings to 7,576, which
+are the rpm findings of the image's own scan, and the Rocky 9 document of the revision above
+keeps its 90. The test that held the stated epoch as the source's was replaced by one that
+holds the placed epoch. deb is unchanged: there the property is the source's own epoch, read
+from dpkg's `Source:` field.
 
 ---
 
@@ -3862,6 +3882,23 @@ compared, so two builds of one stream differ as well. A purl whose `rpmmod` and
 `modularitylabel` differ is such a component in both formats. One pair is not compared, as
 before: where a component carries syft's property and its purl an `rpmmod`, the property is
 the label whatever the `rpmmod` says. No producer writes both.
+
+**Revised (2026-12-23), Trivy's SPDX states the source in sourceInfo.** Trivy's SPDX documents
+carry no `upstream` qualifier. Each OS package's source is in `sourceInfo`, as `built package
+from: <name> <version>`. It was not read, so a subpackage was looked up under its own name
+alone and counted evaluated: `debian:12.4-slim` gave 370 findings from Trivy's CycloneDX and 40
+from its SPDX (Trivy 0.74.0; the deferral that called this unmeasured is closed). With Trivy's
+family names read (D166), a CBL-Mariner SPDX document had also gone from refused, exit 2, to
+evaluated with 60 of its 151 findings missing. An SPDX package of type deb, apk or rpm that
+states no source another way (an `upstream` qualifier, or a GENERATES edge, D143) and whose
+`sourceInfo` is exactly that sentence now takes its source from it: deb the name and version,
+apk the name, rpm the name and version-release with the epoch placed by D153's pass, the
+written one being the binary's (D83, revision of this date). Any other wording is not read.
+Both formats of one image then give the same findings: Debian 370, Mariner core 151,
+`ubi8/php-74` 7,576. Not closed: Trivy writes `distro=3.18.2`, a release with no distribution
+name, on apk purls, and SPDX has no operating-system component to say which distribution, so
+those packages have no key and are reported not evaluated (79 in a gitea image, 17 in
+traefik), as before.
 
 ---
 
@@ -9647,9 +9684,12 @@ that carries the same word resolved nothing, and every OS package was not evalua
 CBL-Mariner 2.0. Each is now read as the distribution it names (`almalinux`, `ol`, `amzn`,
 `mariner`, `rhel`), in the component's name and in the qualifier's vendor half, before D198's
 format check, D202's vendor check and this entry's own rules, all of which still apply.
-Amazon's release is a sentence in Trivy's spelling, and exactly the two that were measured are
-read: `2023.N.YYYYMMDD (Amazon Linux)` as 2023 and `2 (Karoo)` as 2. Any other text gives no
-key. `redhat` was already read in the qualifier (revision of 2026-12-21); read in the
+Amazon's release is a sentence in Trivy's spelling, and exactly the three that were measured
+are read: `2023.N.YYYYMMDD (Amazon Linux)` and `2023 (Amazon Linux)` as 2023, and `2 (Karoo)`
+as 2. Any other text gives no key. The second was missed at first: Trivy writes it for the
+images 2023.0.20230315.0 and 2023.3.20240108.0, whose documents stayed at 0 of 103 evaluated,
+exit 2, until the third review round found them; they now give the image scan's 292
+findings. `redhat` was already read in the qualifier (revision of 2026-12-21); read in the
 component's name as well, a Trivy report of a RHEL image now names its distribution and its
 end-of-life date, where its keys were right and its distribution was null. Rocky, Azure Linux,
 Photon, SLES, Leap and Wolfi documents keep the keys they had. Over 2,036 saved SBOMs, 2,034

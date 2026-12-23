@@ -286,7 +286,9 @@ here:
   `assay/inventory-scope` and `assay/assessment-scope` (D179, a note-level statement of what
   Alpine packages are assessed against) keep their ids and meanings.
 - The `partialFingerprints` key `assay/pkg-advisory/v1` identifies Assay’s fingerprint
-  scheme. A change to its calculation gets a new key. It leaves the installed version out, so an
+  scheme. A change to its calculation that moves the value of a result which shared its value
+  with no other gets a new key; results that shared one value may be told apart further under
+  the same key, as they were on 2026-12-23. It leaves the installed version out, so an
   upgrade keeps the alert; when one advisory affects two installs of a package in one run (two
   versions in one SBOM), each of those results is hashed with its version and location as well,
   so the two are separate alerts and a waiver on one cannot read as a waiver on the other.
