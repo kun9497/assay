@@ -24,6 +24,7 @@ func TestRun_EggDirectoriesAreRead(t *testing.T) {
 		p4Entry{name: venv + "/requests-2.27.0-py3.11.egg", body: meta("2.27.0")},
 		p4Entry{name: venv + "/requests-2.28.0/EGG-INFO/PKG-INFO", body: meta("2.28.0")},
 		p4Entry{name: venv + "/requests-2.29.0-py3.11.egg/PKG-INFO", body: meta("2.29.0")},
+		p4Entry{name: venv + "/requests-2.30.0-py3.11.egg/requests/PKG-INFO", body: meta("2.30.0")},
 	))
 	r := pyRun(t, img, Options{FailOn: &bandHigh})
 	want := map[string]string{
