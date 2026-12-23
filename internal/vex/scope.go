@@ -80,6 +80,9 @@ type imageRef struct {
 	// alsoDigest is a second digest the same product named through its other
 	// identifier (combineImageRefs): the target must hold both.
 	alsoDigest string
+	// alsoTag is the same for two different tags where neither identifier
+	// carries a digest. A target is typed with one tag, so none holds both.
+	alsoTag string
 	// platform is what the product's arch, os and platform qualifiers say
 	// about the image's platform; the zero value says nothing.
 	platform platformScope
@@ -99,7 +102,7 @@ func (r imageRef) matches(t Target) bool {
 		return false
 	}
 	if r.tag != "" {
-		return r.tag == t.Tag
+		return r.tag == t.Tag && (r.alsoTag == "" || r.alsoTag == t.Tag)
 	}
 	return true
 }
@@ -232,11 +235,23 @@ func normalizeArch(a string) (arch, variant string) {
 // (D121), so when either identifier carries a digest, the digests decide --
 // both of them, so two identifiers naming different digests narrow rather
 // than widen -- and a tag or repository beside them adds nothing.
-// Without a digest the purl's reading stands, as before. Platform qualifiers
-// from both are held together.
+//
+// Without a digest the purl's repository stands, and a tag either identifier
+// states narrows it: @id ghcr.io/org/app:1.0 beside a purl naming only the
+// repository is about 1.0, and read by the purl alone it waived app:2.0 too
+// (review 2026-12-23). Two different tags are held as two digests are: the
+// target must carry both, which none does. Platform qualifiers from both are
+// held together.
 func combineImageRefs(fromPURL, fromID imageRef) imageRef {
 	out := fromPURL
 	switch {
+	case out.digest == "" && fromID.digest == "":
+		if out.tag == "" {
+			out.tag = fromID.tag
+		} else {
+			// The same tag twice asks for one tag.
+			out.alsoTag = fromID.tag
+		}
 	case fromID.digest == "":
 	case out.digest == "":
 		out = fromID
