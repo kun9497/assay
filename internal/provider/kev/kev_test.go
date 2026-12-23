@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/store"
 )
 
 func serveJSON(t *testing.T, body string) *httptest.Server {
@@ -353,5 +355,46 @@ func TestFetch_SendsANamedUserAgent(t *testing.T) {
 	}
 	if !strings.Contains(gotUA, "assay") {
 		t.Errorf("User-Agent = %q, want it to name assay rather than a bare library default", gotUA)
+	}
+}
+
+// A cveID with a space around it is read trimmed by the blank and repeat
+// checks, and has to be stored that way too (review of c68ec056): emitted as
+// the catalog spelt it, the rating sat under a key no lookup asks for, and
+// the CVE did not trip --fail-on-kev. Driven through a real database,
+// because the key is the store's.
+func TestAnnotate_APaddedCveIDIsStoredUnderTheCVE(t *testing.T) {
+	srv := serveJSON(t, `{"dateReleased":"2026-08-20T17:00:27Z","count":3,"vulnerabilities":[`+
+		`{"cveID":"CVE-2026-3 ","dateAdded":"2026-08-20"},`+
+		`{"cveID":" CVE-2026-41","dateAdded":"2026-08-20"},`+
+		`{"cveID":"CVE-2026-500","dateAdded":"2026-08-20"}]}`)
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "v.db")
+	w, err := store.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Options{URL: srv.URL}).Annotate(context.Background(), w.PutRating); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetMeta(store.Meta{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, id := range []string{"CVE-2026-3", "CVE-2026-41", "CVE-2026-500"} {
+		got, err := db.RatingsFor(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].CVE != id || !got[0].KEV {
+			t.Errorf("RatingsFor(%q) = %+v, want its one KEV rating", id, got)
+		}
 	}
 }

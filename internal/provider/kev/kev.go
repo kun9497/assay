@@ -162,7 +162,9 @@ func (p *Provider) Annotate(ctx context.Context, emit func(advisory.Rating) erro
 			ransomwareKnown++
 		}
 		if err := emit(advisory.Rating{
-			CVE:           v.CveID,
+			// Trimmed as the checks above read it: a padded id is a rating
+			// no lookup of the CVE finds.
+			CVE:           strings.TrimSpace(v.CveID),
 			Source:        SourceName,
 			KEV:           true,
 			KEVDateAdded:  v.DateAdded,
