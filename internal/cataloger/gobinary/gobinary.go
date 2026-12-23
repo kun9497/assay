@@ -90,9 +90,21 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 // leaving it uncounted reported "everything evaluated" over the one module
 // nothing was compared for. ownMain says the binary is such a one, and its
 // main module is then counted as Parse counts it.
+//
+// The error says which of two things happened. ErrNotGo: the file carries no
+// Go build info, and is no package. Any other: it does, and what is there
+// cannot be read, which the caller reports as a part of the image it did not
+// see. debug/buildinfo returns both without telling them apart.
 func ParseBytes(data []byte, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi, err := buildinfo.Read(bytes.NewReader(data))
 	if err != nil {
+		switch held, why := heldBuildInfo(data); {
+		case !held:
+			err = fmt.Errorf("%w (%v)", ErrNotGo, err)
+		case why != nil:
+			// A damaged length is "not a Go executable" to debug/buildinfo.
+			err = why
+		}
 		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read Go build info from %s: %w", path, err)
 	}
 	t, s := inventory(bi, path, ownMain)

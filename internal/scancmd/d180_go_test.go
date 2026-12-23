@@ -187,7 +187,7 @@ func TestRun_D180_AGoBinaryThatCannotBeReadIsListed(t *testing.T) {
 	// always was: debug/buildinfo follows the pointers.
 	tar2 := filepath.Join(t.TempDir(), "image2.tar")
 	writeLayeredProbeImage(t, tar2, append(alpineLayer(),
-		probeLayerEntry{name: "usr/bin/old-server", body: old, mode: 0o755}))
+		probeLayerEntry{name: "usr/bin/old-server", body: pointerHeaderBinary(t, bin), mode: 0o755}))
 	out.Reset()
 	errOut.Reset()
 	if code := Run(context.Background(), probeDB(t), "docker-archive:"+tar2, Options{Output: "json", FailOnIncomplete: true}, &out, &errOut); code == 2 {

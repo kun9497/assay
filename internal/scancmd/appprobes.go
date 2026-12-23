@@ -589,7 +589,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				// stage 2): said, never passed over as "not a Go binary".
 				goFound = true
 				unreadGo++
-				img.NoteUnresolved(b.path, "executable whose Go build info could not be read: "+string(b.file.Data[len(goUnreadTag):]))
+				noteUnreadGo(img, b.path, string(b.file.Data[len(goUnreadTag):]))
 				continue
 			}
 			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
@@ -610,6 +610,16 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			}
 			t, s, err = gobinary.ParseBytes(b.file.Data, b.path, mainName != "")
 		}
+		if err != nil && !errors.Is(err, gobinary.ErrNotGo) {
+			// Build info is there and does not parse: a Go binary whose
+			// modules this scan does not know, said like one the stream
+			// could not finish. It was dropped below as "not a Go binary",
+			// and a scan that read none of its modules was a clean one.
+			goFound = true
+			unreadGo++
+			noteUnreadGo(img, b.path, errors.Unwrap(err).Error())
+			continue
+		}
 		if err != nil {
 			// An ELF that carries no Go build info is not a Go binary -- a C
 			// program, a stripped runtime -- and so not a package: skipped
@@ -620,7 +630,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// bin directory's own child), so its version is read from the
 			// bytes in hand; it is an ELF, the sniff admitted nothing else
 			// here, and it is no Go program that happens to be called node.
-			if kind := runtimeKind(b.path); kind != "" && !bytes.HasPrefix(b.file.Data, []byte(goInfoTag)) {
+			if kind := runtimeKind(b.path); kind != "" {
 				noteRuntime(b.path, b.file.DiffID, runtimeVersion(kind, b.file.Data))
 			}
 			continue
@@ -760,6 +770,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
 	return pkgs, stats, scope, runtimeRecords(runtimes), nil
+}
+
+// noteUnreadGo lists a Go binary whose build info could not be read. why is
+// the reader's own reason, without the path the entry already carries.
+func noteUnreadGo(img *source.Image, p, why string) {
+	img.NoteUnresolved(p, "executable whose Go build info could not be read: "+why)
 }
 
 // probeCandidate is the one pass's match: a package.json anywhere under an
@@ -1038,7 +1054,7 @@ func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, kee
 		if err != nil || int64(len(b)) > source.MaxFileBytes {
 			return notAnArchive(), true, true
 		}
-		if _, _, err := gobinary.ParseBytes(b, name, false); err != nil {
+		if _, _, err := gobinary.ParseBytes(b, name, false); errors.Is(err, gobinary.ErrNotGo) {
 			return notAnArchive(), true, true
 		}
 		return b, true, true

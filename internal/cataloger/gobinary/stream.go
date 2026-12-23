@@ -72,9 +72,46 @@ const (
 // hold the 14 magic bytes at a 16-aligned address.
 func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	s := &streamReader{r: r}
+	segs, passedUnseen, ok := writableSegments(s)
+	if !ok {
+		return "", "", ErrNotGo
+	}
+	goVersion, modinfo, found, err := scanSegments(s, segs)
+	if !found && passedUnseen {
+		return "", "", fmt.Errorf("%w: its program headers follow its data, so whether it is a Go binary cannot be told from a stream", ErrNotStreamable)
+	}
+	return goVersion, modinfo, err
+}
+
+// heldBuildInfo reports whether data, a whole file, is an ELF carrying Go
+// build info, readable or not, and why its strings cannot be read when they
+// cannot: ReadStream's search over a file held in memory. The segments are scanned from the file's first byte again, so a
+// program header table behind the data hides nothing here, and a C program
+// whose table was moved there is not taken for a Go binary.
+func heldBuildInfo(data []byte) (held bool, why error) {
+	segs, _, ok := writableSegments(&streamReader{r: bytes.NewReader(data)})
+	if !ok {
+		return false, nil
+	}
+	_, _, _, err := scanSegments(&streamReader{r: bytes.NewReader(data)}, segs)
+	if errors.Is(err, ErrNotGo) {
+		return false, nil
+	}
+	return true, err
+}
+
+// segment is one writable PT_LOAD: where its bytes are, where they are
+// mapped, and how many the file holds.
+type segment struct{ off, vaddr, size uint64 }
+
+// writableSegments reads an ELF file's header and program headers and
+// returns its writable segments in file order. passedUnseen says the read
+// went past bytes of one of them to reach the table. ok is false for a file
+// that is no ELF this reader knows.
+func writableSegments(s *streamReader) (segs []segment, passedUnseen, ok bool) {
 	var ident [16]byte
 	if !s.full(ident[:]) || string(ident[:4]) != "\x7fELF" {
-		return "", "", ErrNotGo
+		return nil, false, false
 	}
 	var order binary.ByteOrder
 	switch ident[5] {
@@ -83,7 +120,7 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	case 2:
 		order = binary.BigEndian
 	default:
-		return "", "", ErrNotGo
+		return nil, false, false
 	}
 	var phoff, ehsize uint64
 	var phentsize, phnum int
@@ -91,41 +128,39 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	case 1: // ELFCLASS32: the header is 52 bytes
 		var h [52 - 16]byte
 		if !s.full(h[:]) {
-			return "", "", ErrNotGo
+			return nil, false, false
 		}
 		ehsize = 52
 		phoff = uint64(order.Uint32(h[0x1c-16:]))
 		phentsize = int(order.Uint16(h[0x2a-16:]))
 		phnum = int(order.Uint16(h[0x2c-16:]))
 		if phentsize < 32 {
-			return "", "", ErrNotGo
+			return nil, false, false
 		}
 	case 2: // ELFCLASS64: 64 bytes
 		var h [64 - 16]byte
 		if !s.full(h[:]) {
-			return "", "", ErrNotGo
+			return nil, false, false
 		}
 		ehsize = 64
 		phoff = order.Uint64(h[0x20-16:])
 		phentsize = int(order.Uint16(h[0x36-16:]))
 		phnum = int(order.Uint16(h[0x38-16:]))
 		if phentsize < 56 {
-			return "", "", ErrNotGo
+			return nil, false, false
 		}
 	default:
-		return "", "", ErrNotGo
+		return nil, false, false
 	}
 	// 0xffff means the real count is elsewhere (PN_XNUM); no Go linker
 	// writes that many segments.
 	if phnum == 0 || phnum == 0xffff || !s.skipTo(phoff) {
-		return "", "", ErrNotGo
+		return nil, false, false
 	}
-	type segment struct{ off, vaddr, size uint64 }
-	var segs []segment
 	ph := make([]byte, phentsize)
 	for i := 0; i < phnum; i++ {
 		if !s.full(ph) {
-			return "", "", ErrNotGo
+			return nil, false, false
 		}
 		const ptLoad, pfW = 1, 2
 		var seg segment
@@ -150,13 +185,17 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 	// reader cannot answer for, not one that is not a Go binary (D180
 	// review). Bytes between the ELF header and the table that lie in a
 	// writable segment are what was passed unseen.
-	passedUnseen := false
 	for _, seg := range segs {
 		if end := seg.off + seg.size; phoff > ehsize && seg.off < phoff && end > ehsize && end >= seg.off {
 			passedUnseen = true
 		}
 	}
+	return segs, passedUnseen, true
+}
 
+// scanSegments scans each segment for the build-info blob and decodes the
+// first one found; found is false, and err ErrNotGo, when none holds one.
+func scanSegments(s *streamReader, segs []segment) (goVersion, modinfo string, found bool, err error) {
 	for _, seg := range segs {
 		end := seg.off + seg.size
 		if end < seg.off {
@@ -176,16 +215,14 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 		if !s.skipTo(start) {
 			break
 		}
-		blob, found := s.findBlob(end-start, seg.vaddr+(start-seg.off))
-		if !found {
+		blob, ok := s.findBlob(end-start, seg.vaddr+(start-seg.off))
+		if !ok {
 			continue
 		}
-		return decodeBlob(blob)
+		goVersion, modinfo, err = decodeBlob(blob)
+		return goVersion, modinfo, true, err
 	}
-	if passedUnseen {
-		return "", "", fmt.Errorf("%w: its program headers follow its data, so whether it is a Go binary cannot be told from a stream", ErrNotStreamable)
-	}
-	return "", "", ErrNotGo
+	return "", "", false, ErrNotGo
 }
 
 // decodeBlob reads the version and module strings out of a blob that
