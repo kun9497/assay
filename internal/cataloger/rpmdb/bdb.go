@@ -138,7 +138,9 @@ func ReadBDB(db []byte, ecosystem, path string) (Result, error) {
 				continue
 			}
 			out.Packages = append(out.Packages, pkg)
-			out.own(h, len(out.Packages)-1)
+			if err := out.own(h, len(out.Packages)-1); err != nil {
+				return Result{}, fmt.Errorf("%w: %s: %v", ErrBDB, path, err)
+			}
 		}
 	}
 

@@ -45,6 +45,15 @@ func fileListHeader(t *testing.T, bases, dirs []string, idx []int32, extra ...ta
 	return assemble(index, data)
 }
 
+// files is one header's file list as own records it, nil when it has none.
+func files(h header) []string {
+	l := fileListOf(h)
+	if len(l.bases) == 0 {
+		return nil
+	}
+	return l.paths()
+}
+
 func nevra() []tagVal {
 	return []tagVal{strTag(tagName, "passwd"), strTag(tagVersion, "0.80"), strTag(tagRelease, "4.el8"), strTag(tagArch, "x86_64")}
 }
