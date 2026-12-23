@@ -164,6 +164,9 @@ func TestRun_NpmLinksWithATargetNoLinuxHas(t *testing.T) {
 		"a root":  {[]probeLayerEntry{{name: root, link: long}}, root, rootReason},
 		"above a root": {[]probeLayerEntry{{name: "usr/local/lib", link: long}}, "usr/local/lib/node_modules",
 			rootReason},
+		// Listed at the root's name, and not again where the root is.
+		"in a root moved elsewhere": {[]probeLayerEntry{{name: "usr/local/lib", link: "/opt/moved"}, {name: "opt/moved/node_modules/x", link: long}},
+			"usr/local/lib/node_modules/x/package.json", reason},
 		"a hop of a package's link": {[]probeLayerEntry{{name: root + "/x", link: "hop/x"}, {name: root + "/hop", link: long}},
 			root + "/x/package.json", `npm package link to "hop/x" is behind ` + reason + "; nothing was read"},
 		"a hop of a manifest's link": {[]probeLayerEntry{{name: root + "/x/package.json", link: "../hop/x.json"}, {name: root + "/hop", link: long}},
@@ -196,6 +199,8 @@ func TestRun_NpmLinksWithATargetNoLinuxHas(t *testing.T) {
 			for _, u := range doc.Unread {
 				if u.Path == tc.unread {
 					found = u.Reason
+				} else if strings.HasPrefix(u.Path, "opt/moved/") {
+					t.Errorf("%s is listed as well", u.Path)
 				}
 			}
 			for _, a := range doc.InventoryScope.ApplicationScope {
