@@ -47,6 +47,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      # First, before any tool is installed or any secret is read: a dispatch
+      # can name any branch, and this job writes the artifact every client
+      # pulls. internal/ciguard holds every publishing workflow to this step.
+      - name: Refuse to publish from anywhere but main
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          [ "$REF" = refs/heads/main ] && exit 0
+          echo "::error::this workflow publishes, so it runs from refs/heads/main only, not from '$REF'"; exit 2
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
