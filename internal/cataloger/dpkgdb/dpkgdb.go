@@ -27,6 +27,7 @@ package dpkgdb
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"strings"
@@ -88,6 +89,28 @@ func parseStanzas(r io.Reader, ecosystem, path string) ([]pkgmeta.Package, error
 		}
 	}
 	return out, nil
+}
+
+// UnnamedStanza reports whether a status.d file holds something that is no
+// package record: a stanza with no Package field, or text that is no stanza
+// at all. ParseStanza passes over both. The .md5sums files Debian's
+// distroless images keep beside the stanzas are not stanzas and are not
+// counted; neither is a file that does not read, whose error ParseStanza
+// returns.
+func UnnamedStanza(data []byte, path string) bool {
+	if strings.HasSuffix(path, ".md5sums") {
+		return false
+	}
+	recs, err := readRecords(bytes.NewReader(data), path)
+	if err != nil {
+		return false
+	}
+	for _, f := range recs {
+		if f["package"] == "" {
+			return true
+		}
+	}
+	return len(recs) == 0 && len(bytes.TrimSpace(data)) > 0
 }
 
 // readRecords splits a deb822 file into its stanzas, each a map of lowercased
