@@ -34,11 +34,14 @@ func TestRun_AGemfileLockWithALineBundlerDoesNotWriteIsNotRead(t *testing.T) {
 	}{
 		"every section Bundler writes": {every, ""},
 		"CRLF line ends":               {strings.ReplaceAll(every, "\n", "\r\n"), ""},
-		"a merge conflict":             {conflicted(false), `line 5: "<<<<<<< HEAD" is no section`},
-		"a merge conflict, diff3":      {conflicted(true), `line 5: "<<<<<<< HEAD" is no section`},
-		"a separator left behind":      {gem + "=======\n    puma (5.0.0)\n", `line 6: "=======" is no section`},
-		"a stray word at the end":      {every + "leftover\n", `"leftover" is no section`},
-		"a header in lower case":       {gem + "platforms\n  ruby\n", `line 6: "platforms" is no section`},
+		// Bundler 4.1's lockfile_generator.rb writes these three.
+		"overrides":                       {gem + "\nOVERRIDES\n  rack (>= 2)\n", ""},
+		"content addresses and Ruby ABIs": {gem + "\nCONTENT ADDRESSES\n  ast (2.4.2-x86_64-linux) 0123456789abcdef abi=3.4\n\nRUBY ABIS\n  3.4\n", ""},
+		"a merge conflict":                {conflicted(false), `line 5: "<<<<<<< HEAD" is no section`},
+		"a merge conflict, diff3":         {conflicted(true), `line 5: "<<<<<<< HEAD" is no section`},
+		"a separator left behind":         {gem + "=======\n    puma (5.0.0)\n", `line 6: "=======" is no section`},
+		"a stray word at the end":         {every + "leftover\n", `"leftover" is no section`},
+		"a header in lower case":          {gem + "platforms\n  ruby\n", `line 6: "platforms" is no section`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

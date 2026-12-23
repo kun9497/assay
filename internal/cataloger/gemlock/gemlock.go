@@ -159,15 +159,18 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 // sourceSections are the unindented headers bundler writes a source under.
 var sourceSections = map[string]bool{"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true}
 
-// headers is every unindented line bundler writes: the source sections and
-// the constants beside them in its lockfile_parser.rb (PLATFORMS,
-// DEPENDENCIES, RUBY, BUNDLED and, since Bundler 2.5, CHECKSUMS). Stated
-// from knowledge of that file, 2026-12-23; a section a later Bundler adds
-// makes the file unread until it is listed here, which is said, where
-// passing over it would not be.
+// headers is every unindented line bundler writes: KNOWN_SECTIONS of its
+// lib/bundler/lockfile_parser.rb, read on 2026-12-23 in rubygems/rubygems at
+// tags bundler-v1.17.3 (the first eight here), bundler-v2.2.33 (the same),
+// v4.0.0 (CHECKSUMS as well, which Bundler dates to 2.5) and v4.1.0 and the
+// default branch, 4.2.0.dev (OVERRIDES, CONTENT ADDRESSES and RUBY ABIS as
+// well). A section a later Bundler adds makes the file unread until it is
+// listed here, which is said, where passing over it would not be.
 var headers = map[string]bool{
 	"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true,
-	"PLATFORMS": true, "DEPENDENCIES": true, "RUBY VERSION": true, "BUNDLED WITH": true, "CHECKSUMS": true,
+	"PLATFORMS": true, "DEPENDENCIES": true, "RUBY VERSION": true, "BUNDLED WITH": true,
+	"CHECKSUMS": true,
+	"OVERRIDES": true, "CONTENT ADDRESSES": true, "RUBY ABIS": true,
 }
 
 // leadingSpaces counts the space characters at the start of line. Gemfile.lock
