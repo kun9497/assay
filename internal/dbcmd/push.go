@@ -403,6 +403,11 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		fmt.Fprintf(stderr, "%s: %v; comparing against a baseline unpacked from its layer (%s)\n",
 			compared, err, baselineSummary(baseline))
 		cur = baseline
+		// The layer records a time whether or not the manifest states one,
+		// and advisoriesBuiltBefore compares only a stated one.
+		if !statesAdvisoriesTime(published) {
+			cur.AdvisoriesBuiltAt = time.Time{}
+		}
 	case cur.Advisories == nil || cur.RatingCounts == nil || cur.UbuntuFixStates == nil || cur.RatingsUntil == nil || cur.EOLReleases == nil:
 		// Existing schema tags predate these annotations. Read their bytes
 		// once so the first upgraded publisher has a real baseline too.
@@ -439,6 +444,7 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 	var whys []string
 	if sameTag {
 		whys = appendIf(whys, builtBefore(cur, incoming))
+		whys = appendIf(whys, advisoriesBuiltBefore(cur, incoming))
 	}
 	whys = appendIf(whys, advisoryRegression(cur.Advisories, incoming.Advisories))
 	// Fewer, not merely none. The first version only refused zero, and
@@ -588,6 +594,36 @@ func builtBefore(cur, incoming dbartifact.Meta) string {
 	}
 	return fmt.Sprintf("the published artifact was built %s and this one %s, earlier; a first install would take the older database while every client holding the newer one refuses it",
 		cur.BuiltAt.UTC().Format(time.RFC3339), incoming.BuiltAt.UTC().Format(time.RFC3339))
+}
+
+// advisoriesBuiltBefore refuses a candidate whose advisories were built
+// before the published artifact's (review of c68ec056). builtBefore cannot
+// see it: a --ratings-only build is new by BuiltAt and holds its seed's
+// advisories, so one seeded from an old database replaced the tag's with
+// ones ten days older, and every client took it as an update.
+//
+// Compared only where both state a time. An artifact published before the
+// annotation states none, and is held to builtBefore alone. Equal times
+// pass, which is every backfill slice: it is seeded from the tag it is
+// pushed to. Not truncated, for builtBefore's reason -- the annotation only
+// rounds the published side down.
+func advisoriesBuiltBefore(cur, incoming dbartifact.Meta) string {
+	if incoming.AdvisoriesBuiltAt.IsZero() || !incoming.AdvisoriesBuiltAt.Before(cur.AdvisoriesBuiltAt) {
+		return ""
+	}
+	return fmt.Sprintf("the published artifact's advisories were built %s and this one's %s, earlier; a --ratings-only build carries its seed's advisories, so seed it from the published artifact",
+		cur.AdvisoriesBuiltAt.UTC().Format(time.RFC3339), incoming.AdvisoriesBuiltAt.UTC().Format(time.RFC3339))
+}
+
+// statesAdvisoriesTime reports whether the manifest carries the annotation
+// advisoriesBuiltBefore compares.
+func statesAdvisoriesTime(img v1.Image) bool {
+	mf, err := img.Manifest()
+	if err != nil {
+		return false
+	}
+	_, ok := mf.Annotations[dbartifact.AnnotationAdvisoriesBuiltAt]
+	return ok
 }
 
 // eolReleaseRegression refuses a candidate whose end-of-life catalog lacks a
@@ -813,12 +849,16 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		return dbartifact.Meta{}, err
 	}
 	asOf, source := oldestDataAsOf(m)
+	advisoriesBuiltAt := m.AdvisoriesBuiltAt
+	if advisoriesBuiltAt.IsZero() {
+		advisoriesBuiltAt = m.BuiltAt
+	}
 	fixStates, err := ubuntuFixStates(db, m.Ecosystems)
 	if err != nil {
 		return dbartifact.Meta{}, err
 	}
 	return dbartifact.Meta{
-		SchemaVersion: m.Schema, BuiltAt: m.BuiltAt, DataAsOf: asOf, DataAsOfSource: source,
+		SchemaVersion: m.Schema, BuiltAt: m.BuiltAt, AdvisoriesBuiltAt: advisoriesBuiltAt, DataAsOf: asOf, DataAsOfSource: source,
 		RatingsSince: ratingBound(m), RatingsSinceKnown: ratingBoundKnown(m), RatingCount: totalRatings(m), RatingCounts: ratingCounts,
 		RatingWithdrawals: withdrawals,
 		Advisories:        &dbartifact.AdvisoryCoverage{Total: total, Counts: coveredCounts, Ecosystems: m.Ecosystems, Providers: sortedKeys(m.Providers), Renamed: renamed},
