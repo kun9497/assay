@@ -166,3 +166,24 @@ func TestTable_SuppressedDetailLinesStayPlain(t *testing.T) {
 		t.Errorf("suppressed detail line must stay plain, not dimmed:\n%s", buf.String())
 	}
 }
+
+// columnByte's ends, which no rendered table reaches: every row has an
+// ALIASES cell of at least "-", so a row is always longer than the column
+// asked for. A line that stops exactly at the column has it at its end; a
+// shorter one does not have it.
+func TestColumnByte(t *testing.T) {
+	two := string(rune(0xE9)) // one character, two bytes
+	for _, tc := range []struct {
+		line string
+		col  int
+		want int
+	}{
+		{"abc", 0, 0}, {"abc", 2, 2}, {"abc", 3, 3}, {"abc", 4, -1},
+		{two + "bc", 1, 2}, {two + "bc", 3, 4}, {two + "bc", 4, -1},
+		{"", 0, 0}, {"", 1, -1},
+	} {
+		if got := columnByte(tc.line, tc.col); got != tc.want {
+			t.Errorf("columnByte(%q, %d) = %d, want %d", tc.line, tc.col, got, tc.want)
+		}
+	}
+}

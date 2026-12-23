@@ -167,11 +167,11 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	case len(res.Findings) > 0:
 		// tabwriter writes into an intermediate buffer, not w directly, so
 		// colorizeSeverityColumn below can inject ANSI codes AFTER every
-		// column's width is already fixed. tabwriter counts bytes to decide
+		// column's width is already fixed. tabwriter counts characters to decide
 		// padding (the same reason a Korean title cannot sit in the ADVISORY
 		// cell, per enrichmentMarker's own comment below) — an escape
 		// sequence written into a cell BEFORE Flush would inflate that cell's
-		// counted width by invisible bytes and misalign every column after
+		// counted width by invisible characters and misalign every column after
 		// it, differently per row depending on which band's code is longer.
 		// Coloring only the fully-padded text sidesteps that: the bytes we
 		// add are appended within a row's own line, after the tab stops for
@@ -278,7 +278,7 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			// which is where the text itself lives.
 			//
 			// A marker and a footnote, not the title: Korean is double-width in
-			// a fixed-width terminal and tabwriter counts bytes, so a title in
+			// a fixed-width terminal and tabwriter counts characters, so a title in
 			// a cell misaligns every column after it — and the misalignment is
 			// invisible to the code that produced it.
 			advisoryID := f.Advisory.ID
