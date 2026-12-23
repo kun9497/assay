@@ -2692,8 +2692,9 @@ push는 드물고, Pack이 파일을 메모리에 들지 않게 된 뒤로 그 �
 ### Red Hat의 `under_investigation` 제품 상태는 읽지 않는다
 
 Red Hat의 CSAF VEX는 제품이 영향을 받는지 아직 확정하지 못한 동안 그 제품을 `under_investigation`
-아래에 나열합니다. provider는 `known_affected`, `fixed`, `known_not_affected`를 읽고 네 번째 상태는
-지나칩니다. 그래서 그런 패키지는 Red Hat이 다른 상태로 옮길 때까지 그 CVE에 대해 보고되지 않습니다.
+아래에 나열합니다. provider는 `known_affected`와 `fixed`를 읽습니다. `known_not_affected`는 일부러
+뺍니다. 저장소는 영향받는 것을 기록하기 때문입니다. `under_investigation`도 지나칩니다. 그래서 그런
+패키지는 Red Hat이 읽는 두 상태 중 하나로 옮길 때까지 그 CVE에 대해 보고되지 않습니다.
 
 2026-12-20 아카이브(문서 82,994개)에서 2026-12-23에 측정했습니다. 이 상태를 쓰는 문서는 928개이고,
 대상 제품 id는 11,092개입니다. 그 id 가운데 6,980개가 assay가 저장하는 키로 풀리며, (문서, 키,

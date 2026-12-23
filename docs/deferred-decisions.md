@@ -2817,9 +2817,10 @@ time alone since Pack stopped holding the file in memory.
 ### Red Hat's `under_investigation` product status is not read
 
 Red Hat's CSAF VEX lists a product under `under_investigation` while it has not established
-whether the product is affected. The provider reads `known_affected`, `fixed` and
-`known_not_affected` and passes over the fourth status, so such a package is not reported for
-that CVE until Red Hat moves it to another one.
+whether the product is affected. The provider reads `known_affected` and `fixed`. It leaves
+`known_not_affected` out on purpose, because the store records what is affected, and passes
+over `under_investigation` as well, so such a package is not reported for that CVE until Red
+Hat moves it to one of the two it reads.
 
 Measured 2026-12-23 on the archive of 2026-12-20 (82,994 documents). 928 documents use the
 status, for 11,092 product ids. 6,980 of the ids resolve to a key assay stores, as 6,156
