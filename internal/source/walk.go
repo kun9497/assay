@@ -152,6 +152,21 @@ func (img *Image) noteUnresolved(p, reason string) {
 // an over-limit file, an exhausted budget or a cancelled context is an error,
 // never a shorter result.
 func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFromLayer, error) {
+	out, _, err := img.FilesAndBeneath(ctx, want, "")
+	return out, err
+}
+
+// FilesAndBeneath is Files that also says whether any layer holds an entry
+// beneath dir. The first pass visits every entry of every layer whatever it
+// is asked for, so the answer costs nothing: it is what tells a caller that
+// a pass to collect dir (FilesUnder) would find something. Only that is
+// said: an entry an upper layer deleted counts, and a link at dir itself
+// does not.
+func (img *Image) FilesAndBeneath(ctx context.Context, want []string, dir string) (_ map[string]FileFromLayer, beneath bool, _ error) {
+	note := func(name string) { beneath = beneath || strings.HasPrefix(name, dir+"/") }
+	if dir == "" {
+		note = func(string) {}
+	}
 	newest := len(img.Layers) - 1
 	qs := make([]query, 0, len(want))
 	requested := make(map[string]bool, len(want))
@@ -184,9 +199,9 @@ func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFrom
 	// and none past maxSymlinks is queued, so there are at most maxSymlinks+1
 	// passes; a cycle ends at its first repeated lookup.
 	for len(qs) > 0 {
-		next, err := img.resolvePass(ctx, qs, out)
+		next, err := img.resolvePass(ctx, qs, out, note)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		// Whatever comes back was a link; whatever came back nothing either
 		// does not exist or was answered.
@@ -205,7 +220,7 @@ func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFrom
 			qs = append(qs, q)
 		}
 	}
-	return out, nil
+	return out, beneath, nil
 }
 
 // query is one path still being resolved: the caller's name it will answer
@@ -301,7 +316,9 @@ type layerHit struct {
 // against MaxScanBytes for nothing; the budget is generous by two orders of
 // magnitude over a real package database, and only an image that writes the
 // same database repeatedly pays it.
-func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]FileFromLayer) ([]query, error) {
+//
+// note is told the name of every entry met.
+func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]FileFromLayer, note func(name string)) ([]query, error) {
 	var next []query
 	done := make([]bool, len(qs))
 	// answered is the queries a layer decided by a file or a link. done is
@@ -393,6 +410,7 @@ func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]Fi
 
 		err := readLayer(ctx, l, func(name string, h *tar.Header, r io.Reader) error {
 			pos++
+			note(name)
 			dir, base := path.Split(name)
 			marker, removed := false, ""
 			switch {

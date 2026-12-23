@@ -279,9 +279,11 @@ const (
 	// named after the packages, so unlike every other path here it cannot be
 	// asked for by name — Image.FilesUnder discovers it.
 	//
-	// Tried only when the single-file form is absent. An image carrying both
-	// is not a shape anything ships, and preferring the file keeps the
-	// ordinary Debian path exactly as it was.
+	// Beside a status file it is collected only when some layer holds an
+	// entry beneath it, which the pass that looks for the status file tells,
+	// so an ordinary Debian image pays no pass for it. An image can carry
+	// both: any step that writes a status file over a distroless base makes
+	// one (chooseDpkgDB).
 	dpkgStatusDir = "var/lib/dpkg/status.d"
 	// dpkgUpdatesDir is dpkg's journal: each change is written to a numbered
 	// file here before it is folded into status (QA 2026-12-03 L1).
@@ -450,7 +452,7 @@ type foundRPMDB struct {
 // inventory: one that reads and lists no package (oraclelinux:9's), and
 // one whose bytes are the chosen one's -- the same file reached through
 // the var/lib/rpm link every relocated image has.
-func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []rpmDBNotRead, bool) {
+func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
 		return foundRPMDB{}, nil, false
@@ -468,25 +470,25 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []rpmDBNotRea
 	if chosen < 0 {
 		return cands[0], nil, true
 	}
-	var others []rpmDBNotRead
+	var others []dbNotRead
 	for i, c := range cands {
 		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
 			continue
 		}
 		switch {
 		case held[i].err != nil:
-			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
+			others = append(others, dbNotRead{c.path(), fmt.Sprintf(
 				"a second rpm database, which could not be read (%v); the one at %s was read as this image's inventory", held[i].err, cands[chosen].path())})
 		case held[i].packages+held[i].skipped > 0:
-			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
+			others = append(others, dbNotRead{c.path(), fmt.Sprintf(
 				"a second rpm database holding %d package record(s); the one at %s was read as this image's inventory and this one was not", held[i].packages+held[i].skipped, cands[chosen].path())})
 		}
 	}
 	return cands[chosen], others, true
 }
 
-// rpmDBNotRead is an rpm database the scan found and did not read.
-type rpmDBNotRead struct{ path, reason string }
+// dbNotRead is a package database the scan found and did not read.
+type dbNotRead struct{ path, reason string }
 
 // rpmDBHeld is what reading a candidate database showed.
 type rpmDBHeld struct {
@@ -549,6 +551,61 @@ func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) rpmDBHe
 		res, err = rpmdb.ReadSQLite(files[db.sqlitePath].Data, db.walSize, "", db.sqlitePath)
 	}
 	return rpmDBHeld{packages: len(res.Packages), skipped: len(res.Skipped), err: err}
+}
+
+// secondDatabase is why a database of another format than the one read is
+// reported not read.
+const secondDatabase = "a second package database; the %s database was read as this image's inventory and this one was not"
+
+// parseDpkgStatus reads dpkg's status file with its journal applied.
+func parseDpkgStatus(status source.FileFromLayer, journal map[string]source.FileFromLayer, eco string) (dpkgdb.Journaled, error) {
+	updates := make([]dpkgdb.File, 0, len(journal))
+	for name, u := range journal {
+		updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
+	}
+	return dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: status.DiffID, Data: status.Data}, updates, eco)
+}
+
+// chooseDpkgDB says which of an image's two dpkg databases, the status file
+// and the status.d directory, is its inventory: findRPMDB's rule, the first
+// that holds a package, the status file when neither does. status.d had been
+// looked for only where there was no status file, so a distroless image with
+// a one-package status file written over it lost every package it came with
+// -- 119 findings became 0, nothing unread, exit 0 -- and an empty status
+// file made it an image with no package database at all.
+//
+// The other is returned to be reported when it holds something: a package,
+// a link where a stanza should be (a stanza this build does not read), or a
+// file that did not parse.
+func chooseDpkgDB(status source.FileFromLayer, journal, statusD map[string]source.FileFromLayer, statusDLinks int) (chosen string, other dbNotRead) {
+	res, statusErr := parseDpkgStatus(status, journal, "")
+	n, m := len(res.Packages), 0
+	if statusErr == nil && n == 0 && res.Refused != "" {
+		// What the status file lacks may be in the journal that was refused.
+		statusErr = errors.New(res.Refused)
+	}
+	var statusDErr error
+	for _, name := range source.SortedNames(statusD) {
+		p, err := dpkgdb.ParseStanza(bytes.NewReader(statusD[name].Data), "", name)
+		if err != nil {
+			statusDErr = err
+			break
+		}
+		m += len(p)
+	}
+	notRead := func(p, read string, records int, err error) dbNotRead {
+		switch {
+		case err != nil:
+			return dbNotRead{p, fmt.Sprintf("a second dpkg database, which could not be read (%v); the one at %s was read as this image's inventory", err, read)}
+		case records > 0:
+			return dbNotRead{p, fmt.Sprintf("a second dpkg database holding %d package record(s); the one at %s was read as this image's inventory and this one was not", records, read)}
+		}
+		return dbNotRead{}
+	}
+	if (statusErr != nil || n == 0) && statusDErr == nil && m > 0 {
+		return dbStatusD, notRead(dpkgDBPath, dpkgStatusDir, 0, statusErr)
+	}
+	return dbDpkg, notRead(dpkgStatusDir, dpkgDBPath, m+statusDLinks, statusDErr)
 }
 
 // findAPKDB picks the apk database out of the probed files, preferring the
@@ -1920,7 +1977,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 // form the cataloging tests drive; it has no stderr to name them on.
 func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, bare []string, _ error) {
 	wantPaths := append([]string{osReleasePath, osReleaseFallbackPath, dpkgDBPath}, apkDBPaths...)
-	files, err := img.Files(ctx, append(wantPaths, rpmDBPaths()...))
+	files, hasStatusD, err := img.FilesAndBeneath(ctx, append(wantPaths, rpmDBPaths()...), dpkgStatusDir)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
@@ -1932,19 +1989,16 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 	rpmFound, rpmOthers, hasRPM := findRPMDB(files)
 	apkFound, apkPath, hasAPK := findAPKDB(files)
 
-	// Only when the single-file database is absent, so an ordinary Debian
-	// image pays nothing for this: FilesUnder is a second full pass over
-	// every layer (D54).
+	// Beside a status file, only when there is something under it, so an
+	// ordinary Debian image pays nothing for this: FilesUnder is a second
+	// full pass over every layer (D54).
 	var statusD map[string]source.FileFromLayer
 	var statusDLinks int
-	if files[dpkgDBPath].Data == nil {
+	if files[dpkgDBPath].Data == nil || hasStatusD {
 		statusD, statusDLinks, err = img.FilesUnder(ctx, dpkgStatusDir)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
-	}
-	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 
 	var (
@@ -2037,6 +2091,26 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		dbRPM:     hasRPM,
 		dbPacman:  len(pacmanFiles) > 0,
 	}
+	// dpkg's journal: read beside the status file, once, whoever asks first.
+	var journal map[string]source.FileFromLayer
+	var journalLinks int
+	readJournal := func() (err error) {
+		if journal == nil {
+			journal, journalLinks, err = img.FilesUnder(ctx, dpkgUpdatesDir)
+		}
+		return err
+	}
+	// Two dpkg databases: the one chosen stands for both below, and the other
+	// is reported not read when it holds something.
+	var dpkgOther dbNotRead
+	if hasStatus && len(statusD)+statusDLinks > 0 {
+		if err := readJournal(); err != nil {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
+		}
+		var chosen string
+		chosen, dpkgOther = chooseDpkgDB(dpkgStatus, journal, statusD, statusDLinks)
+		found[dbDpkg], found[dbStatusD] = chosen == dbDpkg, chosen == dbStatusD
+	}
 	use := ""
 	for _, db := range databasesOf(prefer) {
 		if found[db] {
@@ -2067,7 +2141,13 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			continue
 		}
 		img.NoteUnresolved(other.path, fmt.Sprintf(
-			"a second package database; the %s database was read as this image's inventory and this one was not", use))
+			secondDatabase, use))
+	}
+	if dpkgOther.path != "" {
+		if formatOfDB(use) != formatDeb {
+			dpkgOther.reason = fmt.Sprintf(secondDatabase, use)
+		}
+		img.NoteUnresolved(dpkgOther.path, dpkgOther.reason)
 	}
 
 	// QA 2026-12-02 C2. When the image's identity implies a format and its
@@ -2123,15 +2203,10 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		// reads its own database. A second layer pass, paid on dpkg images
 		// only.
 		f := files[dpkgDBPath]
-		journal, journalLinks, err := img.FilesUnder(ctx, dpkgUpdatesDir)
-		if err != nil {
+		if err := readJournal(); err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
-		updates := make([]dpkgdb.File, 0, len(journal))
-		for name, u := range journal {
-			updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
-		}
-		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, osEco)
+		res, err := parseDpkgStatus(f, journal, osEco)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
 		}
