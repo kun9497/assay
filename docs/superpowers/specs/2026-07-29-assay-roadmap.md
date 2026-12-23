@@ -7007,6 +7007,14 @@ disabled schedule, an Actions outage); a monitor on `lastSuccess.finishedAt` is 
 that, and none is configured yet. GitHub allows three pinned issues; a fourth failing workflow
 is opened and notified but not pinned.
 
+**Revised (2026-12-23), only main speaks for main.** "The next success closes it" did not say
+which run. `scanner-diff` is dispatched on branches to try a change against the floors, about
+forty times in two weeks, and its issue has one title. A green run on a re-band branch, which
+carried its own ceilings, closed #507 while `main` was still red; a red run on a documentation
+branch opened #479 about a `main` that was fine. The `scanner-diff` alert job now runs only
+for `refs/heads/main`, and `internal/ciguard` holds that condition. The other four alert jobs
+are unchanged: their workflows run on `main` or on a tag.
+
 ### D139 — A scan warns when its database was built more than seven days ago
 
 **Decision.** After the `--db-max-age` and `--db-max-rating-age` gates and before matching,
