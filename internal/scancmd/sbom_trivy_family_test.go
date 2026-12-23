@@ -22,6 +22,9 @@ var trivyFamilyRows = []struct {
 	{"alma", "9.9", "alma-9.9", "almalinux", "9.9", "AlmaLinux:9"},
 	{"oracle", "9.9", "oracle-9.9", "ol", "9.9", "Oracle Linux:9"},
 	{"amazon", "2023.12.20261217 (Amazon Linux)", "amazon-2023.12.20261217%20%28Amazon%20Linux%29", "amzn", "2023", "Amazon Linux:2023"},
+	// The images before 2023.4 (2023.0.20230315.0 and 2023.3.20240108.0).
+	{"amazon", "2023 (Amazon Linux)", "amazon-2023%20%28Amazon%20Linux%29", "amzn", "2023", "Amazon Linux:2023"},
+	{"amazon", "2023 (AMAZON linux)", "amazon-2023%20%28AMAZON%20linux%29", "amzn", "2023", "Amazon Linux:2023"},
 	{"amazon", "2 (Karoo)", "amazon-2%20%28Karoo%29", "amzn", "2", "Amazon Linux:2"},
 	{"cbl-mariner", "2.0", "cbl-mariner-2.0", "mariner", "2.0", "Azure Linux:2"},
 	{"redhat", "8.10", "redhat-8.10", "rhel", "8.10", "Red Hat:8"},
@@ -66,6 +69,7 @@ func TestRun_TrivyFamilyNamesAreHeldToTheSameChecks(t *testing.T) {
 		qaRec{"TFAM-0002", "Oracle Linux:9", "gadget", "9.0-1"},
 		qaRec{"TFAM-0003", "Red Hat:9", "gadget", "9.0-1"},
 		qaRec{"TFAM-0004", "Amazon Linux:2023", "gadget", "9.0-1"},
+		qaRec{"TFAM-0007", "Amazon Linux:2", "gadget", "9.0-1"},
 		qaRec{"TFAM-0005", "Debian:12", "gadget", "9.0-1"},
 		qaRec{"TFAM-0006", "AlmaLinux:2", "gadget", "9.0-1"},
 	)
@@ -86,6 +90,10 @@ func TestRun_TrivyFamilyNamesAreHeldToTheSameChecks(t *testing.T) {
 		{"a family Trivy was not measured to write", "amazonlinux", "2023", "pkg:rpm/oracle/gadget@1.0-1?arch=x86_64&distro=oracle-9.9", "Oracle Linux:9", ""},
 		// A release text that was not measured names no release.
 		{"amazon, an unmeasured release", "amazon", "2023 (something else)", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
+		{"amazon, half of the dated release", "amazon", "2023.3 (Amazon Linux)", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
+		{"amazon, the generation alone, unkeyed", "amazon", "2022 (Amazon Linux)", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
+		{"amazon, the other generation's words", "amazon", "2023 (Karoo)", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
+		{"amazon, words after it", "amazon", "2023 (Amazon Linux) x", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
 		{"amazon, an unkeyed generation", "amazon", "2022.0.20230118 (Amazon Linux)", "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "", ""},
 		{"a bare family qualifier", "os-image", "5.15", "pkg:rpm/alma/gadget@1.0-1?arch=x86_64&distro=alma-", "", ""},
 		// Amazon's release text is Amazon's alone.

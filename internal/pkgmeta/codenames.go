@@ -129,9 +129,11 @@ var producerFamilies = map[string]string{
 // amazonRelease is the release text Trivy writes for Amazon Linux, taken from
 // /etc/system-release and not from os-release: "2023.12.20261217 (Amazon
 // Linux)" where VERSION_ID is "2023", and "2 (Karoo)" where it is "2" (the
-// two images above). The two shapes measured and no other: any other text is
-// left as written and names no release.
-var amazonRelease = regexp.MustCompile(`(?i)^(?:(2023)\.[0-9]+\.[0-9]{8} \(Amazon Linux\)|(2) \(Karoo\))$`)
+// two images above); "2023 (Amazon Linux)" on the images before 2023.4
+// (measured 2026-12-23 on 2023.0.20230315.0 and 2023.3.20240108.0). The
+// shapes measured and no other: any other text is left as written and names
+// no release.
+var amazonRelease = regexp.MustCompile(`(?i)^(?:(2023)(?:\.[0-9]+\.[0-9]{8})? \(Amazon Linux\)|(2) \(Karoo\))$`)
 
 // OSReleaseSpelling is a producer's family word and release as os-release
 // spells them, ID and VERSION_ID (producerFamilies). Any other name, an
