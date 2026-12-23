@@ -235,7 +235,11 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 		catalogSubject(*doc.Metadata.Component, top, &target, &stats, own)
 	}
 	stats.SerialNumber = doc.SerialNumber
-	target.Components = componentGraph(doc)
+	graph, err := componentGraph(doc)
+	if err != nil {
+		return pkgmeta.Target{}, Stats{}, fmt.Errorf("read CycloneDX: %w", err)
+	}
+	target.Components = graph
 	return target, stats, nil
 }
 
@@ -246,8 +250,9 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 // component no edge reaches is a root of its own -- CycloneDX does not make
 // bom.components children of the subject, and reading it so would place
 // every library inside whatever application the document is about. nil when
-// the document states no relationship at all.
-func componentGraph(doc bom) *pkgmeta.ComponentGraph {
+// the document states no relationship at all. An error when repeated
+// references would expand it past pkgmeta.MaxRepeatedRefEdges.
+func componentGraph(doc bom) (*pkgmeta.ComponentGraph, error) {
 	g := pkgmeta.NewComponentGraph()
 	var walk func(c component) int
 	walk = func(c component) int {
@@ -276,17 +281,15 @@ func componentGraph(doc bom) *pkgmeta.ComponentGraph {
 			if on == "" {
 				continue
 			}
-			for _, child := range g.Ref(on) {
-				for _, parent := range from {
-					g.Link(parent, child)
-				}
+			if err := g.LinkAll(from, g.Ref(on)); err != nil {
+				return nil, err
 			}
 		}
 	}
 	if g.Edges() == 0 {
-		return nil
+		return nil, nil
 	}
-	return g
+	return g, nil
 }
 
 // catalogSubject reads metadata.component after bom.components (QA

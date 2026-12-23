@@ -1,5 +1,7 @@
 package pkgmeta
 
+import "fmt"
+
 // ComponentGraph is an SBOM's own statement of which component is part of,
 // or depends on, which (QA 2026-12-03 K2, D124 revised): CycloneDX nesting
 // (components[].components) and dependencies[] (ref -> dependsOn), or SPDX
@@ -23,7 +25,22 @@ type ComponentGraph struct {
 	children [][]int
 	parents  [][]int
 	byRef    map[string][]int
+	// repeated is how many edges LinkAll has added, or been asked to add,
+	// beyond one per relationship; MaxRepeatedRefEdges bounds it.
+	repeated int64
 }
+
+// MaxRepeatedRefEdges bounds the edges repeated references add to one
+// document's graph beyond the one each stated relationship is. A reference
+// names every node that carries it (Add), so one relationship between two
+// repeated references is the product of the two counts: 1,000 components
+// sharing one bom-ref and a single dependency entry, 85 KB of input, were
+// 999,000 edges and 21 MB, and the cost grows with the square of the input
+// (review 2026-12-23). A bom-ref and an SPDXID are unique in a valid
+// document, where the sum is 0 at any size, so the number only has to stop
+// the square while leaving a sloppy generator room: 1,048,576 edges is tens
+// of megabytes. A variable so that a test can lower it.
+var MaxRepeatedRefEdges int64 = 1 << 20
 
 // ComponentNode is one component the document lists, by every identifier a
 // VEX product may name it with: its document-local reference (CycloneDX
@@ -72,6 +89,24 @@ func (g *ComponentGraph) Link(parent, child int) {
 	}
 	g.children[parent] = append(g.children[parent], child)
 	g.parents[child] = append(g.parents[child], parent)
+}
+
+// LinkAll records one stated relationship: every node in parents contains or
+// depends on every node in children, the nodes two references name (Ref). It
+// refuses, before allocating an edge, a relationship that would take the
+// document past MaxRepeatedRefEdges.
+func (g *ComponentGraph) LinkAll(parents, children []int) error {
+	g.repeated += int64(len(parents))*int64(len(children)) - 1
+	if g.repeated > MaxRepeatedRefEdges {
+		return fmt.Errorf("the document's component references are repeated: following its relationships would add %d edges or more beyond the ones it states, and the limit is %d; the document was not read",
+			g.repeated, MaxRepeatedRefEdges)
+	}
+	for _, c := range children {
+		for _, p := range parents {
+			g.Link(p, c)
+		}
+	}
+	return nil
 }
 
 // Len is the number of nodes.

@@ -125,7 +125,11 @@ func Parse(r io.Reader) (pkgmeta.Target, cyclonedx.Stats, error) {
 		catalogPackage(p, srcOf[p.SPDXID], &target, &stats)
 	}
 	stats.DocumentNamespace = doc.DocumentNamespace
-	target.Components = componentGraph(doc)
+	graph, err := componentGraph(doc)
+	if err != nil {
+		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read SPDX: %w", err)
+	}
+	target.Components = graph
 	return target, stats, nil
 }
 
@@ -139,8 +143,9 @@ func Parse(r io.Reader) (pkgmeta.Target, cyclonedx.Stats, error) {
 // product a package belongs to and is not read. An element the document
 // does not list (an external DocumentRef-...) is kept as a reference-only
 // node, so a path through it still counts; NOASSERTION and NONE name
-// nothing. nil when no relationship of these kinds is stated.
-func componentGraph(doc document) *pkgmeta.ComponentGraph {
+// nothing. nil when no relationship of these kinds is stated, and an error
+// when repeated SPDXIDs would expand it past pkgmeta.MaxRepeatedRefEdges.
+func componentGraph(doc document) (*pkgmeta.ComponentGraph, error) {
 	g := pkgmeta.NewComponentGraph()
 	if doc.SPDXID != "" {
 		g.Add(pkgmeta.ComponentNode{Ref: doc.SPDXID})
@@ -154,33 +159,38 @@ func componentGraph(doc document) *pkgmeta.ComponentGraph {
 		}
 		g.Add(n)
 	}
-	link := func(parent, child string) {
+	link := func(parent, child string) error {
 		for _, id := range []string{parent, child} {
 			if id == "" || id == "NOASSERTION" || id == "NONE" {
-				return
+				return nil
 			}
 		}
-		for _, c := range g.Ref(child) {
-			for _, p := range g.Ref(parent) {
-				g.Link(p, c)
-			}
-		}
+		// The child first: an element the document does not list becomes a
+		// node here, and the order decides its number.
+		children := g.Ref(child)
+		return g.LinkAll(g.Ref(parent), children)
 	}
 	for _, d := range doc.DocumentDescribes {
-		link(doc.SPDXID, d)
+		if err := link(doc.SPDXID, d); err != nil {
+			return nil, err
+		}
 	}
 	for _, r := range doc.Relationships {
+		var err error
 		switch typ := r.RelationshipType; {
 		case typ == "CONTAINS" || typ == "DEPENDS_ON" || typ == "DESCRIBES":
-			link(r.SPDXElementID, r.RelatedSPDXElement)
+			err = link(r.SPDXElementID, r.RelatedSPDXElement)
 		case typ == "CONTAINED_BY" || typ == "DESCRIBED_BY" || strings.HasSuffix(typ, "DEPENDENCY_OF"):
-			link(r.RelatedSPDXElement, r.SPDXElementID)
+			err = link(r.RelatedSPDXElement, r.SPDXElementID)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	if g.Edges() == 0 {
-		return nil
+		return nil, nil
 	}
-	return g
+	return g, nil
 }
 
 // describedPackageIDs returns every SPDXID the document's own DESCRIBES
