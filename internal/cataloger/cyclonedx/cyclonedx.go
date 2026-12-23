@@ -1511,9 +1511,23 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	// the binary name only: the D8 false negative, silent and counted as
 	// evaluated. Trivy's statement fills in only where the purl named no
 	// source -- a document carrying both spellings keeps the purl's.
-	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk") {
+	//
+	// rpm was left out until 2026-12-23: on a real `trivy vm` document of
+	// Rocky 9 all 421 rpm packages state SrcName and none was read, so a
+	// subpackage was looked up under its own name alone (openssl-libs
+	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). Trivy
+	// states the source's epoch itself, so the version is taken as written
+	// and D153's pass, which infers an epoch from the other listings, is
+	// not asked (it reads Upstream, which stays empty) -- except on the
+	// keys whose fixed versions carry no epoch, where D153 drops it.
+	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk" || p.Type == "rpm") {
 		var conflict string
 		pkg.Source, conflict = trivySource(c, p.Type)
+		if pkg.Source != nil && p.Type == "rpm" && pkgmeta.EpochlessRPMFeed(pkg.Ecosystem) {
+			if i := strings.IndexByte(pkg.Source.Version, ':'); i >= 0 {
+				pkg.Source.Version = pkg.Source.Version[i+1:]
+			}
+		}
 		if conflict != "" {
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
 		}
@@ -1610,7 +1624,7 @@ func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conf
 	if name == "" {
 		return nil, conflict
 	}
-	if purlType != "deb" {
+	if purlType == "apk" {
 		return &pkgmeta.SourcePackage{Name: name}, ""
 	}
 	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion")

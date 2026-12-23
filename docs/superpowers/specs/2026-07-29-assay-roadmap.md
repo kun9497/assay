@@ -3684,6 +3684,17 @@ name alone for apk, as D84 does. The purl's own statement is never overridden. H
 an epoch-bearing source clears an epoch-less fix, and the apk join. Trivy's SPDX output and
 generators that state no source at all are a recorded gap (`docs/deferred-decisions.md`).
 
+**Revised (2026-12-23), rpm.** "For deb and apk" left rpm out with no reason recorded, and the
+same properties are on every rpm Trivy lists: on a real `trivy vm` document of Rocky 9, 421 of
+421 rpm packages state `SrcName` (221 a name other than their own) and none was read. A
+subpackage was looked up under its own name alone: `openssl-libs` 3.0.7-24.el9 under Rocky 9
+showed 2 of the 12 findings its source has, counted evaluated. rpm is now read the same way.
+The version is Trivy's own `[epoch:]version-release`; D153's pass, which infers a source epoch
+from the other listings, is not asked, because Trivy states the epoch (`Upstream` stays
+empty). On the keys whose fixed versions carry no epoch (Azure Linux, Photon) the epoch is
+dropped, as D153 drops it. Held through `Run` on a Rocky document: below and at the fix, the
+purl's `upstream` kept, the stated epoch, and no epoch on an Azure Linux key.
+
 **Narrowed (2026-12-16, D202).** The OS component wins a disagreement only within one
 distribution family or a pair D202's relation lists (a Rocky purl under RHEL still keys
 `Red Hat:9`); a qualifier naming another covered distribution is now not evaluated. That
