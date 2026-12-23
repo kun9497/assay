@@ -959,14 +959,14 @@ func normaliseEntry(name string) string {
 // errors.Is still recognises it after each caller's "read layer <diff id>"
 // wrapping names where the walk was.
 //
-// A single entry is not interrupted part-way. A wanted one is bounded in
-// size by MaxFileBytes; an unwanted one is skipped by tar.Reader.Next, which
-// reads through it before the next check runs, so a docker-archive or
-// oci-dir layer holding one enormous entry delays an expired context by
-// however long that entry takes to decompress. A registry layer does not
-// have that gap: its blob is fetched on a request carrying the same context,
-// so the read itself fails once the context is done, and a pass over the
-// held copy of it (D186) checks the same context on every read.
+// It is checked inside an entry too, on both sides of the tar reader. The
+// layer's own bytes, which Next reads through to pass over an entry nobody
+// wants, come through a ctxReader; and so does what visit reads of an entry.
+// The second is not the first again: for a GNU sparse entry the tar reader
+// makes up the holes without touching the layer, and a visitor that streams
+// a file of any size (Digest) read 2^62 zeros out of a 3,072-byte layer with
+// no check at all. A visitor's reader need not return the context's error:
+// the check before the next entry does.
 func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Header, r io.Reader) error) error {
 	rc, err := l.Open()
 	if err != nil {
@@ -974,7 +974,8 @@ func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Head
 	}
 	defer rc.Close()
 
-	tr := tar.NewReader(rc)
+	tr := tar.NewReader(&ctxReader{ctx: ctx, r: rc})
+	entry := &ctxReader{ctx: ctx, r: tr}
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -992,7 +993,7 @@ func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Head
 		// Directory entries are visited too: a directory at a wanted path, or
 		// at a file's place in a lower layer, shadows that file (A10). Every
 		// visitor reads only TypeReg entries as file content.
-		if err := visit(normaliseEntry(h.Name), h, tr); err != nil {
+		if err := visit(normaliseEntry(h.Name), h, entry); err != nil {
 			return err
 		}
 	}
