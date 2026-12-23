@@ -170,6 +170,17 @@ genuinely disagree. A shared `compareVersions` is the specific bug this design a
 sometimes malformed, and silently treating an unparseable version as "not vulnerable" is a
 miss. Errors surface as skipped packages with a count, never as clean results.
 
+**Revised (2026-12-23), an order is not a match.** PEP 440 orders `2.0.0+cu118` above `2.0.0`.
+The range evaluator used that order where a record INCLUDES a version -- a listed version, a
+`last_affected`, a window of one version -- so a locally labelled build of an affected release
+(PyTorch's CUDA wheels) was "not listed" and "above the last affected version": not affected,
+no error, nothing counted. PEP 440's matching rule ignores a candidate's local label when the
+specifier is a public version, and `packaging` does the same for `<=`. The evaluator now takes
+the label off the installed version for those three comparisons when the bound has none
+(`inclusiveOperand`, PEP 440 only). `Compare` is unchanged: an exclusive `fixed` bound and the
+event sort rest on the order, and `2.0.0+cu118` is still fixed by `2.0.0`. How many PyPI
+records this reaches was not measured.
+
 ### D10 — `Finding` carries `Evidence`
 
 Explainability is goal #1. If evidence is not in the type it ends up in log lines, which
@@ -4579,6 +4590,19 @@ keeps the old answer (counted, not evaluated, now with its reason named), and a 
 does not parse is still unread. No JSON report field changed. Requiring the directory on disk
 means a lockfile scanned without its checkout keeps the incomplete answer: the strict gate
 passes only on what the scan could see.
+
+**Revised (2026-12-23), a key under a registry host.** The key grammar above assumed a leading
+`/` before the name. pnpm up to lockfile version 6 writes `registry.npmjs.org/lodash/4.17.20`
+(no leading `/`) for a package resolved from another registry than the project's own, and its
+own dep-path parser drops the host. Read as written, the host stayed in the name: lodash
+4.17.20 was cataloged as `registry.npmjs.org/lodash`, counted evaluated and matched by nothing.
+The key alone cannot tell this from a URL dependency, whose key has the same three parts, so
+the entry's own `name:` decides: the key must be a host (a first part holding `.` or `:` and
+no `@`), that name, and the version, and a `version:` the entry states must be the key's. An
+entry that would be cataloged under a name no registry can hold (`a/b`, a host left in it) is
+a counted skip instead. That pnpm writes `name:` on every such entry is from its source as
+remembered, not from a lockfile measured here; an entry without one is the counted skip, so a
+wrong memory costs an exit 2, not a miss.
 
 ### D104 — OpenVEX input: a producer's exoneration, applied with assay's discipline
 
