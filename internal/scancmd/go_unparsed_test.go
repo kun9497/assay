@@ -253,3 +253,29 @@ func TestRun_AnUnreadablePointerHeaderInABinDirectory(t *testing.T) {
 		t.Errorf("exit = %d, unread = %+v; want 2 and %q\n%s", code, doc.Unread, want, stderr)
 	}
 }
+
+// Which reader has a bin directory's file does not depend on its name: a
+// binary built before Go 1.18 is read whole there, under an archive's name
+// as under any other, and from the stream it cannot be.
+func TestRun_APointerHeaderBinaryNamedAsAnArchive(t *testing.T) {
+	bin, err := os.ReadFile(buildLinuxBBoltBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := pointerHeaderBinary(t, bin)
+	for _, tc := range []struct {
+		name   string
+		unread int
+	}{{"usr/bin/old-server.jar", 0}, {"srv/old-server.jar", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, doc, stderr := scanD183(t, Options{}, append(alpineLayer(), probeLayerEntry{name: tc.name, body: old, mode: 0o755}))
+			bbolt := false
+			for _, f := range doc.Findings {
+				bbolt = bbolt || f.Package.Name == "go.etcd.io/bbolt"
+			}
+			if len(doc.Unread) != tc.unread || bbolt != (tc.unread == 0) {
+				t.Errorf("unread = %+v, bbolt found %v; want %d unread\n%s", doc.Unread, bbolt, tc.unread, stderr)
+			}
+		})
+	}
+}
