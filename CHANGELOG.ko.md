@@ -531,6 +531,10 @@
   될 수 있습니다.** 충돌 표식마다 그 앞의 gem 목록이 끝났습니다. finding 62개짜리 lockfile에 충돌이 든
   것이 0개, exit 0으로 스캔되었습니다. 이제 Bundler 자신이 거부하듯, 표식의 줄과 함께 파일을 읽지
   않음으로 나열합니다.
+- 위쪽 레이어가 링크로 바꾼 이미지 디렉터리는 더 이상 아래 레이어에서 읽지 않습니다(D54 개정).
+  dpkg의 `status.d`와 journal, pacman의 데이터베이스, Bitnami의 marker를 오래된 사본으로 읽고
+  있었습니다. pacman 데이터베이스가 링크 뒤로 옮겨진 이미지는 옛 인벤토리로 스캔되어 exit 0이었고,
+  이제 exit 2로 끝납니다. 그런 링크 뒤에 있는 것은 여전히 읽지 않습니다.
 - 디렉터리 스캔이 `gems.locked`와 `packages.<project>.lock.json`을 읽습니다. Bundler와 NuGet이 자기
   lockfile에 붙이는 다른 이름입니다(D69 개정). 둘 다 찾지 않고 있었습니다.
 - **`pom.properties`가 해석되지 않은 Maven 표현식을 담은 Java 아카이브는 패키지를 이름 대지

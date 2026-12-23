@@ -570,6 +570,11 @@ All notable changes to this project are documented here. The format follows
   `--fail-on-incomplete` can newly exit 2.** Each conflict marker ended the list of gems
   before it: a conflicted lockfile of 62 findings scanned as 0, exit 0. The file is now
   listed unread with the marker's line, as Bundler itself refuses it.
+- An image directory that an upper layer replaced by a link is no longer read from the layers
+  below (D54 revised). dpkg's `status.d` and journal, pacman's database and Bitnami's markers
+  had been read as a stale copy: an image whose pacman database moved behind a link scanned as
+  its old inventory, exit 0, and now ends with exit 2. What is behind such a link is still not
+  read.
 - A directory scan reads `gems.locked` and `packages.<project>.lock.json`, the other names
   Bundler and NuGet give their lockfiles (D69 revised). Neither was looked for.
 - **A Java archive whose `pom.properties` holds an unresolved Maven expression names no

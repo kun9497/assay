@@ -2850,12 +2850,19 @@ and nothing compares it with Bodhi; it missed Fedora 45 until QA 2026-11-20. Che
 (F43 does on 2026-12-02). Revisit: read the current releases from Bodhi at build time if the list
 is missed again.
 
-**A dpkg `status.d` reached only through a link is not looked for.** The directory is found
-where a layer spells `var/lib/dpkg/status.d/`. One that is itself a symlink, or that sits
-under a `var/lib/dpkg` that is one, is neither read nor reported, although the `status` file
-beside it is resolved through links. No image measured has that shape (distroless images
-carry a real directory), and a link at or above it has no end of forms. Revisit: if a
-published image keeps its `status.d` behind a link.
+**A directory collected by name is not followed through a link.** dpkg's `status.d` and
+journal, pacman's local database and Bitnami's marker directories are collected where a layer
+spells them. Where an upper layer replaced such a directory, or one above it, by a link, the
+layers below are no longer read from (D54 revised 2026-12-23: the scan had read the stale
+copy), and what is behind the link is not collected, although a single file such as `status`
+is resolved through links. What the scan then says differs. A pacman image ends with `no
+supported package database found`, exit 2. A `status.d` behind a link is neither read nor
+reported; Bitnami's packages are not found and the scope says `none`; a journal behind a link
+is not applied. Those three say nothing. A link inside the collected directory, as when one
+package's directory of pacman's database is replaced by a link, still leaves the lower
+layer's files of that name read. No image measured has these shapes (distroless images carry
+a real directory), and a link at or above a directory has no end of forms. Revisit: if a
+published image keeps one of these directories behind a link.
 
 **A layer that writes the apk database through a directory link's name leaves two copies by
 name.** A layer's entry is read under the name it was written by. Where a base layer has `lib`

@@ -2419,6 +2419,17 @@ holds no package, and it is reported not read where both hold packages (D170, re
 this date). Beside a `status` file, the pass that collects it runs only when the first pass
 saw an entry beneath it.
 
+A directory collected by name (this one, dpkg's journal, pacman's local database, Bitnami's
+markers) that an upper layer replaced by a link, at the directory itself or above it, is no
+longer collected from the layers below. The merged filesystem does not hold those files, and
+they had been read as a stale database: an image whose pacman database moved behind a link
+scanned as its old inventory, exit 0, and a stale `status.d` under a linked `var/lib/dpkg` was
+listed as a second database once D170 compared the two (third review round of the same day).
+An entry that is not a directory hides what lies beneath its name in the layers below, as a
+whiteout does; the layer's own entries on either side of it stand; a directory written there
+again in a higher layer holds only what is written from there up. What is behind the link is
+not collected (deferred-decisions, Known hazards).
+
 ### D55 — SARIF puts the skips where the consumer will see them, not only where the spec says
 
 **Decision.** `--output sarif` writes SARIF 2.1.0. Packages that could not be evaluated are
