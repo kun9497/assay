@@ -170,6 +170,17 @@ genuinely disagree. A shared `compareVersions` is the specific bug this design a
 sometimes malformed, and silently treating an unparseable version as "not vulnerable" is a
 miss. Errors surface as skipped packages with a count, never as clean results.
 
+**Revised (2026-12-23), an order is not a match.** PEP 440 orders `2.0.0+cu118` above `2.0.0`.
+The range evaluator used that order where a record INCLUDES a version -- a listed version, a
+`last_affected`, a window of one version -- so a locally labelled build of an affected release
+(PyTorch's CUDA wheels) was "not listed" and "above the last affected version": not affected,
+no error, nothing counted. PEP 440's matching rule ignores a candidate's local label when the
+specifier is a public version, and `packaging` does the same for `<=`. The evaluator now takes
+the label off the installed version for those three comparisons when the bound has none
+(`inclusiveOperand`, PEP 440 only). `Compare` is unchanged: an exclusive `fixed` bound and the
+event sort rest on the order, and `2.0.0+cu118` is still fixed by `2.0.0`. How many PyPI
+records this reaches was not measured.
+
 ### D10 — `Finding` carries `Evidence`
 
 Explainability is goal #1. If evidence is not in the type it ends up in log lines, which
