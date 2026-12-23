@@ -113,7 +113,7 @@ func probeDB(t *testing.T) string {
 // the probe sniffs for ELF, and a binary built for this test host would be
 // PE on Windows or Mach-O on macOS -- which is also the shape the probe is
 // for, since images hold Linux binaries whatever builds them.
-func buildLinuxBBoltBinary(t *testing.T) string {
+func buildLinuxBBoltBinary(t *testing.T, flags ...string) string {
 	t.Helper()
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("go is not on PATH; this test needs a toolchain to build its fixture")
@@ -131,7 +131,7 @@ func buildLinuxBBoltBinary(t *testing.T) string {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "tool")
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, ".")
+	cmd := exec.Command("go", append(append([]string{"build", "-buildvcs=false", "-o", bin}, flags...), ".")...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOFLAGS=-mod=mod", "GOPROXY=off", "GOSUMDB=off", "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()

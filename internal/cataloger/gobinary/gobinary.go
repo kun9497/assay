@@ -6,6 +6,7 @@ package gobinary
 import (
 	"bytes"
 	"debug/buildinfo"
+	"errors"
 	"fmt"
 	"os"
 
@@ -94,21 +95,33 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 // The error says which of two things happened. ErrNotGo: the file carries no
 // Go build info, and is no package. Any other: it does, and what is there
 // cannot be read, which the caller reports as a part of the image it did not
-// see. debug/buildinfo returns both without telling them apart.
+// see. debug/buildinfo returns both without telling them apart, and calls a
+// binary whose build info it cannot locate "not a Go executable" too: what
+// the search ReadStream makes finds in the same bytes is then the answer.
 func ParseBytes(data []byte, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
-	bi, err := buildinfo.Read(bytes.NewReader(data))
+	bi, err := readHeld(data)
 	if err != nil {
-		switch held, why := heldBuildInfo(data); {
-		case !held:
-			err = fmt.Errorf("%w (%v)", ErrNotGo, err)
-		case why != nil:
-			// A damaged length is "not a Go executable" to debug/buildinfo.
-			err = why
-		}
 		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read Go build info from %s: %w", path, err)
 	}
 	t, s := inventory(bi, path, ownMain)
 	return t, s, nil
+}
+
+// readHeld reads the build info of a binary held whole: debug/buildinfo's
+// answer, and heldBuildInfo's when that has none.
+func readHeld(data []byte) (*buildinfo.BuildInfo, error) {
+	bi, err := buildinfo.Read(bytes.NewReader(data))
+	if err == nil {
+		return bi, nil
+	}
+	vers, mod, why := heldBuildInfo(data)
+	if errors.Is(why, ErrNotGo) {
+		return nil, fmt.Errorf("%w (%v)", ErrNotGo, err)
+	}
+	if why != nil {
+		return nil, why
+	}
+	return infoOf(vers, mod)
 }
 
 // inventory is Parse's and ParseBytes's shared body: one rule for what a

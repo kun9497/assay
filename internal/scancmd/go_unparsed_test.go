@@ -182,3 +182,74 @@ func TestRun_AnOwnedBinaryWhoseBuildInfoDoesNotParse(t *testing.T) {
 		})
 	}
 }
+
+// withoutSections returns bin with its section header table gone, as sstrip
+// leaves a binary. In a position-independent one debug/buildinfo then looks
+// for the build info in the wrong segment and says "not a Go executable".
+func withoutSections(t *testing.T, bin []byte) []byte {
+	t.Helper()
+	b := append([]byte(nil), bin...)
+	binary.LittleEndian.PutUint64(b[0x28:], 0) // e_shoff
+	binary.LittleEndian.PutUint16(b[0x3c:], 0) // e_shnum
+	binary.LittleEndian.PutUint16(b[0x3e:], 0) // e_shstrndx
+	if _, err := buildinfo.Read(bytes.NewReader(b)); err == nil {
+		t.Fatal("debug/buildinfo reads the fixture, so it shows nothing")
+	}
+	return b
+}
+
+// Review of the change above: a Go binary whose build info is intact, but
+// which debug/buildinfo cannot locate, was listed unread in a bin directory
+// and read in full anywhere else. One file is one answer.
+func TestRun_AGoBinaryDebugBuildinfoCannotLocateIsReadInABinDirectory(t *testing.T) {
+	bin, err := os.ReadFile(buildLinuxBBoltBinary(t, "-buildmode=pie"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped := withoutSections(t, bin)
+	for _, name := range []string{"srv/stripped", "usr/bin/stripped", "usr/bin/stripped.jar"} {
+		t.Run(name, func(t *testing.T) {
+			_, doc, stderr := scanD183(t, Options{}, append(alpineLayer(), probeLayerEntry{name: name, body: stripped, mode: 0o755}))
+			if len(doc.Unread) != 0 || doc.goState() != "read" {
+				t.Errorf("unread = %+v, Go scope = %q; want none and read", doc.Unread, doc.goState())
+			}
+			bbolt := 0
+			for _, f := range doc.Findings {
+				if f.Package.Name == "go.etcd.io/bbolt" {
+					bbolt++
+				}
+			}
+			if bbolt == 0 {
+				t.Errorf("no finding on the linked module:\n%s", stderr)
+			}
+			// D183: its unversioned main module is counted and named.
+			if u := doc.goUnversioned(); len(u) != 1 || u[0] != name+" (example.test/probed)" || doc.Summary.TargetIncomplete != 1 {
+				t.Errorf("unversioned = %v, targetIncomplete = %d; want the main module, 1", u, doc.Summary.TargetIncomplete)
+			}
+		})
+	}
+
+	// Located by the search and still not parsed: unread, for that reason.
+	code, doc, stderr := scanD183(t, Options{FailOnIncomplete: true},
+		append(alpineLayer(), probeLayerEntry{name: "usr/bin/both", body: withoutSections(t, damagedModuleText(t, bin)), mode: 0o755}))
+	if code != 2 || len(doc.Unread) != 1 || !strings.HasSuffix(doc.Unread[0].Reason, "line 3: expected 2 or 3 columns; got 1") {
+		t.Errorf("exit = %d, unread = %+v; want 2 and the parser's reason\n%s", code, doc.Unread, stderr)
+	}
+}
+
+// A file held whole is not described as a stream. The inline flag is cleared
+// on a current binary, so the header is read as one written before Go 1.18
+// and its pointers lead nowhere.
+func TestRun_AnUnreadablePointerHeaderInABinDirectory(t *testing.T) {
+	bin, err := os.ReadFile(buildLinuxBBoltBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin[bytes.Index(bin, []byte(" Go buildinf:"))-1+15] &^= 0x2
+	code, doc, stderr := scanD183(t, Options{FailOnIncomplete: true},
+		append(alpineLayer(), probeLayerEntry{name: "usr/bin/pointers", body: bin, mode: 0o755}))
+	const want = "executable whose Go build info could not be read: it is in the form used before Go 1.18, and the strings it points to could not be read"
+	if code != 2 || len(doc.Unread) != 1 || doc.Unread[0].Path != "usr/bin/pointers" || doc.Unread[0].Reason != want {
+		t.Errorf("exit = %d, unread = %+v; want 2 and %q\n%s", code, doc.Unread, want, stderr)
+	}
+}
