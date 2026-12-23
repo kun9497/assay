@@ -74,6 +74,17 @@ func TestRun_AWaiverOfOneCVEDoesNotTakeAJoinedRecordsSiblings(t *testing.T) {
 	// again among the CVEs it relates to: D171 takes that CVE out of the
 	// record's bundle, so it stays a name of the record.
 	ownAndRelated := advisory.Advisory{ID: "ERR-2031-75", Database: "GO", Aliases: []string{cve1}, Related: []string{cve1, cve2}, Severity: crit}
+	// OSV writes the CVEs of an AlmaLinux or Rocky Linux errata in `upstream`
+	// (AlmaLinux repeats them in `related`). Read as names of the record's
+	// own, a waiver of one of them named the errata and took the others with
+	// it: in the published database a rule for CVE-2022-4203 suppressed
+	// ALSA-2023:0946 and the seven other CVEs it fixes (review of 2026-12-23,
+	// third round). One CVE in upstream is still the record's own.
+	errataUp := advisory.Advisory{ID: "ALSA-2031:7106", Database: "ALSA", Upstream: []string{cve1, cve2}, Severity: crit}
+	errataUpRel := advisory.Advisory{ID: "ALSA-2031:7107", Database: "ALSA", Upstream: []string{cve1, cve2}, Related: []string{cve1, cve2}, Severity: crit}
+	oneUp := advisory.Advisory{ID: "RLSA-2031:7108", Database: "RLSA", Upstream: []string{cve1}, Severity: crit}
+	aliasAndUp := advisory.Advisory{ID: "ERR-2031-76", Database: "GO", Aliases: []string{cve1}, Upstream: []string{cve2}, Severity: crit}
+	upOther := advisory.Advisory{ID: "ERR-2031-77", Database: "GO", Upstream: []string{cve1, cve2, "RHSA-2031:7"}, Severity: crit}
 	oneShared := advisory.Advisory{ID: one.ID, Database: "GHSA", Aliases: []string{cve1, "SHARED-2031-7"}, Severity: low}
 	twoShared := advisory.Advisory{ID: two.ID, Database: "GHSA", Aliases: []string{cve2, "SHARED-2031-7"}, Severity: crit}
 	sbom := writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"example.com/m","version":"v1.0.0","purl":"`+purl+`"}]}`)
@@ -100,6 +111,19 @@ func TestRun_AWaiverOfOneCVEDoesNotTakeAJoinedRecordsSiblings(t *testing.T) {
 		{"a joined record whose CVE nothing bundles, by its id", []advisory.Advisory{groupNamed, apart}, []string{apart.ID}, 0, "", 0},
 		{"that CVE itself", []advisory.Advisory{groupNamed, apart}, []string{"CVE-2031-7109"}, 0, "", 0},
 		{"and a bundled CVE of that finding", []advisory.Advisory{groupNamed, apart}, []string{cve2}, 1, cve2, 1},
+		{"an errata whose CVEs are in upstream", []advisory.Advisory{errataUp}, []string{cve1}, 1, cve1, 1},
+		{"the same, its CVEs in related as well", []advisory.Advisory{errataUpRel}, []string{cve2}, 1, cve2, 1},
+		{"every CVE of that errata waived", []advisory.Advisory{errataUp}, []string{cve1, cve2}, 0, "", 0},
+		{"that errata named by its own id", []advisory.Advisory{errataUp}, []string{errataUp.ID}, 0, "", 0},
+		// Upstream is "derived from", not identity, so the errata and the
+		// record that is one of its CVEs are two findings: the CVE's waiver
+		// suppresses the one and waives that CVE on the other, and the
+		// record's own id is no name the errata's finding knows.
+		{"that errata beside the record that is one of its CVEs, by the CVE", []advisory.Advisory{errataUp, one}, []string{cve1}, 1, cve1, 1},
+		{"and by that record's own id", []advisory.Advisory{errataUp, one}, []string{one.ID}, 1, "", 1},
+		{"one CVE aliased and another in upstream are two", []advisory.Advisory{aliasAndUp}, []string{cve1}, 1, cve1, 1},
+		{"a name in upstream that is no CVE stays the record's", []advisory.Advisory{upOther}, []string{"RHSA-2031:7"}, 0, "", 0},
+		{"an errata with one CVE in upstream is that CVE", []advisory.Advisory{oneUp}, []string{cve1}, 0, "", 0},
 		// Controls: what was right before and must stay.
 		{"the group alone (K1)", []advisory.Advisory{group}, []string{cve1}, 1, cve1, 1},
 		{"the group named by its own id", []advisory.Advisory{one, two, group}, []string{group.ID}, 0, "", 0},

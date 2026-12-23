@@ -139,18 +139,24 @@ func foldRollups(fs []Finding) []Finding {
 // CVE of its group as an alias, and one Medium CVE's waiver had suppressed
 // the group, its High sibling included. Its CVE aliases are read as the CVEs
 // it bundles; one CVE aliased alone is still the record's own name.
+//
+// The same holds where the CVEs are in `upstream`, which is where OSV writes
+// the CVEs of an AlmaLinux or Rocky Linux errata (D3). Counted as the
+// record's own names, they left the errata bundling nothing: a rule for
+// CVE-2022-4203 suppressed ALSA-2023:0946 and the seven other CVEs it fixes
+// (review of 2026-12-23, third round; 3,232 ALSA and 2,870 RLSA records of
+// the published database name two CVEs or more). The CVEs of a record that
+// names more than one, in its aliases and its upstream together, are the
+// CVEs it bundles.
 func selfOf(a advisory.Advisory) []string {
 	if isRollup(a.ID) {
 		return append([]string{a.ID}, a.Aliases...)
 	}
-	if bundlesAliases(a) {
-		out := []string{a.ID}
-		for _, id := range a.Aliases {
-			if cveOf(id) == "" {
-				out = append(out, id)
-			}
-		}
-		return append(out, a.Upstream...)
+	if bundlesCVEs(a) {
+		// Its CVEs are its bundle (relatedOf), and what is left of its names
+		// is no CVE, so nothing here is taken out of that bundle: the id
+		// stands for the rest.
+		return []string{a.ID}
 	}
 	return selfIDs(a)
 }
@@ -159,9 +165,9 @@ func relatedOf(a advisory.Advisory) []string {
 	if isRollup(a.ID) {
 		return append(a.Related[:len(a.Related):len(a.Related)], a.Upstream...)
 	}
-	if bundlesAliases(a) {
+	if bundlesCVEs(a) {
 		out := a.Related[:len(a.Related):len(a.Related)]
-		for _, id := range a.Aliases {
+		for _, id := range ownNames(a) {
 			if cveOf(id) != "" {
 				out = append(out, id)
 			}
@@ -169,6 +175,12 @@ func relatedOf(a advisory.Advisory) []string {
 		return out
 	}
 	return a.Related
+}
+
+// ownNames is a record's aliases and its upstream: the two fields in which a
+// record names what it is.
+func ownNames(a advisory.Advisory) []string {
+	return append(a.Aliases[:len(a.Aliases):len(a.Aliases)], a.Upstream...)
 }
 
 // bundleOf is the CVEs one record stands for without being any one of them:
@@ -192,7 +204,7 @@ func bundleOf(a advisory.Advisory) []string {
 // a record that is no notice and no alias bundle and whose own names hold
 // exactly one distinct CVE. A record naming none, or two, gives nothing.
 func soleCVE(a advisory.Advisory) (cve string, names []string) {
-	if isRollup(a.ID) || bundlesAliases(a) {
+	if isRollup(a.ID) || bundlesCVEs(a) {
 		return "", nil
 	}
 	for _, id := range selfIDs(a) {
@@ -241,14 +253,15 @@ func aliasMap(pairs []string) map[string]string {
 	return m
 }
 
-// bundlesAliases reports whether a is a record that is not a CVE and aliases
-// more than one distinct CVE.
-func bundlesAliases(a advisory.Advisory) bool {
+// bundlesCVEs reports whether a is a record that is not a CVE and names more
+// than one distinct CVE as what it is, in its aliases and its upstream
+// together.
+func bundlesCVEs(a advisory.Advisory) bool {
 	if cveOf(a.ID) != "" {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, id := range a.Aliases {
+	for _, id := range ownNames(a) {
 		if c := cveOf(id); c != "" {
 			seen[c] = true
 		}
