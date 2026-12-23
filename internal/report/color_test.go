@@ -187,3 +187,13 @@ func TestColumnByte(t *testing.T) {
 		}
 	}
 }
+
+// A row too short to have a SEVERITY cell is left as it is. Table never
+// writes one, so the guard is held here, directly.
+func TestColorizeSeverityColumn_AShortRowIsUntouched(t *testing.T) {
+	tbl := "PACKAGE  SEVERITY  ALIASES\nshort\npkg      high      -\n"
+	want := "PACKAGE  SEVERITY  ALIASES\nshort\npkg      " + ansiRed + "high" + ansiReset + "      -\n"
+	if got := colorizeSeverityColumn(tbl, []severity.Band{severity.Critical, severity.High}); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
