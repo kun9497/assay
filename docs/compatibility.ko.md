@@ -115,9 +115,9 @@
   귀속 없이 유지합니다. (QA 2026-12-04 H5, D27)
 - 스키마 27 (추가, 새 필드 없음): 이미지 스캔이 표준 site 디렉터리의 Python 배포본을 읽습니다(D178).
   그래서 `inventoryScope.applicationScope`가 `PyPI`를 `not-read` 대신 `read`나 `none`으로, `roots`와
-  함께 적고, `findings[]`에 `.dist-info/METADATA`나 `.egg-info` 경로에 있는 `pypi` 패키지가 나올 수
-  있습니다. OS 패키지가 설치한 배포본은 그 OS 패키지가 이미 목록에 있으므로 따로 싣지 않습니다. roots
-  밖의 가상 환경은 여전히 읽지 않습니다. (QA 2026-12-07)
+  함께 적고, `findings[]`에 `.dist-info/METADATA`나 `.egg-info` 경로(2026-12-23부터는 egg
+  디렉터리인 `.egg/EGG-INFO/PKG-INFO`도)에 있는 `pypi` 패키지가 나올 수 있습니다. OS
+  패키지가 설치한 배포본은 그 OS 패키지가 이미 목록에 있으므로 따로 싣지 않습니다. roots 밖의 가상 환경은 여전히 읽지 않습니다. (QA 2026-12-07)
 - 스키마 28 (추가): `assessmentScope[]` (D179). 인벤토리에 `Alpine:` 키의 패키지가 있는 대상은 레코드
   하나를 싣습니다. `distribution`(`Alpine`), `ecosystems`(그 키들, 정렬됨),
   `basis`(`distribution-recorded-fixes`), `supplementary`(`none`), 그리고 실행이 stderr에 찍는 문장인

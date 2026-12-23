@@ -34,6 +34,8 @@ variables only so a test can lower them (`internal/source/limits.go`).
 | Per file | **512 MiB** decompressed (`MaxFileBytes`) | every file read out of an image layer (`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); an SBOM target (`decodeSBOM` in `internal/scancmd/scancmd.go`); a jar archive's size on disk and each entry inflated from it (`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
 | Per scan | **2 GiB** (`MaxScanBytes`) | the sum of every file read across every layer pass of one image; separately, the sum of everything one jar archive inflates, nested archives included | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; for a jar, `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
 | Image config | **16 MiB** (`MaxConfigBytes`) | registry and OCI layout descriptors are checked before fetching. Docker archive config headers are checked before reading the body. A local layout read also stops at the first undeclared byte | exit 2 when the selected image's config exceeds the limit or its local size differs; an unreadable platform-less candidate may be skipped | D112, D119 |
+| Package file lists | **512 MiB** of paths per database (`MaxFileListBytes` in `internal/cataloger/rpmdb` and `internal/cataloger/apkdb`); and the records of one rpm database hold at most as many bytes as its file | the file lists read for `locations[].ownedBy` (D162) from an rpm or apk database; BerkeleyDB and SQLite records that share overflow pages | the database does not read: exit 2, or an `unread[]` entry where a second database holds the inventory | D112 |
+| Names in a layer | entry names up to **4,096** bytes, link targets up to **4,095** (`maxEntryName`, `maxLinkTarget`, `internal/source/walk.go`) — the longest path Linux opens and the longest target it follows | every entry of every layer; symlinks and hardlinks met while resolving a wanted path | not exit 2 by itself: a longer name is handed to no reader and all such entries are one `unread[]` record, `(entries with very long names)`; a longer target is not followed and the wanted path is listed unread | D112 |
 | Docker archive manifest | **100 MiB** (`maxArchiveManifestBytes`) | `manifest.json` header and bounded body read, including linked metadata. Captured manifest and config bytes are reused for later layer opens | exit 2 before an oversized body is read or decoded | D112 |
 | Local OCI metadata | **100 MiB per file** (`internal/source/layoutmetadata.go`) | root `index.json`, each image manifest and each nested index. Reads are bounded on the same open file; descriptor sizes and digests are checked against the bytes decoded | errors in required root/nested-index or selected-image metadata exit 2, including size, digest and repeated-descriptor conflicts. An unreadable platform-less image candidate may be skipped | D112, D119 |
 | Link hops | **40** links per wanted path (`maxSymlinks`, `internal/source/walk.go`) — Linux's `MAXSYMLINKS`; a cycle ends at its first repeat | symlinks and hardlinks met while resolving `/etc/os-release` and the package databases inside an image | not exit 2 by itself: the path is reported `not read: <path> (still a link after 40 symbolic links ...)` on stderr, in the JSON `unread[]` and as SARIF `assay/not-read`, and trips `--fail-on-incomplete` (either scope). It becomes exit 2 when the lost path was the package database, because the scan then finds none | D109, D130, audit 2026-10-22 |
@@ -57,10 +59,19 @@ directly, and a `dir:` target's lockfiles are read whole with `os.ReadFile` and 
 at all — a directory the operator points at is treated as theirs. A service that scans
 customer checkouts bounds that path with the process limits of section 6, not with a flag.
 
+**What `--timeout` cuts short, and what it does not.** Since 2026-12-23 a layer pass asks the
+context inside an entry as well, at least once per MiB read, so an entry that declares any
+size ends on time. An archive already held in memory is parsed to the end of its budget
+first (D112): measured, a nested jar that inflates to the 2 GiB budget ended at 27.9 s under
+a 500 ms deadline. And without the flag a crafted image can keep a scan working for minutes:
+a chain of links, each within the limits above, that builds a long path costs time that grows
+with the square of the path's length.
+
 **Layer passes multiply time, not memory.** Every lookup is a full pass over every layer,
 newest first (`resolvePass` in `internal/source/walk.go`), and every pass reads each layer to
 EOF so its diff id can be checked (D123). `Files` costs one pass plus one per link hop (at most
-41); the distroless `status.d` pass runs only when `/var/lib/dpkg/status` is absent; the
+41); the distroless `status.d` pass runs when `/var/lib/dpkg/status` is absent, and beside a
+`status` file only when the first pass saw an entry beneath `status.d` (D170); the
 pacman pass only when no apk, dpkg or rpm database was found; the two Bitnami passes
 (`FilesMatching` on `/opt/bitnami`, then `Files` for the legacy path) run on every image
 (`catalogFromImage` and `catalogBitnami` in `internal/scancmd/scancmd.go`), and so does the

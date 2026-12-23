@@ -33,6 +33,8 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 | 파일당 | **512 MiB** 압축 해제 기준 (`MaxFileBytes`) | 이미지 레이어에서 읽는 모든 파일(`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); SBOM 타깃(`internal/scancmd/scancmd.go`의 `decodeSBOM`); jar 아카이브의 디스크 크기와 거기서 풀리는 각 엔트리(`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
 | 스캔당 | **2 GiB** (`MaxScanBytes`) | 한 이미지의 모든 레이어 패스에 걸쳐 읽은 파일의 합; 별도로, jar 아카이브 하나가 중첩 아카이브까지 포함해 푸는 바이트의 합 | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; jar 는 `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
 | 이미지 config | **16 MiB** (`MaxConfigBytes`) | 레지스트리와 OCI 레이아웃은 blob 요청 전에 선언 크기를 검사합니다. Docker 아카이브는 본문 읽기 전에 config 헤더를 검사합니다. 로컬 레이아웃은 선언 크기를 한 바이트라도 넘으면 읽기를 중단합니다 | 선택한 이미지의 config가 한도를 넘거나 로컬 실제 크기가 다르면 exit 2. 플랫폼 정보가 없는 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |
+| 패키지 파일 목록 | 데이터베이스당 경로 **512 MiB** (`internal/cataloger/rpmdb`와 `internal/cataloger/apkdb`의 `MaxFileListBytes`); 그리고 rpm 데이터베이스 하나의 레코드들은 합쳐서 그 파일의 바이트 수까지만 담음 | rpm이나 apk 데이터베이스에서 `locations[].ownedBy`(D162)를 위해 읽는 파일 목록; 오버플로 페이지를 함께 쓰는 BerkeleyDB와 SQLite 레코드 | 데이터베이스가 읽히지 않음: exit 2, 두 번째 데이터베이스가 인벤토리를 담고 있으면 `unread[]` 항목 | D112 |
+| 레이어 안의 이름 | 엔트리 이름은 **4,096**바이트까지, 링크 대상은 **4,095**바이트까지(`maxEntryName`, `maxLinkTarget`, `internal/source/walk.go`) — Linux가 여는 가장 긴 경로와 따라가는 가장 긴 대상 | 모든 레이어의 모든 엔트리; 원하는 경로를 찾아가며 만나는 심볼릭 링크와 하드링크 | 그 자체로 exit 2는 아님: 더 긴 이름은 어떤 리더에게도 넘기지 않으며 그런 엔트리는 모두 `unread[]` 레코드 하나 `(entries with very long names)`가 됨; 더 긴 대상은 따라가지 않고 원하던 경로를 읽지 않음으로 나열함 | D112 |
 | Docker 아카이브 매니페스트 | **100 MiB** (`maxArchiveManifestBytes`) | 링크로 연결된 메타데이터를 포함해 `manifest.json` 헤더와 제한된 본문 읽기를 검사합니다. 레이어를 다시 열 때도 보관한 매니페스트와 config 바이트를 사용합니다 | 한도를 넘는 본문을 읽거나 디코딩하기 전에 exit 2 | D112 |
 | 로컬 OCI 메타데이터 | **파일당 100 MiB** (`internal/source/layoutmetadata.go`) | 루트 `index.json`, 각 이미지 매니페스트와 중첩 인덱스. 같은 열린 파일에서 읽기를 제한하고, 디코딩할 바이트에 대해 디스크립터 크기와 다이제스트를 검증합니다 | 필수 루트·중첩 인덱스 또는 선택한 이미지의 메타데이터 오류(크기·다이제스트·반복 디스크립터 충돌 포함)는 exit 2. 플랫폼 정보가 없는 이미지 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |
 | 링크 홉 | 원하는 경로당 **40** 링크(`maxSymlinks`, `internal/source/walk.go`) — Linux의 `MAXSYMLINKS`; 순환은 첫 반복에서 끝남 | 이미지 안에서 `/etc/os-release`와 패키지 데이터베이스를 찾아가며 만나는 심볼릭 링크와 하드링크 | 그 자체로 exit 2는 아님: 그 경로를 stderr 에 `not read: <path> (still a link after 40 symbolic links ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고하고 `--fail-on-incomplete`(두 범위 모두)를 트립함. 잃은 경로가 패키지 데이터베이스였으면 스캔이 아무것도 찾지 못하므로 exit 2가 됨 | D109, D130, 2026-10-22 감사 |
@@ -55,10 +57,18 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 디렉터리는 운영자의 것으로 취급됩니다. 고객 체크아웃을 스캔하는 서비스는 이 경로를 플래그가
 아니라 6절의 프로세스 한도로 한정합니다.
 
+**`--timeout`이 끊는 것과 끊지 않는 것.** 2026-12-23부터 레이어 패스는 엔트리 안에서도 적어도 1 MiB를
+읽을 때마다 한 번 컨텍스트를 확인하므로, 어떤 크기를 선언한 엔트리도 제시간에 끝납니다. 이미 메모리에
+든 아카이브는 먼저 예산이 끝날 때까지 파싱합니다(D112). 측정한 결과, 2 GiB 예산까지 풀리는 중첩 jar는
+500 ms 데드라인에서 27.9초에 끝났습니다. 그리고 플래그가 없으면 조작된 이미지는 스캔을 몇 분 동안
+일하게 만들 수 있습니다. 각각 위의 한도 안에 있으면서 긴 경로를 만드는 링크 사슬은 경로 길이의 제곱으로
+늘어나는 시간을 씁니다.
+
 **레이어 패스는 메모리가 아니라 시간을 곱합니다.** 모든 조회는 모든 레이어를 최신 것부터
 한 바퀴 도는 full pass 이고(`internal/source/walk.go`의 `resolvePass`), 모든 패스는 diff id 를
 검사하려고 각 레이어를 EOF 까지 읽습니다(D123). `Files`는 한 패스에 링크 홉마다 한 패스를
-더하고(최대 41); distroless `status.d` 패스는 `/var/lib/dpkg/status`가 없을 때만, pacman 패스는
+더하고(최대 41); distroless `status.d` 패스는 `/var/lib/dpkg/status`가 없을 때 돌고, `status`
+파일이 옆에 있으면 첫 패스가 `status.d` 아래의 엔트리를 본 경우에만 돌며(D170); pacman 패스는
 apk·dpkg·rpm 데이터베이스가 하나도 없을 때만 돌며, Bitnami 두 패스(`/opt/bitnami`에
 `FilesMatching`, 이어 레거시 경로에 `Files`)는 모든 이미지에서 돕니다
 (`internal/scancmd/scancmd.go`의 `catalogFromImage`와 `catalogBitnami`). 애플리케이션 probe

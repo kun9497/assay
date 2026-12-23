@@ -2798,6 +2798,21 @@ mistakes would choose the wrong inventory silently, where today's rule reports t
 
 ---
 
+### A Python egg that is a zip file
+
+An image scan reads an egg installed as a directory (`<name>.egg/EGG-INFO/PKG-INFO`, D178
+revised 2026-12-23). `easy_install` can also leave the egg as one zip file of that name, with
+the same metadata inside it. That file is not opened: the distribution is not cataloged and
+not counted.
+
+**Why deferred.** It needs a zip reader on the layer stream for a format setuptools stopped
+producing by default years ago, and no image measured holds one.
+
+**Revisit when** an image with a zipped egg turns up, or the Java archive reader's forward
+zip pass (D193) is generalised for another reason.
+
+---
+
 ### `db push` checks the candidate after staging it
 
 `db push` copies, strips and compacts the database before it compares the candidate with the
@@ -2834,6 +2849,37 @@ and nothing compares it with Bodhi; it missed Fedora 45 until QA 2026-11-20. Che
 `https://bodhi.fedoraproject.org/releases/` when a Fedora release ships or reaches end of life
 (F43 does on 2026-12-02). Revisit: read the current releases from Bodhi at build time if the list
 is missed again.
+
+**A dpkg `status.d` reached only through a link is not looked for.** The directory is found
+where a layer spells `var/lib/dpkg/status.d/`. One that is itself a symlink, or that sits
+under a `var/lib/dpkg` that is one, is neither read nor reported, although the `status` file
+beside it is resolved through links. No image measured has that shape (distroless images
+carry a real directory), and a link at or above it has no end of forms. Revisit: if a
+published image keeps its `status.d` behind a link.
+
+**A layer that writes the apk database through a directory link's name leaves two copies by
+name.** A layer's entry is read under the name it was written by. Where a base layer has `lib`
+as a link to `usr/lib` and its database at `usr/lib/apk/db/installed`, and a later layer
+spells the file `lib/apk/db/installed`, the scan sees two files. The newer one is read. The
+older is not listed while every record of it is in the newer (D170 revised 2026-12-23); once
+the later layer changes a version it is listed as a second database, and
+`--fail-on-incomplete` exits 2 on a complete inventory. Docker, BuildKit and kaniko write the
+resolved path, so this needs a layer assembled from a tar by hand or by a tool that does not
+resolve links. Revisit: if a published image has the shape.
+
+**A chain of links can build a path that takes minutes to resolve.** A link target is held
+to 4,095 bytes and a chain to 40 links (D112), but each hop splices its target into the path
+being resolved, and the cost of a pass grows with the square of that path's length: measured
+without `--timeout`, 8 such hops took 6 s and 20 took 65 s. With `--timeout` the scan ends on
+time. Linux resolves such a chain without trouble, so refusing it by length would refuse a
+legal path. Revisit: make the resolver's per-entry work linear in the path, if a scan
+without `--timeout` is ever to be bounded in time.
+
+**Two lockfile names of one format in one directory are both read.** `Gemfile.lock` beside
+`gems.locked`, or `packages.lock.json` beside `packages.<project>.lock.json`, are each
+cataloged (D69 revised 2026-12-23). Bundler reads only the one its Gemfile's name selects, so
+a stale twin adds its packages to the inventory: findings that may not apply, never a
+package missed.
 
 **A Windows x64 build was quarantined by AhnLab V3 Lite (2026-11-18).** The release candidate
 built from `3222370` was detected as `Trojan/Win.Generic.C5860390` on a developer machine. An

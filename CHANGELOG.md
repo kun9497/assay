@@ -535,6 +535,47 @@ All notable changes to this project are documented here. The format follows
   fields its release check reads, as Azure Linux's `<evr>` already was (D199 revised). A padded
   `8.0.2-1.ph3 ` or ` ALAS2023-...` of another release had been stored under the URL's release;
   it is refused now. No live row carries such white space, so today's database is unchanged.
+- **An image with two dpkg or two apk databases is read from the one that holds packages, and
+  the other is reported (D170 revised). `--fail-on-incomplete` can newly exit 2.** The rule
+  rpm databases have had since 2026-12-16 now holds for the other two formats. A distroless
+  image with a one-package `status` file written over its `status.d` went from 119 findings to
+  0 with nothing said, and a Wolfi image with a one-record `lib/apk/db/installed` over its
+  database at `usr/lib` from 123 to 0. The second database is now listed in `unread[]` when it
+  holds a package the inventory lacks or does not read; one that records nothing the
+  inventory lacks is not listed. An image with an empty `status` file beside a `status.d`, or
+  an empty apk database beside a real one, is scanned where it was exit 2.
+- **An image scan's `--timeout` holds inside one layer entry (D112 revised).** The deadline
+  was asked only between entries, so an entry that declares a terabyte of a Go binary, a Java
+  archive or a runtime's version text kept `--timeout 2s` waiting 26 s, and a larger one
+  indefinitely. It is now asked at least once per MiB read; the same images return in 2.0 to
+  2.4 s.
+- An image entry whose name is longer than 4,096 bytes is not looked at, and a link whose
+  target is longer than 4,095 bytes is not followed (D112 revised). Both are listed unread.
+  Resolving them had cost up to 38 s for one name.
+- A package database whose file lists spell more than 512 MiB of paths, or whose records
+  share overflow pages to hold more bytes than the file itself, is refused (D112 revised). A
+  200 KB database could ask for memory without a bound.
+- **A Go binary in an image whose build info is there and does not parse is listed unread
+  (D180 revised). `--fail-on-incomplete` can newly exit 2.** It was taken for a file that is
+  no Go binary and dropped without a word. A binary whose build info `debug/buildinfo` cannot
+  locate, such as one without its section header table, is now read.
+- An image scan reads a Python distribution installed as an egg directory,
+  `<name>.egg/EGG-INFO/PKG-INFO` (D178 revised). A zipped `.egg` is still not read.
+- A universal (multi-architecture) Go binary with a slice that runs past the end of the file
+  is read for the slices that fit, and the other slice is named and counted (D181 revised).
+- `requirements.txt`: a line ends where Python ends it (D38 revised). A file written with
+  bare carriage returns was read as one line, so a pinned requirement after a comment was no
+  package.
+- **A `Gemfile.lock` with a merge conflict in it is not read (D200 revised).
+  `--fail-on-incomplete` can newly exit 2.** Each conflict marker ended the list of gems
+  before it: a conflicted lockfile of 62 findings scanned as 0, exit 0. The file is now
+  listed unread with the marker's line, as Bundler itself refuses it.
+- A directory scan reads `gems.locked` and `packages.<project>.lock.json`, the other names
+  Bundler and NuGet give their lockfiles (D69 revised). Neither was looked for.
+- **A Java archive whose `pom.properties` holds an unresolved Maven expression names no
+  package (D196 revised).** With `version=${revision}` it was cataloged under that text:
+  log4j-core gave 3 of its 8 findings, without Log4Shell, and counted as evaluated. It is now
+  counted not evaluated and listed in `unidentifiedArchives[]`.
 - **A lockfile that is not what its tool writes is no longer read as a clean one (D200 revised).
   Exit 0 can become exit 2 under `--fail-on-incomplete`.**
   - A line in `poetry.lock`, `Cargo.lock` or `uv.lock` that is neither a table header nor
