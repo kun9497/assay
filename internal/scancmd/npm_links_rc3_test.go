@@ -112,21 +112,24 @@ func TestRun_RC3_RootsAndPaths(t *testing.T) {
 			dir("usr/lib/node_modules/managed/absent"),
 			probeLayerEntry{name: lib, link: "/usr/lib/node_modules/managed/absent/../candidate.json"},
 		)}, want{nil, nil, "", report.ScopeRead, nil, 0, 0, 1}, false},
-		// --- the apk database behind such a link falls back to the next path
+		// --- the apk database behind such a link falls back to the next path.
+		// Where the link leads to one there is no other: a second database
+		// with a package in it is reported unread. A link not followed is
+		// then an image with no database, exit 2.
 		{"apk: link through an absent directory and .. (fallback db read)", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkVuln}, probeLayerEntry{name: "opt/preferred-db", body: apkClean}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/never-created/../preferred-db"}},
 		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: the directory exists (preferred db read, clean)", [][]probeLayerEntry{
-			{osRel, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkVuln}, probeLayerEntry{name: "opt/preferred-db", body: apkClean}, dir("opt/never-created"), probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/never-created/../preferred-db"}},
+			{osRel, probeLayerEntry{name: "opt/preferred-db", body: apkClean}, dir("opt/never-created"), probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/never-created/../preferred-db"}},
 		}, want{nil, nil, "", report.ScopeNone, nil, 0, 0, 0}, true},
 		{"apk: a regular file in its place (fallback db read)", [][]probeLayerEntry{
 			{osRel, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkVuln}, probeLayerEntry{name: "opt/preferred-db", body: apkClean}, probeLayerEntry{name: "opt/never-created", body: []byte("x")}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/never-created/../preferred-db"}},
 		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: one symlink and 2 `a/..` over a real directory", [][]probeLayerEntry{
-			{osRel, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkClean}, dir("opt/a"), probeLayerEntry{name: "opt/preferred-db", body: apkVuln}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/" + parents(2) + "preferred-db"}},
+			{osRel, dir("opt/a"), probeLayerEntry{name: "opt/preferred-db", body: apkVuln}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/" + parents(2) + "preferred-db"}},
 		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 		{"apk: one symlink and 44 `a/..` over a real directory (not 44 links)", [][]probeLayerEntry{
-			{osRel, probeLayerEntry{name: "var/lib/apk/db/installed", body: apkClean}, dir("opt/a"), probeLayerEntry{name: "opt/preferred-db", body: apkVuln}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/" + parents(44) + "preferred-db"}},
+			{osRel, dir("opt/a"), probeLayerEntry{name: "opt/preferred-db", body: apkVuln}, probeLayerEntry{name: "lib/apk/db/installed", link: "/opt/" + parents(44) + "preferred-db"}},
 		}, want{nil, nil, "1.36.1-r0", report.ScopeNone, nil, 1, 1, 0}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
