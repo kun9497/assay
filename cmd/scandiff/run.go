@@ -317,6 +317,9 @@ func run(args []string, stdout, stderr io.Writer, execScan execFunc) int {
 		for _, line := range unflooredApplicationPackages(t, adoc.Coverage) {
 			fmt.Fprintln(stderr, line)
 		}
+		for _, line := range driftedFloors(t, agree, len(aSet)) {
+			fmt.Fprintln(stderr, line)
+		}
 		r := row{
 			Target:           t.Name,
 			AssayTuples:      len(aSet),

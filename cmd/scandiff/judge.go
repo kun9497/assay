@@ -197,6 +197,36 @@ func unflooredApplicationPackages(t Target, coverage []assayCoverage) []string {
 	return out
 }
 
+// driftedFloors names, as info lines, the regression floors of a target that
+// have fallen under half of what this capture measured (D145 revised
+// 2026-12-23). A floor is a number someone seeded once; the counts under it
+// grow every week, and since D177 stopped judging maxFindings nothing made
+// anyone look at a target again. On 2026-12-22 photon5 held minFindings 5
+// against 162 findings, hummingbird 2 against 190, alpaquita and liberica21
+// 1 against 132 and 164: a candidate that lost 95% of photon5's matches was
+// judged ok by the nightly gate, the D90 collapse the gate exists to stop.
+//
+// Information, never a breach, in every mode: re-seeding is a human's
+// decision, made per floor from which scanner moves the number (D145). An
+// unset floor (0) says nothing -- the committed file's floors are held to
+// breach on an empty document by their own test -- and neither does a target
+// that states in lowFloors why its floors are low. Exactly half is not under
+// half. minAgree before minFindings, for byte-stable stderr.
+func driftedFloors(t Target, agree, findings int) []string {
+	if t.LowFloors != "" {
+		return nil
+	}
+	var out []string
+	say := func(key string, floor, got int) {
+		if floor > 0 && floor*2 < got {
+			out = append(out, fmt.Sprintf("info: target=%s floor=%s %d is under half of the %d measured (not judged: re-seed it, D145)", t.Name, key, floor, got))
+		}
+	}
+	say("minAgree", t.MinAgree, agree)
+	say("minFindings", t.MinFindings, findings)
+	return out
+}
+
 // judgeTrivy is judge's D105 counterpart for the optional trivy comparison.
 // It is a separate function rather than a parameterized call into judge:
 // there is no notEvaluated counterpart (trivy carries no such concept), and
