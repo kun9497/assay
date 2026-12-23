@@ -453,6 +453,19 @@
 
   옛 표기(cdxgen 13.4.0까지. 12.9.3이 아직 npm에서 `@cyclonedx/cdxgen`의 `latest`입니다)는 purl에
   `distro` qualifier도, 소스도, rpm 릴리스도 없습니다. 그 OS 패키지는 전과 같이 미평가로 보고합니다.
+- Trivy CycloneDX 문서의 rpm 패키지를 소스 패키지로 판정합니다. Trivy는 소스를
+  `aquasecurity:trivy:Src*` property에 적는데 이것을 deb와 apk에서만 읽었습니다. 그래서 rpm
+  하위 패키지는 자기 이름으로만 조회되고 evaluated로 집계됐습니다. 실제 `trivy vm` Rocky 9
+  문서에서 rpm 421개가 모두 소스를 적었고 읽힌 것은 0개였습니다. `openssl-libs` 3.0.7-24.el9는
+  소스 `openssl`의 발견 12건 중 2건만 보였습니다. 소스 버전은 Trivy가 적은
+  `[epoch:]version-release`이고, Azure Linux와 Photon 키에서는 epoch를 뺍니다(D153). purl 자신의
+  `upstream` qualifier가 있으면 전처럼 그것을 씁니다.
+- 로컬 버전 표기가 붙은 PyPI 빌드(`torch 2.0.0+cu118`)가, 그 공개 버전을 나열하거나
+  `last_affected`로 그 버전에서 끝나는 레코드에 맞습니다. PEP 440은 `2.0.0+cu118`을 `2.0.0`보다
+  위로 정렬하는데, 이 순서를 "목록에 있다"와 "이하"에도 그대로 써서 그 빌드가 영향 없음으로
+  판정됐고 아무것도 집계되지 않았습니다. 이제 레코드의 버전에 로컬 표기가 없으면 이 두 비교에서
+  설치 버전의 로컬 표기를 뺍니다. PEP 440의 매칭 규칙 그대로입니다. 배타적인 `fixed` 경계는
+  바뀌지 않았습니다. `2.0.0+cu118`은 전처럼 `2.0.0`에서 수정된 것으로 봅니다.
 - 레지스트리 호스트로 시작하는 `pnpm-lock.yaml` 키(`registry.npmjs.org/lodash/4.17.20`. pnpm이
   lockfile 버전 6까지, 프로젝트의 레지스트리가 아닌 곳에서 받은 패키지에 쓰는 형태)를 그 항목이
   적은 패키지로 읽습니다. 전에는 호스트가 이름에 남았습니다. lodash 4.17.20이

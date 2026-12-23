@@ -488,6 +488,19 @@ All notable changes to this project are documented here. The format follows
   The older spelling (cdxgen up to 13.4.0; 12.9.3 is still npm's `latest` of
   `@cyclonedx/cdxgen`) puts no `distro` qualifier, no source and no rpm release in a purl.
   Its OS packages are reported not evaluated, as before.
+- A Trivy CycloneDX document's rpm packages are judged through their source package. Trivy
+  states it in the `aquasecurity:trivy:Src*` properties, which were read for deb and apk only,
+  so an rpm subpackage was looked up under its own name alone and counted evaluated. On a real
+  `trivy vm` document of Rocky 9, 421 of 421 rpm packages state a source and none was read;
+  `openssl-libs` 3.0.7-24.el9 showed 2 of the 12 findings its source `openssl` has. The source
+  version is `[epoch:]version-release` as Trivy states it, without the epoch on Azure Linux
+  and Photon keys (D153). The purl's own `upstream` qualifier is still kept over it.
+- A PyPI build with a local version label (`torch 2.0.0+cu118`) is matched by a record that
+  lists its public version or ends at it with `last_affected`. PEP 440 orders `2.0.0+cu118`
+  above `2.0.0`, and that order was used for "is listed" and "at most" as well, so the build
+  was judged not affected and nothing was counted. The local label is now left out of those
+  comparisons when the record's version has none, which is PEP 440's own matching rule. An
+  exclusive `fixed` bound is unchanged: `2.0.0+cu118` is still fixed by `2.0.0`.
 - A `pnpm-lock.yaml` key that begins with a registry host
   (`registry.npmjs.org/lodash/4.17.20`, which pnpm up to lockfile version 6 writes for a
   package resolved from another registry than the project's own) is read as the package its
