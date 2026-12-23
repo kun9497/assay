@@ -1238,7 +1238,9 @@ func windowsFor(own, group map[string]bool) []advisory.Event {
 }
 
 // inOrder is evrs in rpm's order, equal ones by their spelling, so that
-// nothing derived from it hangs on the map's order.
+// nothing derived from it hangs on the map's order. (An unstable sort of the
+// spelling-sorted slice is as repeatable; which spelling comes first is all
+// that stability settles, and a mutation to sort.Slice survives.)
 func inOrder(evrs map[string]bool) []string {
 	out := slices.Sorted(maps.Keys(evrs))
 	sort.SliceStable(out, func(i, j int) bool { return rpmLess(out[i], out[j]) })
