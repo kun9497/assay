@@ -32,6 +32,9 @@ func TestScan_SBOMGoModuleIsTheOneTheDocumentNames(t *testing.T) {
 		{"major version in the subpath", "", "example.org/team/kit/v5", "pkg:golang/example.org/team/kit@v5.4.2#v5", "GO-Q-MAJOR"},
 		{"two segments in the subpath", "", "example.org/team/kit/sdk/deep", "pkg:golang/example.org/team/kit@v1.5.1#sdk/deep", "GO-Q-DEEP"},
 		{"with qualifiers", "", "example.org/team/kit/v5", "pkg:golang/example.org/team/kit@v5.4.2?type=module#v5", "GO-Q-MAJOR"},
+		// A subpath's outer slashes and its percent-encoding say nothing.
+		{"a subpath in slashes", "", "example.org/team/kit/v5", "pkg:golang/example.org/team/kit@v5.4.2#/v5/", "GO-Q-MAJOR"},
+		{"an encoded subpath", "", "example.org/team/kit/v5", "pkg:golang/example.org/team/kit@v5.4.2#v%35", "GO-Q-MAJOR"},
 		// Trivy.
 		{"lower-cased purl", "", "example.org/Team/Kit", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-CASED"},
 
@@ -43,6 +46,9 @@ func TestScan_SBOMGoModuleIsTheOneTheDocumentNames(t *testing.T) {
 		{"a longer name and no subpath", "", "example.org/team/kit/v5", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-ROOT"},
 		// The name is not the purl's module in another spelling.
 		{"another module's name", "", "example.org/team/another", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-ROOT"},
+		{"another module's name of the same length", "", "example.org/team/bit", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-ROOT"},
+		// KELVIN SIGN folds to k and is another letter, not its capital.
+		{"a letter outside ASCII", "", "example.org/team/" + string(rune(0x212a)) + "it", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-ROOT"},
 		{"the purl's own spelling", "", "example.org/team/kit", "pkg:golang/example.org/team/kit@v1.5.1", "GO-Q-ROOT"},
 		// A module path's first element is lower-case, so a purl of one
 		// element has no other spelling: the toolchain's is "stdlib".
