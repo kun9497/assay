@@ -1005,6 +1005,29 @@ held, via the always-written annotation `dev.assay.eol-releases`. A tag without 
 compared from its unpacked layer, the D60 pattern. Gives up: an upstream that really drops an
 end-of-life release, or an intended rollback, now needs a force dispatch.
 
+**Revised (2026-12-23), every loss, and the advisories' own age.** Two changes to the
+comparison `db push` makes.
+
+A failed check names every loss it found, joined with `; `, where it named the first: the
+overall total, then missing providers, missing or badly renamed ecosystems, then each key that
+fell, each group sorted; rating counts and rating windows by source name. For example
+`advisories dropped from 20 to 1 (more than 20%); published ecosystem "Aaa:1" is missing; Bbb:1
+advisories dropped from 10 to 1 (more than 20%)`, in the refusal and in a forced push's
+warning. A key whose numbers are the total's own is left to the total's line only where the
+published artifact counts one ecosystem, so a one-ecosystem database reads as before. What is
+refused, and the exit codes, do not change.
+
+The manifest carries `dev.assay.advisories-built-at` (RFC 3339: the database's
+`AdvisoriesBuiltAt`, else its `BuiltAt`; omitted when it records neither), and a candidate
+whose advisories were built before the published artifact's is refused, `--force` lifting it.
+The build-time refusal of 2026-12-03 compares `BuiltAt`, which a `--ratings-only` build sets to
+its own run while it carries its seed's advisories (D66): seeded from an older artifact than
+the tag holds, such a build was the newer one by `BuiltAt` and would have put older advisories
+over newer ones. Equal times pass, a database's nanoseconds against the manifest's whole
+seconds included. A published manifest without the annotation is not compared on it, and
+neither is the previous schema's tag (D60). `db update`'s own forward-only check (D169) still
+compares `BuiltAt` alone.
+
 ### D29 — Enrichment is built locally, and `db push` strips it before publishing
 
 `db build` fills the `enrichment` bucket from KISA's security notices when `KISA_ENABLE=1`
@@ -2599,6 +2622,13 @@ has ever published — a 404 dressed as a comparison would restore the same sile
 different name. A repository with nothing published at all still accepts a first push, or the
 tool could never ship one.
 
+**Revised (2026-12-23), only the schema tag falls back.** The fallback applied to any seed
+reference that did not resolve: `db build --seed` given a digest, or another tag, that was not
+there installed the previous schema's database and exited 0, a build seeded from an artifact
+the operator had not named. It now applies only when the reference is this binary's own schema
+tag, `<repository>:v<SchemaVersion>`, a mirror's repository included. Any other reference that
+is not there is `error: fetch <reference>: ...`, exit 2, and nothing is written.
+
 ---
 
 ### D61 — A lockfile assay cannot read fails the scan
@@ -2838,6 +2868,30 @@ between pages, the page just read is discarded and the cursor steps back by the 
 a window that shrinks more than 50 times is refused. A departure and an arrival are not
 confused, because nothing can arrive. A record the walk reads twice is written twice, which
 both `emit` and `withdraw` absorb.
+
+**Revised (2026-12-23), zero records is an answer only where it can be one.** A 200 with
+`totalResults: 0` was read as the window's content: nothing was emitted, `CoversUntil` moved to
+the request's end, and the next delta resumed past ratings nobody had read. Three rules now
+stand in `fetchPage`, beside the other 200s that are not the page asked for, so a refused
+answer is asked for again on the page retry schedule before the build fails.
+
+- Zero is refused for a window of 24 hours or more that ends within 24 hours of the run. NVD
+  modifies records every day, and every scheduled delta is at least that wide, because
+  `ResumeFrom` steps back 24 hours from the seed's checkpoint.
+- Zero is accepted at the first request of a window that closed more than 24 hours before
+  the run. NVD filters on each record's current `lastModified`, so a closed period empties as
+  its records are edited again: every window sampled between 2022-01 and 2023-08 answered 0 on
+  2026-12-23. Refused, one such slice ended the backfill for good, which is what the first
+  form of this rule did for a day. The run reads the clock once, so a retry cannot turn a
+  refused window into an accepted one.
+- Zero is refused from any later page. No window empties between two requests, so after an
+  earlier page of the same walk counted records it is refused whatever the window's length or
+  end. Taken as content, the shrink rule above stepped back to nothing and the walk ended as
+  complete with the pages after it unread.
+
+A request with no start date is the whole feed and is refused when empty, whatever its end.
+Gives up: a failed empty answer to the first request of a window closed in the past is
+recorded as covered, because nothing in the answer tells it from a truly empty one.
 
 ---
 
@@ -3624,6 +3678,17 @@ they cannot express is counted and loud. What remains stream-less by design: SUS
 Fedora-modularity), Amazon (no module streams, measured in D73), and the residues each
 slice named (150 gate-less Oracle EVRs, 15+96 unresolvable OSV records).
 
+**Revised (2026-12-23), a module name may begin with a digit.** The token had to begin with a
+letter, so in `389-ds:1.4` it was matched from the first letter on and read `ds:1.4`, a stream
+no installed package states: 389-ds-base on AlmaLinux 8 or Rocky Linux 8 with the module
+`389-ds:1.4` installed matched none of its module records. A name may now begin with a letter
+or a digit. On the archives of 2026-12-22 (AlmaLinux) and 2026-12-23 (Rocky Linux), 24 records
+change their token, every one from `ds:1.4` to `389-ds:1.4`: 11 AlmaLinux records with 66
+entries and 13 Rocky Linux records with 33. The split of module-tagged titles into one token,
+none and several is identical before and after (AlmaLinux 687 / 7 / 45 of 739, Rocky Linux
+712 / 8 / 51 of 771), and `389-ds:1.4` is the only token that begins with a digit. The
+one-token rule is unchanged.
+
 ---
 
 ### D83 — rpm and deb purls reach the matcher, and the SBOM path stops lying
@@ -3881,6 +3946,10 @@ stderr that the gate cannot fire. A warning, not exit 2, as for `--fail-on-eol`:
 the database's state, and `--db-max-rating-age` is the flag that refuses a database without
 ratings. The published artifact was never exposed (`db push` refuses the loss of a source);
 this is a local build's hazard.
+
+**Revised (2026-12-23), a padded cveID.** The catalog's `cveID` was stored as written, so one
+with a space before or after it became a rating under an id no finding names, and
+`--fail-on-kev` passed the CVE over. The id is trimmed before it is stored.
 
 ---
 
@@ -6813,6 +6882,15 @@ provider: the status was lost in formatting, so one 503 failed the build on the 
 under a message that claimed four attempts. The status now reaches the retry decision, and the
 message counts the requests made. A 404 is still not retried.
 
+**Revised (2026-12-23), an empty changes.csv is a failed download.** `changes.csv` lists every
+document the feed publishes, so it is never empty. A zero-byte answer, or one of blank lines
+alone, was read as "nothing changed since the archive": the build went on from the archive
+alone and printed `delta: 0 changed since the archive`. Both CSAF providers now fail the fetch
+with `changes.csv lists no documents; the feed lists every document it publishes, so an empty
+file is a failed download and not an archive with nothing newer`. A file whose every row is
+older than the archive is still an empty delta. The request has no retry in either provider,
+and the archive is downloaded first, so the failure comes after that download.
+
 ### D136 — A rating the source withdraws is removed, and the publish guard tolerates exactly that many
 
 **Decision.** `provider.WithdrawingAnnotator` is an Annotator that can also say a CVE it
@@ -7049,6 +7127,20 @@ carried its own ceilings, closed #507 while `main` was still red; a red run on a
 branch opened #479 about a `main` that was fine. The `scanner-diff` alert job now runs only
 for `refs/heads/main`, and `internal/ciguard` holds that condition. The other four alert jobs
 are unchanged: their workflows run on `main` or on a tag.
+
+**Revised (2026-12-23), the publishing workflows run from main only.** `db-publish`,
+`db-backfill` and `db-sign` can be dispatched on any ref, and each writes to the registry under
+the production tag: dispatched on a branch, one would have built or signed that branch's code
+there. The first step of each publishing job, before checkout, now exits 2 unless `github.ref`
+is `refs/heads/main` (`this workflow publishes, so it runs from refs/heads/main only, not from
+'<ref>'`). The status and alert jobs of the three run only for `refs/heads/main` as well, so a
+refused dispatch writes no failure into `status.json` and opens no issue. `internal/ciguard`
+holds both: every job whose effective permissions include `packages: write` must begin with
+exactly that step, with no `if:` or `continue-on-error:` on it, in `.yml` and `.yaml`
+workflows alike, and the status and alert conditions are compared whole. `release.yml` has no
+`packages: write` and runs on a tag, so it is unchanged. The step is the dispatched ref's own
+copy of the workflow: it stops a dispatch made on the wrong ref by mistake, not a ref that
+edits the step out.
 
 ### D139 — A scan warns when its database was built more than seven days ago
 
@@ -7330,6 +7422,23 @@ mutations caught, among them the call site ignoring the windows, each part of th
 test, the orderable check, each window-start rule, the highest fix as boundary, the train
 ignoring the epoch, ignoring or keeping the whole release, supersession, the conflict
 fallback, the drop's precedence and a dropped carrier still superseding.
+
+**Revised (2026-12-23), equal is by rpm's order.** Two ELSAs that fix one package for one CVE
+at EVRs rpm reads as equal (`5.el9_4` and `5.el9.4`) were compared as text. Which of the two
+was its train's lowest fix then hung on Go's map order, taken anew for each definition, and
+the other was dropped as superseded: over 2,000 conversions of one such pair, one ELSA alone
+was emitted 1,559 times, both 240 times and neither 201 times. The fixes are now read in rpm's
+order, equal ones by spelling so that nothing hangs on the map; a record owns its train's
+boundary when its own fix compares equal to it, and is stored under the spelling its own
+advisory gives. Neither ELSA is dropped, and a host below the pair gets one finding for each.
+
+A train is one by rpm's order too, and so is the epoch:version two trains are told apart by:
+`1.0-5` and `1.00-5`, or `1.0-5` and `1.0-05`, are one train under two spellings. Told apart as
+text, the train above such a pair opened at the bare version, as if the version had changed,
+and its window held the build the train below had fixed; a higher fix of a train spelled the
+other way was given a window of its own in the same way. The round-2 review found no such pair
+in the published database it searched, and Oracle's archive was not converted again for this
+change, so this closes a latent defect and moves no count that was measured.
 
 ---
 

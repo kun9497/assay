@@ -524,6 +524,46 @@ All notable changes to this project are documented here. The format follows
   bucket. The first publish after this change has a new digest even if the data is unchanged.
 - `db push` no longer holds the database and its gzip in memory while packing (9.3 GB on a
   7.5 GB database, 59 MB now). The layer's bytes are the same.
+- **`db build` no longer records an NVD window it did not read as covered (D65 revised).** A
+  200 answer with `totalResults: 0` was taken as the window's content: nothing was stored, the
+  coverage bound moved to the request's end, and the next delta resumed past ratings nobody had
+  read. An empty answer is now asked for again and then fails the build in two cases: for a
+  window of 24 hours or more that ends within 24 hours of the run, and from any page after one
+  that held records. A window that closed more than 24 hours before the run may still be empty
+  at its first request, because NVD filters on each record's current `lastModified` and an old
+  period empties as its records are edited again (every window sampled between 2022-01 and
+  2023-08 answered 0 on 2026-12-23); refused, such a slice would have ended the backfill.
+- `db build` fails when Red Hat's or SUSE's `changes.csv` holds no rows (D135 revised). The
+  file lists every document the feed publishes, so an empty one is a failed download. It was
+  read as "nothing changed since the archive", and the build went on from the archive alone.
+- A KEV entry whose `cveID` has a space before or after it is stored under the CVE it names
+  (D86 revised). Stored as written it was a rating no finding names, and `--fail-on-kev`
+  passed the CVE over.
+- `db push` names everything a failed check lost, where it named the first loss (D28
+  revised): the total, each missing provider and ecosystem, and each key that fell, in the
+  refusal and in a forced push's warning. What is refused is unchanged.
+- **`db push` refuses a database whose advisories are older than the published ones (D28
+  revised).** A `--ratings-only` build carries its seed's advisories under its own build time,
+  so one seeded from an older artifact than the tag holds passed the build-time check and
+  would have put older advisories over newer ones. The manifest now states when the
+  advisories were built (`dev.assay.advisories-built-at`), and a candidate whose advisories
+  are the earlier is refused; `--force` lifts it. A tag published before the annotation is not
+  compared on it.
+- `db build --seed <reference>` fails when the reference is not there (D60 revised). The
+  fallback to the previous schema's tag is for this binary's own schema tag alone. Given a
+  digest or another tag that did not exist, the build had been seeded from the previous
+  schema's database and exited 0.
+- The workflows that publish (`db-publish`, `db-backfill`, `db-sign`) run from `main` only
+  (D138 revised). Dispatched on another ref, the publishing job stops in its first step, and
+  the run writes nothing to `status.json` and opens no issue.
+- A Rocky Linux or AlmaLinux module whose name begins with a digit is read whole (D82
+  revised). `389-ds:1.4` was read as `ds:1.4`, a stream no package states, so 389-ds-base on
+  Rocky Linux 8 or AlmaLinux 8 with that module installed matched none of its module records
+  (24 records in the two archives as measured on 2026-12-23). Takes effect with the next published
+  database.
+- Oracle Linux: two advisories that fix one package for one CVE at versions rpm reads as
+  equal (`5.el9_4`, `5.el9.4`) are both kept (D144 revised). One was dropped, and which one
+  changed from build to build. No such pair was found in the published database.
 - `db push --force` no longer publishes past every check when the published manifest holds an
   annotation that does not read. That case had been treated as a comparison that could not be
   made: refused with no remedy, and under `--force` published with one warning that named no
