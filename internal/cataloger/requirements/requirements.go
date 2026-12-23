@@ -28,7 +28,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"iter"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -226,7 +225,7 @@ func logicalLines(text string) []string {
 		joined.Reset()
 		continuing = false
 	}
-	for raw := range physicalLines(text) {
+	for _, raw := range physicalLines(text) {
 		if commentLineRE.MatchString(raw) {
 			if continuing {
 				joined.WriteString(" ")
@@ -250,7 +249,7 @@ func logicalLines(text string) []string {
 	return out
 }
 
-// physicalLines yields text's lines without their endings, divided where
+// physicalLines returns text's lines without their endings, divided where
 // Python's str.splitlines() divides them, which is how pip reads the file: at
 // LF, CR and CR LF, and at VT, FF, FS, GS, RS, NEL, LS and PS. Divided at LF
 // alone, a file with CR endings was one line, and a comment on its first line
@@ -259,26 +258,24 @@ func logicalLines(text string) []string {
 //
 // The text is walked by rune: NEL, LS and PS are characters, and a byte 0x85
 // that is part of another character, or of no valid one, ends nothing.
-func physicalLines(text string) iter.Seq[string] {
-	return func(yield func(string) bool) {
-		start := 0
-		for i, r := range text {
-			if !endsLine(r) || i < start {
-				// i < start: the LF of a CR LF already taken as one ending.
-				continue
-			}
-			if !yield(text[start:i]) {
-				return
-			}
-			start = i + utf8.RuneLen(r)
-			if r == '\r' && strings.HasPrefix(text[start:], "\n") {
-				start++
-			}
+func physicalLines(text string) []string {
+	var lines []string
+	start := 0
+	for i, r := range text {
+		if !endsLine(r) || i < start {
+			// i < start: the LF of a CR LF already taken as one ending.
+			continue
 		}
-		if start < len(text) {
-			yield(text[start:])
+		lines = append(lines, text[start:i])
+		start = i + utf8.RuneLen(r)
+		if r == '\r' && strings.HasPrefix(text[start:], "\n") {
+			start++
 		}
 	}
+	if start < len(text) {
+		lines = append(lines, text[start:])
+	}
+	return lines
 }
 
 // endsLine is str.splitlines()'s set of line boundaries.

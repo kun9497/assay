@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"testing"
 )
 
@@ -70,7 +69,7 @@ func TestPhysicalLines(t *testing.T) {
 		{"a stray byte 0x85", "a" + string([]byte{0x85}) + "b", []string{"a" + string([]byte{0x85}) + "b"}},
 		{"0x85 inside a character", "a" + ch(0x0145) + "b", []string{"a" + ch(0x0145) + "b"}},
 	} {
-		if got := slices.Collect(physicalLines(tc.text)); !reflect.DeepEqual(got, tc.want) {
+		if got := physicalLines(tc.text); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
