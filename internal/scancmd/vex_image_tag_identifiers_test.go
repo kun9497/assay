@@ -19,6 +19,10 @@ func TestRun_VEXTagOnEitherIdentifierNarrowsTheProduct(t *testing.T) {
 	ar := openRegistry(t)
 	db := alpineVEXDB(t)
 	img := vexRegistryImage(t, map[string]string{osReleasePath: osReleaseAlpine319, apkDBPath: apkThreePackages})
+	digest, err := img.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	repo := ar.host + "/qa/tagged"
 	for _, tag := range []string{"one", "two"} {
 		pushImage(t, ar.host, "qa/tagged:"+tag, img)
@@ -37,6 +41,15 @@ func TestRun_VEXTagOnEitherIdentifierNarrowsTheProduct(t *testing.T) {
 		// Controls: no tag anywhere is every tag.
 		{"repository @id, repository purl", repo, repoPURL, true, true},
 		{"IRI @id, repository purl", "https://example.com/products/tagged", repoPURL, true, true},
+
+		// A purl's scheme and type are case-insensitive, so an @id spelled in
+		// capitals says what its lower-case spelling says.
+		{"tag purl @id, scheme in capitals", "PKG:oci/tagged?repository_url=" + repo + "&tag=one", repoPURL, true, false},
+		{"tag purl @id, scheme and type in capitals", "PKG:OCI/tagged?repository_url=" + repo + "&tag=two", repoPURL, false, true},
+		// Both tags name the one image, so its digest waives both, whatever
+		// tag the purl beside it states (I1).
+		{"digest purl @id in capitals, tag purl", "PKG:oci/tagged@" + digest.String(), repoPURL + "&tag=one", true, true},
+		{"package purl @id in capitals, tag purl", "PKG:npm/tagged@two", repoPURL + "&tag=one", true, false},
 
 		// An @id that does not name the purl's repository narrows nothing:
 		// the purl's reading stands.

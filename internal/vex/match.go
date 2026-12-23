@@ -330,9 +330,14 @@ func imageAlsoNamedByID(img imageRef, id string, warn func(string)) imageRef {
 		isImg bool
 		err   error
 	)
-	if strings.HasPrefix(id, "pkg:") {
+	// A purl's scheme and type are case-insensitive. ParsePURL lowers the type
+	// itself and wants the scheme in lower case; read as anything else,
+	// "PKG:oci/app?tag=1.0" was an image that named nothing, and the
+	// repository-only purl beside it waived every tag (review 2026-12-23,
+	// second round).
+	if len(id) >= len("pkg:") && strings.EqualFold(id[:len("pkg:")], "pkg:") {
 		var parsed pkgmeta.PURL
-		if parsed, err = pkgmeta.ParsePURLStrict(id); err == nil {
+		if parsed, err = pkgmeta.ParsePURLStrict("pkg:" + id[len("pkg:"):]); err == nil {
 			other, isImg = imageFromPURL(parsed)
 		} else {
 			isImg = isImagePURLType(id)
