@@ -264,9 +264,9 @@ func (e *httpStatusError) Error() string { return e.msg }
 // each attempt on stderr. Silence here would be worse than the failure: a
 // sync that stalls for a minute with no output is indistinguishable from one
 // that has hung, and this one already takes hours.
-func (p *Provider) fetchPageRetrying(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool) (apiResponse, time.Time, error) {
+func (p *Provider) fetchPageRetrying(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool, held int) (apiResponse, time.Time, error) {
 	for attempt := 0; ; attempt++ {
-		page, asOf, err := p.fetchPage(ctx, startIndex, since, until, mayBeEmpty)
+		page, asOf, err := p.fetchPage(ctx, startIndex, since, until, mayBeEmpty, held)
 		if err == nil {
 			return page, asOf, nil
 		}
@@ -518,7 +518,9 @@ func (p *Provider) annotateWindow(ctx context.Context, emit func(advisory.Rating
 		}
 		first = false
 
-		page, pageAsOf, err := p.fetchPageRetrying(ctx, startIndex, since, until, mayBeEmpty)
+		// total is still 0 at a window's first request and is what the walk
+		// was last told the window holds at every later one.
+		page, pageAsOf, err := p.fetchPageRetrying(ctx, startIndex, since, until, mayBeEmpty, total)
 		if err != nil {
 			return store.Provenance{}, 0, err
 		}
@@ -649,8 +651,10 @@ var nowUTC = func() time.Time { return time.Now().UTC() }
 // database, so a finding keeps the lower band. NVD's own guidance is to
 // hold the range fixed across a paged read.
 //
-// mayBeEmpty is whether zero results is an answer (emptyWindowLimit).
-func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool) (apiResponse, time.Time, error) {
+// mayBeEmpty is whether zero results is an answer to the window's first
+// request (emptyWindowLimit). held is what an earlier page of the same walk
+// said the window holds, 0 before the first answer.
+func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool, held int) (apiResponse, time.Time, error) {
 	u := fmt.Sprintf("%s?resultsPerPage=%d&startIndex=%d", p.baseURL, p.pageSize, startIndex)
 	if !since.IsZero() {
 		// NVD requires both bounds together and caps the span at 120 days.
@@ -698,10 +702,26 @@ func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until t
 	// no case of its own: measured from the year 1 it is the longest window
 	// there is. Refused here, beside the other 200s that are
 	// not the answer asked for, so fetchPageRetrying asks again first.
-	if *body.TotalResults == 0 && !mayBeEmpty && until.Sub(since) >= emptyWindowLimit {
-		return apiResponse{}, time.Time{}, fmt.Errorf(
-			"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more up to the present is a failed one and the window is not recorded as covered",
-			windowLabel(since, until), int(emptyWindowLimit/time.Hour))
+	//
+	// A window closed in the past may be empty (emptyWindowLimit), but only as
+	// the answer to its first request. Zero from a later page says that every
+	// record an earlier page counted left the window between two requests,
+	// which a failed answer explains and NVD's edits do not: taken as the
+	// window's content, the shrink rule stepped back to nothing, the walk
+	// ended as complete with the remaining pages unread, and the bound moved
+	// past them, so no later backfill slice came back for their ratings
+	// (review of the closed-window rule, 2026-12-23).
+	if *body.TotalResults == 0 {
+		switch {
+		case held > 0:
+			return apiResponse{}, time.Time{}, fmt.Errorf(
+				"nvd: totalResults 0 for %s at startIndex %d, after an earlier page of the same walk reported %d; a window does not empty between two requests, so the answer is a failed one and the window is not recorded as covered",
+				windowLabel(since, until), startIndex, held)
+		case !mayBeEmpty && until.Sub(since) >= emptyWindowLimit:
+			return apiResponse{}, time.Time{}, fmt.Errorf(
+				"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more up to the present is a failed one and the window is not recorded as covered",
+				windowLabel(since, until), int(emptyWindowLimit/time.Hour))
+		}
 	}
 	// A page that begins somewhere other than where it was asked to is not
 	// the page asked for. Read as it was, an answer repeating page one for

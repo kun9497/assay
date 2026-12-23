@@ -2,6 +2,7 @@ package nvd
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -106,5 +107,81 @@ func TestAnnotate_ARetryDoesNotCloseTheWindow(t *testing.T) {
 	p := New(Options{BaseURL: srv.URL, Since: now.AddDate(0, 0, -10), Until: now.Add(-22*time.Hour - 30*time.Minute), Pause: durPtr(0)})
 	if _, err := p.Annotate(context.Background(), func(advisory.Rating) error { return nil }); err == nil || !strings.Contains(err.Error(), "totalResults 0 for") {
 		t.Errorf("err = %v, want the empty window refused", err)
+	}
+}
+
+// A closed window may be empty only as the answer to its first request. Zero
+// from a later page was taken as the window's content: the shrink rule
+// stepped back to nothing, the walk ended as complete with the pages after it
+// unread, and the bound moved past them for good.
+func TestAnnotate_AWindowDoesNotEmptyBetweenTwoRequests(t *testing.T) {
+	now := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+	old := nowUTC
+	nowUTC = func() time.Time { return now }
+	t.Cleanup(func() { nowUTC = old })
+	day := 24 * time.Hour
+	const empty = `{"totalResults":0,"vulnerabilities":[]}`
+	// one rated record of total, at the offset the walk asks for.
+	holding := func(total, startIndex int) string {
+		return fmt.Sprintf(`{"totalResults":%d,"startIndex":%d,"vulnerabilities":[{"cve":{"id":"CVE-2026-%d","metrics":{`+
+			`"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}]}}}]}`, total, startIndex, startIndex+1)
+	}
+
+	for _, tc := range []struct {
+		name         string
+		since, until time.Time
+		// bodies[i] answers request i; the last one answers every later one.
+		bodies []string
+		// refused is what the error says the walk had been told, "" for a
+		// walk that ends well.
+		refused string
+		rated   int
+	}{
+		{"the second page of a slice closed long ago", now.Add(-240 * day), now.Add(-121 * day),
+			[]string{holding(5, 0), empty}, "at startIndex 1, after an earlier page of the same walk reported 5", 1},
+		// The cursor is back at 0, and the request is still not the window's
+		// first: page two said one record had left, the walk stepped back.
+		{"the first offset again, after a step back", now.Add(-240 * day), now.Add(-121 * day),
+			[]string{holding(5, 0), holding(4, 1), empty}, "at startIndex 0, after an earlier page of the same walk reported 4", 1},
+		{"the second page of a window that reaches the present", now.Add(-10 * day), time.Time{},
+			[]string{holding(5, 0), empty}, "at startIndex 1, after an earlier page of the same walk reported 5", 1},
+		{"the second page of a window under a day long", now.Add(-200*day - 6*time.Hour), now.Add(-200 * day),
+			[]string{holding(5, 0), empty}, "at startIndex 1, after an earlier page of the same walk reported 5", 1},
+
+		// What is not refused: a total that falls and is still above zero is
+		// the shrink rule's, and the walk goes on to its end.
+		{"a total that fell by one", now.Add(-240 * day), now.Add(-121 * day),
+			[]string{holding(3, 0), holding(2, 1), holding(2, 0), holding(2, 1)}, "", 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, tc.bodies[min(calls, len(tc.bodies)-1)])
+				calls++
+			}))
+			defer srv.Close()
+			p := New(Options{BaseURL: srv.URL, Since: tc.since, Until: tc.until, Pause: durPtr(0)})
+			rated := 0
+			prov, err := p.Annotate(context.Background(), func(advisory.Rating) error { rated++; return nil })
+			if tc.refused == "" {
+				if err != nil || !prov.CoversUntilKnown || rated != tc.rated {
+					t.Fatalf("err = %v, coverage known = %v, %d rated; want the walk to end well with %d rated", err, prov.CoversUntilKnown, rated, tc.rated)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.refused) {
+				t.Fatalf("err = %v, want the walk refused: %s", err, tc.refused)
+			}
+			if prov.CoversSinceKnown || prov.CoversUntilKnown {
+				t.Errorf("coverage %v..%v recorded for a window that was not read to its end", prov.CoversSince, prov.CoversUntil)
+			}
+			// The empty answer is asked for again before the walk gives up.
+			if want := len(tc.bodies) + len(retryWaits); calls != want {
+				t.Errorf("%d requests, want %d: the page asked for once and again after each wait", calls, want)
+			}
+			if rated != tc.rated {
+				t.Errorf("%d rated before the refusal, want %d", rated, tc.rated)
+			}
+		})
 	}
 }
