@@ -41,6 +41,9 @@ type pkg struct {
 	SPDXID       string        `json:"SPDXID"`
 	VersionInfo  string        `json:"versionInfo"`
 	ExternalRefs []externalRef `json:"externalRefs"`
+	// SourceInfo is free text. Read for the one sentence Trivy writes there
+	// (trivySourceInfo), and nothing else.
+	SourceInfo string `json:"sourceInfo"`
 	// PrimaryPackagePurpose ("CONTAINER" on syft's own document-root
 	// package) is decoded for the shape's own documentation but never
 	// consulted: root detection goes through the DESCRIBES relationship
@@ -125,7 +128,11 @@ func Parse(r io.Reader) (pkgmeta.Target, cyclonedx.Stats, error) {
 		catalogPackage(p, srcOf[p.SPDXID], &target, &stats)
 	}
 	stats.DocumentNamespace = doc.DocumentNamespace
-	target.Components = componentGraph(doc)
+	graph, err := componentGraph(doc)
+	if err != nil {
+		return pkgmeta.Target{}, cyclonedx.Stats{}, fmt.Errorf("read SPDX: %w", err)
+	}
+	target.Components = graph
 	return target, stats, nil
 }
 
@@ -139,8 +146,9 @@ func Parse(r io.Reader) (pkgmeta.Target, cyclonedx.Stats, error) {
 // product a package belongs to and is not read. An element the document
 // does not list (an external DocumentRef-...) is kept as a reference-only
 // node, so a path through it still counts; NOASSERTION and NONE name
-// nothing. nil when no relationship of these kinds is stated.
-func componentGraph(doc document) *pkgmeta.ComponentGraph {
+// nothing. nil when no relationship of these kinds is stated, and an error
+// when repeated SPDXIDs would expand it past pkgmeta.MaxRepeatedRefEdges.
+func componentGraph(doc document) (*pkgmeta.ComponentGraph, error) {
 	g := pkgmeta.NewComponentGraph()
 	if doc.SPDXID != "" {
 		g.Add(pkgmeta.ComponentNode{Ref: doc.SPDXID})
@@ -154,33 +162,38 @@ func componentGraph(doc document) *pkgmeta.ComponentGraph {
 		}
 		g.Add(n)
 	}
-	link := func(parent, child string) {
+	link := func(parent, child string) error {
 		for _, id := range []string{parent, child} {
 			if id == "" || id == "NOASSERTION" || id == "NONE" {
-				return
+				return nil
 			}
 		}
-		for _, c := range g.Ref(child) {
-			for _, p := range g.Ref(parent) {
-				g.Link(p, c)
-			}
-		}
+		// The child first: an element the document does not list becomes a
+		// node here, and the order decides its number.
+		children := g.Ref(child)
+		return g.LinkAll(g.Ref(parent), children)
 	}
 	for _, d := range doc.DocumentDescribes {
-		link(doc.SPDXID, d)
+		if err := link(doc.SPDXID, d); err != nil {
+			return nil, err
+		}
 	}
 	for _, r := range doc.Relationships {
+		var err error
 		switch typ := r.RelationshipType; {
 		case typ == "CONTAINS" || typ == "DEPENDS_ON" || typ == "DESCRIBES":
-			link(r.SPDXElementID, r.RelatedSPDXElement)
+			err = link(r.SPDXElementID, r.RelatedSPDXElement)
 		case typ == "CONTAINED_BY" || typ == "DESCRIBED_BY" || strings.HasSuffix(typ, "DEPENDENCY_OF"):
-			link(r.RelatedSPDXElement, r.SPDXElementID)
+			err = link(r.RelatedSPDXElement, r.SPDXElementID)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 	if g.Edges() == 0 {
-		return nil
+		return nil, nil
 	}
-	return g
+	return g, nil
 }
 
 // describedPackageIDs returns every SPDXID the document's own DESCRIBES
@@ -405,6 +418,8 @@ func rhelDistTag(release string) string {
 // and wins, and keeps its own Source -- the SRPM's name and version-release,
 // whose epoch rpmdb.ResolveSourceVersions places from the document's other
 // packages (D153, run on SBOM input by scancmd's decodeSBOM).
+//
+// Trivy's sourceInfo sentence is read last (trivySourceInfo).
 func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclonedx.Stats) {
 	stats.Components++
 
@@ -437,7 +452,7 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 		}
 		anyParsed = true
 
-		candidate, status := resolvePURL(parsed, raw)
+		candidate, status := resolvePURL(parsed, raw, p.Name)
 		switch status {
 		case statusOK:
 			key := tuple{candidate.Ecosystem, candidate.Name, candidate.Version}
@@ -484,6 +499,13 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 			c.Source = &src
 		}
 	}
+	// Last, where neither a purl nor a relationship says anything about the
+	// source: what Trivy writes in sourceInfo.
+	for i := range candidates {
+		if c := &candidates[i]; c.Source == nil && rel.conflict == "" {
+			c.Source, c.Upstream = trivySourceInfo(p.SourceInfo, c.Type)
+		}
+	}
 	if len(candidates) > 0 {
 		target.Packages = append(target.Packages, candidates...)
 		stats.Cataloged += len(candidates)
@@ -505,6 +527,45 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 	// least new machinery, and it is, like an unsupported purl type, a
 	// package this cataloger deliberately never turns into an entry.
 	stats.SkippedUnsupportedEcosystem++
+}
+
+// trivySourceSentence is what Trivy writes in an OS package's sourceInfo:
+// the source's name and its [epoch:]version[-release], "built package from:
+// glibc 2.36-9+deb12u4". Measured 2026-12-23 on Trivy 0.74.0 documents of
+// eleven images: every deb, apk and rpm but gpg-pubkey has it, and no purl
+// has an upstream qualifier. A language package's says "package found in: "
+// and a path. Any other wording is not read: the field is free text, and
+// syft writes where it found the package there.
+var trivySourceSentence = regexp.MustCompile(`^built package from: (\S+) (\S+)$`)
+
+// trivySourceInfo is the source package a Trivy SPDX document states for an
+// OS package, or nil when it states none, on the terms of the CycloneDX
+// reader's trivySource: a deb's version is its source's own, epoch included;
+// an apk's is left out, the binary's being the source's; and an rpm's comes
+// without the epoch, which is the binary's, and as the source rpm's file name
+// too, srpm, for rpmdb.ResolveSourceVersions to place the source's (D153).
+//
+// Unread, a subpackage was looked up under its own name alone and counted
+// evaluated: 40 findings for debian:12.4-slim's SPDX against 370 for its
+// CycloneDX, 91 against 151 for CBL-Mariner core 2.0.
+func trivySourceInfo(info, purlType string) (src *pkgmeta.SourcePackage, srpm string) {
+	m := trivySourceSentence.FindStringSubmatch(info)
+	if m == nil {
+		return nil, ""
+	}
+	name, version := m[1], m[2]
+	switch purlType {
+	case "deb":
+		return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+	case "apk":
+		return &pkgmeta.SourcePackage{Name: name}, ""
+	case "rpm":
+		if _, vr, ok := strings.Cut(version, ":"); ok {
+			version = vr
+		}
+		return &pkgmeta.SourcePackage{Name: name, Version: version}, pkgmeta.SourceRPMFile(name, version)
+	}
+	return nil, ""
 }
 
 // mergePURLEvidence folds a second purl of one SPDX package onto the
@@ -614,7 +675,11 @@ const (
 // leaves out. componentVersion is passed "" to the shared core below for
 // exactly that reason — SPDX has no trustworthy per-component fallback the
 // way CycloneDX's component.Version field is.
-func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
+//
+// documentName is the SPDX package's own name, read only for the Go module a
+// purl does not spell (pkgmeta.GoModuleName, the same call cyclonedx.go
+// makes).
+func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, purlStatus) {
 	loc := []pkgmeta.Location{{Path: pkgmeta.SBOMLocation}}
 
 	switch p.Type {
@@ -640,7 +705,7 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 			// package that disagree on it are a contradiction
 			// (mergePURLEvidence), not a first-listed-wins choice.
 			Arch:        p.Qualifiers["arch"],
-			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict),
+			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict, res.ModuleConflict),
 			// D198: a distro qualifier or repository_id naming a release
 			// its package format is not judged under.
 			OSConflict: res.FormatConflict,
@@ -667,6 +732,9 @@ func resolvePURL(p pkgmeta.PURL, raw string) (pkgmeta.Package, purlStatus) {
 				sep = ":"
 			}
 			name = p.Namespace + sep + p.Name
+		}
+		if p.Type == "golang" {
+			name = pkgmeta.GoModuleName(p, raw, documentName)
 		}
 		version := p.Version
 		if p.Type == "gem" {

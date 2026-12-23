@@ -6,6 +6,7 @@
 package cyclonedx
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,6 +68,9 @@ type component struct {
 	Version string `json:"version"`
 	PURL    string `json:"purl"`
 	BOMRef  string `json:"bom-ref"`
+	// Group is the first part of a name the producer split in two; read only
+	// to join it back (ownName).
+	Group string `json:"group"`
 	// CycloneDX lets a component carry its own components array. Reading only
 	// the top level would make those packages invisible — not skipped, but
 	// absent from every counter, which is worse than a counted skip because
@@ -77,6 +81,15 @@ type component struct {
 	// decoding (number): what tells one operating-system component from
 	// another that declares the same release.
 	ord int
+}
+
+// ownName is the component's own name, the group in front of it when the
+// document splits it.
+func (c component) ownName() string {
+	if c.Group == "" {
+		return c.Name
+	}
+	return c.Group + "/" + c.Name
 }
 
 // number gives every component of the document its own ord, from 1.
@@ -235,7 +248,11 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 		catalogSubject(*doc.Metadata.Component, top, &target, &stats, own)
 	}
 	stats.SerialNumber = doc.SerialNumber
-	target.Components = componentGraph(doc)
+	graph, err := componentGraph(doc)
+	if err != nil {
+		return pkgmeta.Target{}, Stats{}, fmt.Errorf("read CycloneDX: %w", err)
+	}
+	target.Components = graph
 	return target, stats, nil
 }
 
@@ -246,8 +263,9 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 // component no edge reaches is a root of its own -- CycloneDX does not make
 // bom.components children of the subject, and reading it so would place
 // every library inside whatever application the document is about. nil when
-// the document states no relationship at all.
-func componentGraph(doc bom) *pkgmeta.ComponentGraph {
+// the document states no relationship at all. An error when repeated
+// references would expand it past pkgmeta.MaxRepeatedRefEdges.
+func componentGraph(doc bom) (*pkgmeta.ComponentGraph, error) {
 	g := pkgmeta.NewComponentGraph()
 	var walk func(c component) int
 	walk = func(c component) int {
@@ -276,17 +294,15 @@ func componentGraph(doc bom) *pkgmeta.ComponentGraph {
 			if on == "" {
 				continue
 			}
-			for _, child := range g.Ref(on) {
-				for _, parent := range from {
-					g.Link(parent, child)
-				}
+			if err := g.LinkAll(from, g.Ref(on)); err != nil {
+				return nil, err
 			}
 		}
 	}
 	if g.Edges() == 0 {
-		return nil
+		return nil, nil
 	}
-	return g
+	return g, nil
 }
 
 // catalogSubject reads metadata.component after bom.components (QA
@@ -1313,13 +1329,29 @@ func statesNoRelease(p pkgmeta.Package) bool {
 	return err == nil && parsed.Qualifiers["distro"] == ""
 }
 
+// namesNoPackage reports whether a "file" component's purl leaves it a file
+// listing: there is none, or it is a pkg:generic one, the type for what no
+// registry publishes. cdxgen lists each executable it finds that way
+// (pkg:generic/node#usr/local/bin/node, cdxgen 13 inside a Debian 12
+// container), and counted as a package of an unsupported ecosystem it alone
+// took a document to exit 2 under the bare --fail-on-incomplete (review
+// 2026-12-23, second round). A purl that does not parse is neither: it is
+// counted, as the "library" twin's is.
+func namesNoPackage(purl string) bool {
+	if purl == "" {
+		return true
+	}
+	p, err := pkgmeta.ParsePURL(purl)
+	return err == nil && p.Type == "generic"
+}
+
 func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats, own ownReleases) {
 	if c.Type == "operating-system" {
 		// Described the target in the first pass (D7); it is not a package to
 		// scan, and counting it here would inflate the component total.
 		return
 	}
-	if c.Type == "file" {
+	if c.Type == "file" && namesNoPackage(c.PURL) {
 		// Modern syft emits thousands of purl-less "file" components per
 		// image — content-scanned files, not packages (6,161 of 6,306
 		// top-level components measured on a real rockylinux:9 syft 1.51.0
@@ -1330,6 +1362,13 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// than adding a Stats field for a bucket nothing needs to gate on —
 		// the least new machinery, and consistent with the one exclusion
 		// this file already had.
+		//
+		// Only a file that states no purl, or a pkg:generic one
+		// (namesNoPackage). Any other purl names a package, and the file is
+		// cataloged, or counted as a skip, as its "library" twin would be:
+		// excluded by its type alone, log4j-core 2.14.1 written as a file was
+		// in no counter and gave 0 findings and exit 0 where the library gave
+		// 8 and exit 1 (review 2026-12-23).
 		return
 	}
 	stats.Components++
@@ -1356,6 +1395,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// epochConflict is a purl whose version and epoch qualifier state
 		// two epochs (pkgmeta.DistroPURLResult.EpochConflict).
 		epochConflict string
+		// moduleConflict is an rpm purl whose two module qualifiers state
+		// two labels (pkgmeta.DistroPURLResult.ModuleConflict).
+		moduleConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1394,6 +1436,7 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		}
 		version = res.Version
 		epochConflict = res.EpochConflict
+		moduleConflict = res.ModuleConflict
 		source = res.Source
 		upstream = res.Upstream
 		moduleStream = res.ModuleStream
@@ -1443,6 +1486,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			sep = ":"
 		}
 		name = p.Namespace + sep + p.Name
+	}
+	if p.Type == "golang" {
+		name = pkgmeta.GoModuleName(p, c.PURL, c.ownName())
 	}
 
 	loc := pkgmeta.Location{Path: pkgmeta.SBOMLocation}
@@ -1515,18 +1561,14 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	// rpm was left out until 2026-12-23: on a real `trivy vm` document of
 	// Rocky 9 all 421 rpm packages state SrcName and none was read, so a
 	// subpackage was looked up under its own name alone (openssl-libs
-	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). Trivy
-	// states the source's epoch itself, so the version is taken as written
-	// and D153's pass, which infers an epoch from the other listings, is
-	// not asked (it reads Upstream, which stays empty) -- except on the
-	// keys whose fixed versions carry no epoch, where D153 drops it.
+	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). An rpm's
+	// source goes on as the source rpm's file name too, so that D153's pass
+	// places its epoch, as it does for the purl's upstream qualifier.
 	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk" || p.Type == "rpm") {
-		var conflict string
-		pkg.Source, conflict = trivySource(c, p.Type)
-		if pkg.Source != nil && p.Type == "rpm" && pkgmeta.EpochlessRPMFeed(pkg.Ecosystem) {
-			if i := strings.IndexByte(pkg.Source.Version, ':'); i >= 0 {
-				pkg.Source.Version = pkg.Source.Version[i+1:]
-			}
+		src, srpm, conflict := trivySource(c, p.Type)
+		pkg.Source = src
+		if srpm != "" {
+			pkg.Upstream = srpm
 		}
 		if conflict != "" {
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
@@ -1590,10 +1632,33 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// string-splitting itself is the moved, shared helper
 		// (pkgmeta.ModuleStreamFromLabel), only the property read stays
 		// here.
-		if label := propValue(c, "syft:metadata:modularityLabel"); label != "" {
-			if ms := pkgmeta.ModuleStreamFromLabel(label); ms != "" {
-				pkg.ModuleStream = ms
+		label := propValue(c, "syft:metadata:modularityLabel")
+		if ms := pkgmeta.ModuleStreamFromLabel(label); ms != "" {
+			pkg.ModuleStream = ms
+		}
+		// Trivy states the label in the purl (the shared core reads it) and
+		// again in a property, which is read where nothing else states one.
+		// Where something does, the two must agree: a component carrying two
+		// labels is judged on neither, as one naming two sources is.
+		// rpmmod against syft's property is not compared here: the property
+		// has always won, and no producer writes both.
+		trivy, conflict := soleProp(c, "aquasecurity:trivy:Modularitylabel")
+		if conflict == "" {
+			stated := cmp.Or(label, p.Qualifiers["rpmmod"])
+			if stated, conflict = pkgmeta.SoleModuleLabel(stated, p.Qualifiers["modularitylabel"], trivy); pkg.ModuleStream == "" {
+				pkg.ModuleStream = pkgmeta.ModuleStreamFromLabel(stated)
 			}
+		}
+		if conflict != "" && pkg.Unevaluable == "" {
+			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
+		}
+		// The purl's own two labels were compared above only where no syft
+		// property stood in for the rpmmod: with one that agreed with the
+		// modularitylabel, a purl that contradicts itself was judged, where
+		// the same purl in an SPDX document is not. The shared core's finding
+		// is the SPDX reader's too, so the two formats say one thing.
+		if moduleConflict != "" && pkg.Unevaluable == "" {
+			pkg.Unevaluable = moduleConflict
 		}
 	}
 	target.Packages = append(target.Packages, pkg)
@@ -1611,6 +1676,14 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // source-keyed fix is compared with (D41), binNMU or not. An apk source
 // carries no version for the reason given at the syft property below.
 //
+// An rpm's SrcEpoch is not read. For a deb it is the source's own, parsed
+// from dpkg's Source field; for an rpm Trivy writes the binary's there ("use
+// epoch of binary package as epoch of src package", rpm.go of v0.74.0),
+// because SOURCERPM has none. Read as the source's (2026-12-23), it compared
+// perl-IO, epoch 0, with the fixes of a perl at epoch 4, and a patched
+// ubi8/php-74 got ten findings. The source comes back as srpm too, its file
+// name, for the pass that places the epoch (D153).
+//
 // Every value of each property is read, not the first (QA 2026-12-02, F3):
 // one component stating SrcName apt and SrcName qa-image was judged on
 // whichever the document listed first -- 2 findings one way round, none the
@@ -1618,36 +1691,39 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 // different values of one property contradict each other, and conflict
 // names them (sorted, so it reads the same in either order) for the caller
 // to report the package not evaluated rather than pick one.
-func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, conflict string) {
+func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, srpm, conflict string) {
 	// soleProp gives no value with a conflict, so this returns either.
 	name, conflict := soleProp(c, "aquasecurity:trivy:SrcName")
 	if name == "" {
-		return nil, conflict
+		return nil, "", conflict
 	}
 	if purlType == "apk" {
-		return &pkgmeta.SourcePackage{Name: name}, ""
+		return &pkgmeta.SourcePackage{Name: name}, "", ""
 	}
 	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion")
 	if conflict != "" {
-		return nil, conflict
+		return nil, "", conflict
 	}
 	if version != "" {
 		release, conflict := soleProp(c, "aquasecurity:trivy:SrcRelease")
 		if conflict != "" {
-			return nil, conflict
+			return nil, "", conflict
 		}
 		if release != "" {
 			version += "-" + release
 		}
+		if purlType == "rpm" {
+			return &pkgmeta.SourcePackage{Name: name, Version: version}, pkgmeta.SourceRPMFile(name, version), ""
+		}
 		epoch, conflict := soleProp(c, "aquasecurity:trivy:SrcEpoch")
 		if conflict != "" {
-			return nil, conflict
+			return nil, "", conflict
 		}
 		if epoch != "" && epoch != "0" {
 			version = epoch + ":" + version
 		}
 	}
-	return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+	return &pkgmeta.SourcePackage{Name: name, Version: version}, "", ""
 }
 
 // cdxgenSource is the source package a cdxgen document states for an OS
@@ -2259,7 +2335,9 @@ func readOS(c component) osRead {
 		}
 	}
 
-	name := strings.ToLower(c.Name)
+	// Trivy names the component by its own family word and, for Amazon Linux,
+	// a release os-release does not write.
+	name, version := pkgmeta.OSReleaseSpelling(strings.ToLower(c.Name), c.Version)
 	r.distro.ID = name
 	r.ubuntu = name == "ubuntu"
 	if len(ids) > 0 {
@@ -2284,7 +2362,7 @@ func readOS(c component) osRead {
 		r.ubuntu = r.distro.ID == "ubuntu"
 	}
 
-	r.distro.VersionID = c.Version
+	r.distro.VersionID = version
 	if len(versions) > 0 {
 		// The longest value must refine every other value. Comparing
 		// only adjacent values as they arrive could accept 22.04.4 and
@@ -2305,7 +2383,7 @@ func readOS(c component) osRead {
 				break
 			}
 		}
-		if r.conflict == "" && c.Version != "" && !versionsAgree(longest, c.Version) {
+		if r.conflict == "" && version != "" && !versionsAgree(longest, version) {
 			r.conflict = fmt.Sprintf("component version %q and syft:distro:versionID %q", c.Version, longest)
 		}
 	}

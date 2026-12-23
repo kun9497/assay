@@ -80,6 +80,9 @@ type imageRef struct {
 	// alsoDigest is a second digest the same product named through its other
 	// identifier (combineImageRefs): the target must hold both.
 	alsoDigest string
+	// alsoTag is the same for two different tags where neither identifier
+	// carries a digest. A target is typed with one tag, so none holds both.
+	alsoTag string
 	// platform is what the product's arch, os and platform qualifiers say
 	// about the image's platform; the zero value says nothing.
 	platform platformScope
@@ -99,7 +102,7 @@ func (r imageRef) matches(t Target) bool {
 		return false
 	}
 	if r.tag != "" {
-		return r.tag == t.Tag
+		return r.tag == t.Tag && (r.alsoTag == "" || r.alsoTag == t.Tag)
 	}
 	return true
 }
@@ -232,12 +235,39 @@ func normalizeArch(a string) (arch, variant string) {
 // (D121), so when either identifier carries a digest, the digests decide --
 // both of them, so two identifiers naming different digests narrow rather
 // than widen -- and a tag or repository beside them adds nothing.
-// Without a digest the purl's reading stands, as before. Platform qualifiers
-// from both are held together.
+//
+// Without a digest the purl's repository stands, and a tag either identifier
+// states narrows it: @id ghcr.io/org/app:1.0 beside a purl naming only the
+// repository is about 1.0, and read by the purl alone it waived app:2.0 too
+// (review 2026-12-23). Two different tags are held as two digests are: the
+// target must carry both, which none does. Platform qualifiers from both are
+// held together.
+//
+// The @id's tag counts only when the @id names the purl's own repository. A
+// tag means nothing apart from its repository, and an @id is free text: a
+// product label such as "myproduct:release" has the shape of an image
+// reference (docker.io/library/myproduct), and its "release" narrowed a purl
+// saying tag=1.0 to no image at all (second round of the same review). An
+// @id naming another repository, or a pkg:oci purl with no repository_url,
+// adds no tag, and the purl is read as if it stood alone.
 func combineImageRefs(fromPURL, fromID imageRef) imageRef {
 	out := fromPURL
 	switch {
+	case out.digest == "" && fromID.digest == "" && fromID.repository != out.repository:
+		// Another image's tag, or one with no repository to go with it.
+	case out.digest == "" && fromID.digest == "":
+		if out.tag == "" {
+			out.tag = fromID.tag
+		} else {
+			// The same tag twice asks for one tag.
+			out.alsoTag = fromID.tag
+		}
 	case fromID.digest == "":
+		// The purl's digest decides; the @id's tag is not kept. Keeping it
+		// would change no verdict -- matches reads a digest before any tag,
+		// so a mutation letting the case above take this one survives
+		// (verified 2026-12-23) -- but the value would say something it does
+		// not mean.
 	case out.digest == "":
 		out = fromID
 	case !strings.EqualFold(out.digest, fromID.digest):

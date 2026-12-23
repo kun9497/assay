@@ -286,6 +286,18 @@ func SourceRPMVersion(s string) string {
 	return vr
 }
 
+// SourceRPMFile is the file name of the source rpm name at version-release
+// vr, for a producer that states the two apart (Trivy). Returns "" where the
+// name would not read back as those two: a vr with no release would give
+// "my-lib-1.0.src.rpm", which is "my" at lib-1.0.
+func SourceRPMFile(name, vr string) string {
+	file := name + "-" + vr + ".src.rpm"
+	if SourceRPMName(file) != name {
+		return ""
+	}
+	return file
+}
+
 // cutSourceRPMSuffix removes a source rpm file name's suffix, either of the
 // two rpm writes: `.src.rpm`, or `.nosrc.rpm` for a package whose sources
 // are not shipped.

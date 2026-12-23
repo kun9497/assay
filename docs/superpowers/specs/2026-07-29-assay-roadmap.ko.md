@@ -2283,6 +2283,24 @@ E13). 한 번만 설치된 패키지는 버전이 들어가지 않은 지문을 
 `artifactLocation.uri`의 파일 경로는 경로 요소별로 퍼센트 인코딩한다(QA 2026-12-02
 C12).
 
+**개정 (2026-12-23), 아키텍처가 다른 두 설치, 그리고 Windows의 파일 대상.** 결과의 식별과 위치에
+관한 변경 두 가지다.
+
+한 advisory가 영향을 주는 한 패키지의 여러 설치는 버전과 위치로, 그다음 중첩 단계로 서로 다른 지문을
+받는다. 그 뒤에도 지문이 같던 둘, 곧 한 경로에 같은 패키지와 버전이 두 아키텍처로 있는 경우는 경고
+하나였고, 한쪽의 면제가 둘 모두의 면제로 읽혔다. 이제 규칙과 지문이 여전히 같은 결과는 설치의
+아키텍처로, 그다음 purl로 나눈다. 각 단계는 그 속성이 다른 결과만 다시 해시한다.
+`assay/pkg-advisory/v1`과 `primaryLocationLineHash`는 충돌하던 그 결과들에서만 바뀌고 다른
+결과에서는 바뀌지 않으므로, 코드 스캔은 그것들을 새 경고로 한 번 보여 준다.
+
+Windows에서 Java 아카이브나 Go 바이너리 대상의 finding, 면제된 finding, 건너뛴 항목, 읽지 못한
+부분은 파일을 인코딩된 요소 하나(`C%3A%5Cwork%5Capp.jar`)로 적었다. 이는 아무것도 가리키지 않는데,
+같은 문서의 실행 수준 결과는 `file:///C:/work/app.jar`라고 적었다. 이제 그 결과들도 실행 수준의
+URI를 담고, 아카이브 안의 항목은 전처럼 그 뒤에 붙는다(`...app.jar%21BOOT-INF/lib/x.jar`). 지문은
+입력한 경로로 계산하므로 바뀌지 않고, 다른 모든 호스트는 쓰던 그대로 쓴다. 모든 읽는 쪽이 열 수 있는
+URI가 없는 대상은 finding에 인코딩된 경로를 유지한다. 위치가 없는 finding은 코드 스캔이 버리기
+때문이다.
+
 ### D56 — `db build`가 시간을 어디에 썬는지 말한다
 
 **결정.** 모든 provider, annotator, enricher의 소요를 재고 `db build`가 stderr에 요약을 찍습니다.
@@ -3515,6 +3533,49 @@ source 는 epoch 없는 fix 를 넘는다, 그리고 apk 의 join. Trivy 의 SPD
 미평가인데, 실제 Oracle Linux 9 이미지가 Red Hat의 레코드 아래에서 finding 409개 중 43개(10.5%)를 잃기
 때문이다.
 
+**개정 (2026-12-23), purl을 적은 file 컴포넌트는 패키지다.** 위의 제외는 syft의 purl 없는
+`type:"file"` 컴포넌트를 두고 쓴 것인데 모든 `file` 컴포넌트에 적용됐다. purl을 적은 것도 함께,
+집계되지 않은 채 버려졌다. 라이브러리를 `"type": "file"`로 나열한 문서는 finding 0건에 exit 0이었고,
+같은 내용의 `library` 쌍둥이는 finding을 냈다. 이제 `file` 컴포넌트는 purl을 적지 않았거나 `generic`
+유형의 purl을 적었을 때만 지나친다. 다른 purl이 있으면 최상위에서든, 중첩돼서든, 문서의
+subject로서든, 그 아래에서든 `library` 쌍둥이와 똑같이 카탈로그에 넣거나 skip으로 센다.
+`pkg:generic`을 빼 두는 것은 cdxgen이 나열하는 실행 파일마다 하나씩 쓰기 때문이며, 이는 표기만 다른
+파일 목록이다. 실제 cdxgen 문서 하나는 전후 모두 컴포넌트 1,196개를 읽어 599개를 평가하고 597개를
+평가하지 않는다. 파싱되지 않는 purl은 어느 쪽이든 집계되는 skip이다.
+
+**개정 (2026-12-23), Go 모듈은 문서가 이름 댄 모듈이다.** Go 패키지의 이름은 purl에서만 가져왔는데,
+두 생성기가 모듈의 경로가 아닌 purl을 쓴다. Trivy는 purl 라이브러리가 하는 대로 소문자로
+바꾸지만(`github.com/Azure/...`를 `pkg:golang/github.com/azure/azure-sdk-for-go/sdk/azidentity`로),
+Go 모듈 경로와 advisory의 이름은 대소문자를 구분한다. syft의 1.3.0과 1.20.0 소스는 경로의 세 번째
+요소 뒤를 purl의 subpath에 넣으므로(`pkg:golang/github.com/go-git/go-git@v5.4.2#v5`), 읽은 이름은
+모듈 이름의 앞부분이었다. 어느 쪽이든 패키지는 어떤 advisory도 쓰지 않는 이름으로 조회되고
+evaluated로 집계됐다. 이제 컴포넌트 자신의 이름(CycloneDX는 `group`을 `name`에 이은 것, SPDX는
+`name`)이 purl과 일치하면 그것이 모듈이다. purl의 경로에 subpath를 붙인 것이거나, 길이가 같고
+대소문자만 다른 purl의 경로일 때 일치한다. 다른 이름이면 purl의 이름을 유지하고, namespace가 없는
+purl은 건드리지 않으므로 문서가 `stdlib`의 이름을 바꿀 수는 없다. 모듈 열 개짜리 `go.mod`에서
+디렉터리 스캔이 주는 이름과 대조해 측정했다. Trivy 0.74.0의 CycloneDX와 SPDX 문서는 이름 10개 중
+4개가 틀리고 finding이 45건이었는데, 이제 10개 중 10개가 맞고 디렉터리 스캔과 같은 47건이다. 가지고
+있는 바이너리인 syft 0.84.1과 1.50.0은 경로 전체를 쓰며 47건 그대로다. 따라서 subpath 형태는 syft의
+소스에 맞춰 쓴 문서로 지키며, syft가 쓴 문서로 지키는 것이 아니다. `Package.PURL`은 문서가 쓴
+그대로다. VEX product는 finding이 판정되는 모듈에 맞춘다. 이름이 purl의 경로가 아닌 곳에서는,
+product 자신의 경로에 자신의 subpath를 이어 붙인 것이 정확히 그 이름이거나, product가 문서 자신의 purl
+경로이면서 이름과 대소문자만 다를 때 맞는다. 전처럼 purl과 비교하면, syft의 subpath 형태로 쓴
+문서에서 `github.com/containerd/containerd`에 대한 문장이 다른 모듈인 `.../containerd/v2`의 finding을
+억제했다(같은 날의 세 번째 검토).
+
+**개정 (2026-12-23), Trivy의 소스 epoch는 바이너리의 것이다.** 위의 "rpm" 개정은 Trivy의 `SrcEpoch`를
+소스 패키지의 epoch로 받아들였고, 그래서 D153의 패스에 묻지 않았다. Trivy의 rpm 분석기는 거기에
+바이너리 패키지의 epoch를 쓴다(v0.74.0의 `pkg/fanal/analyzer/pkg/rpm/rpm.go`: `SrcEpoch:
+pkg.EpochNum(), // NOTE: use epoch of binary package as epoch of src package`). 그래서 epoch가 소스의
+것과 다른 하위 패키지는 틀린 epoch로 비교됐다. 패치된 `ubi8/php-74`에서 perl-IO와 perl-Errno(epoch 0,
+소스 perl은 epoch 4)는 설치된 빌드가 자기 자신보다 낮다고 말하는 finding 10건을 달고 있었다. rpm에서는
+이 property를 더 이상 읽지 않는다. 소스는 `SrcVersion-SrcRelease`의 `SrcName`이고, syft의 `upstream`
+이름처럼 D153의 패스에 넘긴다. 그 패스가 문서의 다른 목록에서 epoch를 놓고, epoch가 없는 키에서는
+뺀다. 그 문서는 finding 7,586건에서 7,576건이 되며, 이것은 그 이미지를 직접 스캔한 rpm finding과
+같다. 위 개정의 Rocky 9 문서는 90건 그대로다. 적힌 epoch를 소스의 것으로 붙잡던 테스트는, 놓인
+epoch를 붙잡는 테스트로 바꿨다. deb는 바뀌지 않는다. deb에서 이 property는 dpkg의 `Source:` 필드에서
+읽은 소스 자신의 epoch다.
+
 ---
 
 ### D84 — SPDX, 벤더가 실제로 발행하는 형식
@@ -3597,6 +3658,32 @@ matcher 가 판정하는 그것 — type·name·version·ecosystem 키 — 이�
 **개정 (2026-12-03, QA C11 F2).** `X DESCRIBED_BY <문서>`는 `<문서>
 DESCRIBES X`로 읽는다(SPDX 2.3 관계 표, C11). `.nosrc.rpm`과
 `arch=nosrc`는 `.src.rpm`·`arch=src`와 같은 소스 rpm이다(F2).
+
+**개정 (2026-12-23), Trivy의 모듈 레이블.** Trivy는 rpm의 모듈 레이블을 purl 한정자
+`modularitylabel`로 적고 property `aquasecurity:trivy:Modularitylabel`로 한 번 더 적는다. 어느 쪽도
+읽지 않았으므로 Trivy 문서의 모듈 rpm은 스트림이 없어 평가되지 않았다(D80의 skip). Trivy 0.74.0에서
+`ubi8/nodejs-18`의 rpm 291개 중 8개다. 이제 레이블은 네 곳 가운데 그것을 적은 첫 곳에서 가져온다.
+syft의 property(CycloneDX), `rpmmod` 한정자, `modularitylabel` 한정자, Trivy의 property 순이다. SPDX에는
+두 한정자가 있다. 그 이미지에서 8개가 평가되고 스캔은 finding 6건을 더 얻는다(8,094건에서 8,100건).
+서로 다른 레이블 둘을 적은 컴포넌트는 어느 쪽으로도 판정하지 않고 미평가로 보고한다. 레이블 전체를
+비교하므로 한 스트림의 두 빌드도 다른 것이다. `rpmmod`와 `modularitylabel`이 다른 purl은 두 형식
+모두에서 그런 컴포넌트다. 한 쌍은 전과 같이 비교하지 않는다. 컴포넌트에 syft의 property가 있고 purl에
+`rpmmod`가 있으면, `rpmmod`가 무엇이든 property가 레이블이다. 둘을 모두 쓰는 생성기는 없다.
+
+**개정 (2026-12-23), Trivy의 SPDX는 소스를 sourceInfo에 적는다.** Trivy의 SPDX 문서에는 `upstream`
+qualifier가 없다. OS 패키지 각각의 소스는 `sourceInfo`에 `built package from: <name> <version>`으로
+있다. 이것을 읽지 않았으므로 하위 패키지는 자기 이름만으로 조회되고 evaluated로 집계됐다.
+`debian:12.4-slim`은 Trivy의 CycloneDX에서 finding 370건, SPDX에서 40건이었다(Trivy 0.74.0. 이것을
+측정하지 않았다고 한 보류 항목은 닫는다). Trivy의 계열 이름을 읽게 되면서(D166) CBL-Mariner의 SPDX
+문서도 exit 2의 거부에서, finding 151건 중 60건이 빠진 채 평가되는 쪽으로 바뀌어 있었다. 이제 deb,
+apk, rpm 유형의 SPDX 패키지가 다른 방법으로 소스를 적지 않았고(`upstream` qualifier 또는 GENERATES
+간선, D143) `sourceInfo`가 정확히 그 문장이면 거기서 소스를 가져온다. deb는 이름과 버전, apk는 이름,
+rpm은 이름과 version-release이며 epoch는 D153의 패스가 놓는다. 적힌 epoch는 바이너리의 것이기
+때문이다(D83, 같은 날짜의 개정). 다른 문장은 읽지 않는다. 그러면 한 이미지의 두 형식이 같은 finding을
+낸다. Debian 370건, Mariner core 151건, `ubi8/php-74` 7,576건이다. 닫지 못한 것: Trivy는 apk purl에
+배포판 이름 없이 릴리스만 있는 `distro=3.18.2`를 쓰고, SPDX에는 어느 배포판인지 말해 줄
+operating-system 컴포넌트가 없다. 그래서 그 패키지들은 키가 없고 전처럼 미평가로 보고된다(gitea
+이미지에서 79개, traefik에서 17개).
 
 ---
 
@@ -4381,6 +4468,16 @@ Findings를 떠났기 때문에 `--fail-on`을 걸지 않지만, 여전히 눈�
 리뷰: 핵심 가드 5개 중 5개가 delete하면 red입니다(no-apply, reasonless-accept,
 expiry-ignored, table-hidden, sarif-active-mismarked).
 
+**개정 (2026-12-23), 규칙이 없는 파일.** 비어 있거나 마지막 규칙이 주석 처리되어 YAML 문서가 하나도
+없는 `.assay.yaml`은 `EOF`로 파싱에 실패했다. 이 파일은 작업 디렉터리에서 저절로 찾아지므로, 지울
+때까지 그곳의 모든 스캔이 exit 2였다. 이제 그런 파일은 `ignore: []`와 같이 규칙이 없는 설정이다.
+종료 코드도 stderr도 같고, provenance 기록도 파일의 해시를 빼면 같다. 주석과 빈 줄로만 된 파일은
+YAML 리더가 보기 전에 알아본다. 그 리더는 그런 줄의 맨 앞에 있는 탭을 거부하기 때문이다. 이 검사는
+리더 자신의 개념을 쓴다. 줄은 캐리지 리턴, 라인 피드, next-line 문자, 줄 구분자, 문단 구분자에서
+끝나고, 공백으로 치는 것은 스페이스와 탭뿐이다. 대신 Go의 개념을 쓰면 캐리지 리턴만으로 줄을 나누고
+주석으로 시작하는 파일은 긴 주석 하나가 되고 그 규칙들은 아무 말 없이 버려졌다. 전에 거부하던 것은
+모두 여전히 거부한다. 이유 없는 규칙, 모르는 키, 두 번째 문서, 키 앞의 탭이다.
+
 ### D103 — pnpm과 yarn berry: 이름으로 거부하던 두 락파일을 읽는다
 
 **결정.** `pnpm-lock.yaml`(lockfileVersion 5.4, 6.0, 9.0을 파싱된 버전에 대한 RANGE로
@@ -4626,6 +4723,11 @@ finding이 하나라도 있으면 테이블은 요약 줄 아래에
 다시 생성했습니다(`scripts/make-demo-svg.py`). 터미널에 보이는 stderr와 stdout 그대로이고 더하거나
 뺀 것이 없으므로, 이 줄과 `ALIASES` 열, 그리고 2026-08-27 캡처 이후에 생긴 EOL·coverage 줄이
 나옵니다. `db status` 부분은 줄여서 보여 주는 대신 뺐습니다.
+
+**개정 (2026-12-23), 색은 심각도 칸에 놓인다.** 심각도 칸은 헤더의 바이트 위치로 찾았는데
+`text/tabwriter`는 문자 단위로 채운다. SEVERITY 앞에 ASCII가 아닌 글자(악센트가 있는 패키지 이름,
+한글)가 있는 행에서는 색 코드가 칸 안쪽이나 칸을 지난 곳에 들어갔다. 이제 위치를 행마다 문자 열로
+읽는다. ASCII로 된 행은 내던 바이트를 그대로 내고, 색을 끈 출력은 이 코드를 거치지 않는다.
 
 ---
 
@@ -5845,6 +5947,16 @@ epoch 1이 설치되지 않은 httpd 1:2.4.62에 대한 문장과 맞았었다).
 distro=arch-<BUILD_ID>로 적는다(QA 2026-12-02 F7). syft의 BUILD_ID 대체
 규칙을 기억에 따른 것이며 재측정하지 않았다. Arch에만 적용한다.
 
+**개정 (2026-12-23), 어느 식별자의 태그든 product를 좁힌다.** 이미지 product의 두 식별자 `@id`와
+`identifiers.purl` 가운데 태그는 purl에서만 가져왔다. 그래서 저장소만 적은 purl 옆의
+`"@id": "ghcr.io/org/app:1.0"`은 모든 태그에 적용됐다. 1.0을 두고 쓴 `not_affected`가 2.0의
+finding을 억제했다. 이제 두 식별자 어디에도 digest가 없으면 어느 한쪽이 적은 태그가 product를
+좁히고, 서로 다른 두 태그는 서로 다른 두 digest가 그렇듯 어떤 대상과도 맞을 수 없다(이 대상이 아닌
+이미지를 지목한 문장과 함께 집계한다). `@id`의 태그는 정규화한 저장소가 purl의 저장소일 때만 친다.
+제품 레이블(`myproduct:release`), 다른 저장소의 태그, `repository_url` 없는 `pkg:oci` purl은
+아무것도 더하지 않으며 purl은 전과 같이 유효하다. 스킴을 대문자로 적은 `@id` purl도 태그와 digest를
+읽는다. 이 좁힘은 `affected` 문장에도 적용된다. digest 처리와 플랫폼 한정자는 바뀌지 않는다.
+
 ---
 
 ### D122 — SUSE의 CSAF VEX 피드는 연도 접두사를 쓴다: delta 단계는 새 경로를, 새 경로만 읽는다
@@ -6000,6 +6112,18 @@ product(D121의 문장 단위 범위, 그 subcomponent는 그래프와 무관하
 D124 자신의 이유로 받아들였습니다. 읽을 관계가 없는 스캔(이미지 스캔, lockfile 디렉터리)에서는
 이미지가 아닌 product의 subcomponent가 더는 적용되지 않습니다. 남는 오류는 경고가 붙은 보고된
 finding이지, 소리 없는 면제가 아닙니다.
+
+**개정 (2026-12-23), 반복된 참조가 더하는 간선에 한도를 둔다.** K2의 그래프는 한 참조를 가진 모든
+노드를 잇는다. 그래서 구성요소 m개가 공유하는 참조와 n개가 공유하는 참조 사이의 관계 하나는, 문서가
+간선 하나를 적은 자리에 m x n개를 더한다. `bom-ref` 하나 아래의 구성요소 수천 개를 관계 몇 개가
+지목하면, 몇 킬로바이트짜리 문서가 기가바이트를 요구했다. 이제 적힌 것 외에 더해지는 간선을 하나라도
+잇기 전에 문서 전체에서 합산하고, 합이 1,048,576(`pkgmeta.MaxRepeatedRefEdges`)을 넘는 문서는 읽지
+않는다. CycloneDX와 SPDX의 모든 관계 표기에서 `the document's component references are repeated:
+following its relationships would add N edges or more beyond the ones it states, and the limit is
+1048576; the document was not read`와 함께 exit 2다. 반복된 참조가 없는 문서는 합이 0이고 전과 같이
+읽히며, 간선의 순서는 바뀌지 않는다. 이미지 안의 Bitnami 마커도 같은 리더를 거치므로, 한도를 넘는
+마커는 읽을 수 없는 마커가 그렇듯 그 이미지의 스캔을 실패시킨다. 포기하는 것: 한도 아래의 문서는
+여전히 그 수만큼까지 간선을 할당할 수 있다.
 
 ---
 
@@ -9041,6 +9165,25 @@ subject이면 qualifier가 있는 busybox를 Debian으로 읽어 51건), 패키�
 
 **포기하는 것.** 같은 배포판·릴리스를 기술하는 OS 컴포넌트 둘은 하나로 센다; ID와 VERSION_ID 밖의 필드로만
 다른 둘은 구별하지 않는다. 관련 없는 가지에만 OS를 선언한 문서는 다른 곳의 패키지에 문맥을 주지 않는다.
+
+**개정 (2026-12-23), 다섯 배포판에 대한 Trivy의 이름.** Trivy는 운영체제를 자기의 계열 단어로
+부르는데, 그중 다섯은 이 항목이 키로 삼는 os-release id가 아니다. `alma`, `oracle`, `amazon`,
+`cbl-mariner`, `redhat`이다(`trivy image --format cyclonedx`, Trivy 0.74.0, 익명으로 받은 이미지
+열두 개로 측정). 앞의 넷은 알려진 배포판이 아니었으므로 이 항목의 규칙에 따라 컴포넌트는 아무것도
+선언하지 않았고, 같은 단어를 담은 `distro` qualifier도 아무것으로도 해석되지 않아 모든 OS 패키지가
+미평가였다. `almalinux:9`에서 159개, `oraclelinux:9`에서 188개, `amazonlinux:2023`에서 106개,
+`amazonlinux:2`에서 107개, CBL-Mariner 2.0에서 69개다. 이제 각각을 그것이 가리키는
+배포판(`almalinux`, `ol`, `amzn`, `mariner`, `rhel`)으로 읽는다. 컴포넌트의 이름과 qualifier의
+공급자 부분 모두에서 그러하며, D198의 형식 검사, D202의 공급자 검사, 이 항목 자신의 규칙보다 먼저
+읽고 그것들은 모두 그대로 적용된다. Trivy의 표기에서 Amazon의 릴리스는 문장이며, 측정한 세 가지만
+정확히 읽는다. `2023.N.YYYYMMDD (Amazon Linux)`와 `2023 (Amazon Linux)`는 2023으로, `2 (Karoo)`는 2로
+읽는다. 다른 글자는 키를 주지 않는다. 두 번째는 처음에 놓쳤다. Trivy는 2023.0.20230315.0과
+2023.3.20240108.0 이미지에 이것을 쓰고, 그 문서들은 세 번째 검토가 찾을 때까지 103개 중 0개 평가,
+exit 2로 남아 있었다. 이제 이미지 스캔과 같은 finding 292건을 낸다. `redhat`은 qualifier에서는 이미 읽고 있었다(2026-12-21 개정). 컴포넌트의
+이름에서도 읽으므로, RHEL 이미지의 Trivy 보고서는 이제 배포판과 지원 종료일을 밝힌다. 전에는 키는
+맞았고 배포판은 null이었다. Rocky, Azure Linux, Photon, SLES, Leap, Wolfi 문서는 가지던 키를
+유지한다. 저장해 둔 SBOM 2,036개 가운데 2,034개의 보고서는 provenance를 빼면 전후가 같다. 다른 둘은
+이제 배포판을 밝히는 RHEL 문서다.
 
 ---
 

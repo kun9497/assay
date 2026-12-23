@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -37,6 +38,10 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	sum := Summarize(res, cat, unread, cov)
 	// Where the run-level results point: the target, as a URI (QA 2026-12-08).
 	targetURI := targetLocationURI(target, localPath)
+	// Where a finding, a skip or an unread path points.
+	resultURI := func(p string) string {
+		return resultFileURI(p, cov.TargetFile, targetURI, runtime.GOOS == "windows")
+	}
 	// A target the caller found no safe file URI for gets no location at
 	// all. The first version wrote a placeholder (`target`, `sbom`, `image`,
 	// the ecosystem key), which is a relative path like any other: scanned
@@ -74,8 +79,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// separateInstalls.
 	var instances []string
 	// entries[i] is result i's nesting levels (entrySpelling), "" for a
-	// result whose package is not in a nested archive; see separateEntries.
-	var entries []string
+	// result whose package is not in a nested archive; arches[i] and purls[i]
+	// are its package's architecture and purl. See separateStillShared.
+	var entries, arches, purls []string
 
 	for _, f := range res.Findings {
 		id := ruleID(f)
@@ -89,7 +95,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			Message: sarifText{Text: findingMessage(f, target)},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
+					ArtifactLocation: sarifArtifact{URI: locationURI(f, resultURI)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
 				LogicalLocations: nestedLogicalLocations(f),
@@ -101,6 +107,8 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		})
 		instances = append(instances, installIdentity(f))
 		entries = append(entries, entrySpelling(f))
+		arches = append(arches, f.Package.Arch)
+		purls = append(purls, f.Package.PURL)
 	}
 
 	// Suppressed findings become results too, marked with SARIF suppressions
@@ -124,7 +132,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			Suppressions: &[]sarifSuppression{{Kind: "external", Justification: s.Reason}},
 			Locations: []sarifLocation{{
 				PhysicalLocation: sarifPhysical{
-					ArtifactLocation: sarifArtifact{URI: locationURI(f)},
+					ArtifactLocation: sarifArtifact{URI: locationURI(f, resultURI)},
 					Region:           &sarifRegion{StartLine: 1},
 				},
 				LogicalLocations: nestedLogicalLocations(f),
@@ -133,6 +141,8 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		})
 		instances = append(instances, installIdentity(f))
 		entries = append(entries, entrySpelling(f))
+		arches = append(arches, f.Package.Arch)
+		purls = append(purls, f.Package.PURL)
 	}
 
 	var notes []sarifNotification
@@ -158,7 +168,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				Message: sarifText{Text: msg},
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
-						ArtifactLocation: sarifArtifact{URI: skipURI(s)},
+						ArtifactLocation: sarifArtifact{URI: skipURI(s, resultURI)},
 						Region:           &sarifRegion{StartLine: 1},
 					},
 				}},
@@ -231,7 +241,7 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 				// that is not there.
 				Locations: []sarifLocation{{
 					PhysicalLocation: sarifPhysical{
-						ArtifactLocation: sarifArtifact{URI: pathURI(u.Path)},
+						ArtifactLocation: sarifArtifact{URI: resultURI(u.Path)},
 					},
 				}},
 				// Keyed on the path alone, not the reason: the OS or parser
@@ -353,7 +363,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	}
 
 	separateInstalls(results, instances)
-	separateEntries(results, instances, entries)
+	separateStillShared(results, instances, entries)
+	separateStillShared(results, instances, arches)
+	separateStillShared(results, instances, purls)
 	addPrimaryLocationLineHash(results)
 	markUnsuppressed(results)
 
@@ -834,18 +846,18 @@ func fixSentence(f matcher.Finding) string {
 	}
 }
 
-func locationURI(f matcher.Finding) string {
+func locationURI(f matcher.Finding, fileURI func(string) string) string {
 	if len(f.Package.Locations) > 0 && f.Package.Locations[0].Path != "" {
-		return pathURI(f.Package.Locations[0].Path)
+		return fileURI(f.Package.Locations[0].Path)
 	}
 	// Every result needs a location or GitHub drops it, and a package with no
 	// recorded path still has an identity worth pointing at.
 	return f.Package.Ecosystem + "/" + f.Package.Name
 }
 
-func skipURI(s matcher.Skipped) string {
+func skipURI(s matcher.Skipped, fileURI func(string) string) string {
 	if len(s.Package.Locations) > 0 && s.Package.Locations[0].Path != "" {
-		return pathURI(s.Package.Locations[0].Path)
+		return fileURI(s.Package.Locations[0].Path)
 	}
 	if s.Package.Ecosystem != "" {
 		return s.Package.Ecosystem + "/" + s.Package.Name
@@ -875,7 +887,8 @@ func hash(parts ...string) string {
 // so the colon is encoded there too; an ecosystem fallback such as
 // "Debian:12/curl" is one. Only paths go through here: the run-level results
 // that name the scanned target go through targetLocationURI, which keeps a
-// registry reference as the caller typed it.
+// registry reference as the caller typed it, and so, on Windows, do the
+// results located at a scanned file (resultFileURI).
 func pathURI(p string) string {
 	segs := strings.Split(p, "/")
 	for i, s := range segs {
@@ -961,38 +974,47 @@ func nestedLogicalLocations(f matcher.Finding) []sarifLogicalLocation {
 	return []sarifLogicalLocation{{Name: l.EntryPath[len(l.EntryPath)-1], FullyQualifiedName: l.EntrySpelling()}}
 }
 
-// separateEntries is separateInstalls for the nesting levels (D201, revised
-// 2026-12-15). Two results that still share a rule and a fingerprint after
-// it, and so one version and one location path, are two installs when their
-// levels differ: an entry named "a.jar!b.jar" and b.jar inside a nested a.jar.
-// Each of those whose package was read from a nested archive is rehashed
-// with its levels; a result with no levels keeps the fingerprint it had, and
-// so does every result whose fingerprint no result with other levels shares.
-// The levels are not part of installIdentity: that would change the
-// fingerprint of every nested result separateInstalls rehashes, two versions
-// of one library in two nested jars among them, where nothing collided.
+// separateStillShared is separateInstalls for one further property of an
+// install, values. Two results that still share a rule and a fingerprint
+// after the steps before it, and so one version and one location path, are
+// two installs when that property differs. Each of those that has the
+// property is rehashed with it; a result without it keeps the fingerprint it
+// had, and so does every result whose fingerprint no result with another
+// value shares. It is called for three properties, in this order:
 //
-// instances and entries are parallel to results, as separateInstalls reads them.
-func separateEntries(results []sarifResult, instances, entries []string) {
+//   - the nesting levels (D201, revised 2026-12-15): an entry named
+//     "a.jar!b.jar" and b.jar inside a nested a.jar.
+//   - the architecture (review 2026-12-23): libssl3 3.0.1 for amd64 and for
+//     i386, both read from var/lib/dpkg/status. With one of them waived, an
+//     active result and a suppressed one shared a fingerprint, E13's defect
+//     with the architecture in the version's place.
+//   - the purl, for what the architecture does not tell apart.
+//
+// None is part of installIdentity: that would change the fingerprint of every
+// result separateInstalls rehashes, two versions of one library in two nested
+// jars among them, where nothing collided.
+//
+// instances and values are parallel to results, as separateInstalls reads them.
+func separateStillShared(results []sarifResult, instances, values []string) {
 	type key struct{ rule, fp string }
-	levels := map[key]map[string]bool{}
+	distinct := map[key]map[string]bool{}
 	for i, inst := range instances {
 		if inst == "" {
 			continue
 		}
 		k := key{results[i].RuleID, results[i].PartialFingerprints[fingerprintKey]}
-		if levels[k] == nil {
-			levels[k] = map[string]bool{}
+		if distinct[k] == nil {
+			distinct[k] = map[string]bool{}
 		}
-		levels[k][entries[i]] = true
+		distinct[k][values[i]] = true
 	}
 	for i, inst := range instances {
-		if inst == "" || entries[i] == "" {
+		if inst == "" || values[i] == "" {
 			continue
 		}
 		base := results[i].PartialFingerprints[fingerprintKey]
-		if len(levels[key{results[i].RuleID, base}]) > 1 {
-			results[i].PartialFingerprints[fingerprintKey] = hash(base, entries[i])
+		if len(distinct[key{results[i].RuleID, base}]) > 1 {
+			results[i].PartialFingerprints[fingerprintKey] = hash(base, values[i])
 		}
 	}
 }

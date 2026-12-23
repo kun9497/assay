@@ -109,12 +109,12 @@ func severityBreakdown(findings []matcher.Finding, colorize bool) string {
 // (including the padding spaces around that cell) untouched.
 //
 // This runs AFTER Flush deliberately (Table's own call site comment
-// explains why): tabwriter decides column widths from the byte length of
+// explains why): tabwriter decides column widths from the character count of
 // each cell's content, so injecting an escape sequence before Flush would
 // make that cell look wider than it renders, and by a different amount per
 // row depending on which band's code is in it — exactly the misalignment
 // enrichmentMarker's own comment describes for a double-width Korean title,
-// caused here by invisible-width bytes instead of double-width ones.
+// caused here by invisible characters instead of double-width ones.
 // Coloring only after every column's width is fixed sidesteps that: the
 // extra bytes land inside one row's own line, after that line's tab stops
 // have already been decided, so they cannot move where any column starts —
@@ -127,7 +127,7 @@ func severityBreakdown(findings []matcher.Finding, colorize bool) string {
 // case to even locate the cell's boundary reliably.
 //
 // The header's own literal cell text ("SEVERITY", "ALIASES") is used to
-// find the column's byte offsets rather than a generic column-splitting
+// find where the column starts and ends rather than a generic column-splitting
 // helper: both words are fixed constants a few lines above this file, they
 // cannot collide with any other header word, and this table's shape is not
 // something a caller can reconfigure at runtime — so locating them directly
@@ -136,6 +136,13 @@ func severityBreakdown(findings []matcher.Finding, colorize bool) string {
 // the strings that built each row and has to recover column boundaries from
 // nothing but the rendered text; this function has that access already,
 // through the header's own two constant words).
+//
+// Those two positions are columns, not byte offsets into a row: tabwriter pads
+// every cell to a width in characters (utf8.RuneCount), so a row whose earlier
+// cells hold a character of more than one byte reaches the same column at a
+// later byte. The header is ASCII, where the two are one number, and its
+// offsets used to be applied to every row as bytes: a package named with three
+// Hangul syllables had "-x    critical (" coloured (review 2026-12-23).
 func colorizeSeverityColumn(tbl string, bands []severity.Band) string {
 	lines := strings.Split(tbl, "\n")
 	if len(lines) == 0 {
@@ -157,13 +164,30 @@ func colorizeSeverityColumn(tbl string, bands []severity.Band) string {
 			break
 		}
 		line := lines[li]
-		if aliasesStart > len(line) {
+		sevAt, aliasesAt := columnByte(line, sevStart), columnByte(line, aliasesStart)
+		if aliasesAt < 0 {
 			continue
 		}
-		cell := line[sevStart:aliasesStart]
+		cell := line[sevAt:aliasesAt]
 		trimmed := strings.TrimRight(cell, " ")
 		pad := cell[len(trimmed):]
-		lines[li] = line[:sevStart] + severityColor(band) + trimmed + ansiReset + pad + line[aliasesStart:]
+		lines[li] = line[:sevAt] + severityColor(band) + trimmed + ansiReset + pad + line[aliasesAt:]
 	}
 	return strings.Join(lines, "\n")
+}
+
+// columnByte is the byte offset at which column col of line starts, counting
+// one column per character as tabwriter does, or -1 when line has fewer.
+func columnByte(line string, col int) int {
+	n := 0
+	for i := range line {
+		if n == col {
+			return i
+		}
+		n++
+	}
+	if n == col {
+		return len(line)
+	}
+	return -1
 }

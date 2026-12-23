@@ -2328,22 +2328,26 @@ scan gives and the image's SBOM does not.
 Debian and Alpine advisories are keyed on source names (D8). On SBOM input the source is read
 from syft's spellings (the purl's `upstream` qualifier, `syft:metadata:originPackage`) and,
 since QA 2026-11-20, from Trivy's CycloneDX properties (`aquasecurity:trivy:SrcName` and its
-version parts). Two shapes are still not read:
+version parts), and since 2026-12-23 from the `sourceInfo` sentence of Trivy's SPDX
+(`built package from: <name> <version>`, D84 revised: measured on Trivy 0.74.0, a Debian 12
+image gave 40 findings from the SPDX document and 370 from the CycloneDX one). One shape is
+still not read:
 
-- **Trivy's SPDX output.** It is believed to state the source in the package's `sourceInfo`
-  text, which the SPDX reader does not parse. Not measured: Trivy's repository carries no SPDX
-  golden of an OS image, and no such document has been collected.
 - **Any generator that writes no source at all.** A deb or apk component with no source
   statement cannot be told apart from one whose source has its own name, which is the common
   case and is judged correctly.
 
-**Why deferred.** The second shape has no honest signal in the document: reporting every
-source-less deb as not evaluated would mark most of a correct syft SBOM unevaluated, because
-syft omits `upstream` when the names agree. The first needs a real document before a text
-format is parsed from memory.
+And one is read and still not judged: an apk package in a Trivy SPDX document. Its purl says
+`distro=3.18.2`, a release with no distribution name, and SPDX has no operating-system
+component to name one, so the package has no key and is reported not evaluated.
 
-**Revisit when** a Trivy SPDX document of a Debian or Alpine image is collected, or a user
-reports a finding the image scan gives and the image's SBOM does not.
+**Why deferred.** The source-less shape has no honest signal in the document: reporting every
+source-less deb as not evaluated would mark most of a correct syft SBOM unevaluated, because
+syft omits `upstream` when the names agree. Keying a bare release to Alpine would be a guess
+the document does not support.
+
+**Revisit when** a user reports a finding the image scan gives and the image's SBOM does
+not, or a document states which distribution a bare release belongs to.
 
 ---
 
@@ -3087,6 +3091,16 @@ record's header once and each key's entries in its index value answered the same
 database of 2026-12-14). It changes the database schema: a new artifact tag, a rebuild, and
 released binaries that cannot read it. **Revisit when** a kernel-bearing image's scan time
 is reported, or the schema changes for another reason.
+
+**A product-scoped VEX statement compares a Go component by its purl's path.** Since D83's
+revision of 2026-12-23 a Go package in an SBOM is named by the module the document names, and
+a VEX product is held to that module for the finding's own package. The product and
+subcomponent nodes of a product-scoped statement (`internal/vex/product_scope.go`) still
+compare an SBOM's components by purl path. In a document written the way syft 1.3 to 1.20
+writes a Go purl, with the rest of the module's path in the subpath, a statement whose product
+is `github.com/containerd/containerd` may therefore take a `.../containerd/v2` component for
+that product. Read from the code and not run; no document of that form has been collected.
+**Revisit when** product scoping is next changed, or such a document turns up.
 
 ---
 

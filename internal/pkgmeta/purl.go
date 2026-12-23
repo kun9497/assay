@@ -177,6 +177,73 @@ func parsePURL(s string, strict bool) (PURL, error) {
 	return p, nil
 }
 
+// GoModuleName is the module a pkg:golang purl names in a document that also
+// names the component itself, as documentName. It is the purl's namespace and
+// name, except where a producer writes a purl those two do not spell the
+// module path in, and the document's own name says so (review 2026-12-23,
+// second round):
+//
+//   - syft from 1.3 to 1.20 keeps the path's first three segments and writes
+//     the rest as the subpath: pkg:golang/github.com/go-git/go-git@v5.4.2#v5
+//     for github.com/go-git/go-git/v5. Looked up under the short path, that
+//     showed 5 findings of 14, and a module nothing is filed under the short
+//     path of showed none, counted as evaluated. The document's name is taken
+//     only when it is exactly the path with the subpath joined back. The
+//     subpath alone says nothing: the purl specification's golang subpath is
+//     a package inside the module.
+//   - Trivy lower-cases the path (measured on Trivy 0.74.0:
+//     pkg:golang/github.com/azure/... for github.com/Azure/...), and Go
+//     module paths, and the advisories filed under them, are case-sensitive.
+//     The document's name is taken when case is all it differs in. Of equal
+//     length, so that a letter outside ASCII that folds to one within it
+//     (KELVIN SIGN to k) is not a difference of case.
+//
+// A purl with no namespace is left alone: a module path's first element is
+// lower-case by Go's own rule, so it has no other spelling, and the one name
+// that is no module path, the toolchain's "stdlib", is a module only so
+// spelled. raw is the purl p was parsed from, which holds the subpath.
+func GoModuleName(p PURL, raw, documentName string) string {
+	if p.Namespace == "" {
+		return p.Name
+	}
+	path := p.Namespace + "/" + p.Name
+	if sub := purlSubpath(raw); sub != "" && documentName == path+"/"+sub {
+		return documentName
+	}
+	if len(documentName) == len(path) && strings.EqualFold(documentName, path) {
+		return documentName
+	}
+	return path
+}
+
+// GoPURLPath is the module path a pkg:golang purl spells: its namespace and
+// name, and the subpath joined on where raw, the purl p was parsed from, has
+// one. Whether that subpath is part of a module's path or a package inside
+// the module the purl alone does not say (GoModuleName); the caller compares
+// the whole with a module path it knows.
+func GoPURLPath(p PURL, raw string) string {
+	path := p.Name
+	if p.Namespace != "" {
+		path = p.Namespace + "/" + path
+	}
+	if sub := purlSubpath(raw); sub != "" {
+		path += "/" + sub
+	}
+	return path
+}
+
+// purlSubpath is a purl's subpath, its segments percent-decoded and the
+// slashes around it dropped, or "" when it has none or it does not decode.
+// ParsePURL discards it: it identifies nothing a package is looked up by.
+func purlSubpath(raw string) string {
+	_, sub, _ := strings.Cut(raw, "#")
+	sub, err := url.PathUnescape(strings.Trim(sub, "/"))
+	if err != nil {
+		return ""
+	}
+	return sub
+}
+
 // purlTypeToEcosystem maps purl types to OSV ecosystem keys. Distro types (apk,
 // deb, rpm) are absent on purpose: their ecosystem key includes the release
 // (D6), which a purl does not carry, so they cannot be resolved here.

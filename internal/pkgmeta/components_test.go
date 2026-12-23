@@ -99,3 +99,35 @@ func TestComponentGraphRef(t *testing.T) {
 		t.Error("a self edge was recorded")
 	}
 }
+
+// LinkAll keeps a repeated reference's meaning -- every node that carries it
+// -- and refuses an expansion past the bound before it allocates an edge.
+func TestComponentGraphLinkAll(t *testing.T) {
+	if MaxRepeatedRefEdges != 1<<20 {
+		t.Fatalf("MaxRepeatedRefEdges = %d, want 1048576", MaxRepeatedRefEdges)
+	}
+	shared := func(n int) (*ComponentGraph, []int) {
+		g := NewComponentGraph()
+		for range n {
+			g.Add(ComponentNode{Ref: "shared"})
+		}
+		return g, g.Ref("shared")
+	}
+	// 1,024 by 1,024 is the largest square that is read (1,048,575 beyond
+	// the stated edge); one more node on each side is refused.
+	g, ns := shared(1025)
+	if err := g.LinkAll(ns, ns); err == nil || g.Edges() != 0 {
+		t.Errorf("1025 by 1025: err %v with %d edges allocated; want a refusal and none", err, g.Edges())
+	}
+
+	defer func(n int64) { MaxRepeatedRefEdges = n }(MaxRepeatedRefEdges)
+	MaxRepeatedRefEdges = 8
+	g, ns = shared(3)
+	if err := g.LinkAll(ns, ns); err != nil || g.Edges() != 6 {
+		t.Errorf("3 by 3 at the bound: err %v, %d edges; want none refused and 6 (no node its own child)", err, g.Edges())
+	}
+	// The sum is the document's: the same pair again passes the bound.
+	if err := g.LinkAll(ns, ns); err == nil || g.Edges() != 6 {
+		t.Errorf("3 by 3 again: err %v, %d edges; want a refusal and the 6 there were", err, g.Edges())
+	}
+}

@@ -482,6 +482,59 @@ All notable changes to this project are documented here. The format follows
   architecture gave it to both: a Wolfi zlib read 5 findings with the application as the
   document's subject and 15 with it at the top level. Both read 15. One image listed twice, as
   syft and trivy write it, is still one package.
+- **An SBOM's Go packages are matched under the module the document names (D83 revised).**
+  A Go package was named from its purl alone. Trivy lower-cases a Go purl
+  (`github.com/azure/...` for `github.com/Azure/...`), and syft's source at 1.3.0 and 1.20.0
+  puts the path past its third element in the purl's subpath (`.../go-git/go-git@v5.4.2#v5`),
+  so the package was looked up under a name no advisory uses and counted evaluated. The
+  component's own name is now the module when it agrees with the purl. On a ten-module
+  `go.mod`, Trivy 0.74.0's CycloneDX and SPDX documents had 4 of 10 names wrong and 45
+  findings; they now give the 47 a directory scan gives. A VEX product for such a package
+  matches by the module's own path, or by the document's purl where that differs in letter
+  case alone.
+- **A Trivy SBOM of AlmaLinux, Oracle Linux, Amazon Linux or CBL-Mariner is evaluated (D166
+  revised). Such a scan gains its OS findings; `--fail-on` can newly exit 1.** Trivy names
+  these `alma`, `oracle`, `amazon` and `cbl-mariner`, which were no distribution assay knew,
+  so every OS package was not evaluated (159 on `almalinux:9`, 188 on `oraclelinux:9`, 106
+  and 107 on Amazon Linux 2023 and 2, 69 on CBL-Mariner 2.0, with Trivy 0.74.0). They are read
+  as the distributions they name. `redhat` as an OS component's name is read as RHEL, so a
+  Trivy report of a RHEL image now names its distribution and end-of-life date, which
+  `--fail-on-eol` reads.
+- **An rpm's module stream is read from a Trivy SBOM (D84 revised).** Trivy states the module
+  label as the purl qualifier `modularitylabel` and as a property; neither was read, so a
+  modular rpm had no stream and was not evaluated: 8 of the 291 rpms of `ubi8/nodejs-18`, now
+  all evaluated, with 6 more findings. A component that states two different labels is not
+  evaluated, in CycloneDX and SPDX alike.
+- **A Trivy SPDX document's OS packages are judged through their source package (D84
+  revised).** Trivy's SPDX states the source in `sourceInfo`, which was not read, so a
+  subpackage was looked up under its own name alone: `debian:12.4-slim` gave 40 findings from
+  Trivy's SPDX and 370 from its CycloneDX. Both formats now give the same findings (Debian
+  370, CBL-Mariner core 151, `ubi8/php-74` 7,576). apk packages in a Trivy SPDX document are
+  still not evaluated, and say so: their purls name a release and no distribution.
+- A CycloneDX `file` component that states a purl is read as a package (D83 revised). It was
+  dropped, uncounted, with the purl-less file listings syft writes. One whose purl is
+  `pkg:generic`, as cdxgen writes for an executable, is still a file listing.
+- An SBOM whose repeated component references would add more than 1,048,576 edges to the
+  ones it states is refused, exit 2 (D124 revised). A document of a few kilobytes, with
+  thousands of components under one reference, had asked for gigabytes.
+- **VEX: a tag stated by either identifier of an image product narrows the statement (D121
+  revised).** `"@id": "ghcr.io/org/app:1.0"` beside a repository-only purl applied to every
+  tag, so a `not_affected` written for 1.0 suppressed the finding on 2.0. The `@id`'s tag
+  counts when it names the purl's repository; a product label or another repository's tag
+  adds nothing.
+- SARIF: two installs of one package that differ only in architecture, or only in purl, are
+  two alerts (D55 revised). They shared one fingerprint, so a waiver on one read as a waiver
+  on both. Both fingerprint values change for those results alone, and code scanning shows
+  them as new alerts once.
+- SARIF on Windows: a finding in a Java archive or Go binary target points at the file the
+  run-level results point at, `file:///C:/work/app.jar`, where it named
+  `C%3A%5Cwork%5Capp.jar` (D55 revised). Fingerprints do not change.
+- An `.assay.yaml` with no rules in it, empty or with its last rule commented out, is a
+  configuration with no rules (D102 revised). It failed with `parse ignore config
+  .assay.yaml: EOF`, and because the file is found by itself, every scan in that directory
+  exited 2.
+- Table output: the severity colour covers the severity cell on a row with non-ASCII text
+  before it (D107 revised). Piped output is unchanged.
 - SPDX: a package refused for its format (D198) shows the purl that was refused, and its type,
   whichever purl of the package was written first. With the other purl first the report had
   named that one beside a reason about the refused one. No count or exit code changes.
@@ -528,8 +581,11 @@ All notable changes to this project are documented here. The format follows
   so an rpm subpackage was looked up under its own name alone and counted evaluated. On a real
   `trivy vm` document of Rocky 9, 421 of 421 rpm packages state a source and none was read;
   `openssl-libs` 3.0.7-24.el9 showed 2 of the 12 findings its source `openssl` has. The source
-  version is `[epoch:]version-release` as Trivy states it, without the epoch on Azure Linux
-  and Photon keys (D153). The purl's own `upstream` qualifier is still kept over it.
+  version is Trivy's version-release, and its epoch is placed from the document's other
+  listings (D153), with none on Azure Linux and Photon keys. The epoch Trivy writes beside it
+  is the binary package's and is not used: read as the source's for a few hours of
+  2026-12-23, it gave a patched `ubi8/php-74` 10 false perl findings. The purl's own
+  `upstream` qualifier is still kept over it.
 - A PyPI build with a local version label (`torch 2.0.0+cu118`) is matched by a record that
   lists its public version or ends at it with `last_affected`. PEP 440 orders `2.0.0+cu118`
   above `2.0.0`, and that order was used for "is listed" and "at most" as well, so the build
