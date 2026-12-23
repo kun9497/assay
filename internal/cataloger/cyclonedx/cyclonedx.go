@@ -1316,13 +1316,29 @@ func statesNoRelease(p pkgmeta.Package) bool {
 	return err == nil && parsed.Qualifiers["distro"] == ""
 }
 
+// namesNoPackage reports whether a "file" component's purl leaves it a file
+// listing: there is none, or it is a pkg:generic one, the type for what no
+// registry publishes. cdxgen lists each executable it finds that way
+// (pkg:generic/node#usr/local/bin/node, cdxgen 13 inside a Debian 12
+// container), and counted as a package of an unsupported ecosystem it alone
+// took a document to exit 2 under the bare --fail-on-incomplete (review
+// 2026-12-23, second round). A purl that does not parse is neither: it is
+// counted, as the "library" twin's is.
+func namesNoPackage(purl string) bool {
+	if purl == "" {
+		return true
+	}
+	p, err := pkgmeta.ParsePURL(purl)
+	return err == nil && p.Type == "generic"
+}
+
 func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats, own ownReleases) {
 	if c.Type == "operating-system" {
 		// Described the target in the first pass (D7); it is not a package to
 		// scan, and counting it here would inflate the component total.
 		return
 	}
-	if c.Type == "file" && c.PURL == "" {
+	if c.Type == "file" && namesNoPackage(c.PURL) {
 		// Modern syft emits thousands of purl-less "file" components per
 		// image — content-scanned files, not packages (6,161 of 6,306
 		// top-level components measured on a real rockylinux:9 syft 1.51.0
@@ -1334,8 +1350,9 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// the least new machinery, and consistent with the one exclusion
 		// this file already had.
 		//
-		// Only a file that states no purl. One that does names a package, and
-		// is cataloged, or counted as a skip, as its "library" twin would be:
+		// Only a file that states no purl, or a pkg:generic one
+		// (namesNoPackage). Any other purl names a package, and the file is
+		// cataloged, or counted as a skip, as its "library" twin would be:
 		// excluded by its type alone, log4j-core 2.14.1 written as a file was
 		// in no counter and gave 0 findings and exit 0 where the library gave
 		// 8 and exit 1 (review 2026-12-23).
