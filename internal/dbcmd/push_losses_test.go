@@ -20,6 +20,7 @@ type lossDB struct {
 	until           map[string]time.Time
 	providers       []string
 	renamed         map[string]string
+	shared          int // advisories that each affect every key in counts
 }
 
 func (l lossDB) build(t *testing.T) string {
@@ -35,6 +36,13 @@ func (l lossDB) build(t *testing.T) string {
 			as = append(as, advisory.Advisory{ID: fmt.Sprintf("%s-%04d", strings.ReplaceAll(eco, ":", "-"), i),
 				Affected: []advisory.Affected{{Ecosystem: eco, Name: "p"}}})
 		}
+	}
+	for i := range l.shared {
+		a := advisory.Advisory{ID: fmt.Sprintf("shared-%04d", i)}
+		for _, eco := range sortedKeys(l.counts) {
+			a.Affected = append(a.Affected, advisory.Affected{Ecosystem: eco, Name: "p"})
+		}
+		as = append(as, a)
 	}
 	if err := w.PutMany(as); err != nil {
 		t.Fatal(err)
@@ -108,6 +116,10 @@ func TestPush_NamesEveryLossOfACheck(t *testing.T) {
 			`the published artifact's GHSA ratings run to 2026-11-18 and this one's only to 2026-11-08; the published artifact's NVD ratings run to 2026-11-19 and this one's only to 2026-11-09`},
 		{"the only key fell further than the total", lossDB{counts: counts{"Aaa:1": 10}}, lossDB{counts: counts{"Aaa:1": 1, "New:1": 2}},
 			`advisories dropped from 10 to 3 (more than 20%); Aaa:1 advisories dropped from 10 to 1 (more than 20%)`},
+		// Every record touches every key, so each key's numbers are the
+		// total's and still not the total's to say.
+		{"two keys that both hold every record", lossDB{shared: 10, counts: counts{"Aaa:1": 0, "Bbb:1": 0}}, lossDB{shared: 1, counts: counts{"Aaa:1": 0, "Bbb:1": 0}},
+			`advisories dropped from 10 to 1 (more than 20%); Aaa:1 advisories dropped from 10 to 1 (more than 20%); Bbb:1 advisories dropped from 10 to 1 (more than 20%)`},
 
 		// One loss: today's text, to the byte.
 		{"one provider", lossDB{counts: counts{big: 5}, providers: []string{"yak"}}, lossDB{counts: counts{big: 5}}, `published provider "yak" is missing`},

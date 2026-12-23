@@ -1078,8 +1078,11 @@ func advisoryRegression(cur, incoming *dbartifact.AdvisoryCoverage) string {
 			continue
 		}
 		before, after := cur.Counts[eco], incoming.Counts[eco]
-		if before == cur.Total && after == incoming.Total {
-			continue // the total's own numbers, said above if they fell
+		// The published artifact's only key repeats the total's own numbers,
+		// said above if they fell. With a second key it is news: records
+		// that each touch every key give each of them the total's numbers.
+		if len(cur.Counts) == 1 && before == cur.Total && after == incoming.Total {
+			continue
 		}
 		if before > 0 && (after == 0 || float64(after) < float64(before)*0.8) {
 			lost = append(lost, fmt.Sprintf("%s advisories dropped from %d to %d (more than 20%%)", eco, before, after))
