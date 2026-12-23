@@ -67,6 +67,7 @@ func TestRun_TrivyFamilyNamesAreHeldToTheSameChecks(t *testing.T) {
 		qaRec{"TFAM-0003", "Red Hat:9", "gadget", "9.0-1"},
 		qaRec{"TFAM-0004", "Amazon Linux:2023", "gadget", "9.0-1"},
 		qaRec{"TFAM-0005", "Debian:12", "gadget", "9.0-1"},
+		qaRec{"TFAM-0006", "AlmaLinux:2", "gadget", "9.0-1"},
 	)
 	for _, tc := range []struct {
 		label, osName, osVersion, purl string
@@ -100,6 +101,19 @@ func TestRun_TrivyFamilyNamesAreHeldToTheSameChecks(t *testing.T) {
 		if len(doc.Findings) != 0 || len(doc.Skipped) != 1 || doc.Summary.Evaluated != 0 || !strings.Contains(doc.Skipped[0].Reason, tc.reason) {
 			t.Errorf("%s: findings %d evaluated %d skipped %+v, want one not evaluated naming %q\nstderr: %s",
 				tc.label, len(doc.Findings), doc.Summary.Evaluated, doc.Skipped, tc.reason, stderr)
+		}
+	}
+}
+
+// syft's properties beside Trivy's names state the same release, not two.
+func TestRun_TrivyFamilyNamesAgreeWithOSReleaseProperties(t *testing.T) {
+	for _, tc := range trivyFamilyRows {
+		db := qaDB(t, qaRec{"TFAM-0001", tc.key, "gadget", "9.0-1"})
+		_, doc, stderr := runSBOMJSON(t, db, writeSBOM(t, "cyclonedx", fmt.Sprintf(`{"bomFormat":"CycloneDX","specVersion":"1.6","components":[`+
+			`{"type":"operating-system","name":%q,"version":%q,"properties":[{"name":"syft:distro:id","value":%q},{"name":"syft:distro:versionID","value":%q}]},`+
+			`{"type":"library","name":"gadget","purl":"pkg:rpm/x/gadget@1.0-1?arch=x86_64"}]}`, tc.name, tc.version, tc.id, tc.versionID)))
+		if len(doc.Findings) != 1 || doc.Findings[0].Package.Ecosystem != tc.key {
+			t.Errorf("%s %s: findings %+v, want one under %s\nstderr: %s", tc.name, tc.version, doc.Findings, tc.key, stderr)
 		}
 	}
 }
