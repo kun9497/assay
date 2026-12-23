@@ -201,3 +201,43 @@ func TestRun_UniversalGoBinaryWithAnUnreadSliceIsIncomplete(t *testing.T) {
 		t.Fatalf("Run --fail-on-incomplete=target = %d, want 2; stderr:\n%s", code, errOut.String())
 	}
 }
+
+// The same at the scan's own seam for a slice the arch table places past the
+// end of the file: reported and gated, where the file was read by its first
+// slice alone and the scan said nothing.
+func TestRun_UniversalGoBinaryWithASlicePastTheEndIsIncomplete(t *testing.T) {
+	amd, arm := buildDarwinSlices(t)
+	db := buildMatrixDB(t, []matrixAdv{
+		{id: "GHSA-universal-miss", pkg: "go.etcd.io/bbolt", fixed: "99.0.0", vectors: []string{vecCritical}},
+	})
+	fat := writeFat(t, []fatSlice{{machoCPUAmd64, 3, amd}, {machoCPUArm64, 0, arm}})
+	b, err := os.ReadFile(fat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const secondSize = 8 + 20 + 12
+	binary.BigEndian.PutUint32(b[secondSize:], uint32(len(arm))+1)
+	if err := os.WriteFile(fat, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), db, "file:"+fat, Options{Output: "json", FailOnIncompleteTarget: true}, &out, &errOut); code != 2 {
+		t.Errorf("exit = %d, want 2", code)
+	}
+	// The exit alone shows nothing: the unstamped main module makes it 2.
+	var doc struct {
+		Summary struct {
+			TargetIncomplete int `json:"targetIncomplete"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Summary.TargetIncomplete != 2 {
+		t.Errorf("targetIncomplete = %d, want 2: the main module and the slice", doc.Summary.TargetIncomplete)
+	}
+	if !strings.Contains(errOut.String(), "not read: "+fat+" (Mach-O universal binary slice arm64") ||
+		!strings.Contains(errOut.String(), "run past the end of the") {
+		t.Errorf("stderr does not name the slice and why:\n%s", errOut.String())
+	}
+}

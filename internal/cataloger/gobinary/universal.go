@@ -63,6 +63,11 @@ func parseUniversal(r io.ReaderAt, size int64, path string, countUnversionedMain
 	var read []slice
 	for _, a := range arches {
 		cpu := cpuName(a.cpu)
+		if !a.fits(size) {
+			unread = append(unread, UnreadSlice{CPU: cpu, Err: fmt.Errorf(
+				"its %d bytes at offset %d run past the end of the %d-byte file", a.size, a.offset, size)})
+			continue
+		}
 		bi, rerr := buildinfo.Read(io.NewSectionReader(r, a.offset, a.size))
 		if rerr != nil {
 			unread = append(unread, UnreadSlice{CPU: cpu, Err: rerr})
@@ -124,15 +129,33 @@ type fatArch struct {
 	offset, size int64
 }
 
+// fits reports whether the slice lies inside a file of size bytes.
+func (a fatArch) fits(size int64) bool {
+	return a.offset <= size && a.size <= size-a.offset
+}
+
+// minClassFileVersion is the major version of the oldest Java class file
+// (45, JDK 1.0.2). It is the low half of the word a universal binary keeps
+// its slice count in.
+const minClassFileVersion = 45
+
 // magicFat64 is FAT_MAGIC_64, the universal header with 64-bit offsets,
 // which debug/macho does not name.
 const magicFat64 = 0xcafebabf
 
 // fatArches reads a universal binary's header: the big-endian magic
 // (0xcafebabe, or 0xcafebabf with 64-bit offsets), the slice count, and one
-// entry per slice. isFat is false for anything else, including a header
-// whose entries point outside the file -- a Java class file shares the
-// 0xcafebabe magic and fails here, on its entries if not on its count.
+// entry per slice. isFat is false for anything else: a table that does not
+// fit in the file, or an entry that is empty or starts inside the table.
+//
+// A slice that runs past the end of the file is still a slice of a universal
+// binary, and is the caller's to report (fits). Refused here, the whole file
+// was read as a thin one -- by its first slice alone, with nothing said: one
+// byte too many in the second slice's size turned three packages into one.
+//
+// A Java class file shares the 0xcafebabe magic. What tells it apart is the
+// word after it: minor then major version there, at least 45, and the slice
+// count here, which no toolchain takes past a handful.
 func fatArches(r io.ReaderAt, size int64) (arches []fatArch, isFat bool) {
 	var hdr [8]byte
 	if _, err := r.ReadAt(hdr[:], 0); err != nil {
@@ -143,15 +166,18 @@ func fatArches(r io.ReaderAt, size int64) (arches []fatArch, isFat bool) {
 	entry := int64(20)
 	switch magic {
 	case macho.MagicFat:
+		if n >= minClassFileVersion {
+			return nil, false
+		}
 	case magicFat64:
 		entry = 32
 	default:
 		return nil, false
 	}
 	// The entries must fit in the file before they are allocated: n is the
-	// file's own word, and a Java class file's version sits here. (Without
-	// this the read below fails on the same headers, so the outcome is the
-	// same; what the check bounds is the allocation, by the file's size.)
+	// file's own word. (Without this the read below fails on the same
+	// headers, so the outcome is the same; what the check bounds is the
+	// allocation, by the file's size.)
 	headerEnd := 8 + entry*int64(n)
 	if n == 0 || headerEnd > size {
 		return nil, false
@@ -168,7 +194,7 @@ func fatArches(r io.ReaderAt, size int64) (arches []fatArch, isFat bool) {
 		} else {
 			a.offset, a.size = int64(be.Uint64(e[8:])), int64(be.Uint64(e[16:]))
 		}
-		if a.offset < headerEnd || a.size <= 0 || a.offset > size || a.size > size-a.offset {
+		if a.offset < headerEnd || a.size <= 0 {
 			return nil, false
 		}
 		arches = append(arches, a)
