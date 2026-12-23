@@ -199,6 +199,13 @@
   전에는 PyPI, RubyGems, Packagist, NuGet, Maven 패키지를 전부 잃은 후보가 두 모드 모두
   통과했습니다. `scandiff`는 대상의 캡처가 지니지만 하한을 두지 않은 프로브 생태계를 가리키는
   `info:` 줄을 출력하며, 위반하지는 않습니다.
+- 스캐너 차등의 회귀 하한을, 대상이 재는 값의 절반 아래로 떨어져 있던 곳에서 다시 잡았습니다
+  (D145 개정). 16개 대상의 하한 30개를 각각 최근 야간 캡처 14회의 최저값의 85%로 두었습니다.
+  `photon5`는 발견 162건에 `minFindings` 5, `hummingbird`는 190건에 2, `alpaquita`와
+  `liberica21`은 132건과 164건에 1이어서, 한 대상의 매칭을 95% 잃은 후보 데이터베이스가 야간
+  게이트를 통과했습니다. `scandiff`는 하한이 측정값의 절반 아래이면 두 모드 모두에서 `info:` 줄을
+  출력합니다. 대상이 `lowFloors`에 이유를 적어 두었으면 출력하지 않습니다. 이 줄은 위반하지
+  않습니다.
 
 - 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
   됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴
@@ -453,6 +460,25 @@
 
   옛 표기(cdxgen 13.4.0까지. 12.9.3이 아직 npm에서 `@cyclonedx/cdxgen`의 `latest`입니다)는 purl에
   `distro` qualifier도, 소스도, rpm 릴리스도 없습니다. 그 OS 패키지는 전과 같이 미평가로 보고합니다.
+- Trivy CycloneDX 문서의 rpm 패키지를 소스 패키지로 판정합니다. Trivy는 소스를
+  `aquasecurity:trivy:Src*` property에 적는데 이것을 deb와 apk에서만 읽었습니다. 그래서 rpm
+  하위 패키지는 자기 이름으로만 조회되고 evaluated로 집계됐습니다. 실제 `trivy vm` Rocky 9
+  문서에서 rpm 421개가 모두 소스를 적었고 읽힌 것은 0개였습니다. `openssl-libs` 3.0.7-24.el9는
+  소스 `openssl`의 발견 12건 중 2건만 보였습니다. 소스 버전은 Trivy가 적은
+  `[epoch:]version-release`이고, Azure Linux와 Photon 키에서는 epoch를 뺍니다(D153). purl 자신의
+  `upstream` qualifier가 있으면 전처럼 그것을 씁니다.
+- 로컬 버전 표기가 붙은 PyPI 빌드(`torch 2.0.0+cu118`)가, 그 공개 버전을 나열하거나
+  `last_affected`로 그 버전에서 끝나는 레코드에 맞습니다. PEP 440은 `2.0.0+cu118`을 `2.0.0`보다
+  위로 정렬하는데, 이 순서를 "목록에 있다"와 "이하"에도 그대로 써서 그 빌드가 영향 없음으로
+  판정됐고 아무것도 집계되지 않았습니다. 이제 레코드의 버전에 로컬 표기가 없으면 이 두 비교에서
+  설치 버전의 로컬 표기를 뺍니다. PEP 440의 매칭 규칙 그대로입니다. 배타적인 `fixed` 경계는
+  바뀌지 않았습니다. `2.0.0+cu118`은 전처럼 `2.0.0`에서 수정된 것으로 봅니다.
+- 레지스트리 호스트로 시작하는 `pnpm-lock.yaml` 키(`registry.npmjs.org/lodash/4.17.20`. pnpm이
+  lockfile 버전 6까지, 프로젝트의 레지스트리가 아닌 곳에서 받은 패키지에 쓰는 형태)를 그 항목이
+  적은 패키지로 읽습니다. 전에는 호스트가 이름에 남았습니다. lodash 4.17.20이
+  `registry.npmjs.org/lodash`로 카탈로그되어 evaluated로 집계됐고 어떤 권고와도 맞지 않았습니다.
+  키에 호스트나 경로가 있는데 항목이 일치하는 `name:`을 적지 않으면 이제 집계되는 skip입니다.
+  그런 lockfile은 `--fail-on-incomplete`에서 exit 0 대신 exit 2가 됩니다.
 - `db status`는 다이제스트로 받은 데이터베이스의 다이제스트를 한 번만 씁니다. `pulled:` 줄이
   `repo@sha256:…@sha256:…`로 나왔습니다.
 - `db push`는 한 데이터베이스를 한 레이어 다이제스트로 게시합니다. 바뀌지 않은 같은 데이터베이스가 push

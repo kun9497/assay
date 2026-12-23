@@ -32,8 +32,15 @@ func TestAlertJobsRunAlways(t *testing.T) {
 					continue
 				}
 				alerts++
-				if strings.TrimSpace(j.If) != "always()" || !s.required() {
-					t.Errorf("%s: job %s: if %q, step if %q; want always() and an unconditional step", filepath.Base(f), id, j.If, s.If)
+				// scanner-diff is the one workflow dispatched on branches,
+				// and its issue speaks for main: a branch run must neither
+				// open nor close it (2026-12-23).
+				want := "always()"
+				if filepath.Base(f) == "scanner-diff.yml" {
+					want = "always() && github.ref == 'refs/heads/main'"
+				}
+				if strings.TrimSpace(j.If) != want || !s.required() {
+					t.Errorf("%s: job %s: if %q, step if %q; want %s and an unconditional step", filepath.Base(f), id, j.If, s.If, want)
 				}
 			}
 		}

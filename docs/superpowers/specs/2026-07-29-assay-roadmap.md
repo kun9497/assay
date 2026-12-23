@@ -170,6 +170,17 @@ genuinely disagree. A shared `compareVersions` is the specific bug this design a
 sometimes malformed, and silently treating an unparseable version as "not vulnerable" is a
 miss. Errors surface as skipped packages with a count, never as clean results.
 
+**Revised (2026-12-23), an order is not a match.** PEP 440 orders `2.0.0+cu118` above `2.0.0`.
+The range evaluator used that order where a record INCLUDES a version -- a listed version, a
+`last_affected`, a window of one version -- so a locally labelled build of an affected release
+(PyTorch's CUDA wheels) was "not listed" and "above the last affected version": not affected,
+no error, nothing counted. PEP 440's matching rule ignores a candidate's local label when the
+specifier is a public version, and `packaging` does the same for `<=`. The evaluator now takes
+the label off the installed version for those three comparisons when the bound has none
+(`inclusiveOperand`, PEP 440 only). `Compare` is unchanged: an exclusive `fixed` bound and the
+event sort rest on the order, and `2.0.0+cu118` is still fixed by `2.0.0`. How many PyPI
+records this reaches was not measured.
+
 ### D10 — `Finding` carries `Evidence`
 
 Explainability is goal #1. If evidence is not in the type it ends up in log lines, which
@@ -3684,6 +3695,17 @@ name alone for apk, as D84 does. The purl's own statement is never overridden. H
 an epoch-bearing source clears an epoch-less fix, and the apk join. Trivy's SPDX output and
 generators that state no source at all are a recorded gap (`docs/deferred-decisions.md`).
 
+**Revised (2026-12-23), rpm.** "For deb and apk" left rpm out with no reason recorded, and the
+same properties are on every rpm Trivy lists: on a real `trivy vm` document of Rocky 9, 421 of
+421 rpm packages state `SrcName` (221 a name other than their own) and none was read. A
+subpackage was looked up under its own name alone: `openssl-libs` 3.0.7-24.el9 under Rocky 9
+showed 2 of the 12 findings its source has, counted evaluated. rpm is now read the same way.
+The version is Trivy's own `[epoch:]version-release`; D153's pass, which infers a source epoch
+from the other listings, is not asked, because Trivy states the epoch (`Upstream` stays
+empty). On the keys whose fixed versions carry no epoch (Azure Linux, Photon) the epoch is
+dropped, as D153 drops it. Held through `Run` on a Rocky document: below and at the fix, the
+purl's `upstream` kept, the stated epoch, and no epoch on an Azure Linux key.
+
 **Narrowed (2026-12-16, D202).** The OS component wins a disagreement only within one
 distribution family or a pair D202's relation lists (a Rocky purl under RHEL still keys
 `Red Hat:9`); a qualifier naming another covered distribution is now not evaluated. That
@@ -4568,6 +4590,19 @@ keeps the old answer (counted, not evaluated, now with its reason named), and a 
 does not parse is still unread. No JSON report field changed. Requiring the directory on disk
 means a lockfile scanned without its checkout keeps the incomplete answer: the strict gate
 passes only on what the scan could see.
+
+**Revised (2026-12-23), a key under a registry host.** The key grammar above assumed a leading
+`/` before the name. pnpm up to lockfile version 6 writes `registry.npmjs.org/lodash/4.17.20`
+(no leading `/`) for a package resolved from another registry than the project's own, and its
+own dep-path parser drops the host. Read as written, the host stayed in the name: lodash
+4.17.20 was cataloged as `registry.npmjs.org/lodash`, counted evaluated and matched by nothing.
+The key alone cannot tell this from a URL dependency, whose key has the same three parts, so
+the entry's own `name:` decides: the key must be a host (a first part holding `.` or `:` and
+no `@`), that name, and the version, and a `version:` the entry states must be the key's. An
+entry that would be cataloged under a name no registry can hold (`a/b`, a host left in it) is
+a counted skip instead. That pnpm writes `name:` on every such entry is from its source as
+remembered, not from a lockfile measured here; an entry without one is the counted skip, so a
+wrong memory costs an exit 2, not a miss.
 
 ### D104 — OpenVEX input: a producer's exoneration, applied with assay's discipline
 
@@ -7007,6 +7042,14 @@ disabled schedule, an Actions outage); a monitor on `lastSuccess.finishedAt` is 
 that, and none is configured yet. GitHub allows three pinned issues; a fourth failing workflow
 is opened and notified but not pinned.
 
+**Revised (2026-12-23), only main speaks for main.** "The next success closes it" did not say
+which run. `scanner-diff` is dispatched on branches to try a change against the floors, about
+forty times in two weeks, and its issue has one title. A green run on a re-band branch, which
+carried its own ceilings, closed #507 while `main` was still red; a red run on a documentation
+branch opened #479 about a `main` that was fine. The `scanner-diff` alert job now runs only
+for `refs/heads/main`, and `internal/ciguard` holds that condition. The other four alert jobs
+are unchanged: their workflows run on `main` or on a tag.
+
 ### D139 — A scan warns when its database was built more than seven days ago
 
 **Decision.** After the `--db-max-age` and `--db-max-rating-age` gates and before matching,
@@ -7342,6 +7385,49 @@ both allowances from their literal JSON spellings. Thirteen mutations caught: th
 either comparison made inclusive, the wrong counter or allowance in either comparison, either
 breach demoted to a ceiling, each of the four JSON tags, and each target's floors returned to
 zero.
+
+**Revised (2026-12-23), the rest re-seeded, and a line that says when a floor drifts.** "A
+re-seed of the rest needs the same per-floor look" was left above as given up, and D177 then
+stopped judging `maxFindings`, the one breach that had made a human look at a target again. On
+2026-12-22 `photon5` held `minFindings` 5 against 162 findings, `hummingbird` 2 against 190,
+`alpaquita` and `liberica21` 1 against 132 and 164. That night's capture, replayed with photon5
+cut from 162 findings to 8, was judged `ok` in both modes: the D90 collapse the gate exists to
+stop (found by the source review of 2026-12-23 and reproduced).
+
+The per-floor look was taken from the grype table of the 37 successful nightly gates of
+2026-11-16 to 2026-12-22. Counts on a pinned image mostly grow. The largest fall below the low
+of the previous fourteen captures was `ubuntu2204`'s 12.8% on 2026-12-11 (312 to 272, a real
+Canonical batch), and nothing else fell more than 6%. A floor kept at 85% of the low of the
+previous fourteen captures would not have breached once in 1,196 judgements.
+
+So every `minFindings` and `minAgree` under half of the lowest count the last fourteen captures
+showed (2026-12-10 to 12-22) is re-seeded to 85% of that low, D93's figure: 30 floors on 16
+targets (`ubuntu2204`, `ubi9`, `rocky9`, `alma9`, `ol9`, `fedora`, `az2023`, `leap156`,
+`bci156`, `alpaquita`, `liberica21`, `photon4`, `photon5`, `archlinux`, `hummingbird`,
+`amazonlinux2`). A floor at or above half is left: it still stops a collapse of that size, and
+every tighter floor is one more way a real upstream retraction withholds a publish. Not
+re-seeded: `wolfi` and `cleanstart-postgres`, whose floors are low for the reasons recorded
+above and at `Target.MinComponents`, and which now say so in a `lowFloors` string in the file;
+`leap156`'s `minAgree`, because grype holds no Leap 15.6 data and the agreement is 0; and the
+trivy floors, because the nightly log does not print trivy's counts and there was no history to
+seed them from (assay's own count is held by `minFindings` whichever second scanner runs).
+
+So that it is seen next time, scandiff prints `info: target=… floor=minFindings N is under half
+of the M measured (not judged: re-seed it, D145)` for a set floor under half of the capture's
+count, in both modes, unless the target states `lowFloors`. Information only: the re-seed stays
+a human's decision.
+
+**Gives up.** A floor at 85% of a fourteen-night low withholds a publish when an upstream
+really retracts more than that in a night. It did not happen in the 37 nights measured; the
+remedy is a re-band by a human, as for any floor. The trivy floors are as they were.
+
+**Verified.** A caller test drives `run` offline in both modes: both lines, each alone, exactly
+half, unset floors and a target with `lowFloors`, the exit code unchanged. A second test holds
+the committed file to the measured lows: no re-seeded floor under half of its low or above it,
+and the two exempt targets state their reason. Eleven mutations, eleven caught: the call site,
+an unset floor speaking, exactly half counting, `lowFloors` ignored, the two lines swapped,
+either floor held against the other counter, the two counts swapped at the call, one floor
+returned to its old value, an exempt target's reason removed, and the JSON tag.
 
 ---
 
