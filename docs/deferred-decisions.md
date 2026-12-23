@@ -2840,6 +2840,21 @@ publish from a Windows machine would be a second digest for the same content and
 its own signature. Revisit: pack only up to bbolt's high-water page if a publish ever runs on
 Windows.
 
+**A withdrawal in one OSV archive does not take back an older live copy from another.**
+`revisions` (QA 2026-12-03) keeps the newest revision of a record by `modified` across the
+ecosystem archives, but a withdrawn record is counted and dropped before it reaches that table
+(D16). When two archives were exported at different moments and the newer revision is the
+withdrawal, the older live copy from the other archive is stored, whichever archive is read
+first, and it serves every ecosystem the record names until a later build reads both archives
+after the withdrawal. Reproduced 2026-12-23 through `Fetch` over two test archives: npm held a
+record modified 2026-12-01, PyPI the same id modified and withdrawn 2026-12-02; the id was
+stored live in both orders, and the build line read `0 older revision(s) not stored over a
+newer one`. How often the real archives are skewed this way was not measured. Closing it needs
+a way to take back a record the provider has already emitted, which `Fetch`'s emit callback
+does not have, or a first pass over every archive that reads ids and dates alone. Revisit: when
+a retracted advisory is seen in a published database, or when the store gains a per-record
+delete for another reason.
+
 **The Fedora release list is kept by hand.** `fedora.DefaultReleases` changes about twice a year
 and nothing compares it with Bodhi; it missed Fedora 45 until QA 2026-11-20. Check it against
 `https://bodhi.fedoraproject.org/releases/` when a Fedora release ships or reaches end of life
