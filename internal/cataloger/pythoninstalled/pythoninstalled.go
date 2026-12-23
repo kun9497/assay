@@ -1,7 +1,8 @@
 // Package pythoninstalled reads the Python distributions installed in an
 // image's standard site directories (D178): each `<name>.dist-info/METADATA`,
-// each `<name>.egg-info/PKG-INFO` and each single-file `<name>.egg-info`
-// directly under a `site-packages` or `dist-packages` directory of a fixed
+// each `<name>.egg-info/PKG-INFO`, each single-file `<name>.egg-info` and each
+// egg directory's `<name>-<version>-py<X.Y>.egg/EGG-INFO/PKG-INFO` directly
+// under a `site-packages` or `dist-packages` directory of a fixed
 // interpreter prefix. Only the core-metadata Name and Version headers are
 // read; nothing is imported or executed.
 //
@@ -64,8 +65,14 @@ func IsMetadataAnywhere(name string) bool {
 }
 
 // containerOf is the directory a metadata file's distribution is installed
-// in -- the directory holding the .dist-info or .egg-info -- or "" when
-// name is not a metadata file by its shape.
+// in -- the directory holding the .dist-info, .egg-info or .egg -- or ""
+// when name is not a metadata file by its shape.
+//
+// An egg is a directory only when setuptools unpacked it (a package with a
+// compiled extension, or one marked not zip-safe); its name may end in a
+// platform (`-py3.9-linux-x86_64.egg`), so the suffix alone is the test, as
+// it is for the other two. A zipped .egg is a file: its metadata is an entry
+// inside it, and it is not read.
 func containerOf(name string) string {
 	dir, base := path.Split(name)
 	dir = strings.TrimSuffix(dir, "/")
@@ -74,6 +81,8 @@ func containerOf(name string) string {
 		return path.Dir(dir)
 	case base == "PKG-INFO" && strings.HasSuffix(dir, ".egg-info"):
 		return path.Dir(dir)
+	case base == "PKG-INFO" && path.Base(dir) == "EGG-INFO" && strings.HasSuffix(path.Dir(dir), ".egg"):
+		return path.Dir(path.Dir(dir))
 	case strings.HasSuffix(base, ".egg-info") && dir != "":
 		return dir
 	}
@@ -82,19 +91,11 @@ func containerOf(name string) string {
 
 // IsMetadata reports whether name is a distribution's core-metadata file
 // directly in a site directory: <site>/<x>.dist-info/METADATA,
-// <site>/<x>.egg-info/PKG-INFO, or the single file <site>/<x>.egg-info.
+// <site>/<x>.egg-info/PKG-INFO, the single file <site>/<x>.egg-info, or
+// <site>/<x>.egg/EGG-INFO/PKG-INFO. The shapes are containerOf's, so this
+// rule and the anywhere rule admit the same ones.
 func IsMetadata(name string) bool {
-	dir, base := path.Split(name)
-	dir = strings.TrimSuffix(dir, "/")
-	switch {
-	case base == "METADATA" && strings.HasSuffix(dir, ".dist-info"):
-		return siteDir.MatchString(path.Dir(dir))
-	case base == "PKG-INFO" && strings.HasSuffix(dir, ".egg-info"):
-		return siteDir.MatchString(path.Dir(dir))
-	case strings.HasSuffix(base, ".egg-info"):
-		return siteDir.MatchString(dir)
-	}
-	return false
+	return siteDir.MatchString(containerOf(name))
 }
 
 // headers reads the Name and Version core-metadata fields (RFC 822 style
