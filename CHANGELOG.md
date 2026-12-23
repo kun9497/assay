@@ -501,6 +501,13 @@ All notable changes to this project are documented here. The format follows
   was judged not affected and nothing was counted. The local label is now left out of those
   comparisons when the record's version has none, which is PEP 440's own matching rule. An
   exclusive `fixed` bound is unchanged: `2.0.0+cu118` is still fixed by `2.0.0`.
+- A `pnpm-lock.yaml` key that begins with a registry host
+  (`registry.npmjs.org/lodash/4.17.20`, which pnpm up to lockfile version 6 writes for a
+  package resolved from another registry than the project's own) is read as the package its
+  entry names. The host had stayed in the name: lodash 4.17.20 was cataloged as
+  `registry.npmjs.org/lodash`, counted evaluated and matched by no advisory. An entry whose key
+  holds a host or a path and that states no matching `name:` is now a counted skip, so such a
+  lockfile exits 2 under `--fail-on-incomplete` where it had exited 0.
 - `db status` names the digest of a database pulled by digest once. The `pulled:` line had
   printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had
