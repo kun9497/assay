@@ -153,9 +153,20 @@ type Finding struct {
 	// is still reported because others remain (D171), in the order they
 	// were waived. Set by the waiver passes in scancmd, never by Match.
 	Waived []Waived
-	// self and related are the two halves Bundled is cut from, gathered
-	// while records join. No renderer reads them.
-	self, related []string
+	// bundle is the CVEs each joined record bundles, gathered while records
+	// join; Bundled is that list, deduplicated and sorted. Cut record by
+	// record (bundleOf), not from the finding's names as a whole: see
+	// bundleOf. No renderer reads it.
+	bundle []string
+	// aliases is, while records join, the names each joined record gives
+	// the one CVE it is (soleCVE): name, CVE, name, CVE, upper-cased.
+	// aliasOf is the map built from it once the finding is whole, and only
+	// for a finding that bundles something -- one in ten thousand, so the
+	// rest carry no map. Read by BundledCVE and BundledNames. An entry of
+	// "" is a name two records give two different CVEs: it names neither.
+	// Never written after Match returns.
+	aliases []string
+	aliasOf map[string]string
 	// pkg is the position in Target.Packages this finding is for.
 	pkg int
 	// Notices is the distributor notices (USN, DSA, DLA) that announced this
@@ -1418,16 +1429,16 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								Score:              score,
 								Ratings:            []Rating{r},
 								Identifiers:        lookupIDs(a),
-								self:               selfOf(a),
-								related:            relatedOf(a),
+								bundle:             bundleOf(a),
+								aliases:            noteAliases(nil, a),
 								pkg:                pkgIndex,
 							})
 						} else {
 							f := &res.Findings[idx]
 							f.Ratings = append(f.Ratings, r)
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
-							f.self = append(f.self, selfOf(a)...)
-							f.related = append(f.related[:len(f.related):len(f.related)], relatedOf(a)...)
+							f.bundle = append(f.bundle[:len(f.bundle):len(f.bundle)], bundleOf(a)...)
+							f.aliases = noteAliases(f.aliases, a)
 							if beats(r, winnerOf(*f)) {
 								f.Advisory, f.Evidence = a, ev
 								f.MatchedName = lookupName
@@ -1482,8 +1493,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								Score:       score,
 								Ratings:     []Rating{notApplicableRating(a, band, score, fromV2, first, sevMemo, wordMemo)},
 								Identifiers: lookupIDs(a),
-								self:        selfOf(a),
-								related:     relatedOf(a),
+								bundle:      bundleOf(a),
 								pkg:         pkgIndex,
 							},
 							Reason: goPlatformReason(a.ID, held, p.GoOS, p.GoArch),
@@ -1534,7 +1544,11 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 
 	for i := range res.Findings {
 		res.Findings[i].Identifiers = dedupSorted(res.Findings[i].Identifiers)
-		res.Findings[i].Bundled = bundledCVEs(res.Findings[i].self, res.Findings[i].related)
+		res.Findings[i].Bundled = dedupSorted(res.Findings[i].bundle)
+		if len(res.Findings[i].Bundled) > 0 {
+			res.Findings[i].aliasOf = aliasMap(res.Findings[i].aliases)
+		}
+		res.Findings[i].bundle, res.Findings[i].aliases = nil, nil
 		if err := m.annotate(&res.Findings[i], sevMemo); err != nil {
 			return Result{}, err
 		}
@@ -1758,8 +1772,8 @@ func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d, s := &findings[dst], &findings[src]
 	d.Ratings = append(d.Ratings, s.Ratings...)
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
-	d.self = append(d.self, s.self...)
-	d.related = append(d.related[:len(d.related):len(d.related)], s.related...)
+	d.bundle = append(d.bundle[:len(d.bundle):len(d.bundle)], s.bundle...)
+	d.aliases = append(d.aliases[:len(d.aliases):len(d.aliases)], s.aliases...)
 	if beats(winnerOf(*s), winnerOf(*d)) {
 		// Every field that describes the displayed record moves with it, as
 		// in Match's own beats() swap: without the join and mirror fields the
@@ -1852,7 +1866,10 @@ func SameCVE(a, b string) bool {
 func (f Finding) BundledNames(cve string) []string {
 	out := []string{cve}
 	for _, id := range f.Identifiers {
-		if !strings.EqualFold(id, cve) && SameCVE(id, cve) {
+		if strings.EqualFold(id, cve) {
+			continue
+		}
+		if SameCVE(id, cve) || strings.EqualFold(f.aliasOf[strings.ToUpper(id)], cve) {
 			out = append(out, id)
 		}
 	}
@@ -1871,11 +1888,18 @@ type Waived struct {
 // BundledCVE returns the bundled CVE id names, in the finding's own
 // spelling, or false when id is not one of them -- when it is one of the
 // finding's own names, or no name of the finding at all.
+//
+// A name a joined record gives that one CVE is the CVE too (aliasOf): the
+// GHSA id of the record that IS a bundled CVE names that CVE and nothing
+// else the finding stands for.
 func (f Finding) BundledCVE(id string) (string, bool) {
 	for _, c := range f.Bundled {
 		if strings.EqualFold(c, id) || SameCVE(c, id) {
 			return c, true
 		}
+	}
+	if c := f.aliasOf[strings.ToUpper(id)]; c != "" && slices.Contains(f.Bundled, c) {
+		return c, true
 	}
 	return "", false
 }

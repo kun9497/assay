@@ -9631,6 +9631,62 @@ alias 로 적는다. 서로 다른 CVE alias 가 둘 이상이면 이제 묶음�
 waive 된 CVE 의 KEV 등재와 EPSS 점수는 더 이상 `--fail-on-kev`, `--fail-on-epss` 를 발동하지 않고 `knownExploited` 에도
 세지 않는다. 공지의 등급은 그대로다. SARIF 는 남은 CVE 가 있을 때만 결과가 "다른 묶음 CVE 로 보고된다"고 말한다.
 
+**개정 (2026-12-23), 묶음은 레코드별로 잘라낸다.** K1 은 레코드 하나일 때는 지켜졌지만 두 번째 레코드가
+finding 에 합쳐지면 바로 무너졌다. finding 은 공유하는 식별자가 하나라도 있으면 묶이므로, CVE-A 와 CVE-B 를
+묶는 레코드와 CVE-A 그 자체인 레코드는 하나의 finding 이다. 묶음을 finding 의 이름 전체에서 잘라냈기 때문에
+("finding 이 자신의 id, alias, upstream 으로도 가진 것은 뺀다") 두 번째 레코드가 CVE-A 를 그런 이름으로
+만들었고, 묶음에서 CVE-A 가 빠졌다. 그래서 CVE-A 의 waiver 가 finding 자신의 이름에 대한 것으로 읽혀 CVE-B 와
+함께 finding 을 억제했다. CVE 별 레코드가 둘 다 합쳐지면 묶음이 비어, waiver 하나가 전부를 억제했다.
+2026-12-23 소스 검토가 찾았고 `Run` 으로 재현했다. 게시된 데이터베이스에는 이 형태가 두 쌍 있고 둘 다
+Arch 다(`openssl` 의 AVG-154 와 AVG-67, `lib32-openssl` 의 AVG-155 와 AVG-68). CVE-2016-7055 하나에 대한
+규칙이 AVG-154 finding 전체를, CVE-2017-3731 과 CVE-2017-3732 까지 `suppressed[]` 로 옮겼다.
+
+이제 묶음은 합쳐진 레코드 각각이 스스로 묶는 것이다(`bundleOf`). 빼는 것은 한 레코드가 자신에 대해 말한
+것뿐이다. 곧 자기 alias 로 가지면서 `related` 에 다시 적은 CVE 다. 합쳐진 레코드가 자신이 곧 그것인 하나의
+CVE 에 붙인 이름, 곧 레코드 자신의 id 나 CVE 가 아닌 alias 는, finding 이 그 CVE 를 묶고 있으면 그 CVE 로
+읽는다(`soleCVE`, `Finding.aliasOf`). A1 이 배포판의 CVE 별 표기를 읽는 것과 같다. AVG-67 을 지목하면
+CVE-2016-7055 만 waive 된다. 두 레코드가 서로 다른 두 CVE 에 붙인 이름은 어느 레코드가 먼저 왔든 어느 쪽도
+가리키지 않고, finding 의 이름으로 남는다.
+
+**바꾸지 않았고, 여전히 포기한 것.** 묶는 레코드 자신의 id 를 지목한 waiver 는 위에서 정한 대로 finding 을
+억제한다. finding 의 이름이면서 합쳐진 어느 레코드도 묶지 않는 CVE 를 지목한 waiver 도 그렇다(CVE-A 와
+CVE-B 의 그룹에 CVE 가 아닌 이름으로 합쳐진, CVE-C 인 레코드). D171 은 finding 자신의 이름을 먼저 읽고,
+그 규칙은 여기서 다시 다루지 않는다.
+
+**지키는 것.** `Run` 을 통한 테스트 하나이며 각 행을 무시 규칙과 VEX 진술로 돌린다: 그룹이 CVE 별 레코드
+하나와 함께, 둘 다와 함께 있을 때, 각 CVE 를 지목할 때, CVE 별 레코드를 그 자신의 id 로 지목할 때(둘 다),
+모든 CVE 를 waive 할 때, 세 번째 레코드가 두 그룹을 하나로 접을 때, 두 레코드가 두 CVE 에 붙인 이름, 그리고
+전에도 옳았던 대조군(그룹 단독, 그룹 자신의 id, 하나의 CVE 인 레코드, 무관한 두 레코드, 아무도 묶지 않는
+합쳐진 CVE, 레코드가 related 에도 적은 자신의 CVE). `soleCVE` 와 alias 표에는 자체 표가 있다. 변이 16 개,
+16 개 포착이고 그중 둘은 행을 더한 뒤에야 잡혔다(다른 finding 에 접힌 finding 의 이름들, 한 레코드 안의
+뺄셈).
+
+**개정 (2026-12-23), upstream 의 CVE, 그리고 GHSA id 가 아직 가져가는 것.** 같은 날의 세 번째 검토가
+이 항목을 게시된 데이터베이스에 대어 보고 형태 둘을 더 찾았다.
+
+AlmaLinux 나 Rocky Linux 의 errata 는 CVE 를 `upstream` 에 가진다. OSV 가 그것을 적는 자리다(D3).
+레코드의 upstream 은 레코드 자신이 곧 그것인 것의 이름으로 셌으므로, 그런 errata 는 아무것도 묶지
+않았고 그 CVE 하나를 지목한 waiver 가 errata 를 지목한 것이 됐다. CVE-2022-4203 에 대한 규칙이
+ALSA-2023:0946 을 CVE-2023-0286 과 다른 여섯 개와 함께 억제했다. 이 항목은 자신이 다루는 errata 로
+ALSA 와 RLSA 를 들고 있지만 실제로는 다뤄지지 않았다. 이제 스스로 CVE 가 아니면서 alias 와 upstream 을
+합쳐 서로 다른 CVE 를 둘 이상 이름 짓는 레코드는 그것들을 묶는다(`bundlesCVEs`). 게시된
+데이터베이스의 ALSA 3,232건과 RLSA 2,870건이 그렇고, 둘 이상을 이름 짓는 RXSA, DTSA, CGA,
+CLEANSTART 레코드도 그렇다. 혼자 이름 지어진 CVE 하나는 여전히 레코드 자신의 이름이다. 어떤
+레코드들이 한 finding 으로 합쳐지는지는 바뀌지 않는다. upstream 은 동일성이 아니므로(`identifiers`),
+errata 와 그 CVE 하나 자체인 레코드는 여전히 두 finding 이다.
+
+닫지 못한 것: OSV 가 다른 GHSA 레코드의 alias 로 적은 GHSA 레코드다. OSV 는 alias 를 폐포로
+내보내므로, Go 보고서 하나가 권고 둘을 다루면 GHSA 레코드 각각이 두 CVE 와 상대 레코드의 id 를 모두
+가진다. 둘은 한 finding 으로 합쳐지고, 각각 두 CVE 를 묶는 레코드로 읽히며, 어느 쪽의 id 든 finding
+전체의 이름이다. `github.com/swaggo/http-swagger` 에서 GHSA-49w7-5r33-jm9m (moderate) 에 대한 규칙이,
+표시 레코드가 GHSA-xg75-q3q5-cqmv (high) 인 finding 을 억제한다. Go, PyPI, crates.io, RubyGems,
+Packagist, Maven 보관본에서 살아 있는 GHSA 레코드 175쌍이 패키지 하나와 여러 CVE 를 공유한다. CVE 를
+지목하면 위와 같이 그 CVE 만 waive 되고, GHSA id 를 지목하면 그렇지 않다. GHSA 레코드가 어느 CVE 인지는
+닫힌 alias 에서 읽을 수 없으므로, 레코드가 waiver 의 단위가 되거나 한 데이터베이스의 두 레코드가 두
+finding 으로 남아야 한다. 둘 다 finding 을 묶는 방식(D25)을 바꾼다. 여기서는 어느 쪽도 하지 않았고,
+이 형태는 deferred-decisions 의 알려진 함정에 적었다. GHSA id 가 자기 CVE 만 waive 한다는 CHANGELOG
+문장은 CVE 하나를 이름 짓는 레코드에 대해서 맞다.
+
 ### D172 — CVE가 모두 보고된 배포판 공지는 두 번째 finding이 아니다
 
 **결정 (2026-11-23).** USN, DSA, DLA 뿐인 finding 은 그 `upstream` 이 지목한 CVE 가 같은 패키지에 대해 모두

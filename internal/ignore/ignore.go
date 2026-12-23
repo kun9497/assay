@@ -23,6 +23,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -239,7 +240,10 @@ func firstMatch(rules []liveRule, f matcher.Finding) (liveRule, bool) {
 // CVEs f bundles, and whose other fields f satisfies.
 func firstBundledMatch(rules []liveRule, f matcher.Finding, cve string) (liveRule, bool) {
 	for _, r := range rules {
-		if (strings.EqualFold(r.Vulnerability, cve) || matcher.SameCVE(r.Vulnerability, cve)) && r.matchesPackage(f) {
+		// BundledNames: the CVE, a distributor's spelling of it, and the id
+		// of a joined record that is that one CVE.
+		named := slices.ContainsFunc(f.BundledNames(cve), func(n string) bool { return strings.EqualFold(n, r.Vulnerability) })
+		if (named || matcher.SameCVE(r.Vulnerability, cve)) && r.matchesPackage(f) {
 			return r, true
 		}
 	}

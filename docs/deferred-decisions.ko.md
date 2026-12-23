@@ -2738,6 +2738,19 @@ Windows 바이너리는 Authenticode 서명이 없습니다. 서명되는 것은
 검증합니다. 사용자가 바이너리가 격리됐다고 알려 오면, 파일이 서명된 체크섬과 일치하는지와 그
 릴리스의 해시에 대해 벤더에 재분석을 요청했는지를 확인합니다.
 
+**GHSA id 하나를 지목한 면제가 OSV가 그것의 별칭으로 적은 GHSA 레코드까지 가져간다.** OSV는 별칭을
+폐포로 내보냅니다. 상위 보고서 하나가 권고 둘을 다루면(GHSA id 둘을 이름 짓는 Go 취약점 보고서),
+GHSA 레코드 각각이 두 CVE와 상대 레코드의 id를 모두 가지고, 둘은 한 finding으로 합쳐지며(D25), 각각
+두 CVE를 묶는 레코드로 읽힙니다(D171). 그러면 어느 쪽의 id든 finding 전체의 이름입니다.
+`github.com/swaggo/http-swagger` v1.2.5에서 moderate인 GHSA-49w7-5r33-jm9m에 대한 무시 규칙이나 VEX
+진술이, 표시 레코드가 high인 GHSA-xg75-q3q5-cqmv인 finding을 억제해 exit 1이 exit 0이 됩니다. argo-cd의
+GHSA-2vgg-9h6w-m454도 같은 방식으로 critical인 GHSA-x32m-mvfj-52xv를 가져갑니다. 2026-12-23 측정으로
+Go, PyPI, crates.io, RubyGems, Packagist, Maven 보관본에서 살아 있는 GHSA 레코드 175쌍이 패키지 하나와
+여러 CVE를 공유합니다. CVE를 지목하면 그 CVE만 면제되고 finding은 남으므로(D171 개정), 지목할 것은
+CVE입니다. 이것을 닫으려면 한 데이터베이스의 두 레코드를 두 finding으로 남기거나, 레코드를 면제의
+단위로 해야 합니다. 둘 다 finding을 묶는 방식을 바꿉니다. 재검토: D25의 묶는 방식을 결정할 때, 또는
+이 형태의 면제가 실제 사용 중에 finding을 숨긴 것이 확인되면 그 전에.
+
 **~~Azure Linux 와 Photon 피드에는 쓸 수 있는 epoch 가 없습니다~~ — D153 으로 해결, 2026-10-27 측정
 (같은 날 발견).** Azure Linux 의 OVAL 은 spec 에 Epoch 가 있는 패키지(perl 은 4)까지 포함해 모든 수정
 버전을 epoch `0:` 으로 쓰고, Photon 의 피드는 epoch 를 전혀 쓰지 않습니다(nginx 의 spec 은 Epoch: 1).

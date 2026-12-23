@@ -317,6 +317,21 @@ All notable changes to this project are documented here. The format follows
   publishes one record per architecture, and an amd64 image was judged by the aarch64 record
   as well: 30 rows for 12 (package, CVE) pairs on one image, with the other architecture's fix
   among them. Now 15. `amd64` and `arm64` in an SBOM are read as `x86_64` and `aarch64`.
+- **A waiver naming one CVE no longer takes a joined record's other CVEs with it (D171
+  revised).** A record that bundles several CVEs and a record that is one of them are one
+  finding, since findings group on any shared identifier. The single record made its CVE a
+  name of the whole finding, so an ignore rule or VEX statement for that one CVE suppressed
+  the finding and every sibling: exit 1 became exit 0. In the published database Arch's
+  `openssl` does it, where a rule for CVE-2016-7055 took two other CVEs of AVG-154 out of the
+  verdict. The CVE is now waived alone (`findings[].waived`) and the finding is reported until
+  every CVE it bundles is waived. Naming a record that is one CVE by its own id (AVG-67, or a
+  GHSA id that names one CVE) waives that CVE in the same way. An AlmaLinux or Rocky Linux
+  errata, whose CVEs OSV writes in `upstream`, was not read as a bundle at all: a rule for one
+  CVE suppressed ALSA-2023:0946 and the seven other CVEs it fixes. It is read as one now (3,232
+  ALSA and 2,870 RLSA records). Naming the bundling record's own id still suppresses the
+  finding, as D171 says, and so does naming a GHSA id that OSV lists as an alias of another
+  GHSA id in the same finding: name the CVE there (`docs/deferred-decisions.md`, Known
+  hazards).
 - **The fix a finding names clears every record grouped into it (D185, JSON schema 32,
   additive).** `path-to-regexp` 0.1.7 was one row "fixed 0.1.10" for two vulnerabilities, the
   second fixed at 0.1.13. FIXED IN, SARIF's "Fixed in" and the remediation text now name

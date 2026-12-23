@@ -203,3 +203,45 @@ func TestMatch_EntriesMergeOnlyWhenNothingTellsThemApart(t *testing.T) {
 		t.Errorf("a later entry's listed version did not count: %d findings", len(res.Findings))
 	}
 }
+
+// soleCVE is the one CVE a record is, with the record's other names for it,
+// and nothing for a record that is a notice, a bundle, no CVE or two.
+func TestSoleCVE(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		a     advisory.Advisory
+		cve   string
+		names string
+	}{
+		{"an id that is no CVE and one CVE alias", advisory.Advisory{ID: "GHSA-ssss-0001-cccc", Aliases: []string{"CVE-2031-7201"}}, "CVE-2031-7201", "GHSA-ssss-0001-cccc"},
+		{"the CVE in upstream", advisory.Advisory{ID: "ALPINE-2031-72", Upstream: []string{"CVE-2031-7202"}}, "CVE-2031-7202", "ALPINE-2031-72"},
+		{"a CVE id with another name", advisory.Advisory{ID: "CVE-2031-7203", Aliases: []string{"PYSEC-2031-72"}}, "CVE-2031-7203", "PYSEC-2031-72"},
+		{"one CVE spelled twice", advisory.Advisory{ID: "GHSA-ssss-0004-cccc", Aliases: []string{"CVE-2031-7204", "DEBIAN-CVE-2031-7204"}}, "CVE-2031-7204", "GHSA-ssss-0004-cccc"},
+		{"a distributor's per-CVE id alone", advisory.Advisory{ID: "UBUNTU-CVE-2031-7205"}, "CVE-2031-7205", ""},
+		{"no CVE at all", advisory.Advisory{ID: "GHSA-ssss-0006-cccc"}, "", ""},
+		{"a CVE record aliasing another CVE", advisory.Advisory{ID: "CVE-2031-7207", Aliases: []string{"CVE-2031-7208"}}, "", ""},
+		{"an alias bundle", advisory.Advisory{ID: "AVG-7209", Aliases: []string{"CVE-2031-7209", "CVE-2031-7210"}}, "", ""},
+		{"a notice", advisory.Advisory{ID: "USN-7211-1", Upstream: []string{"CVE-2031-7211"}}, "", ""},
+	} {
+		cve, names := soleCVE(tc.a)
+		if cve != tc.cve || strings.Join(names, ",") != tc.names {
+			t.Errorf("%s: soleCVE = %q, %q; want %q, %q", tc.name, cve, names, tc.cve, tc.names)
+		}
+	}
+}
+
+// aliasMap: a name given two different CVEs names neither, in either order.
+func TestAliasMap_ANameOfTwoCVEsNamesNeither(t *testing.T) {
+	for _, pairs := range [][]string{
+		{"SHARED", "CVE-2031-7301", "SHARED", "CVE-2031-7302", "OWN", "CVE-2031-7301"},
+		{"SHARED", "CVE-2031-7302", "OWN", "CVE-2031-7301", "SHARED", "CVE-2031-7301"},
+	} {
+		m := aliasMap(pairs)
+		if m["SHARED"] != "" || m["OWN"] != "CVE-2031-7301" {
+			t.Errorf("aliasMap(%v) = %v; want SHARED naming neither and OWN its CVE", pairs, m)
+		}
+	}
+	if m := aliasMap([]string{"TWICE", "CVE-2031-7303", "TWICE", "CVE-2031-7303"}); m["TWICE"] != "CVE-2031-7303" {
+		t.Errorf("a name given one CVE twice = %q, want that CVE", m["TWICE"])
+	}
+}
