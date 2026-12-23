@@ -290,6 +290,8 @@ here:
   upgrade keeps the alert; when one advisory affects two installs of a package in one run (two
   versions in one SBOM), each of those results is hashed with its version and location as well,
   so the two are separate alerts and a waiver on one cannot read as a waiver on the other.
+  Results that still share a fingerprint after that are hashed with the install's
+  architecture, and then its purl, where they differ in it (2026-12-23).
 - GitHub code scanning matches alerts by `primaryLocationLineHash` alone and ignores other keys.
   Its upload action computes that hash only for a line it can read in the checkout, which an
   image path such as `/var/lib/dpkg/status` or an SBOM component never is, so every result also
@@ -303,7 +305,10 @@ here:
   `file:///C:/work/sbom.json`, with an extended-length `\\?\` prefix left out and a drive-relative
   or drive-less rooted path resolved; a POSIX path that starts with two slashes as `file:////tmp/sbom.json`), with any `sbom:`, `dir:`, `file:` or `jar:` prefix left out. A
   registry reference is carried as it was typed, and a `docker-archive:` or `oci-dir:` target
-  keeps its prefix with the path behind it encoded. (QA 2026-12-08)
+  keeps its prefix with the path behind it encoded. (QA 2026-12-08) On Windows a finding, a
+  skip or an unread part of a Java archive or Go binary target carries that same target URI,
+  with an entry inside the archive behind it (`file:///C:/work/app.jar%21BOOT-INF/lib/x.jar`);
+  it had been the typed path as one encoded segment. (2026-12-23)
 - On Windows a path does not name one file to every reader: Win32 drops a trailing dot or space
   from a name, and does not under the `\\?\` prefix, so `bill.cdx.json.` can be a file of its
   own. A reader of a file URI opens its path one way or the other (measured: Python and .NET as

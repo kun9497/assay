@@ -30,6 +30,7 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 | 한도 | 값 | 적용 범위 | 넘으면 | 결정 |
 |---|---|---|---|---|
 | 이미지 인덱스 | 플랫폼 탐색 전체에서 **4단계**, **디스크립터 4,096개** | 서로 다른 인덱스마다 목록에 있는 디스크립터 수를 한 번 합산합니다. 목록의 중복 항목도 세며, 디스크립터를 처리할 때마다 타임아웃을 확인합니다 | 둘 중 한도 하나라도 넘으면 exit 2 | D112, D119 |
+| SBOM 관계 간선 | 문서에 적힌 것 외에 **1,048,576개** (`MaxRepeatedRefEdges`, `internal/pkgmeta/components.go`) | 여러 컴포넌트가 참조 하나를 가진 CycloneDX 또는 SPDX 문서. 그런 두 참조 사이의 관계 하나는 모든 쌍을 뜻합니다 | exit 2: `the document's component references are repeated: ... the document was not read` | D124 |
 | 파일당 | **512 MiB** 압축 해제 기준 (`MaxFileBytes`) | 이미지 레이어에서 읽는 모든 파일(`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); SBOM 타깃(`internal/scancmd/scancmd.go`의 `decodeSBOM`); jar 아카이브의 디스크 크기와 거기서 풀리는 각 엔트리(`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
 | 스캔당 | **2 GiB** (`MaxScanBytes`) | 한 이미지의 모든 레이어 패스에 걸쳐 읽은 파일의 합; 별도로, jar 아카이브 하나가 중첩 아카이브까지 포함해 푸는 바이트의 합 | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; jar 는 `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
 | 이미지 config | **16 MiB** (`MaxConfigBytes`) | 레지스트리와 OCI 레이아웃은 blob 요청 전에 선언 크기를 검사합니다. Docker 아카이브는 본문 읽기 전에 config 헤더를 검사합니다. 로컬 레이아웃은 선언 크기를 한 바이트라도 넘으면 읽기를 중단합니다 | 선택한 이미지의 config가 한도를 넘거나 로컬 실제 크기가 다르면 exit 2. 플랫폼 정보가 없는 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |

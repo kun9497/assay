@@ -3017,6 +3017,17 @@ database of 2026-12-14). It changes the database schema: a new artifact tag, a r
 released binaries that cannot read it. **Revisit when** a kernel-bearing image's scan time
 is reported, or the schema changes for another reason.
 
+**A VEX product for a Go module must spell the purl as the SBOM does.** Since D83's revision
+of 2026-12-23 a Go package in an SBOM is named by the module the document names, while its
+purl stays as the document wrote it, and a VEX product is compared with that purl, letter
+case included. Trivy lower-cases Go purls, so against a Trivy document a statement for
+`pkg:golang/github.com/Azure/azure-sdk-for-go/sdk/azidentity@v1.5.1` matches nothing and one
+for `pkg:golang/github.com/azure/...` suppresses; against a directory scan of the same
+project it is the other way round. The miss is said (`1 of 1 statement(s) matched no
+finding`) and leaves the finding reported, so it costs a waiver, never a finding. Accepting
+either spelling would make two modules that differ only in case one product. **Revisit when**
+a producer's VEX documents and its SBOMs are found to disagree in case as a matter of course.
+
 ---
 
 ## Assumptions

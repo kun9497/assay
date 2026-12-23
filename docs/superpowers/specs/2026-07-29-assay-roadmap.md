@@ -2460,6 +2460,26 @@ records a suppression, every unsuppressed result carries an empty `suppressions`
 §3.27.23, QA 2026-12-03 L7), and a file path in `artifactLocation.uri` is percent-encoded per
 segment (QA 2026-12-02 C12).
 
+**Revised (2026-12-23), two installs that differ in architecture, and a file target on
+Windows.** Two changes to result identity and location.
+
+Installs of one package that one advisory affects are given separate fingerprints by version
+and location, then nesting levels. Two that still shared a fingerprint after that, the same
+package and version at one path for two architectures, were one alert, and a waiver on one
+read as a waiver on both. Results that still share a rule and a fingerprint are now separated
+by the install's architecture and then by its purl, each step rehashing only the results that
+differ in that property. Both `assay/pkg-advisory/v1` and `primaryLocationLineHash` change for
+those colliding results and for no other, so code scanning shows them as new alerts once.
+
+On Windows a finding, a waived finding, a skip or an unread part of a Java archive or Go
+binary target named the file as one encoded segment (`C%3A%5Cwork%5Capp.jar`), which resolves
+to nothing, while the same document's run-level results said `file:///C:/work/app.jar`. Those
+results now carry the run-level URI, with an entry inside the archive behind it as before
+(`...app.jar%21BOOT-INF/lib/x.jar`). Fingerprints are computed from the path as typed and do
+not change, and every other host writes what it wrote. A target with no URI every reader
+opens keeps the encoded path on its findings, because a finding without a location is one
+code scanning drops.
+
 ### D56 — `db build` says where it spent its time
 
 **Decision.** Every provider, annotator and enricher is timed, and `db build` prints a summary
@@ -3712,6 +3732,35 @@ distribution family or a pair D202's relation lists (a Rocky purl under RHEL sti
 includes this entry's own Oracle example: an Oracle purl under RHEL is not evaluated, because
 a real Oracle Linux 9 image loses 43 of its 409 findings (10.5%) under Red Hat's records.
 
+**Revised (2026-12-23), a file component that states a purl is a package.** The exclusion
+above was written for syft's purl-less `type:"file"` components and was applied to every `file`
+component. One that states a purl was dropped with them, uncounted: a document listing a
+library under `"type": "file"` gave 0 findings and exit 0 where its `library` twin gave
+findings. A `file` component is now passed over only when it states no purl, or one of type
+`generic`. With any other purl it is cataloged, or counted as a skip, exactly as its `library`
+twin, at the top level, nested, as the document's subject and under it. `pkg:generic` is left
+out because cdxgen writes one for each executable it lists, which is a file listing in another
+spelling: a real cdxgen document reads 1,196 components, 599 evaluated and 597 not evaluated
+before and after. A purl that does not parse is a counted skip either way.
+
+**Revised (2026-12-23), a Go module is the one the document names.** A Go package was named
+from its purl alone, and two producers write a purl that is not the module's path. Trivy
+lower-cases it, as the purl library does (`pkg:golang/github.com/azure/azure-sdk-for-go/sdk/azidentity`
+for `github.com/Azure/...`), while Go module paths and the advisories' names are
+case-sensitive. syft's source at 1.3.0 and at 1.20.0 puts the path past its third element in
+the purl's subpath (`pkg:golang/github.com/go-git/go-git@v5.4.2#v5`), so the name read was a
+prefix of the module's. Either way the package was looked up under a name no advisory uses and
+counted evaluated. The component's own name (CycloneDX `group` joined to `name`, SPDX `name`)
+is now the module when it agrees with the purl: it is the purl's path with its subpath
+appended, or the purl's path in another letter case and of the same length. Any other name
+keeps the purl's, and a purl with no namespace is left alone, so a document cannot rename
+`stdlib`. Measured on a ten-module `go.mod` against the names a directory scan gives: Trivy
+0.74.0's CycloneDX and SPDX documents had 4 of 10 names wrong and 45 findings, and now have 10
+of 10 and 47, the directory scan's count. syft 0.84.1 and 1.50.0, the binaries on hand, write
+the whole path and are unchanged at 47, so the subpath form is held by documents written to
+syft's source and not by one syft wrote. `Package.PURL` stays as the document wrote it, which
+is what a VEX product is compared with (deferred-decisions, Known hazards).
+
 ---
 
 ### D84 — SPDX, the format vendors actually publish
@@ -3800,6 +3849,19 @@ bare purl at two versions.
 **Revised (2026-12-03, QA C11 F2).** `X DESCRIBED_BY <document>` is read as `<document> DESCRIBES X`
 (SPDX 2.3 relationship table; C11). `.nosrc.rpm` and `arch=nosrc` are source rpms like `.src.rpm`
 and `arch=src` (F2).
+
+**Revised (2026-12-23), Trivy's module label.** Trivy states an rpm's module label as the purl
+qualifier `modularitylabel` and again as the property `aquasecurity:trivy:Modularitylabel`.
+Neither was read, so a modular rpm in a Trivy document had no stream and was not evaluated
+(D80's skip): 8 of the 291 rpms of `ubi8/nodejs-18`, Trivy 0.74.0. A label is now taken from
+the first of four places that states one: syft's property (CycloneDX), the `rpmmod` qualifier,
+the `modularitylabel` qualifier, Trivy's property. SPDX has the two qualifiers. On that image
+the 8 are evaluated and the scan gains 6 findings (8,094 to 8,100). A component that states
+two different labels is judged on neither and is reported not evaluated; whole labels are
+compared, so two builds of one stream differ as well. A purl whose `rpmmod` and
+`modularitylabel` differ is such a component in both formats. One pair is not compared, as
+before: where a component carries syft's property and its purl an `rpmmod`, the property is
+the label whatever the `rpmmod` says. No producer writes both.
 
 ---
 
@@ -4528,6 +4590,19 @@ the working directory and runs without one if there is none, so a project that h
 written one scans exactly as before. Independent review: 5/5 core guards delete-goes-red
 (no-apply, reasonless-accept, expiry-ignored, table-hidden, sarif-active-mismarked).
 
+**Revised (2026-12-23), a file with no rules in it.** An `.assay.yaml` that holds no YAML
+document, because it is empty or its last rule was commented out, failed to parse with `EOF`.
+The file is found by itself in the working directory, so every scan there exited 2 until it
+was deleted. Such a file is now a configuration with no rules, as `ignore: []` is: the same
+exit code, the same stderr, and the same provenance record apart from the file's hash. A file
+of comments and blank lines is recognised before the YAML reader sees it, because that reader
+refuses a tab at the start of such a line. The check uses the reader's own notions: a line
+ends at a carriage return, a line feed, a next-line mark, a line separator or a paragraph
+separator, and only a space and a tab are white space. With Go's notions instead, a file
+written with bare carriage returns and opened by a comment was one long comment and its rules
+were dropped without a word. Everything refused before is refused still: a rule with no
+reason, an unknown key, a second document, a tab before a key.
+
 ### D103 — pnpm and yarn berry: the two lockfiles refused by name are read
 
 **Decision.** `pnpm-lock.yaml` (lockfileVersion 5.4, 6.0 and 9.0, dispatched by RANGE on
@@ -4761,6 +4836,12 @@ regenerated the same day from a captured run (`scripts/make-demo-svg.py`): stder
 terminal shows them, nothing added or left out, so it shows this line, the `ALIASES` column and
 the EOL and coverage lines the 2026-08-27 capture predated. The `db status` half was dropped
 rather than abridged.
+
+**Revised (2026-12-23), the colour sits on the severity cell.** The severity cell was found by
+the header's byte offsets, and `text/tabwriter` pads by character. On a row with non-ASCII
+text before SEVERITY (a package name with an accent, Hangul) the codes landed inside the cell
+or past it. The positions are now read as character columns on each row. A row of ASCII gives
+the bytes it gave, and output with colour off does not pass through this code.
 
 ---
 
@@ -6022,6 +6103,18 @@ epoch 1 had matched a statement about httpd 1:2.4.62, a build that is not instal
 **Revised (2026-12-03, QA F7).** Arch with no VERSION_ID spells distro=arch-<BUILD_ID> (QA
 2026-12-02 F7), syft's BUILD_ID fallback as recalled, not re-measured; Arch only.
 
+**Revised (2026-12-23), a tag on either identifier narrows the product.** Of an image
+product's two identifiers, `@id` and `identifiers.purl`, the tag was taken from the purl
+alone. `"@id": "ghcr.io/org/app:1.0"` beside a repository-only purl therefore applied to every
+tag: a `not_affected` written for 1.0 suppressed the finding on 2.0. With no digest on either
+identifier, a tag either one states now narrows the product, and two different tags can match
+no target, the way two different digests cannot (counted with the statements that name an
+image other than this target). The `@id`'s tag counts only when its repository, normalised, is
+the purl's: a product label (`myproduct:release`), another repository's tag, or a `pkg:oci`
+purl with no `repository_url` adds nothing, and the purl stands as it did. An `@id` purl
+whose scheme is spelled in capitals is read for its tag and digest. The narrowing holds for
+`affected` statements too. Digest handling and platform qualifiers are unchanged.
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
@@ -6191,6 +6284,20 @@ evidence is in `reason` and on stderr). The cost, accepted for D124's own reason
 no relationships to read (an image scan, a lockfile directory) no longer applies a non-image
 product's subcomponents — the error that remains is a reported finding with a warning, not a
 silent suppression.
+
+**Revised (2026-12-23), the edges repeated references add are bounded.** K2's graph links
+every node that carries a reference, so a relationship between a reference m components share
+and one n components share adds m x n edges where the document states one. A few thousand
+components under one `bom-ref`, named by a few relationships, was a document of kilobytes that
+asked for gigabytes. The edges added beyond the ones stated are now summed over the document
+before any is linked, and a document whose sum passes 1,048,576 (`pkgmeta.MaxRepeatedRefEdges`)
+is not read: exit 2 with `the document's component references are repeated: following its
+relationships would add N edges or more beyond the ones it states, and the limit is 1048576;
+the document was not read`, in CycloneDX and in every relationship spelling of SPDX. A document
+with no repeated reference sums to 0 and reads as before, and the order of the edges is
+unchanged. A Bitnami marker inside an image goes through the same reader, so one past the
+bound fails that image's scan as any unreadable marker does. Gives up: a document under the
+bound can still allocate up to that many edges.
 
 ---
 
@@ -9529,6 +9636,25 @@ before: the qualifier may not contradict it.
 **Gives up.** Two OS components that describe the same distro and release count as one; two that
 differ only in a field other than ID and VERSION_ID are not told apart. A document that declares
 its OS only on some unrelated branch gives no context to packages elsewhere.
+
+**Revised (2026-12-23), Trivy's names for five distributions.** Trivy names an operating
+system by its own family word, and five of those are not the os-release id this entry keys on:
+`alma`, `oracle`, `amazon`, `cbl-mariner` and `redhat` (measured on `trivy image --format
+cyclonedx`, Trivy 0.74.0, twelve images pulled anonymously). The first four were no known
+distribution, so by this entry's rule the component declared nothing, the `distro` qualifier
+that carries the same word resolved nothing, and every OS package was not evaluated: 159 on
+`almalinux:9`, 188 on `oraclelinux:9`, 106 on `amazonlinux:2023`, 107 on `amazonlinux:2`, 69 on
+CBL-Mariner 2.0. Each is now read as the distribution it names (`almalinux`, `ol`, `amzn`,
+`mariner`, `rhel`), in the component's name and in the qualifier's vendor half, before D198's
+format check, D202's vendor check and this entry's own rules, all of which still apply.
+Amazon's release is a sentence in Trivy's spelling, and exactly the two that were measured are
+read: `2023.N.YYYYMMDD (Amazon Linux)` as 2023 and `2 (Karoo)` as 2. Any other text gives no
+key. `redhat` was already read in the qualifier (revision of 2026-12-21); read in the
+component's name as well, a Trivy report of a RHEL image now names its distribution and its
+end-of-life date, where its keys were right and its distribution was null. Rocky, Azure Linux,
+Photon, SLES, Leap and Wolfi documents keep the keys they had. Over 2,036 saved SBOMs, 2,034
+reports are identical before and after apart from provenance; the two that differ are RHEL
+documents that now name their distribution.
 
 ---
 

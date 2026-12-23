@@ -424,6 +424,46 @@
   개정). 접으면 아키텍처를 밝힌 항목이 그것을 둘 모두에 주었습니다. Wolfi zlib은 애플리케이션이 문서의
   subject일 때 finding 5개, 최상위에 있을 때 15개였습니다. 이제 둘 다 15개입니다. syft와 trivy가 쓰는
   것처럼 두 번 나열된 이미지 하나는 여전히 패키지 하나입니다.
+- **SBOM의 Go 패키지를 문서가 이름 댄 모듈로 매칭합니다(D83 개정).** Go 패키지의 이름을 purl에서만
+  가져왔습니다. Trivy는 Go purl을 소문자로 바꾸고(`github.com/Azure/...`를
+  `github.com/azure/...`로), syft의 1.3.0과 1.20.0 소스는 경로의 세 번째 요소 뒤를 purl의 subpath에
+  넣습니다(`.../go-git/go-git@v5.4.2#v5`). 그래서 패키지가 어떤 advisory도 쓰지 않는 이름으로
+  조회되고 평가된 것으로 세어졌습니다. 이제 컴포넌트 자신의 이름이 purl과 일치하면 그것이
+  모듈입니다. 모듈 열 개짜리 `go.mod`에서 Trivy 0.74.0의 CycloneDX와 SPDX 문서는 이름 10개 중 4개가
+  틀리고 finding이 45개였는데, 이제 디렉터리 스캔과 같은 47개를 냅니다. 그런 패키지의 VEX product는
+  여전히 SBOM이 적은 대로 purl을 적어야 합니다.
+- **AlmaLinux, Oracle Linux, Amazon Linux, CBL-Mariner의 Trivy SBOM을 평가합니다(D166 개정). 그런
+  스캔에는 OS finding이 새로 생기며, `--fail-on`이 새로 exit 1이 될 수 있습니다.** Trivy는 이들을
+  `alma`, `oracle`, `amazon`, `cbl-mariner`라고 부르는데 assay가 아는 배포판이 아니어서 모든 OS
+  패키지가 미평가였습니다(Trivy 0.74.0으로 `almalinux:9`에서 159개, `oraclelinux:9`에서 188개,
+  Amazon Linux 2023과 2에서 106개와 107개, CBL-Mariner 2.0에서 69개). 이제 그것이 가리키는
+  배포판으로 읽습니다. OS 컴포넌트의 이름이 `redhat`이면 RHEL로 읽으므로, RHEL 이미지의 Trivy
+  보고서는 이제 배포판과 `--fail-on-eol`이 읽는 지원 종료일을 밝힙니다.
+- **Trivy SBOM에서 rpm의 모듈 스트림을 읽습니다(D84 개정).** Trivy는 모듈 레이블을 purl qualifier
+  `modularitylabel`과 property로 적습니다. 어느 쪽도 읽지 않았으므로 모듈 rpm은 스트림이 없어
+  평가되지 않았습니다. `ubi8/nodejs-18`의 rpm 291개 중 8개이며, 이제 모두 평가되고 finding이 6개
+  늘어납니다. 서로 다른 레이블 둘을 적은 컴포넌트는 CycloneDX와 SPDX 모두에서 평가하지 않습니다.
+- purl을 적은 CycloneDX `file` 컴포넌트를 패키지로 읽습니다(D83 개정). syft가 쓰는 purl 없는 파일
+  목록과 함께 세지도 않고 버렸습니다. cdxgen이 실행 파일에 쓰는 것처럼 purl이 `pkg:generic`인 것은
+  여전히 파일 목록입니다.
+- 반복된 컴포넌트 참조가 문서에 적힌 것 외에 간선을 1,048,576개 넘게 더할 SBOM은 거부하며 exit
+  2입니다(D124 개정). 참조 하나 아래에 컴포넌트 수천 개를 둔 몇 킬로바이트짜리 문서가 기가바이트를
+  요구했습니다.
+- **VEX: 이미지 product의 어느 식별자가 적은 태그든 문장을 좁힙니다(D121 개정).** 저장소만 적은 purl
+  옆의 `"@id": "ghcr.io/org/app:1.0"`이 모든 태그에 적용되어, 1.0을 두고 쓴 `not_affected`가 2.0의
+  finding을 억제했습니다. `@id`의 태그는 purl의 저장소를 이름 댈 때 칩니다. 제품 레이블이나 다른
+  저장소의 태그는 아무것도 더하지 않습니다.
+- SARIF: 아키텍처만, 또는 purl만 다른 한 패키지의 두 설치는 경고 둘입니다(D55 개정). 지문 하나를
+  함께 써서 한쪽의 면제가 둘 모두의 면제로 읽혔습니다. 두 지문 값은 그 결과들에서만 바뀌며, 코드
+  스캔은 그것들을 새 경고로 한 번 보여 줍니다.
+- Windows의 SARIF: Java 아카이브나 Go 바이너리 대상의 finding이 실행 수준 결과가 가리키는 파일
+  `file:///C:/work/app.jar`를 가리킵니다. 전에는 `C%3A%5Cwork%5Capp.jar`라고 적었습니다(D55 개정).
+  지문은 바뀌지 않습니다.
+- 비어 있거나 마지막 규칙이 주석 처리되어 규칙이 없는 `.assay.yaml`은 규칙이 없는 설정입니다(D102
+  개정). `parse ignore config .assay.yaml: EOF`로 실패했고, 이 파일은 저절로 찾아지므로 그
+  디렉터리의 모든 스캔이 exit 2였습니다.
+- 테이블 출력: 앞에 ASCII가 아닌 글자가 있는 행에서도 심각도 색이 심각도 칸을 덮습니다(D107 개정).
+  파이프로 보낸 출력은 바뀌지 않습니다.
 - SPDX: 형식 때문에 거부된 패키지(D198)는 그 패키지의 어느 purl이 먼저 적혔든 거부된 purl과 그 유형을
   보여 줍니다. 다른 purl이 먼저 오면 보고서는 거부된 purl에 관한 이유 옆에 그 다른 purl을 적었습니다.
   개수와 종료 코드는 바뀌지 않습니다.

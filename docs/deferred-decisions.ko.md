@@ -2874,6 +2874,16 @@ exit 2입니다. Go 바이너리 하나를 대상으로 하면 여전히 `gobina
 읽지 못합니다. **다시 볼 때는** 커널이 든 이미지의 스캔 시간이 보고될 때, 또는 다른 이유로 스키마가
 바뀔 때입니다.
 
+**Go 모듈의 VEX product는 SBOM이 적은 대로 purl을 적어야 한다.** 2026-12-23의 D83 개정 이후 SBOM의
+Go 패키지는 문서가 이름 댄 모듈로 불리지만 purl은 문서가 쓴 그대로이며, VEX product는 대소문자까지
+포함해 그 purl과 비교됩니다. Trivy는 Go purl을 소문자로 바꾸므로, Trivy 문서에서는
+`pkg:golang/github.com/Azure/azure-sdk-for-go/sdk/azidentity@v1.5.1`에 대한 문장이 아무것과도 맞지
+않고 `pkg:golang/github.com/azure/...`에 대한 문장이 억제합니다. 같은 프로젝트의 디렉터리 스캔에서는
+그 반대입니다. 맞지 않았다는 사실은 알려 주고(`1 of 1 statement(s) matched no finding`) finding은
+보고된 채로 남으므로, 잃는 것은 면제이지 finding이 아닙니다. 어느 표기든 받아들이면 대소문자만 다른
+두 모듈이 product 하나가 됩니다. **다시 볼 때는** 생성기의 VEX 문서와 SBOM이 대소문자에서 으레
+어긋나는 것으로 드러날 때입니다.
+
 ---
 
 ## 가정
