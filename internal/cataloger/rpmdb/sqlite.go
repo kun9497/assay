@@ -198,6 +198,8 @@ type sqliteFile struct {
 	pageSize int // as declared in the header
 	usable   int // pageSize minus the reserved tail; every payload formula uses this, not pageSize
 	pages    int
+	// payload is the bytes of every row read so far, over every table.
+	payload uint64
 }
 
 func openSQLite(db []byte) (*sqliteFile, error) {
@@ -368,6 +370,15 @@ func (f *sqliteFile) leafCell(b btreePage, off int) (int64, []byte, error) {
 	body := cell[n1+n2:]
 	if size > uint64(len(f.data)) {
 		return 0, nil, fmt.Errorf("cell claims a %d-byte payload, larger than the file", size)
+	}
+
+	// Every row's bytes are its own, so together they hold at most the file.
+	// Cells that share an overflow chain, or cell pointers that share a
+	// cell, are not a database SQLite wrote, and each would decode the whole
+	// payload again: a 205 KB file with 100 rows on one 197,000-byte header
+	// was 20 MB.
+	if f.payload += size; f.payload > uint64(len(f.data)) {
+		return 0, nil, fmt.Errorf("the rows hold more bytes than the file's %d; they share their overflow pages", len(f.data))
 	}
 
 	// The format's own thresholds, spelled as the specification spells them so
