@@ -41,7 +41,8 @@ import (
 // path-traversal class rather than defending against it.
 //
 // D112's bounds hold here exactly as in Files: each file through MaxFileBytes,
-// the image's MaxScanBytes budget, and ctx checked between tar entries. A
+// the image's MaxScanBytes budget, and ctx checked before every tar entry
+// and inside one, at least once per MiB read (readLayer). A
 // distroless status.d is a directory of files an image author chose the size
 // and number of.
 func (img *Image) FilesUnder(ctx context.Context, dir string) (map[string]FileFromLayer, int, error) {

@@ -99,7 +99,8 @@ func IsRegistryReference(ref string) bool { return classify(ref) == kindRegistry
 //
 // The context is honoured on registry requests and local metadata reads, so
 // a caller that sets a deadline gets one; `assay scan --timeout` sets it (D112), and the
-// layer walks check the same context between tar entries, so it bounds a
+// layer walks check the same context before every tar entry and inside one,
+// at least once per MiB read (readLayer), so it bounds a
 // local archive's decompression as well as a registry's fetch. Without the
 // flag there is still no deadline — go-containerregistry's default transport
 // has no overall one either, so a black-holed registry can hang a scan that

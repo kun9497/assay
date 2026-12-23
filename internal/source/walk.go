@@ -191,7 +191,8 @@ func (img *Image) noteUnresolved(p, reason string) {
 // the image read as having no distro, with nothing saying resolution stopped.
 //
 // Every file copied out is bounded by MaxFileBytes and counted against the
-// image's MaxScanBytes budget, and ctx is checked between tar entries (D112):
+// image's MaxScanBytes budget, and ctx is checked before every tar
+// entry and inside one, at least once per MiB read (D112, readLayer):
 // an over-limit file, an exhausted budget or a cancelled context is an error,
 // never a shorter result.
 func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFromLayer, error) {
