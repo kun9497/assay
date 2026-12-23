@@ -9602,6 +9602,36 @@ alias 로 적는다. 서로 다른 CVE alias 가 둘 이상이면 이제 묶음�
 waive 된 CVE 의 KEV 등재와 EPSS 점수는 더 이상 `--fail-on-kev`, `--fail-on-epss` 를 발동하지 않고 `knownExploited` 에도
 세지 않는다. 공지의 등급은 그대로다. SARIF 는 남은 CVE 가 있을 때만 결과가 "다른 묶음 CVE 로 보고된다"고 말한다.
 
+**개정 (2026-12-23), 묶음은 레코드별로 잘라낸다.** K1 은 레코드 하나일 때는 지켜졌지만 두 번째 레코드가
+finding 에 합쳐지면 바로 무너졌다. finding 은 공유하는 식별자가 하나라도 있으면 묶이므로, CVE-A 와 CVE-B 를
+묶는 레코드와 CVE-A 그 자체인 레코드는 하나의 finding 이다. 묶음을 finding 의 이름 전체에서 잘라냈기 때문에
+("finding 이 자신의 id, alias, upstream 으로도 가진 것은 뺀다") 두 번째 레코드가 CVE-A 를 그런 이름으로
+만들었고, 묶음에서 CVE-A 가 빠졌다. 그래서 CVE-A 의 waiver 가 finding 자신의 이름에 대한 것으로 읽혀 CVE-B 와
+함께 finding 을 억제했다. CVE 별 레코드가 둘 다 합쳐지면 묶음이 비어, waiver 하나가 전부를 억제했다.
+2026-12-23 소스 검토가 찾았고 `Run` 으로 재현했다. 게시된 데이터베이스에는 이 형태가 두 쌍 있고 둘 다
+Arch 다(`openssl` 의 AVG-154 와 AVG-67, `lib32-openssl` 의 AVG-155 와 AVG-68). CVE-2016-7055 하나에 대한
+규칙이 AVG-154 finding 전체를, CVE-2017-3731 과 CVE-2017-3732 까지 `suppressed[]` 로 옮겼다.
+
+이제 묶음은 합쳐진 레코드 각각이 스스로 묶는 것이다(`bundleOf`). 빼는 것은 한 레코드가 자신에 대해 말한
+것뿐이다. 곧 자기 alias 로 가지면서 `related` 에 다시 적은 CVE 다. 합쳐진 레코드가 자신이 곧 그것인 하나의
+CVE 에 붙인 이름, 곧 레코드 자신의 id 나 CVE 가 아닌 alias 는, finding 이 그 CVE 를 묶고 있으면 그 CVE 로
+읽는다(`soleCVE`, `Finding.aliasOf`). A1 이 배포판의 CVE 별 표기를 읽는 것과 같다. AVG-67 을 지목하면
+CVE-2016-7055 만 waive 된다. 두 레코드가 서로 다른 두 CVE 에 붙인 이름은 어느 레코드가 먼저 왔든 어느 쪽도
+가리키지 않고, finding 의 이름으로 남는다.
+
+**바꾸지 않았고, 여전히 포기한 것.** 묶는 레코드 자신의 id 를 지목한 waiver 는 위에서 정한 대로 finding 을
+억제한다. finding 의 이름이면서 합쳐진 어느 레코드도 묶지 않는 CVE 를 지목한 waiver 도 그렇다(CVE-A 와
+CVE-B 의 그룹에 CVE 가 아닌 이름으로 합쳐진, CVE-C 인 레코드). D171 은 finding 자신의 이름을 먼저 읽고,
+그 규칙은 여기서 다시 다루지 않는다.
+
+**지키는 것.** `Run` 을 통한 테스트 하나이며 각 행을 무시 규칙과 VEX 진술로 돌린다: 그룹이 CVE 별 레코드
+하나와 함께, 둘 다와 함께 있을 때, 각 CVE 를 지목할 때, CVE 별 레코드를 그 자신의 id 로 지목할 때(둘 다),
+모든 CVE 를 waive 할 때, 세 번째 레코드가 두 그룹을 하나로 접을 때, 두 레코드가 두 CVE 에 붙인 이름, 그리고
+전에도 옳았던 대조군(그룹 단독, 그룹 자신의 id, 하나의 CVE 인 레코드, 무관한 두 레코드, 아무도 묶지 않는
+합쳐진 CVE, 레코드가 related 에도 적은 자신의 CVE). `soleCVE` 와 alias 표에는 자체 표가 있다. 변이 16 개,
+16 개 포착이고 그중 둘은 행을 더한 뒤에야 잡혔다(다른 finding 에 접힌 finding 의 이름들, 한 레코드 안의
+뺄셈).
+
 ### D172 — CVE가 모두 보고된 배포판 공지는 두 번째 finding이 아니다
 
 **결정 (2026-11-23).** USN, DSA, DLA 뿐인 finding 은 그 `upstream` 이 지목한 CVE 가 같은 패키지에 대해 모두

@@ -10366,6 +10366,41 @@ name). A waived CVE's KEV listing and EPSS score no longer trip `--fail-on-kev` 
 `--fail-on-epss`, nor count in `knownExploited`; the notice's severity is unchanged. SARIF says a
 result "is reported for the other CVEs it bundles" only when one is left.
 
+**Revised (2026-12-23), a bundle is cut record by record.** K1 held for a record alone and was
+undone as soon as a second record joined the finding. Findings group on any shared identifier,
+so the record that bundles CVE-A and CVE-B and a record that IS CVE-A are one finding. The
+bundle was cut from the finding's names as a whole ("less any the finding also carries as its
+own id, alias or upstream"), the second record made CVE-A such a name, and the bundle lost it:
+a waiver for CVE-A was then read against the finding's own names and suppressed the finding,
+CVE-B with it. With both per-CVE records joined the bundle was empty and any one waiver
+suppressed everything. Found by the source review of 2026-12-23 and reproduced through `Run`;
+in the published database two pairs have the shape, both Arch (`openssl` with AVG-154 and
+AVG-67, `lib32-openssl` with AVG-155 and AVG-68), where a rule for CVE-2016-7055 alone moved
+the whole AVG-154 finding, CVE-2017-3731 and CVE-2017-3732 included, to `suppressed[]`.
+
+The bundle is now what each joined record bundles by itself (`bundleOf`): only what one record
+says of itself is subtracted, a CVE it carries as its own alias and lists again in `related`.
+A name a joined record gives the one CVE it is — its own id, an alias that is no CVE — is read
+as that CVE when the finding bundles it (`soleCVE`, `Finding.aliasOf`), as A1 reads a
+distributor's per-CVE spelling: naming AVG-67 waives CVE-2016-7055 and nothing else. A name
+two records give two different CVEs names neither, whichever record came first, and stays a
+name of the finding.
+
+**Unchanged, and still given up.** A waiver naming the bundling record's own id suppresses the
+finding, as decided above. So does one naming a CVE that is a name of the finding and that no
+joined record bundles (a record that is CVE-C, joined to a group of CVE-A and CVE-B by a name
+that is no CVE): D171 reads the finding's own names first, and that rule is not revisited
+here.
+
+**Held by** one test through `Run`, each row under an ignore rule and under a VEX statement:
+the group beside one and beside both per-CVE records, each CVE named, either per-CVE record
+named by its own id, every CVE waived, two groups folded into one by a third record, a name
+two records give two CVEs, and the controls that were right before (the group alone, the
+group's own id, a record that is one CVE, two unrelated records, a joined CVE nothing
+bundles, a record's own CVE that it also relates to). `soleCVE` and the alias map have tables
+of their own. Sixteen mutations, sixteen caught, two of them only after a row was added (the
+names of a finding folded into another, and the subtraction within one record).
+
 ### D172 — A distributor notice whose every CVE is reported is not a second finding
 
 **Decision (2026-11-23).** A finding that is only a USN, DSA or DLA is removed when every CVE its

@@ -171,6 +171,76 @@ func relatedOf(a advisory.Advisory) []string {
 	return a.Related
 }
 
+// bundleOf is the CVEs one record stands for without being any one of them:
+// bundledCVEs over that record's own two halves.
+//
+// Cut per record. Until 2026-12-23 the finding's whole name set was taken
+// from the finding's whole related set, and that undid K1 as soon as a
+// second record joined: findings group on any shared identifier, so a record
+// that IS one CVE and the record that bundles that CVE with others are one
+// finding. The first made the CVE a name of the finding, the bundle lost
+// it, and a waiver of that one CVE was then read against the finding's own
+// names and suppressed all of it -- on Arch's openssl, a rule for
+// CVE-2016-7055 (AVG-67) took AVG-154's two other CVEs out of the verdict.
+// What one record says of itself is all that is subtracted now: a record
+// that carries a CVE as its own alias and lists it again in related.
+func bundleOf(a advisory.Advisory) []string {
+	return bundledCVEs(selfOf(a), relatedOf(a))
+}
+
+// soleCVE is the one CVE a record IS, and the record's other names for it:
+// a record that is no notice and no alias bundle and whose own names hold
+// exactly one distinct CVE. A record naming none, or two, gives nothing.
+func soleCVE(a advisory.Advisory) (cve string, names []string) {
+	if isRollup(a.ID) || bundlesAliases(a) {
+		return "", nil
+	}
+	for _, id := range selfIDs(a) {
+		switch c := cveOf(id); {
+		case c == "":
+			names = append(names, id)
+		case cve == "" || cve == c:
+			cve = c
+		default:
+			return "", nil
+		}
+	}
+	if cve == "" {
+		return "", nil
+	}
+	return cve, names
+}
+
+// noteAliases appends a's other names for the one CVE it is (soleCVE) to
+// pairs as name, CVE, name, CVE, the name upper-cased. Appended to a slice
+// of its own so two findings never share a backing array.
+func noteAliases(pairs []string, a advisory.Advisory) []string {
+	cve, names := soleCVE(a)
+	for _, n := range names {
+		pairs = append(pairs[:len(pairs):len(pairs)], strings.ToUpper(n), cve)
+	}
+	return pairs
+}
+
+// aliasMap turns noteAliases' pairs into name -> CVE. A name the pairs give
+// two different CVEs maps to "", whichever pair came first: it names
+// neither, and no arrival order decides between them.
+func aliasMap(pairs []string) map[string]string {
+	if len(pairs) == 0 {
+		return nil
+	}
+	m := make(map[string]string, len(pairs)/2)
+	for i := 0; i+1 < len(pairs); i += 2 {
+		name, cve := pairs[i], pairs[i+1]
+		if had, ok := m[name]; ok && had != cve {
+			m[name] = ""
+			continue
+		}
+		m[name] = cve
+	}
+	return m
+}
+
 // bundlesAliases reports whether a is a record that is not a CVE and aliases
 // more than one distinct CVE.
 func bundlesAliases(a advisory.Advisory) bool {
