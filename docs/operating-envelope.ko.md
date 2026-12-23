@@ -32,12 +32,13 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 | 이미지 인덱스 | 플랫폼 탐색 전체에서 **4단계**, **디스크립터 4,096개** | 서로 다른 인덱스마다 목록에 있는 디스크립터 수를 한 번 합산합니다. 목록의 중복 항목도 세며, 디스크립터를 처리할 때마다 타임아웃을 확인합니다 | 둘 중 한도 하나라도 넘으면 exit 2 | D112, D119 |
 | 파일당 | **512 MiB** 압축 해제 기준 (`MaxFileBytes`) | 이미지 레이어에서 읽는 모든 파일(`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); SBOM 타깃(`internal/scancmd/scancmd.go`의 `decodeSBOM`); jar 아카이브의 디스크 크기와 거기서 풀리는 각 엔트리(`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
 | 스캔당 | **2 GiB** (`MaxScanBytes`) | 한 이미지의 모든 레이어 패스에 걸쳐 읽은 파일의 합; 별도로, jar 아카이브 하나가 중첩 아카이브까지 포함해 푸는 바이트의 합 | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; jar 는 `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
+| 레이어 스풀 | 스캔당 **2 GiB** (`MaxSpoolBytes`, `internal/source/spool.go`) | 레지스트리 이미지의 압축된 레이어. 스캔의 패스 사이에 이름 없는 임시 파일에 하나씩 둠(D186). 로컬 타깃(`docker-archive:`, `oci-dir:`, SBOM, 디렉터리)은 쓰지 않음 | 오류 아님: 남은 공간에 들어가지 않는 레이어는 D186 이전의 모든 레이어처럼 패스마다 레지스트리에서 스트리밍함 | D186 |
 | 이미지 config | **16 MiB** (`MaxConfigBytes`) | 레지스트리와 OCI 레이아웃은 blob 요청 전에 선언 크기를 검사합니다. Docker 아카이브는 본문 읽기 전에 config 헤더를 검사합니다. 로컬 레이아웃은 선언 크기를 한 바이트라도 넘으면 읽기를 중단합니다 | 선택한 이미지의 config가 한도를 넘거나 로컬 실제 크기가 다르면 exit 2. 플랫폼 정보가 없는 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |
 | Docker 아카이브 매니페스트 | **100 MiB** (`maxArchiveManifestBytes`) | 링크로 연결된 메타데이터를 포함해 `manifest.json` 헤더와 제한된 본문 읽기를 검사합니다. 레이어를 다시 열 때도 보관한 매니페스트와 config 바이트를 사용합니다 | 한도를 넘는 본문을 읽거나 디코딩하기 전에 exit 2 | D112 |
 | 로컬 OCI 메타데이터 | **파일당 100 MiB** (`internal/source/layoutmetadata.go`) | 루트 `index.json`, 각 이미지 매니페스트와 중첩 인덱스. 같은 열린 파일에서 읽기를 제한하고, 디코딩할 바이트에 대해 디스크립터 크기와 다이제스트를 검증합니다 | 필수 루트·중첩 인덱스 또는 선택한 이미지의 메타데이터 오류(크기·다이제스트·반복 디스크립터 충돌 포함)는 exit 2. 플랫폼 정보가 없는 이미지 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |
-| 링크 홉 | 원하는 경로당 **40** 링크(`maxSymlinks`, `internal/source/walk.go`) — Linux의 `MAXSYMLINKS`; 순환은 첫 반복에서 끝남 | 이미지 안에서 `/etc/os-release`와 패키지 데이터베이스를 찾아가며 만나는 심볼릭 링크와 하드링크 | 그 자체로 exit 2는 아님: 그 경로를 stderr 에 `not read: <path> (still a link after 40 symbolic links ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고하고 `--fail-on-incomplete`(두 범위 모두)를 트립함. 잃은 경로가 패키지 데이터베이스였으면 스캔이 아무것도 찾지 못하므로 exit 2가 됨 | D109, D130, 2026-10-22 감사 |
+| 링크 홉 | 원하는 경로당 **40** 링크(`maxSymlinks`, `internal/source/walk.go`) — Linux의 `MAXSYMLINKS`; 순환은 첫 반복에서 끝남 | 이미지 안에서 `/etc/os-release`와 패키지 데이터베이스를 찾아가며 만나는 심볼릭 링크와 하드링크 | 그 자체로 exit 2는 아님: 그 경로를 stderr 에 `not read: <path> (still a link after 40 symbolic links ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고하고 `--fail-on-incomplete`(두 범위 모두)를 트립함. 잃은 경로가 패키지 데이터베이스였으면 OS 패키지도 읽지 못한 것으로 나열되고(`unread[]`의 `(OS package database)`), 이미지에서 다른 것을 하나도 읽지 못했을 때만 그 자체로 exit 2가 됨(D183) | D109, D130, D183, 2026-10-22 감사 |
 | 중첩 jar | **3** 단계 (`maxNestedDepth`, `internal/cataloger/jar/jar.go`) | jar 나 war 안의 아카이브 | 세 번째 단계를 넘는 아카이브는 집계되는 skip 이지 조용한 절단이 아님 | D70 |
-| 디렉터리 깊이 | 루트 아래 **6** 단계 (`maxDepth`, `internal/cataloger/dirscan/walk.go`) | `dir:` 타깃 | 더 깊은 디렉터리는 가지치기되며, 의도적으로 공개하지 않음 — 오류 아님 | D26 |
+| 디렉터리 깊이 | 루트 아래 **6** 단계 (`maxDepth`, `internal/cataloger/dirscan/walk.go`) | `dir:` 타깃 | 더 깊은 디렉터리는 읽지 않음. 한도 아래에서 발견된 lockfile 은 stderr 에 `not read: <path> (past the directory walk's depth limit ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고되고 `--fail-on-incomplete`(두 범위 모두)를 트립함. lockfile 이 없는 더 깊은 트리는 아무 말도 하지 않음. 한도 아래를 살피는 것은 이름만 읽으며 그 자체도 32 단계와 100,000 항목으로 한정됨 | D26, QA 2026-12-07 |
 | 시간 | **`--timeout <duration>`**, 기본은 꺼짐 | 레지스트리 fetch(`internal/source/image.go`의 `remote.WithContext`), 로컬 OCI 메타데이터 읽기(`internal/source/layoutmetadata.go`)와 레이어 walk — tar 엔트리마다 그 전에, 그리고 digest drain 의 32 KiB 청크 사이마다 컨텍스트를 확인(`readLayer`, `internal/source/layerdigest.go`의 `drainLayer`) | exit 2: `error: scan did not finish within <duration> (--timeout): <walk 가 있던 곳>` | D112 |
 
 표가 함의하지만 래퍼가 평서문으로 읽어야 할 세 가지:
@@ -248,9 +249,13 @@ helper 가 없는 `PATH`. stderr 의 출처 줄로 검증합니다(4절).
 버퍼를 최대로 들 수 있습니다. 데이터베이스 파일 하나는 읽기 전용 스캔 몇 개든 동시에 섬깁니다.
 writer 락(D116)은 `db update`와 `db build`만 잡고, 스캔은 그것을 절대 기다리지 않습니다.
 
-**디스크.** 스캔 경로는 시킨 것 외에는 아무것도 쓰지 않습니다 — stdout 으로 리포트,
-`--provenance` sidecar. `internal/source`, `internal/scancmd`, `internal/cataloger` 아래에
-`os.CreateTemp`도 `os.MkdirTemp`도 없습니다(임시 파일은 provider 들과 `db push`의 것입니다).
+**디스크.** 레지스트리 이미지 스캔은 압축된 레이어를 패스 사이에 임시 파일에 둡니다(D186,
+`internal/source/spool.go`). 스캔당 최대 2 GiB(`MaxSpoolBytes`)이고 임시 디렉터리(`os.TempDir()`:
+`$TMPDIR`, Windows 에서는 `%TEMP%`)에 둡니다. 다른 프로세스가 이름으로 열 수 없는 파일이며, 스캔이
+어떻게 끝나든 끝나면 사라집니다. 그래서 임시 디렉터리에는 이미지의 압축 크기만큼, 많게는 2 GiB 의
+여유가 필요합니다. 들어가지 않는 레이어는 대신 패스마다 레지스트리에서 스트리밍합니다. 로컬 타깃
+스캔은 임시 파일을 쓰지 않습니다. 그 밖에 스캔 경로는 시킨 것만 씁니다 — stdout 으로 리포트,
+`--provenance` sidecar(그 밖의 임시 파일은 provider 들과 `db push`의 것입니다).
 데이터베이스는 `$ASSAY_DB_DIR`, 없으면 사용자 캐시 디렉터리에 있고(`internal/store/store.go`의
 `store.DefaultPath`), `db update`는 그 옆에 `<dbPath>.tmp`를 만들어 `<dbPath>.lock` 아래서
 덮어쓰기 rename 하므로(D116) 데이터베이스 볼륨은 갱신 중 두 벌 분량이 필요합니다. 호스트당
@@ -283,7 +288,7 @@ assay 에는 그 플래그가 없습니다. `source.Classify`(`internal/source/c
 | 레지스트리 DNS 와 리다이렉트 | blob 요청에 한 번은 `http://169.254.169.254/latest/`로, 한 번은 `http://<10.0.0.5 로 풀리는 이름>/`로 `302`를 주는 테스트 레지스트리를 세우고, 각각에 `assay scan <registry>/img:tag --timeout 2m` | 첫째: exit 2, stderr 에 `SSRF protection: redirect from "<registry>" to private/link-local host "169.254.169.254" denied`. 둘째: 리다이렉트를 **따라감** — 네트워크가 막을 때만 스캔이 실패 | `checkRedirectSSRF`(go-containerregistry v0.21.7): IP 리터럴은 거부, DNS 이름은 따라감 |
 | 사설 네트워크 | 샌드박스 egress 정책을 켠 채, 그다음 끈 채 `assay scan <10.x 또는 169.254.x 로 풀리는 이름>/img:tag --timeout 1m` | 켬: 타깃을 이름 대는 연결 오류로 exit 2; 받은 바이트 없음. 끔: assay 가 연결해 fetch 함 — 멈춘 것은 스캐너가 아니라 정책 | deferred-decisions, "Safe handling of externally supplied targets": assay 에 허용 목록 없음 |
 | 자격 증명 격리 | 호스트 사용자로 `docker login <registry>`; 그다음 `DOCKER_CONFIG=$(mktemp -d) REGISTRY_AUTH_FILE=/nonexistent assay scan <registry>/private:tag 2>err.txt`; 그다음 `ASSAY_REGISTRY_AUTH_USERNAME/PASSWORD`를 설정하고 같은 명령; `grep -c "$PASSWORD" err.txt` | 첫 실행: exit 2, `UNAUTHORIZED`, `registry credentials for` 줄 없음(홈 로그인이 쓰이지 않음). 둘째: exit 0/1, stderr 에 `registry credentials for <registry>: from the environment`. 둘 다: grep 이 `0`을 출력 | D118; `internal/source/credentials.go`의 `dockerConfigExists`, `podmanAuthPath` |
-| CPU/메모리/디스크/동시성 한도 | `docker run --memory=<M> --cpus=<C> --pids-limit=<P>` 아래서 `assay scan <image> --timeout 10m --provenance p$i.json` 을 `N`개 동시에; `strace -f -e trace=openat` 또는 `$TMPDIR`와 `$ASSAY_DB_DIR`의 전후 목록 비교 | 모든 실행이 `exitCode` 0, 1, 2 중 하나인 sidecar 로 끝남 — sidecar 가 없으면 한도가 죽인 것이고 `M`이 그 타깃의 피크보다 낮다는 뜻; stdout, sidecar, 데이터베이스 디렉터리 밖에 만들어진 파일 없음 | 3절(버퍼는 한정, RSS 는 미측정); 스캔 경로에 `CreateTemp`/`MkdirTemp` 없음; 읽기 전용 `bolt.Open` |
+| CPU/메모리/디스크/동시성 한도 | `docker run --memory=<M> --cpus=<C> --pids-limit=<P>` 아래서 `assay scan <image> --timeout 10m --provenance p$i.json` 을 `N`개 동시에; `strace -f -e trace=openat` 또는 `$TMPDIR`와 `$ASSAY_DB_DIR`의 전후 목록 비교 | 모든 실행이 `exitCode` 0, 1, 2 중 하나인 sidecar 로 끝남 — sidecar 가 없으면 한도가 죽인 것이고 `M`이 그 타깃의 피크보다 낮다는 뜻; stdout, sidecar, 데이터베이스 디렉터리 밖에 남은 파일 없음(레지스트리 스캔의 레이어 스풀은 스캔이 도는 동안에만 `$TMPDIR`에 있음, D186) | 3절(버퍼는 한정, RSS 는 미측정); 스캔 경로의 임시 파일은 레이어 스풀 하나(`internal/source/spool.go`); 읽기 전용 `bolt.Open` |
 | 강제 종료 | `timeout -s TERM 5 assay scan <큰 이미지> --provenance p.json; echo $?; test -f p.json` | 셸 상태 124(맨으로 돌리면 143); stderr 에 `error:` 줄 **없음**; `p.json` 없음 | `cmd/`와 `internal/`에 `os/signal` 사용 없음; `recorder.finish`는 반환된 exit 에서만 실행 |
 | 장시간 동작 | `assay scan <TCP 는 받되 응답하지 않는 레지스트리>/img:tag --timeout 10s --provenance p.json; echo $?`; 그다음 `--timeout` 없이 한 번 더, 벽시계를 두고 | 플래그 있음: ~10초 안에 exit 2, stderr 에 `error: scan did not finish within 10s (--timeout): …`, `"exitCode": 2`인 `p.json` 존재. 없음: dial 30초와 TLS 10초 예산이 지난 뒤에도 스캔이 계속 돌다가 래퍼가 죽일 때까지 감 | D112; `cmd/assay/main.go`의 `context.Background()` + `withScanTimeout`; `internal/source/image.go`의 `Open` 주석 |
 

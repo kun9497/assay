@@ -216,3 +216,45 @@ func TestConvert_D149_LeapStillSeesTheMainlineNoFix(t *testing.T) {
 		}
 	})
 }
+
+// The combination the source review of 2026-12-23 asked about: the LTSS build
+// is under recommended, and BOTH the EOL'd mainline product and the LTSS
+// product are listed bare under known_affected. The LTSS fix replaces the
+// mainline no-fix (D149) and the LTSS product's own bare id stays shadowed:
+// the key holds the fix and no open range, in either order of the two ids.
+//
+// Left that way on a measurement, not by default (D149 revised 2026-12-23).
+// Storing the bare id would have added "affected at every version" to 1,602
+// entries in 276 documents of SUSE's archive, and SUSE's own CVE page lists
+// the package as Released on the LTSS product for every one of them. This
+// document is one: docker 20.10.9_ce-156.1 on 15 SP1-LTSS, CVE-2021-41089.
+func TestConvert_D149_AnLTSSListedAffectedBesideItsOwnFixStaysShadowed(t *testing.T) {
+	const (
+		mainlineBare = "SUSE Linux Enterprise Server 15 SP1:docker"
+		ltssBare     = "SUSE Linux Enterprise Server 15 SP1-LTSS:docker"
+	)
+	for _, knownAffected := range [][]string{{mainlineBare, ltssBare}, {ltssBare, mainlineBare}} {
+		d := buildDoc(t, "CVE-2021-41089",
+			[]string{"SUSE Linux Enterprise Server 15 SP1", "SUSE Linux Enterprise Server 15 SP1-LTSS"},
+			map[string]string{
+				"docker":                  "pkg:rpm/suse/docker@?upstream=docker.src.rpm",
+				"docker-20.10.9_ce-156.1": "pkg:rpm/suse/docker@20.10.9_ce-156.1?upstream=docker-20.10.9_ce-156.1.src.rpm",
+			},
+			[]string{"SUSE Linux Enterprise Server 15 SP1-LTSS:docker-20.10.9_ce-156.1"},
+			knownAffected, nil)
+
+		var st stats
+		adv, ok := convert(d, &st)
+		if !ok {
+			t.Fatal("convert dropped the document")
+		}
+		a := affectedByName(adv)["SLES:15.SP1/docker"]
+		if len(a.Ranges) != 1 || len(a.Ranges[0].Events) != 2 || a.Ranges[0].Events[1].Fixed != "20.10.9_ce-156.1" {
+			t.Errorf("%v: docker ranges = %+v, want exactly one: introduced 0, fixed 20.10.9_ce-156.1", knownAffected, a.Ranges)
+		}
+		if st.LTSSFixReplacedMainlineNoFix != 1 || st.SkippedLTSSShadowedByMainline != 1 || st.Unfixable != 0 {
+			t.Errorf("%v: replaced %d, shadowed %d, unfixable %d; want 1, 1, 0", knownAffected,
+				st.LTSSFixReplacedMainlineNoFix, st.SkippedLTSSShadowedByMainline, st.Unfixable)
+		}
+	}
+}

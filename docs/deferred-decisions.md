@@ -287,8 +287,9 @@ the whole project is built to avoid, arriving through the database rather than t
 bootstrap section already had: seven hours, no resume point, four failed attempts on record.
 D65 replaces it with bounded slices walked backwards (`NVD_UNTIL_DAYS` closes the window's
 late end; the published artifact is the checkpoint between slices; coverage only extends when
-a slice touches the range already covered). The README's "Backfilling older ratings" section
-is the runbook. Then confirm the ratings count against `:v7`'s 355,030.
+a slice touches the range already covered). The "Backfilling older ratings" section of
+`docs/DESIGN.md` is the runbook (it was the README's until the README became a landing page
+on 2026-08-27). Then confirm the ratings count against `:v7`'s 355,030.
 
 **It blocks the entry below.** *Does an unrated source count as disagreeing?* asks for a
 measurement against a full NVD-enabled database. Today's run — ubi9, 9 of 783 findings marked,
@@ -750,7 +751,10 @@ publish again with one ecosystem removed → exit 2, `published ecosystem "retir
 missing`; the same push with `--force` → exit 0; the same push again WITHOUT `--force` →
 exit 0, because the forced artifact is now the baseline.
 
-**The operating procedure, because no workflow can perform it.** Nothing under
+**The operating procedure, because no workflow can perform it.** (As written on 2026-09-23.
+No longer true of the workflow: since 2026-11-05 `db-publish.yml`'s `workflow_dispatch` has a
+`force` input that passes `--force` to `db push` for that one run; a scheduled run never does.
+`docs/DESIGN.md` describes it.) Nothing under
 `.github/workflows` passes `--force`: `db-publish.yml` and `db-backfill.yml` both run
 `assay db push <ref>` bare, and `db-publish.yml`'s `workflow_dispatch` declares only the D110
 `seed` input, never a force switch. The one-time transition is a MANUAL operator action. (1) Confirm the retirement is real — the key
@@ -2401,6 +2405,13 @@ that has one.
 
 ### Disclosing the deliberate directory-scan prunes
 
+**Partly resolved 2026-12-07.** The depth limit is no longer silent: a lockfile found below
+the six levels is named `not read` with the reason and counts as incompleteness (stderr,
+`unread[]`, SARIF `assay/not-read`, `--fail-on-incomplete` in both scopes); since 2026-12-23
+that includes `requirements.txt` and `uv.lock`, which the first version left out on a comment
+that said they were never read. The three pruned directory names below are still not
+disclosed, and what follows describes them and the depth limit as it was.
+
 A directory scan does not walk everything under the root, and says nothing about what it left
 out. `internal/cataloger/dirscan/walk.go` prunes three directory names by exact match —
 `node_modules`, `vendor` and `.git` (`excludedDirs`, `walk.go:82`) — and stops descending six
@@ -2828,6 +2839,21 @@ registry from Windows. The nightly publishes from Linux, so the published digest
 publish from a Windows machine would be a second digest for the same content and would need
 its own signature. Revisit: pack only up to bbolt's high-water page if a publish ever runs on
 Windows.
+
+**A withdrawal in one OSV archive does not take back an older live copy from another.**
+`revisions` (QA 2026-12-03) keeps the newest revision of a record by `modified` across the
+ecosystem archives, but a withdrawn record is counted and dropped before it reaches that table
+(D16). When two archives were exported at different moments and the newer revision is the
+withdrawal, the older live copy from the other archive is stored, whichever archive is read
+first, and it serves every ecosystem the record names until a later build reads both archives
+after the withdrawal. Reproduced 2026-12-23 through `Fetch` over two test archives: npm held a
+record modified 2026-12-01, PyPI the same id modified and withdrawn 2026-12-02; the id was
+stored live in both orders, and the build line read `0 older revision(s) not stored over a
+newer one`. How often the real archives are skewed this way was not measured. Closing it needs
+a way to take back a record the provider has already emitted, which `Fetch`'s emit callback
+does not have, or a first pass over every archive that reads ids and dates alone. Revisit: when
+a retracted advisory is seen in a published database, or when the store gains a per-record
+delete for another reason.
 
 **The Fedora release list is kept by hand.** `fedora.DefaultReleases` changes about twice a year
 and nothing compares it with Bodhi; it missed Fedora 45 until QA 2026-11-20. Check it against

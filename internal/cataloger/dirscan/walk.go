@@ -23,11 +23,9 @@ const (
 	KindGoMod      Kind = "go.mod"
 	KindNPMLock    Kind = "package-lock.json"
 	KindPoetryLock Kind = "poetry.lock"
-	// KindRequirements is recognized so the disclosure in a later task can
-	// name it, but requirements.txt is never read (D26): it has no lockfile
-	// semantics - no resolved versions, no way to tell a direct dependency
-	// from a transitive one - so parsing it would fabricate precision the
-	// file does not carry.
+	// KindRequirements is read since D38: a line pinned with == is a
+	// resolved version, and a line that is not is counted as not pinned.
+	// (Until then it was recognized and never read, D26.)
 	KindRequirements Kind = "requirements.txt"
 
 	// KindNPMShrinkwrap is package-lock.json's schema under another name: npm
@@ -42,16 +40,14 @@ const (
 	// pnpmlock.Parse) - gopkg.in/yaml.v3 became a direct dependency for the
 	// D102 ignore file, which removed the reason it was ever left unread.
 	//
-	// KindUVLock stays recognized and NOT read: uv.lock is TOML, and the
-	// standard library parses none, so reading it would need a fourth direct
-	// dependency, which is a decision rather than a detail (see the
-	// conventions section of CLAUDE.md). It is named anyway, and that is the
-	// whole point of keeping this entry at all: before KindPnpmLock had a
-	// parser, a repository whose only lockfile was pnpm-lock.yaml scanned to
-	// completion, found nothing, and exited 0 - nothing in the report said a
-	// lockfile had been passed over. "Found nothing" and "did not look" are
-	// the two facts this project exists to keep apart, and uv.lock is the
-	// shape that still needs it.
+	// KindUVLock is read since D63, by the block scanner Cargo.lock and
+	// poetry.lock share: the subset uv writes needs no TOML library. (D61
+	// had refused it for wanting one.) Why a Kind is kept for a file even
+	// while it has no parser: before KindPnpmLock had one, a repository
+	// whose only lockfile was pnpm-lock.yaml scanned to completion, found
+	// nothing, and exited 0 - nothing in the report said a lockfile had been
+	// passed over. "Found nothing" and "did not look" are the two facts this
+	// project exists to keep apart.
 	KindPnpmLock Kind = "pnpm-lock.yaml"
 	KindUVLock   Kind = "uv.lock"
 
@@ -283,11 +279,12 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 		// one level past it is not.
 		if depth(rel) > maxDepth {
 			// A manifest this scan would have read, had it been shallower,
-			// is named; requirements.txt and uv.lock are not read at any
-			// depth, so the cap changes nothing about them.
-			if kind != KindRequirements && kind != KindUVLock {
-				skipped = append(skipped, Unread{Path: filepath.ToSlash(rel), Reason: depthReason, Failed: true})
-			}
+			// is named. Until 2026-12-23 requirements.txt and uv.lock were
+			// left out here, on a comment that said they are read at no
+			// depth: both have been read for months (D38, D63), so one
+			// level past the cap they vanished with nothing said (Django
+			// 3.2.12: 27 findings at depth 6, exit 0 and no line at 7).
+			skipped = append(skipped, Unread{Path: filepath.ToSlash(rel), Reason: depthReason, Failed: true})
 			return nil
 		}
 		manifests = append(manifests, Manifest{Path: filepath.ToSlash(rel), Kind: kind})

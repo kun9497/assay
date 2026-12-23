@@ -432,6 +432,19 @@ All notable changes to this project are documented here. The format follows
   - A SARIF result suppressed by VEX or an ignore rule no longer says the advisory "affects" the
     package or names a fix: its message says it is suppressed, by what, and why. Rule id,
     level, locations, fingerprints and the `suppressions` object are unchanged.
+- A `requirements.txt` or `uv.lock` below a directory scan's six-level depth limit is named as
+  not read and counts as incomplete, like every other lockfile there since 2026-12-07. These
+  two kinds had been left out: a pinned Django one level past the limit gave no package, no
+  line and exit 0 under `--fail-on-incomplete`, where the same file one level up gave 27
+  findings.
+- Docs and help text brought back to the code: `docs/operating-envelope.md` (a registry scan
+  holds compressed layers in temporary files, up to 2 GiB, since D186; what the depth limit
+  and a lost package database do), `docs/compatibility.md` (schemas 22, 29, 34 and 37 were
+  not purely additive either; schema 29 took `roots` from the PyPI record as well as the Go
+  one), `docs/DESIGN.md` (EPSS and KEV may shrink by 5% at `db push`, not freely; a source
+  that rated nothing is refused; what is still not read inside an image), the
+  `AZURELINUX_ENABLE` and `NVD_UNTIL_DAYS` help, and `assay db` naming `verify` among its
+  subcommands.
 - Docs: the README's `--list-all-pkgs` example is the CI command with the flag added, so its
   gates stay; the comparison and operating-envelope pages give the differential's current 30
   targets, 22 with trivy. (D201)
