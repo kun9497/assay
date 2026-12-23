@@ -27,9 +27,12 @@ A consumer can tell "the format I know" from "something I have not seen" by the 
 A bump is one of two kinds, and the changelog says which:
 
 - **Additive**: fields are added, and every existing field keeps its name, type and meaning.
-  Every bump so far has been of this kind, with the exceptions noted below (schemas 12 and 18).
-- **Breaking**: a field is removed or renamed, changes type, or changes meaning. None has
-  removed or renamed a field to date.
+  Every bump so far has been of this kind, with the exceptions noted below (schemas 12, 18,
+  22, 29, 34 and 37).
+- **Breaking**: a field is removed or renamed, changes type, or changes meaning. So far:
+  schemas 12 and 37 changed what a field means, schemas 18, 22 and 34 added a value to a field
+  a consumer may switch on, and schema 29 removed `roots` from two records of
+  `inventoryScope.applicationScope[]`. No field has been renamed.
 
 To read it safely:
 
@@ -146,12 +149,12 @@ it relied on:
   the summary. It changes no counter and no exit code, and
   is omitted when no key is an Alpine release's. `supplementary` is `none` until a second data
   source exists; treat any other value as "more than the basis was consulted".
-- Schema 29 (additive, with one field removed from one record): the image scan reads npm and
+- Schema 29 (additive, with one field removed from two records): the image scan reads npm and
   Python packages anywhere in the image (D180), and `inventoryScope.applicationScope[]` says so.
   Each record gains `reach`: `image` (npm, PyPI and Go: found wherever it is) or `roots` (the
   listed directories and nothing else; no probe reports it at present). The npm, PyPI and Go
   records gain `osOwned`, the number of manifests or binaries left to the OS inventory because an
-  OS package installed them, present when zero. The Go record no longer carries `roots`, and its
+  OS package installed them, present when zero. The PyPI and Go records no longer carry `roots`, and the Go record's
   state can be `partial`: a Go binary whose build info could not be read is listed in `unread[]`. The Maven record gains `archives`, the number of jar, war and ear files in the image;
   they are counted by name and not read (until schema 37, where D193 reads them). The npm record gains `unreadable`, the Yarn Plug'n'Play
   loaders (`.pnp.cjs`) whose packages are not read, when there is one. On the npm record `roots`

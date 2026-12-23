@@ -287,8 +287,9 @@ the whole project is built to avoid, arriving through the database rather than t
 bootstrap section already had: seven hours, no resume point, four failed attempts on record.
 D65 replaces it with bounded slices walked backwards (`NVD_UNTIL_DAYS` closes the window's
 late end; the published artifact is the checkpoint between slices; coverage only extends when
-a slice touches the range already covered). The README's "Backfilling older ratings" section
-is the runbook. Then confirm the ratings count against `:v7`'s 355,030.
+a slice touches the range already covered). The "Backfilling older ratings" section of
+`docs/DESIGN.md` is the runbook (it was the README's until the README became a landing page
+on 2026-08-27). Then confirm the ratings count against `:v7`'s 355,030.
 
 **It blocks the entry below.** *Does an unrated source count as disagreeing?* asks for a
 measurement against a full NVD-enabled database. Today's run — ubi9, 9 of 783 findings marked,
@@ -2403,6 +2404,13 @@ that has one.
 ---
 
 ### Disclosing the deliberate directory-scan prunes
+
+**Partly resolved 2026-12-07.** The depth limit is no longer silent: a lockfile found below
+the six levels is named `not read` with the reason and counts as incompleteness (stderr,
+`unread[]`, SARIF `assay/not-read`, `--fail-on-incomplete` in both scopes); since 2026-12-23
+that includes `requirements.txt` and `uv.lock`, which the first version left out on a comment
+that said they were never read. The three pruned directory names below are still not
+disclosed, and what follows describes them and the depth limit as it was.
 
 A directory scan does not walk everything under the root, and says nothing about what it left
 out. `internal/cataloger/dirscan/walk.go` prunes three directory names by exact match —

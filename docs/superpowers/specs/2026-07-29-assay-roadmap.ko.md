@@ -7325,6 +7325,33 @@ rather sometimes advertise a fix that turns out to be paywalled than emit that f
   `remedy` 가 그 두 범주만 담으므로 등가이며 코드가 그렇게 말한다.
 - `leapView` 에 대해 여섯 개 중 다섯이 잡혔고, 여섯째는 빌드를 깨뜨렸으며 둘째와 같은 경로다.
 
+**개정 (2026-12-23), 재 보고 그대로 둔다: 자기 fix 곁에 영향받는다고 나열된 LTSS 제품.** 2026-12-23
+소스 검토는 "자기 버전이 없는 LTSS 엔트리는 여전히 가려진다"를 한 조합에서의 조용한 누락으로 읽었다.
+LTSS 빌드가 `recommended` 에 있고, 버전 없는 LTSS 패키지가 `known_affected` 에 있고, EOL 된 메인라인
+제품도 `known_affected` 에 있는 조합이다. LTSS fix 가 메인라인 엔트리를 대체하고, LTSS 제품 자신의
+"영향받음"은 방금 대체된 그 엔트리에 가려졌다는 이유로 버려진다. 메인라인 줄이 없으면 같은 문서가
+fix 와 그 곁의 열린 범위를 저장하고, D163 은 그 열린 범위를 벤더의 "여전히 영향받음"으로 읽는다.
+
+결정하기 전에 구현해서 쟀다. 2026-12-23 의 SUSE 아카이브(문서 81,880 개)에서 LTSS 진술을 남기면
+276 개 문서의 엔트리 1,602 개에 열린 범위가 더해진다. SLES 12 SP4 657, 15 SP6 310, 12 SP5 221,
+15 SP1 153, 15 SP4 91, 15 SP5 69, 15 SP2 56, 15 SP3 45 이고, 문서 중 112 개는 2020 년의 CVE 다.
+이들을 하나씩 SUSE 자신의 CVE 페이지에 대어 보았다. (CVE, 릴리스) 쌍으로 316 개다. 그 페이지가 LTSS
+제품에서 해당 패키지를 Affected 나 In progress 로 적은 것은 하나도 없다. 273 쌍은 LTSS 제품의 모든
+행이 Released, Already fixed, Not affected, Unsupported 중 하나다. 나머지 43 쌍은 그 제품에 Affected
+행이 하나 있지만 다른 소스 패키지다(`kernel-default` 곁의 `kernel-source-azure`, `netty-tcnative` 곁의
+`netty3`, `postgresql10` 곁의 `postgresql13`). SUSE 가 고친 제품을 일반적으로 이렇게 쓰는 것도 아니다.
+메인라인 엔트리가 덮지 않는 키의 LTSS fix 504,619 개 중 버전 없는 id 를 함께 가진 것은 5 개다.
+
+그러므로 이 조합에서 버전 없는 LTSS id 는 이 결정이 다루는 바로 그 나열이고, 계속 가려진다. 저장했다면
+릴리스된 빌드 1,602 개를 매번 벤더 자신의 페이지와 어긋나게 "모든 버전에서 영향받음"으로 보고했을
+것이다. 그 변경은 병합하지 않았다. 이제 `TestConvert_D149_AnLTSSListedAffectedBesideItsOwnFixStaysShadowed`
+가 이 조합을 처음 본 문서(15 SP1-LTSS 의 docker `20.10.9_ce-156.1`, CVE-2021-41089)로 지킨다.
+
+**포기한 것 (2026-12-23).** 첫 빌드 뒤에도 LTSS 제품이 실제로 여전히 영향받고, EOL 된 메인라인 제품이
+곁에 나열된 문서는 문서만으로는 위와 구별할 수 없어 fixed 로 읽힌다. 측정한 316 쌍에는 하나도 없었다.
+측정은 하루치 아카이브에 대한 것이다. 그런 경우가 보고되면 이 형태를 다시 SUSE 의 CVE 페이지에 대어
+보아야 한다.
+
 ---
 
 ### D153 — 이미지의 rpm source 조회는 SRPM 의 EVR 을 비교하며, epoch 는 main 패키지의 것을 쓴다

@@ -277,7 +277,7 @@ Environment (db build only):
   NVD_UNTIL_DAYS=<n>    Close that window n days ago, so a backfill can walk
                         the feed in slices (D65). Needs NVD_SINCE_DAYS, and
                         the slices only extend claimed coverage in order —
-                        see the README's "Backfilling older ratings".
+                        see "Backfilling older ratings" in docs/DESIGN.md.
   NVD_API_KEY=<key>     Raise NVD's rate limit tenfold. Optional, and it does
                         not shorten the seven hours; NVD's own response
                         generation is the bottleneck, not the pacing.
@@ -372,10 +372,10 @@ Environment (db build only):
                         "Azure Linux" archive (D94), whose converter for
                         this ecosystem is measured stalled.
                         Severity is a WORD in this feed (Critical/High/
-                        Medium/Low), never a CVSS vector, so an Azure Linux
-                        finding's band comes entirely from another source's
-                        rating of the same CVE, joined through the finding's
-                        alias, the same KISA/Photon/Arch precedent.
+                        Medium/Low), never a CVSS vector. The word is stored
+                        and is this feed's own rating of the finding; another
+                        source's rating of the same CVE joins it through the
+                        finding's alias, and the highest sets the band (D25).
                         Set this to 0 for a local build that does not scan
                         Azure Linux or CBL-Mariner.
   KISA_ENABLE=0         Skip KISA/KNVD's Korean security notices. ON BY
@@ -526,7 +526,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	case "db":
 		if len(args) < 2 {
-			fmt.Fprintln(stderr, "error: db requires a subcommand (update, build, status, push, ref)")
+			fmt.Fprintln(stderr, "error: db requires a subcommand (update, build, verify, status, push, ref)")
 			return exitError
 		}
 		switch args[1] {

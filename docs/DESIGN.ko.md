@@ -23,7 +23,7 @@ crates.io, Maven, RubyGems, NuGet, Packagist)와 함께 Alpine, Debian, Ubuntu, 
 fix 상태를 담은 Red Hat의 CSAF VEX; Amazon의 ALAS(core와 AL2 extras); Oracle의 ELSA;
 Fedora의 Bodhi; SUSE의 CSAF VEX; Photon, Arch, Azure Linux 자체 피드까지 — 중앙에서 빌드해 매일 갱신하고 NVD 등급까지
 조인한 것입니다 — 그리고 `assay scan`이 컨테이너 이미지, Go 바이너리, 디렉터리, SBOM을
-거기에 매칭합니다. 컨테이너 이미지는 운영체제 패키지만 직접 읽으므로, 그 범위에서는 syft가
+거기에 매칭합니다. 컨테이너 이미지의 운영체제 패키지는 직접 읽으므로, 그 범위에서는 syft가
 필요 없습니다. 주간 차등 비교(D93)는 grype의 finding과 튜플 단위로 비교하며 — 개수만 같은
 것이 아니라 CVE 집합이 같습니다 — [비교 문서](comparison.ko.md)가 계열별 차이를 모두
 분류합니다. 이미지 안에 설치된 애플리케이션 패키지는 어디에 있든 읽습니다(D180,
@@ -550,8 +550,9 @@ seed를 사용하는 일일 NVD 갱신은 마지막 성공 요청의 끝 시점�
 
 `db push`는 실제 advisory 건수, provider·생태계 목록, 출처별 rating 건수를 비교합니다.
 기존 advisory provider·릴리스 누락, 빈 DB로 교체, 전체 또는 생태계별 advisory의 20% 초과 감소는
-`--force`가 필요합니다. 작은 삭제와 EPSS·KEV 최신 목록의 감소는 허용하지만 rating 출처 누락이나
-NVD rating 감소는 거부합니다. 건수 정보가 없는 이전 artifact는 내려받아 비교합니다.
+`--force`가 필요합니다. 작은 삭제는 허용합니다. EPSS·KEV 최신 목록은 5%까지만 줄 수 있고
+(`store.CountFell`, 2026-12-14 D190 개정) 0이 될 수는 없습니다. rating 출처 누락은 거부하고, 빌드가
+기록한 철회로 설명되지 않는 NVD rating 감소도 거부합니다(D136). 건수 정보가 없는 이전 artifact는 내려받아 비교합니다.
 레지스트리 조회 오류도 `--force`로 명시적으로 재정의하지 않으면 배포를 중단하며, 그렇게 강제한 push는
 아무것도 비교하지 않았다고 말합니다. 2026-12-17부터 게시된 매니페스트의 주석이 읽히지 않는 것은 그런
 오류가 아닙니다. 게시된 레이어에서 푼 기준과 비교하고, 거부(또는 강제한 push의 경고)는 처음 실패한 검사
@@ -1741,7 +1742,7 @@ Alpine 발견 10건 중 **6건**은 소스 패키지를 거쳐야만 도달합�
 C/C++는 신뢰할 만한 것을 남기지 않습니다. 지원 여부는 카테고리로 약속하지 않고 언어별로
 판단합니다.
 
-아직 없는 것들 — D160의 두 고정 위치 프로브 밖에 있는 컨테이너 이미지 안의 애플리케이션 패키지(D70)와 pep440 관용 — 은
+아직 없는 것들 — 컨테이너 이미지 안의 crates.io 패키지(D187이 읽지 않음으로 나열)와 pep440 관용 — 은
 의도된 것입니다.
 [`docs/deferred-decisions.ko.md`](deferred-decisions.ko.md)에 무엇을 왜 미뤘는지, 무엇이
 재검토를 촉발해야 하는지, 어떤 사전 작업이 이미 되어 있는지가 기록되어 있습니다; 초기

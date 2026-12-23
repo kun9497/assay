@@ -7755,6 +7755,40 @@ Mutation testing:
 - Against `leapView`, six: five caught, and the sixth broke the build and is the same path as
   the second.
 
+**Revised (2026-12-23), measured and left as it is: an LTSS product listed as affected beside
+its own fix.** The source review of 2026-12-23 read "an LTSS entry with no version of its own
+is still shadowed" as a silent miss in one combination: the LTSS build under `recommended`,
+the bare LTSS package under `known_affected`, and the EOL'd mainline product under
+`known_affected` as well. The LTSS fix replaces the mainline entry, and the LTSS product's own
+"affected" is then dropped as shadowed by the entry that was just replaced. Without the
+mainline line the same document stores the fix and an open range beside it, which D163 reads
+as the vendor's "still affected".
+
+It was built and measured before deciding. On SUSE's archive of 2026-12-23 (81,880
+documents), keeping the LTSS statement adds an open range to 1,602 entries in 276 documents:
+SLES 12 SP4 657, 15 SP6 310, 12 SP5 221, 15 SP1 153, 15 SP4 91, 15 SP5 69, 15 SP2 56, 15 SP3
+45; 112 of the documents are CVEs of 2020. Each was then held against SUSE's own CVE page, 316
+(CVE, release) pairs. On none does the page call the package Affected or In progress on the
+LTSS product. For 273 pairs every row of the LTSS product reads Released, Already fixed, Not
+affected or Unsupported. For the other 43 the product has one Affected row and it is another
+source package (`kernel-source-azure` beside `kernel-default`, `netty3` beside
+`netty-tcnative`, `postgresql13` beside `postgresql10`). Nor is it how SUSE writes a fixed
+product in general: of 504,619 LTSS fixes on a key no mainline entry covers, 5 carry the bare
+id as well.
+
+So in this combination the bare LTSS id is the same listing this decision exists for, and it
+stays shadowed. Storing it would have reported 1,602 released builds as affected at every
+version, against the vendor's own page each time. The change was not merged.
+`TestConvert_D149_AnLTSSListedAffectedBesideItsOwnFixStaysShadowed` now holds the combination,
+with the document it was first seen in (docker `20.10.9_ce-156.1` on 15 SP1-LTSS,
+CVE-2021-41089).
+
+**Gives up (2026-12-23).** A document in which the LTSS product is truly still affected after
+a first build, with the EOL'd mainline product listed beside it, cannot be told from the above
+by the document alone and is read as fixed. None was among the 316 pairs measured. The
+measurement is of one day's archive; SUSE's CVE page is what the shape should be held against
+again if it is ever reported.
+
 ---
 
 ### D153 — An image's rpm source lookup compares the SRPM's EVR, with the main package's epoch

@@ -583,8 +583,10 @@ including when either annotator is disabled. NVD ratings remain incremental.
 `db push` compares actual advisory counts, declared providers and ecosystems, and rating
 counts per source. Missing advisory providers/releases, an empty replacement, or an
 advisory drop greater than 20% overall or within an ecosystem require `--force`.
-Smaller withdrawals and shrinking EPSS/KEV snapshots are allowed; losing a rating source
-or reducing NVD ratings is refused. Legacy artifacts without counts are downloaded for
+Smaller withdrawals are allowed. An EPSS or KEV snapshot may shrink by up to 5% and no
+further (`store.CountFell`, D190 revised 2026-12-14), and never to nothing; losing a rating
+source is refused, and so is a fall in NVD ratings that the build's recorded withdrawals do
+not account for (D136). Legacy artifacts without counts are downloaded for
 comparison. Registry read errors stop publication unless `--force` explicitly
 overrides the check, and the forced push then says that nothing was compared. Since
 2026-12-17 a published manifest whose annotation does not read is not such an error: the
@@ -1849,7 +1851,7 @@ enough metadata to recover a dependency list; Rust does only when built with
 `cargo-auditable`; stripped C/C++ leaves nothing reliable. Support is decided per language
 rather than promised as a category.
 
-What is still absent — application packages inside container images beyond D160's two fixed-location probes (D70) and pep440
+What is still absent — crates.io packages inside container images (D187 lists them not read) and pep440
 leniency — is deliberate.
 [`docs/deferred-decisions.md`](deferred-decisions.md) records what was postponed, why,
 what should trigger revisiting it, and which groundwork is already in place; most of its
