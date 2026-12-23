@@ -106,7 +106,9 @@ func (l *spooledLayer) uncompressed() (io.ReadCloser, error) {
 	return l.remote.Uncompressed()
 }
 
-// ctxReader fails a read once the context is done.
+// ctxReader fails a read once the context is done. One read gives at most
+// ctxReadBytes, so whoever reads through it, however large its buffer, is
+// held to the context at least that often.
 type ctxReader struct {
 	ctx context.Context
 	r   io.Reader
@@ -116,8 +118,16 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
+	if len(p) > ctxReadBytes {
+		p = p[:ctxReadBytes]
+	}
 	return c.r.Read(p)
 }
+
+// ctxReadBytes is the most one read through a ctxReader gives: at the
+// slowest rate measured over an entry's bytes, a Java archive's hash at
+// about 2.3 GiB a second, half a millisecond of work.
+const ctxReadBytes = 1 << 20
 
 var (
 	gzipMagic = []byte{0x1f, 0x8b}

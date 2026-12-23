@@ -68,8 +68,9 @@ Commands:
                   npm-shrinkwrap.json, yarn.lock, pnpm-lock.yaml,
                   poetry.lock, Pipfile.lock, uv.lock, requirements.txt
                   (its exactly pinned lines), Cargo.lock,
-                  Gemfile.lock, composer.lock, packages.lock.json - and
-                  the jars in it, without running any package manager; a
+                  Gemfile.lock (or gems.locked), composer.lock,
+                  packages.lock.json (or packages.<project>.lock.json) -
+                  and the jars in it, without running any package manager; a
                   go.mod names what the module requires, not what a build
                   would link (scan the binary for that). An image is
                   checked for its OS packages (and Bitnami markers), plus
@@ -149,7 +150,7 @@ Scan flags (any order, before or after the target):
                         promises how current both are.
   --timeout <dur>       Stop an image scan still fetching or reading its layers
                         after <dur> (10m, 1h), and exit 2. The layer reads
-                        stop at the next file, not the end of the layer. Off
+                        stop inside the file being read, not at its end. Off
                         by default.
   --platform <os/arch[/variant]>
                         Which platform's image to scan from a multi-platform

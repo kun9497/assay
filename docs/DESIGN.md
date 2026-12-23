@@ -239,7 +239,8 @@ vulnerability database holds 159 advisories against.
 
 A **directory** scan reads every lockfile it finds — `go.mod`, `package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock` (v1), `poetry.lock`, `Pipfile.lock`, `uv.lock`, `Cargo.lock`,
-`Gemfile.lock`, `composer.lock` and `packages.lock.json`, plus `requirements.txt` — with the standard library and no
+`Gemfile.lock` (or `gems.locked`), `composer.lock` and `packages.lock.json` (or
+`packages.<project>.lock.json`), plus `requirements.txt` — with the standard library and no
 `go`, `npm`, `pip`, `uv` or `cargo` invocation, so it works offline and needs no toolchain.
 
 Every `*.jar`/`*.war` found in the tree is read too — identity from its `pom.properties`
@@ -811,7 +812,8 @@ exited 0 while 24 findings went unmentioned.
       the Drupal contrib fold, and SBOM scans end to end; lockfile catalogers are the next
       slice
 - [x] `Gemfile.lock`, `composer.lock` and `packages.lock.json` catalogers (D69) — checkouts
-      now match everywhere SBOMs do; Maven has no lockfile, its path is jar scanning
+      now match everywhere SBOMs do; Maven has no lockfile, its path is jar scanning; since
+      2026-12-23 `gems.locked` and `packages.<project>.lock.json` are read as well
 - [x] Jar and fat-jar scanning (D70) — every `pom.properties` in the archive, nested to
       depth 3; log4shell found inside a synthetic Spring Boot jar end to end; filename
       guessing refused

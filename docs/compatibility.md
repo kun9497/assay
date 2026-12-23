@@ -130,7 +130,8 @@ it relied on:
 - Schema 27 (additive, no new field): an image scan reads Python distributions in the standard
   site directories (D178), so `inventoryScope.applicationScope` names `PyPI` as `read` or `none`
   with its `roots`, where it was `not-read`, and `findings[]` can hold `pypi` packages located at a
-  `.dist-info/METADATA` or `.egg-info` path. A distribution an OS package installed is not listed:
+  `.dist-info/METADATA` or `.egg-info` path (since 2026-12-23 also `.egg/EGG-INFO/PKG-INFO`,
+  an egg directory). A distribution an OS package installed is not listed:
   its OS package already is. A virtual environment outside the roots is still not read.
   (QA 2026-12-07)
 - Schema 28 (additive): `assessmentScope[]` (D179). A target whose inventory holds a package under

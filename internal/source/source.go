@@ -64,6 +64,10 @@ type Image struct {
 	// (audit 2026-10-22 P4), for Unresolved. On the Image for read's reason.
 	unresolved []Unresolved
 
+	// longNames is, per layer index, how many of its entries every pass
+	// passes over for their name's length (readLayer), for Unresolved.
+	longNames map[int]int
+
 	// spool holds a registry image's compressed layers between passes
 	// (D186); nil for every other image.
 	spool *layerSpool

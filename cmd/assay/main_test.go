@@ -1244,6 +1244,11 @@ func TestParseScan_Timeout(t *testing.T) {
 	if !strings.Contains(usage, "--timeout <dur>") {
 		t.Error("usage does not document --timeout")
 	}
+	// The deadline is asked inside an entry (readLayer), so one huge file does
+	// not outlast it; the help said it did.
+	if !strings.Contains(strings.Join(strings.Fields(usage), " "), "The layer reads stop inside the file being read, not at its end.") {
+		t.Error("usage does not say that --timeout stops inside the file being read")
+	}
 }
 
 // TestRun_ScanFailOnIncompleteTargetReachesRealExitCode is the run()-seam

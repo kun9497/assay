@@ -53,6 +53,8 @@ type bdbFile struct {
 	pageSize int
 	lastPgno uint32
 	pages    int
+	// copied is the bytes overflow has collected, over every record.
+	copied int64
 }
 
 // ReadBDB reads a BerkeleyDB hash rpmdb — /var/lib/rpm/Packages on RHEL 8 and
@@ -120,6 +122,16 @@ func ReadBDB(db []byte, ecosystem, path string) (Result, error) {
 				continue
 			}
 			blob, err := f.value(val)
+			if f.copied > int64(len(db)) {
+				// Every record's chain is its own, so together they hold at
+				// most the file. Records that share one are not a database
+				// rpm wrote, and each would decode the whole chain again:
+				// a 209 KB file with 100 records on one 197,000-byte header
+				// was 20 MB. A single damaged record cannot reach this: its
+				// own length is held to the file's (overflow).
+				return Result{}, fmt.Errorf("%w: %s: its records hold more bytes than the file's %d; "+
+					"they share their overflow pages", ErrBDB, path, len(db))
+			}
 			if err != nil {
 				out.Skipped = append(out.Skipped, fmt.Sprintf("page %d item %d: %v", pgno, i+1, err))
 				continue
@@ -138,7 +150,9 @@ func ReadBDB(db []byte, ecosystem, path string) (Result, error) {
 				continue
 			}
 			out.Packages = append(out.Packages, pkg)
-			out.own(h, len(out.Packages)-1)
+			if err := out.own(h, len(out.Packages)-1); err != nil {
+				return Result{}, fmt.Errorf("%w: %s: %v", ErrBDB, path, err)
+			}
 		}
 	}
 
@@ -340,7 +354,10 @@ func (f *bdbFile) overflow(pgno, tlen uint32) ([]byte, error) {
 	if int64(tlen) > int64(len(f.data)) {
 		return nil, fmt.Errorf("item claims %d bytes, more than the whole file", tlen)
 	}
-	out := make([]byte, 0, tlen)
+	// Grown by append, never allocated from tlen: tlen is what the item says,
+	// up to the file's size, and any number of items can say it over a chain
+	// that holds nothing.
+	var out []byte
 	seen := map[uint32]bool{}
 	for uint32(len(out)) < tlen {
 		if pgno == 0 {
@@ -367,6 +384,7 @@ func (f *bdbFile) overflow(pgno, tlen uint32) ([]byte, error) {
 			want = used
 		}
 		out = append(out, p[bdbPageHeaderLen:bdbPageHeaderLen+want]...)
+		f.copied += int64(want)
 		pgno = f.order.Uint32(p[16:20])
 	}
 	return out, nil

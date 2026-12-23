@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -279,9 +280,11 @@ const (
 	// named after the packages, so unlike every other path here it cannot be
 	// asked for by name — Image.FilesUnder discovers it.
 	//
-	// Tried only when the single-file form is absent. An image carrying both
-	// is not a shape anything ships, and preferring the file keeps the
-	// ordinary Debian path exactly as it was.
+	// Beside a status file it is collected only when some layer holds an
+	// entry beneath it, which the pass that looks for the status file tells,
+	// so an ordinary Debian image pays no pass for it. An image can carry
+	// both: any step that writes a status file over a distroless base makes
+	// one (chooseDpkgDB).
 	dpkgStatusDir = "var/lib/dpkg/status.d"
 	// dpkgUpdatesDir is dpkg's journal: each change is written to a numbered
 	// file here before it is folded into status (QA 2026-12-03 L1).
@@ -450,7 +453,7 @@ type foundRPMDB struct {
 // inventory: one that reads and lists no package (oraclelinux:9's), and
 // one whose bytes are the chosen one's -- the same file reached through
 // the var/lib/rpm link every relocated image has.
-func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []rpmDBNotRead, bool) {
+func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
 		return foundRPMDB{}, nil, false
@@ -468,25 +471,26 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []rpmDBNotRea
 	if chosen < 0 {
 		return cands[0], nil, true
 	}
-	var others []rpmDBNotRead
+	var others []dbNotRead
 	for i, c := range cands {
 		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
 			continue
 		}
-		switch {
-		case held[i].err != nil:
-			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
-				"a second rpm database, which could not be read (%v); the one at %s was read as this image's inventory", held[i].err, cands[chosen].path())})
-		case held[i].packages+held[i].skipped > 0:
-			others = append(others, rpmDBNotRead{c.path(), fmt.Sprintf(
-				"a second rpm database holding %d package record(s); the one at %s was read as this image's inventory and this one was not", held[i].packages+held[i].skipped, cands[chosen].path())})
-		}
+		others = append(others, secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err)...)
 	}
 	return cands[chosen], others, true
 }
 
-// rpmDBNotRead is an rpm database the scan found and did not read.
-type rpmDBNotRead struct{ path, reason string }
+// dbNotRead is a package database the scan found and did not read. reason
+// names the database of its format that was read as the inventory; alone is
+// the reason where that one held no package, or was not used, and there is
+// no inventory to name. covered is whether every package it records is in
+// the database reason names (coveredBy): then it is no loss, and is not
+// reported.
+type dbNotRead struct {
+	path, reason, alone string
+	covered             bool
+}
 
 // rpmDBHeld is what reading a candidate database showed.
 type rpmDBHeld struct {
@@ -551,18 +555,148 @@ func holdsAPackage(files map[string]source.FileFromLayer, db foundRPMDB) rpmDBHe
 	return rpmDBHeld{packages: len(res.Packages), skipped: len(res.Skipped), err: err}
 }
 
-// findAPKDB picks the apk database out of the probed files, preferring the
-// traditional path over the physical usr/lib one D88 added -- an image
-// carrying both is not a shape anything ships, and preferring the
-// traditional path keeps the ordinary Alpine path exactly as it was, the
-// same call dpkgStatusDir's own comment makes for status vs status.d.
-func findAPKDB(files map[string]source.FileFromLayer) (source.FileFromLayer, string, bool) {
-	for _, p := range apkDBPaths {
-		if f, ok := files[p]; ok && f.Data != nil {
-			return f, p, true
+// secondDatabase is why a database of another format than the one read is
+// reported not read.
+const secondDatabase = "a second package database; the %s database was read as this image's inventory and this one was not"
+
+// secondDatabaseAlone is the same where no inventory was read.
+const secondDatabaseAlone = "a second package database, which this scan did not read"
+
+// journalLinked is what a link in dpkg's journal is to this build.
+const journalLinked = "%d dpkg journal entr(y/ies) are links, which this build does not follow"
+
+// parseDpkgStatus reads dpkg's status file with its journal applied.
+func parseDpkgStatus(status source.FileFromLayer, journal map[string]source.FileFromLayer, eco string) (dpkgdb.Journaled, error) {
+	updates := make([]dpkgdb.File, 0, len(journal))
+	for name, u := range journal {
+		updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
+	}
+	return dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: status.DiffID, Data: status.Data}, updates, eco)
+}
+
+// chooseDpkgDB says which of an image's two dpkg databases, the status file
+// and the status.d directory, is its inventory: findRPMDB's rule, the first
+// that holds a package, the status file when neither does. status.d had been
+// looked for only where there was no status file, so a distroless image with
+// a one-package status file written over it lost every package it came with
+// -- 119 findings became 0, nothing unread, exit 0 -- and an empty status
+// file made it an image with no package database at all.
+//
+// The other is returned to be reported when it holds something: a package,
+// a link where a stanza should be (a stanza this build does not read), or a
+// file that did not parse. Where the status file is the inventory and every
+// record of status.d is in it, that is marked (coveredBy): Bazel's
+// rules_distroless writes both forms from one package list.
+func chooseDpkgDB(status source.FileFromLayer, journal map[string]source.FileFromLayer, journalLinks int, statusD map[string]source.FileFromLayer, statusDLinks int) (chosen string, other []dbNotRead) {
+	res, statusErr := parseDpkgStatus(status, journal, "")
+	n := len(res.Packages)
+	if statusErr == nil && n == 0 {
+		// What the status file lacks may be in the journal that was refused,
+		// or behind the links in it that were not followed.
+		var why []string
+		if res.Refused != "" {
+			why = append(why, res.Refused)
+		}
+		if journalLinks > 0 {
+			why = append(why, fmt.Sprintf(journalLinked, journalLinks))
+		}
+		if len(why) > 0 {
+			statusErr = errors.New(strings.Join(why, "; "))
 		}
 	}
-	return source.FileFromLayer{}, "", false
+	var statusDErr error
+	var inD []pkgmeta.Package
+	unnamed := false
+	for _, name := range source.SortedNames(statusD) {
+		p, err := dpkgdb.ParseStanza(bytes.NewReader(statusD[name].Data), "", name)
+		if err != nil {
+			statusDErr = err
+			break
+		}
+		inD = append(inD, p...)
+		unnamed = unnamed || dpkgdb.UnnamedStanza(statusD[name].Data, name)
+	}
+	if (statusErr != nil || n == 0) && statusDErr == nil && len(inD) > 0 {
+		return dbStatusD, secondOf("dpkg", dpkgDBPath, dpkgStatusDir, 0, statusErr)
+	}
+	other = secondOf("dpkg", dpkgStatusDir, dpkgDBPath, len(inD)+statusDLinks, statusDErr)
+	for i := range other {
+		other[i].covered = statusDErr == nil && statusDLinks == 0 && !unnamed && coveredBy(inD, res.Packages)
+	}
+	return dbDpkg, other
+}
+
+// coveredBy reports whether every one of pkgs is in inventory, by the name,
+// version and architecture the database states. A second database for which
+// that holds is no loss to a scan that read the first.
+func coveredBy(pkgs, inventory []pkgmeta.Package) bool {
+	type id struct{ name, version, arch string }
+	have := make(map[id]bool, len(inventory))
+	for _, p := range inventory {
+		have[id{p.Name, p.Version, p.Arch}] = true
+	}
+	return !slices.ContainsFunc(pkgs, func(p pkgmeta.Package) bool { return !have[id{p.Name, p.Version, p.Arch}] })
+}
+
+// findAPKDB picks the apk database out of the probed files, in apkDBPaths'
+// order: the first that holds a package (findRPMDB's rule), the first there
+// is when none does. The first that existed was read before, so one layer
+// writing a one-record lib/apk/db/installed over a Wolfi image, whose
+// database is at usr/lib, took it from 123 findings to 0 with nothing said,
+// and an empty file there was an image with no database at all.
+//
+// The others are returned to be reported when they hold a package or did
+// not read. One whose bytes are another's is the same file reached through
+// the lib link Wolfi and Chainguard images have, and is not a second one.
+// One whose every record is in the database read is marked (coveredBy): two
+// layers that wrote that one file, one through the link and one not, are
+// reached as two files of different bytes.
+func findAPKDB(files map[string]source.FileFromLayer) (_ source.FileFromLayer, at string, others []dbNotRead, found bool) {
+	var cands []string
+	for _, p := range apkDBPaths {
+		if files[p].Data != nil && !slices.ContainsFunc(cands, func(c string) bool { return bytes.Equal(files[c].Data, files[p].Data) }) {
+			cands = append(cands, p)
+		}
+	}
+	if len(cands) == 0 {
+		return source.FileFromLayer{}, "", nil, false
+	}
+	if len(cands) == 1 {
+		return files[cands[0]], cands[0], nil, true
+	}
+	chosen, held, errs := -1, make([][]pkgmeta.Package, len(cands)), make([]error, len(cands))
+	for i, p := range cands {
+		pkgs, err := apkdb.Parse(bytes.NewReader(files[p].Data), "")
+		held[i], errs[i] = pkgs, err
+		if chosen < 0 && err == nil && len(pkgs) > 0 {
+			chosen = i
+		}
+	}
+	chosen = max(chosen, 0)
+	for i, p := range cands {
+		if i == chosen {
+			continue
+		}
+		for _, o := range secondOf("apk", p, cands[chosen], len(held[i]), errs[i]) {
+			o.covered = errs[i] == nil && !apkdb.UnnamedRecord(files[p].Data) && coveredBy(held[i], held[chosen])
+			others = append(others, o)
+		}
+	}
+	return files[cands[chosen]], cands[chosen], others, true
+}
+
+// secondOf is the report of the database at p, of the same format as the
+// one read at read: none when it holds no record and read without an error.
+func secondOf(format, p, read string, records int, err error) []dbNotRead {
+	switch {
+	case err != nil:
+		is := fmt.Sprintf("a second %s database, which could not be read (%v)", format, err)
+		return []dbNotRead{{path: p, alone: is, reason: fmt.Sprintf("%s; the one at %s was read as this image's inventory", is, read)}}
+	case records > 0:
+		is := fmt.Sprintf("a second %s database holding %d package record(s)", format, records)
+		return []dbNotRead{{path: p, alone: is + ", which this scan did not read", reason: fmt.Sprintf("%s; the one at %s was read as this image's inventory and this one was not", is, read)}}
+	}
+	return nil
 }
 
 // Run scans whatever one target argument names — an SBOM, a container image
@@ -1910,8 +2044,8 @@ func reportPlatform(ref string, c source.PlatformChoice, stderr io.Writer) *repo
 // anything.
 //
 // ctx reaches every layer pass below (D112): a cancelled or expired scan
-// stops at the next tar entry of whichever pass it is in, and its error comes
-// back unchanged for Run to name.
+// stops within one MiB read, or at the next tar entry, of whichever pass it
+// is in, and its error comes back unchanged for Run to name.
 func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgmeta.Target, cyclonedx.Stats, report.InventoryScopeRecord, error) {
 	t, stats, scope, _, err := catalogImageInventory(ctx, ref, img)
 	return t, stats, scope, err
@@ -1923,7 +2057,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 // form the cataloging tests drive; it has no stderr to name them on.
 func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, bare []string, _ error) {
 	wantPaths := append([]string{osReleasePath, osReleaseFallbackPath, dpkgDBPath}, apkDBPaths...)
-	files, err := img.Files(ctx, append(wantPaths, rpmDBPaths()...))
+	files, hasStatusD, err := img.FilesAndBeneath(ctx, append(wantPaths, rpmDBPaths()...), dpkgStatusDir)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
@@ -1933,21 +2067,18 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 	// without paying for a second full layer pass on every image that is
 	// neither Debian nor Arch.
 	rpmFound, rpmOthers, hasRPM := findRPMDB(files)
-	apkFound, apkPath, hasAPK := findAPKDB(files)
+	apkFound, apkPath, apkOthers, hasAPK := findAPKDB(files)
 
-	// Only when the single-file database is absent, so an ordinary Debian
-	// image pays nothing for this: FilesUnder is a second full pass over
-	// every layer (D54).
+	// Beside a status file, only when there is something under it, so an
+	// ordinary Debian image pays nothing for this: FilesUnder is a second
+	// full pass over every layer (D54).
 	var statusD map[string]source.FileFromLayer
 	var statusDLinks int
-	if files[dpkgDBPath].Data == nil {
+	if files[dpkgDBPath].Data == nil || hasStatusD {
 		statusD, statusDLinks, err = img.FilesUnder(ctx, dpkgStatusDir)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
-	}
-	if err != nil {
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}
 
 	var (
@@ -2040,6 +2171,26 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		dbRPM:     hasRPM,
 		dbPacman:  len(pacmanFiles) > 0,
 	}
+	// dpkg's journal: read beside the status file, once, whoever asks first.
+	var journal map[string]source.FileFromLayer
+	var journalLinks int
+	readJournal := func() (err error) {
+		if journal == nil {
+			journal, journalLinks, err = img.FilesUnder(ctx, dpkgUpdatesDir)
+		}
+		return err
+	}
+	// Two dpkg databases: the one chosen stands for both below, and the other
+	// is reported not read when it holds something.
+	var dpkgOther []dbNotRead
+	if hasStatus && len(statusD)+statusDLinks > 0 {
+		if err := readJournal(); err != nil {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
+		}
+		var chosen string
+		chosen, dpkgOther = chooseDpkgDB(dpkgStatus, journal, journalLinks, statusD, statusDLinks)
+		found[dbDpkg], found[dbStatusD] = chosen == dbDpkg, chosen == dbStatusD
+	}
 	use := ""
 	for _, db := range databasesOf(prefer) {
 		if found[db] {
@@ -2063,16 +2214,6 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			img.NoteUnresolved(o.path, o.reason)
 		}
 	}
-	for _, other := range []struct{ db, path string }{
-		{dbAPK, apkPath}, {dbDpkg, dpkgDBPath}, {dbStatusD, dpkgStatusDir}, {dbRPM, rpmPath}, {dbPacman, pacmanLocalDir},
-	} {
-		if !found[other.db] || other.db == use || (other.db == dbDpkg && statusEmpty) {
-			continue
-		}
-		img.NoteUnresolved(other.path, fmt.Sprintf(
-			"a second package database; the %s database was read as this image's inventory and this one was not", use))
-	}
-
 	// QA 2026-12-02 C2. When the image's identity implies a format and its
 	// database is absent, what is there is still read (D170's old order) --
 	// but as what it is: packages of another format, NOT keyed by the
@@ -2126,15 +2267,10 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		// reads its own database. A second layer pass, paid on dpkg images
 		// only.
 		f := files[dpkgDBPath]
-		journal, journalLinks, err := img.FilesUnder(ctx, dpkgUpdatesDir)
-		if err != nil {
+		if err := readJournal(); err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 		}
-		updates := make([]dpkgdb.File, 0, len(journal))
-		for name, u := range journal {
-			updates = append(updates, dpkgdb.File{Name: path.Base(name), Path: "/" + name, DiffID: u.DiffID, Data: u.Data})
-		}
-		res, err := dpkgdb.ParseJournaled(dpkgdb.File{Name: "status", Path: "/" + dpkgDBPath, DiffID: f.DiffID, Data: f.Data}, updates, osEco)
+		res, err := parseDpkgStatus(f, journal, osEco)
 		if err != nil {
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf("parse %s: %w", dpkgDBPath, err)
 		}
@@ -2146,7 +2282,7 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			img.NoteUnresolved("/"+dpkgUpdatesDir, res.Refused)
 		}
 		if journalLinks > 0 {
-			img.NoteUnresolved("/"+dpkgUpdatesDir, fmt.Sprintf("%d dpkg journal entr(y/ies) are links, which this build does not follow; the journal was read without them", journalLinks))
+			img.NoteUnresolved("/"+dpkgUpdatesDir, fmt.Sprintf(journalLinked+"; the journal was read without them", journalLinks))
 		}
 	case dbStatusD:
 		// D54. One stanza per file, parsed in sorted order so two scans of one
@@ -2254,6 +2390,40 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		// is unknown rather than dropped — status.d's own reasoning again
 		// (D54, D36).
 		skippedRecords += pacmanLinks
+	}
+	// Every other database found is reported not read, here and not before
+	// the one chosen was parsed: a reason that names it as the image's
+	// inventory is true only when it holds a package.
+	for _, other := range []struct{ db, path string }{
+		{dbAPK, apkPath}, {dbDpkg, dpkgDBPath}, {dbStatusD, dpkgStatusDir}, {dbRPM, rpmPath}, {dbPacman, pacmanLocalDir},
+	} {
+		if !found[other.db] || other.db == use || (other.db == dbDpkg && statusEmpty) {
+			continue
+		}
+		reason := secondDatabaseAlone
+		if len(pkgs) > 0 {
+			reason = fmt.Sprintf(secondDatabase, use)
+		}
+		img.NoteUnresolved(other.path, reason)
+	}
+	// A second database of one format, beside the one of that format above:
+	// said in its own words when the inventory is of that format, and not at
+	// all when it records nothing that inventory lacks.
+	for _, second := range []struct {
+		format string
+		dbs    []dbNotRead
+	}{{formatAPK, apkOthers}, {formatDeb, dpkgOther}} {
+		for _, o := range second.dbs {
+			switch {
+			case len(pkgs) == 0:
+				o.reason = o.alone
+			case formatOfDB(use) != second.format:
+				o.reason = fmt.Sprintf(secondDatabase, use)
+			case o.covered:
+				continue
+			}
+			img.NoteUnresolved(o.path, o.reason)
+		}
 	}
 	var noOSDatabase error
 	if len(pkgs) == 0 {

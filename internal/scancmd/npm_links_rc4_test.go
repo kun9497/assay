@@ -32,11 +32,16 @@ func TestRun_RC4_ReplacedTargetsAndStepwiseDotDot(t *testing.T) {
 	// the three databases holds the vulnerable record, so which one was read
 	// shows: the preferred one behind route's target (preferred), the
 	// fallback at var/lib (fallback) for a path that leads nowhere, or
-	// data/packages (folded) when both ".." fold over plain directories.
+	// data/packages (folded) when both ".." fold over plain directories. The
+	// fallback is empty where the link leads to a database: one with a
+	// package in it would be a second database, reported unread.
 	apk := func(vulnerable string, extra ...probeLayerEntry) [][]probeLayerEntry {
 		body := func(which string) []byte {
 			if which == vulnerable {
 				return apkVuln
+			}
+			if which == "fallback" {
+				return nil
 			}
 			return apkClean
 		}

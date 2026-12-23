@@ -326,7 +326,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				default:
 					unresolvedWidePy++
 				}
-				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target))
+				why := fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target)
+				if n := want[name].TooLong; n > 0 {
+					why = source.LongTarget(n)
+				}
+				img.NoteUnresolved(name, why)
 				continue
 			}
 			// A hardlinked METADATA directly in a standard site directory
@@ -589,7 +593,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				// stage 2): said, never passed over as "not a Go binary".
 				goFound = true
 				unreadGo++
-				img.NoteUnresolved(b.path, "executable whose Go build info could not be read: "+string(b.file.Data[len(goUnreadTag):]))
+				noteUnreadGo(img, b.path, string(b.file.Data[len(goUnreadTag):]))
 				continue
 			}
 			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
@@ -610,6 +614,15 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			}
 			t, s, err = gobinary.ParseBytes(b.file.Data, b.path, mainName != "")
 		}
+		if err != nil && !errors.Is(err, gobinary.ErrNotGo) {
+			// Build info is there and does not parse: a Go binary whose
+			// modules this scan does not know, said like one the stream
+			// could not finish. It was dropped below as "not a Go binary",
+			// and a scan that read none of its modules was a clean one.
+			unreadGo++ // the Go record reads partial from this alone
+			noteUnreadGo(img, b.path, errors.Unwrap(err).Error())
+			continue
+		}
 		if err != nil {
 			// An ELF that carries no Go build info is not a Go binary -- a C
 			// program, a stripped runtime -- and so not a package: skipped
@@ -620,7 +633,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// bin directory's own child), so its version is read from the
 			// bytes in hand; it is an ELF, the sniff admitted nothing else
 			// here, and it is no Go program that happens to be called node.
-			if kind := runtimeKind(b.path); kind != "" && !bytes.HasPrefix(b.file.Data, []byte(goInfoTag)) {
+			if kind := runtimeKind(b.path); kind != "" {
 				noteRuntime(b.path, b.file.DiffID, runtimeVersion(kind, b.file.Data))
 			}
 			continue
@@ -760,6 +773,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D162: every probed location the OS inventory owns says so.
 	owned.stamp(pkgs)
 	return pkgs, stats, scope, runtimeRecords(runtimes), nil
+}
+
+// noteUnreadGo lists a Go binary whose build info could not be read. why is
+// the reader's own reason, without the path the entry already carries.
+func noteUnreadGo(img *source.Image, p, why string) {
+	img.NoteUnresolved(p, "executable whose Go build info could not be read: "+why)
 }
 
 // probeCandidate is the one pass's match: a package.json anywhere under an
@@ -1024,11 +1043,9 @@ func goDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 // list: an ELF launcher with the archive appended to it is such a file, and
 // before this the Java reader had at least listed it (branch review).
 //
-// (Which of the two reads a bin directory's file changes no result the
-// tests can show: both read a current Go binary's build info, and the whole
-// read differs only for one built before Go 1.18, which no fixture here is.
-// Mutations moving that line survive; it is kept so a name does not change
-// how a bin directory's executable is read.)
+// Which of the two reads a bin directory's file shows in one built before
+// Go 1.18, which only the whole read can finish: a name does not change how
+// a bin directory's executable is read.
 func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, keep, taken bool) {
 	if h.Mode&0o111 == 0 || h.Size < minExecutableBytes {
 		return nil, false, false
@@ -1038,7 +1055,7 @@ func goNamedAsArchive(name string, h *tar.Header, r io.Reader) (data []byte, kee
 		if err != nil || int64(len(b)) > source.MaxFileBytes {
 			return notAnArchive(), true, true
 		}
-		if _, _, err := gobinary.ParseBytes(b, name, false); err != nil {
+		if _, _, err := gobinary.ParseBytes(b, name, false); errors.Is(err, gobinary.ErrNotGo) {
 			return notAnArchive(), true, true
 		}
 		return b, true, true
@@ -1290,6 +1307,18 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			continue
 		}
 		switch {
+		case l.TooLong > 0 && underAny(n, npminstalled.Roots):
+			// A link no container can have, at any of the names below: what
+			// it stands for is unread, by the name the arm for it uses. (A
+			// root that is one was listed by readPhysicalRoots.)
+			switch {
+			case isPackageDir(n):
+				n += "/package.json"
+			case !isScopeDir(n) && !npminstalled.IsInstalledPackageJSON(n):
+				continue
+			}
+			unresolved++
+			img.NoteUnresolved(n, source.LongTarget(l.TooLong))
 		case isNpmRoot(n):
 			// A global node_modules root that is itself a link. Its target
 			// is enumerated when the pass already read it -- a directory
@@ -1350,7 +1379,7 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			final, followed, cyclic := resolveChain(path.Dir(n), l.Target, links)
 			if cyclic {
 				unresolved++
-				img.NoteUnresolved(n, fmt.Sprintf("npm package link to %q is a symbolic link cycle; nothing was read", l.Target))
+				img.NoteUnresolved(n, fmt.Sprintf("npm package link to %q %s; nothing was read", l.Target, whyNotFollowed(final, links)))
 				continue
 			}
 			cands = append(cands, cand{logical: n, read: final, link: l.Target, changed: linkLayers(append(followed, n), links)})
@@ -1360,7 +1389,7 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 				// Named by the install the link stands for, as a missing
 				// target is, so one shape reads the same whatever failed.
 				unresolved++
-				img.NoteUnresolved(n+"/package.json", fmt.Sprintf("npm package link to %q is a symbolic link cycle; nothing was read", l.Target))
+				img.NoteUnresolved(n+"/package.json", fmt.Sprintf("npm package link to %q %s; nothing was read", l.Target, whyNotFollowed(final, links)))
 				continue
 			}
 			if _, ok := groups[final]; !ok {
@@ -1408,9 +1437,9 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			mfinal, mfollowed, mcyclic := resolveChain(final, ml.Target, links)
 			if mcyclic {
 				unresolved += 1 + len(c.aliases)
-				img.NoteUnresolved(logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that is a symbolic link cycle; nothing was read", m.link, ml.Target))
+				img.NoteUnresolved(logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that %s; nothing was read", m.link, ml.Target, whyNotFollowed(mfinal, links)))
 				for _, a := range c.aliases {
-					img.NoteUnresolved(a.logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that is a symbolic link cycle; nothing was read", a.link, ml.Target))
+					img.NoteUnresolved(a.logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that %s; nothing was read", a.link, ml.Target, whyNotFollowed(mfinal, links)))
 				}
 				continue
 			}
@@ -1561,7 +1590,7 @@ func readPhysicalRoots(ctx context.Context, img *source.Image, files map[string]
 				if !noted[r] {
 					noted[r] = true
 					unread++
-					img.NoteUnresolved(r, "npm root or one of its parent directories is a symbolic link cycle; the packages behind it are not enumerated")
+					img.NoteUnresolved(r, "npm root or one of its parent directories "+whyNotFollowed(final, links)+"; the packages behind it are not enumerated")
 				}
 				continue
 			case final == r || final == "":
@@ -1807,7 +1836,9 @@ func resolveLink(dir, target string, links map[string]source.Link) string {
 // resolveChain is resolveLink that also reports the links it followed (in
 // order) and whether it met one twice -- a cycle, which Linux refuses with
 // ELOOP and this scan reports as unread rather than taking the last link
-// seen for an install (QA 2026-11-11).
+// seen for an install (QA 2026-11-11). A link whose target no Linux link can
+// have ends the chain the same way; final is then the link it ended at, and
+// whyNotFollowed tells the two apart.
 func resolveChain(dir, target string, links map[string]source.Link) (final string, followed []string, cyclic bool) {
 	var cur []string
 	if !strings.HasPrefix(target, "/") {
@@ -1854,6 +1885,9 @@ func resolveChain(dir, target string, links map[string]source.Link) (final strin
 		own++
 		name := strings.Join(cur, "/")
 		l, ok := links[name]
+		if l.TooLong > 0 {
+			return name, followed, true
+		}
 		if !ok || l.Hard || l.Target == "" {
 			continue
 		}
@@ -1874,6 +1908,15 @@ func resolveChain(dir, target string, links map[string]source.Link) (final strin
 		queue = append(strings.Split(l.Target, "/"), queue...)
 	}
 	return strings.Join(cur, "/"), followed, false
+}
+
+// whyNotFollowed says, after what it is said of, why resolveChain gave up at
+// the link at.
+func whyNotFollowed(at string, links map[string]source.Link) string {
+	if n := links[at].TooLong; n > 0 {
+		return "is behind " + source.LongTarget(n)
+	}
+	return "is a symbolic link cycle"
 }
 
 // resolveLinkTo is resolveLink; with followFinal false, a link at the last

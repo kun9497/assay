@@ -33,6 +33,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -214,8 +215,7 @@ func logicalLines(text string) []string {
 	// say the Scanner's 64 KiB token would make a pathological file fail
 	// loudly; it did the opposite, because nothing read Err(), and every
 	// requirement after the long line was dropped while Parse reported
-	// success (the QA 2026-10-30 defect in gemlock and tomlblock). A trailing
-	// CR is removed, as ScanLines removes it.
+	// success (the QA 2026-10-30 defect in gemlock and tomlblock).
 	var joined strings.Builder
 	continuing := false
 	flush := func() {
@@ -225,8 +225,7 @@ func logicalLines(text string) []string {
 		joined.Reset()
 		continuing = false
 	}
-	for chunk := range strings.Lines(text) {
-		raw := strings.TrimSuffix(strings.TrimSuffix(chunk, "\n"), "\r")
+	for _, raw := range physicalLines(text) {
 		if commentLineRE.MatchString(raw) {
 			if continuing {
 				joined.WriteString(" ")
@@ -248,6 +247,48 @@ func logicalLines(text string) []string {
 	// pip treats the accumulated text as a line rather than discarding it.
 	flush()
 	return out
+}
+
+// physicalLines returns text's lines without their endings, divided where
+// Python's str.splitlines() divides them, which is how pip reads the file: at
+// LF, CR and CR LF, and at VT, FF, FS, GS, RS, NEL, LS and PS. Divided at LF
+// alone, a file with CR endings was one line, and a comment on its first line
+// took every requirement below it: no package, no skip, a clean scan of a
+// file pip installs requests==2.20.0 from.
+//
+// The text is walked by rune: NEL, LS and PS are characters, and a byte 0x85
+// that is part of another character, or of no valid one, ends nothing.
+func physicalLines(text string) []string {
+	var lines []string
+	start := 0
+	for i, r := range text {
+		if !endsLine(r) || i < start {
+			// i < start: the LF of a CR LF already taken as one ending.
+			continue
+		}
+		lines = append(lines, text[start:i])
+		start = i + utf8.RuneLen(r)
+		if r == '\r' && strings.HasPrefix(text[start:], "\n") {
+			start++
+		}
+	}
+	if start < len(text) {
+		lines = append(lines, text[start:])
+	}
+	return lines
+}
+
+// endsLine is str.splitlines()'s set of line boundaries.
+func endsLine(r rune) bool {
+	switch {
+	case r >= 0x0A && r <= 0x0D: // LF, VT, FF, CR
+		return true
+	case r >= 0x1C && r <= 0x1E: // FS, GS, RS
+		return true
+	case r == 0x85, r == 0x2028, r == 0x2029: // NEL, LS, PS
+		return true
+	}
+	return false
 }
 
 type lineKind int

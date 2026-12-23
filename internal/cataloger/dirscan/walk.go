@@ -53,12 +53,15 @@ const (
 
 	// KindGemfileLock is bundler's lockfile. Capitalized as bundler writes
 	// it, the same as Pipfile.lock - matching is by exact equality, so a
-	// lowercase "gemfile.lock" is not recognized.
+	// lowercase "gemfile.lock" is not recognized. gems.locked is the same
+	// file where the project's own is gems.rb rather than Gemfile
+	// (bundler/shared_helpers.rb, default_lockfile, read 2026-12-23).
 	KindGemfileLock  Kind = "Gemfile.lock"
 	KindComposerLock Kind = "composer.lock"
 	// KindNuGetLock is packages.lock.json, NuGet's opt-in lockfile - opt-in
 	// because unlike the other ecosystems here, a bare NuGet project has no
-	// lockfile at all until "RestorePackagesWithLockFile" is turned on.
+	// lockfile at all until "RestorePackagesWithLockFile" is turned on. A
+	// project may have its own under another name (isProjectNuGetLock).
 	KindNuGetLock Kind = "packages.lock.json"
 
 	// KindJarArchive is a Java archive (.jar or .war), D70 — Maven's path
@@ -107,6 +110,7 @@ var manifestKinds = map[string]Kind{
 	"uv.lock":        KindUVLock,
 
 	"Gemfile.lock":       KindGemfileLock,
+	"gems.locked":        KindGemfileLock,
 	"composer.lock":      KindComposerLock,
 	"packages.lock.json": KindNuGetLock,
 }
@@ -262,12 +266,14 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 		if !ok && isRequirementsVariant(d.Name()) {
 			kind, ok = KindRequirements, true
 		}
+		if !ok && isProjectNuGetLock(d.Name()) {
+			kind, ok = KindNuGetLock, true
+		}
 		if !ok && isJarOrWar(d.Name()) {
-			// The one Kind in this package matched by suffix rather than
-			// exact name: unlike a lockfile, a jar's filename is chosen by
-			// whoever built it (mylib-1.2.3.jar, app.war), not fixed by the
-			// tool that produced it, so there is no single exact string to
-			// put in manifestKinds.
+			// The one Kind in this package matched by suffix alone: unlike a
+			// lockfile, a jar's filename is chosen by whoever built it
+			// (mylib-1.2.3.jar, app.war), not fixed by the tool that produced
+			// it, so there is no single exact string to put in manifestKinds.
 			kind, ok = KindJarArchive, true
 		}
 		if !ok {
@@ -370,6 +376,23 @@ func isRequirementsVariant(name string) bool {
 		return false
 	}
 	return rest[0] == '-' || rest[0] == '_' || rest[0] == '.'
+}
+
+// isProjectNuGetLock reports whether name is packages.<project>.lock.json,
+// the lockfile NuGet reads for one project where several share a directory
+// ("If you have multiple projects in the same directory, NuGet supports
+// project specific lock file packages.<project_name>.lock.json", Microsoft's
+// PackageReference page; NuGet.Client's PackagesLockFileUtilities
+// .GetNuGetLockFilePath builds the name; both read 2026-12-23). It is
+// packages.lock.json's format under another name, and was passed over
+// without a word.
+func isProjectNuGetLock(name string) bool {
+	project, ok := strings.CutPrefix(name, "packages.")
+	if !ok {
+		return false
+	}
+	project, ok = strings.CutSuffix(project, ".lock.json")
+	return ok && project != ""
 }
 
 // notReadReasons are manifests a directory scan recognizes and does not

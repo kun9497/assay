@@ -67,6 +67,15 @@ const (
 // count field that claims more than a million is damage, not a package.
 const maxFilesPerHeader = 1 << 20
 
+// MaxFileListBytes bounds the file paths built from one package database,
+// summed over every package in it. A path is a directory name joined to a
+// file name, and the header stores each name once, so the sum grows as the
+// product of two counts the file states: 2,000 names under one 10,000-byte
+// directory are a 30 KB header and 20 MB of paths. The figure is D112's
+// per-file one, 512 MiB; a real system's whole file list is tens of
+// megabytes. A variable so a test can lower it.
+var MaxFileListBytes int64 = 512 << 20
+
 // RPM header data types. Four of the ten are enough for a NEVRA; the rest
 // (NULL, CHAR, INT8, INT16, INT64, BIN) appear in real headers but never on a
 // tag read here, so they are rejected at the read rather than half-decoded.
@@ -261,33 +270,55 @@ func (h header) i32Array(tag uint32) ([]int32, bool) {
 	return out, true
 }
 
-// files is the header's file list (D162), or nil when the package ships no
+// fileList is a package's file list as its header stores it: file i is
+// dirs[at[i]] + bases[i]. Kept in parts so that what paths would build is
+// known before it is built.
+type fileList struct {
+	bases, dirs []string
+	at          []int32
+}
+
+// size is the bytes paths would build.
+func (l fileList) size() int64 {
+	var n int64
+	for i, b := range l.bases {
+		n += int64(len(l.dirs[l.at[i]]) + len(b))
+	}
+	return n
+}
+
+func (l fileList) paths() []string {
+	out := make([]string, 0, len(l.bases))
+	for i, b := range l.bases {
+		out = append(out, l.dirs[l.at[i]]+b)
+	}
+	return out
+}
+
+// fileListOf is the header's file list (D162), empty when the package ships no
 // files or the three tags do not agree with each other: a BASENAMES without
 // its DIRINDEXES, or an index past DIRNAMES, is a header this build does not
 // trust for ownership, and ownership is additive information -- a location
 // without an owner is still located -- so nothing is skipped or counted.
-func files(h header) []string {
+func fileListOf(h header) fileList {
 	bases, ok := h.strArray(tagBaseNames)
 	if !ok || len(bases) == 0 {
-		return nil
+		return fileList{}
 	}
 	dirs, ok := h.strArray(tagDirNames)
 	if !ok {
-		return nil
+		return fileList{}
 	}
 	idx, ok := h.i32Array(tagDirIndexes)
 	if !ok || len(idx) != len(bases) {
-		return nil
+		return fileList{}
 	}
-	out := make([]string, 0, len(bases))
-	for i, b := range bases {
-		d := idx[i]
+	for _, d := range idx {
 		if d < 0 || int(d) >= len(dirs) {
-			return nil
+			return fileList{}
 		}
-		out = append(out, dirs[d]+b)
 	}
-	return out
+	return fileList{bases: bases, dirs: dirs, at: idx}
 }
 
 // toPackage turns one header into a normalized package.

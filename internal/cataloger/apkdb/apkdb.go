@@ -16,7 +16,9 @@ package apkdb
 
 import (
 	"bufio"
+	"bytes"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -39,6 +41,7 @@ type record struct {
 	arch     string // A: architecture — the purl's arch qualifier (D121), never part of a lookup key
 	origin   string // o: origin/source package (D8)
 	provides string // p: provides clause, raw and unparsed (D95)
+	fields   bool   // any <letter>:<value> line: not the gap between two blank lines
 }
 
 // Parse reads an apk installed-database (/lib/apk/db/installed) and returns
@@ -92,6 +95,14 @@ func HasPackage(r io.Reader, want string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// UnnamedRecord reports whether an installed-database holds a record with no
+// P: line, which Parse passes over. Data that does not read is Parse's to
+// say, and is not one.
+func UnnamedRecord(data []byte) bool {
+	recs, err := parseRecords(bytes.NewReader(data))
+	return err == nil && slices.ContainsFunc(recs, func(r record) bool { return r.fields && r.name == "" })
 }
 
 func toPackage(rec record, ecosystem string) pkgmeta.Package {
@@ -218,6 +229,7 @@ func parseRecords(r io.Reader) ([]record, error) {
 			continue
 		}
 
+		cur.fields = true
 		switch key[0] {
 		case 'P':
 			cur.name = value

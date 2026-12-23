@@ -44,16 +44,27 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		inSpecs bool   // whether "  specs:" has been seen since the last header
 		// sawSource is whether any source section's header was read.
 		sawSource bool
+		// conflict is the first line that holds a merge conflict marker.
+		conflict error
 	)
 
 	// Split in memory rather than through bufio.Scanner: a Scanner stops at
 	// its first line over 64 KiB, which drops every spec after it while Parse
 	// reports success (QA 2026-10-30). The whole file is already held. A
 	// trailing CR is removed, as ScanLines removes it.
+	n := 0
 	for raw := range bytes.Lines(data) {
+		n++
 		line := strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
+		}
+		if conflict == nil && conflictMarker(line) {
+			// A marker is an unindented line: taken for a section, it ended
+			// the specs before it, and every gem below was neither cataloged
+			// nor counted (62 findings became 0, exit 0). The file is unread,
+			// never the part of it above the line (D200).
+			conflict = fmt.Errorf("parse %s: line %d: %.60q is a merge conflict marker; Bundler refuses a lockfile that holds one, and it is not read", path, n, strings.TrimSpace(line))
 		}
 
 		indent := leadingSpaces(line)
@@ -138,11 +149,38 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		// scan (Codex review of db37d0c3, N-META-2).
 		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: no GEM, GIT, PATH or PLUGIN SOURCE section; not a Gemfile.lock", path)
 	}
+	if conflict != nil {
+		return nil, cyclonedx.Stats{}, conflict
+	}
 	return pkgs, stats, nil
 }
 
 // sourceSections are the unindented headers bundler writes a source under.
 var sourceSections = map[string]bool{"GEM": true, "GIT": true, "PATH": true, "PLUGIN SOURCE": true}
+
+// conflictMarker reports whether a line holds one of the four markers git
+// leaves in a file it could not merge. It is Bundler's own test, and the one
+// thing its parser refuses a lockfile for: lib/bundler/lockfile_parser.rb
+// raises "contains merge conflicts" when the file matches
+// /<<<<<<<|=======|>>>>>>>|\|\|\|\|\|\|\|/ anywhere, read on 2026-12-23 in
+// rubygems/rubygems at bundler-v1.17.3, bundler-v2.2.33, v4.0.0, v4.1.0 and
+// the default branch.
+//
+// No other unindented line is refused. That parser ends the section at any
+// line that does not begin with white space and reads on, so a section it
+// does not know is passed over, and so it is here. An earlier form of this
+// rule refused every unindented line outside a list of the sections Bundler
+// writes; the list was short by the three that Bundler 4.1 added (OVERRIDES,
+// CONTENT ADDRESSES, RUBY ABIS), and the next section Bundler adds would
+// have made every lockfile it writes unread until this list caught up.
+func conflictMarker(line string) bool {
+	for _, c := range "<=>|" {
+		if strings.Contains(line, strings.Repeat(string(c), 7)) {
+			return true
+		}
+	}
+	return false
+}
 
 // leadingSpaces counts the space characters at the start of line. Gemfile.lock
 // is bundler's own output and is always space-indented, never tabs.

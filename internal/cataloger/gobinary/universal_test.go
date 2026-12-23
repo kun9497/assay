@@ -173,7 +173,6 @@ func TestFatArches_RefusesHeadersThatAreNotUniversal(t *testing.T) {
 		{"thin magic", func(b []byte) []byte { be.PutUint32(b[0:], 0xfeedfacf); return b }},
 		{"no slices", func(b []byte) []byte { be.PutUint32(b[4:], 0); return b }},
 		{"more entries than the file holds (a class file's version)", func(b []byte) []byte { be.PutUint32(b[4:], 0xffffffff); return b }},
-		{"slice past the end", func(b []byte) []byte { be.PutUint32(b[8+12:], 1<<20); return b }},
 		{"slice inside the header", func(b []byte) []byte { be.PutUint32(b[8+8:], 4); return b }},
 		{"empty slice", func(b []byte) []byte { be.PutUint32(b[8+12:], 0); return b }},
 		{"truncated header", func(b []byte) []byte { return b[:12] }},
@@ -194,5 +193,98 @@ func TestFatArches_RefusesHeadersThatAreNotUniversal(t *testing.T) {
 	be.PutUint64(b[24:], 50)
 	if arches, isFat := fatArches(bytes.NewReader(b), int64(len(b))); !isFat || arches[0].offset != 64 || arches[0].size != 50 || cpuName(arches[0].cpu) != "arm64" {
 		t.Errorf("fat64 = %+v %v", arches, isFat)
+	}
+}
+
+// A slice that does not fit in the file is one slice not read, not a file
+// that is no universal binary: the other slices are read and the count is
+// said. One byte too many in the second slice's size left the file to
+// debug/buildinfo, which reads the first slice alone, and nothing was unread.
+func TestParse_UniversalBinaryWithASlicePastTheEndOfTheFile(t *testing.T) {
+	amd, arm := darwinSlices(t)
+	const secondOffset, secondSize = 8 + 20 + 8, 8 + 20 + 12
+	be := binary.BigEndian
+	for _, tc := range []struct {
+		name   string
+		slices []fatSlice
+		at     int
+		add    uint32
+		// unread is the CPU of the slice that does not fit, "" for none.
+		unread string
+		bbolt  bool
+	}{
+		{"control, every slice fits", []fatSlice{{cpuAmd64, amd}, {cpuArm64, arm}}, secondSize, 0, "", true},
+		{"arm64 one byte too long", []fatSlice{{cpuAmd64, amd}, {cpuArm64, arm}}, secondSize, 1, "arm64", false},
+		{"amd64 one byte too long", []fatSlice{{cpuArm64, arm}, {cpuAmd64, amd}}, secondSize, 1, "amd64", true},
+		{"arm64 starts past the end", []fatSlice{{cpuAmd64, amd}, {cpuArm64, arm}}, secondOffset, 1 << 30, "arm64", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := fatBytes(tc.slices)
+			be.PutUint32(b[tc.at:], be.Uint32(b[tc.at:])+tc.add)
+			tgt, _, unread, err := Parse(writeFile(t, b))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.unread == "" {
+				if len(unread) != 0 {
+					t.Errorf("unread = %+v, want none", unread)
+				}
+			} else if len(unread) != 1 || unread[0].CPU != tc.unread ||
+				!strings.Contains(unread[0].Reason(), "run past the end of the") {
+				t.Errorf("unread = %+v, want the %s slice past the end of the file", unread, tc.unread)
+			}
+			bbolt := false
+			for _, p := range tgt.Packages {
+				bbolt = bbolt || p.Name == "go.etcd.io/bbolt"
+				for _, l := range p.Locations {
+					if l.Install == "" || l.Install == "cpu="+tc.unread {
+						t.Errorf("%s at %+v, want the slice it was read from", p.Name, l)
+					}
+				}
+			}
+			if bbolt != tc.bbolt {
+				t.Errorf("bbolt listed: %v, want %v", bbolt, tc.bbolt)
+			}
+		})
+	}
+}
+
+// A Java class file has the universal magic too. Its version word, read as a
+// slice count, is 45 or more, and that is what refuses it: these are padded
+// so that a table of that many entries fits in the file, with entries that
+// would pass.
+func TestFatArches_AJavaClassFileIsNotUniversal(t *testing.T) {
+	be := binary.BigEndian
+	header := func(count uint32) []byte {
+		n := 8 + 20*int(count)
+		b := make([]byte, n+100)
+		be.PutUint32(b[0:], 0xcafebabe)
+		be.PutUint32(b[4:], count)
+		for i := 0; i < int(count); i++ {
+			be.PutUint32(b[8+20*i+8:], uint32(n))
+			be.PutUint32(b[8+20*i+12:], 100)
+		}
+		return b
+	}
+	for _, tc := range []struct {
+		name  string
+		count uint32
+		want  bool
+	}{
+		{"JDK 1.0.2, major 45 minor 0", 45, false},
+		{"Java 8, major 52", 52, false},
+		{"Java 25, major 69", 69, false},
+		{"JDK 1.1, major 45 minor 3", 3<<16 | 45, false},
+		{"control, the largest count below a class file's", 44, true},
+	} {
+		b := header(tc.count)
+		if arches, isFat := fatArches(bytes.NewReader(b), int64(len(b))); isFat != tc.want {
+			t.Errorf("%s: universal = %v with %d arches, want %v", tc.name, isFat, len(arches), tc.want)
+		}
+	}
+	// And a class file is no Go binary at all: an error naming the file.
+	path := writeFile(t, header(52))
+	if _, _, unread, err := Parse(path); err == nil || len(unread) != 0 || strings.Contains(err.Error(), "no slice of") {
+		t.Errorf("Parse(class file) = unread %v, err %v; want it refused as no executable", unread, err)
 	}
 }

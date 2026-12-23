@@ -66,16 +66,28 @@ type Result struct {
 	// backend; a header whose three tags do not agree contributes nothing.
 	// Nil when no package listed a file.
 	Files map[string]int
+	// fileBytes is the total length of the paths own has built.
+	fileBytes int64
 }
 
-// own records h's file list as owned by the package at idx.
-func (r *Result) own(h header, idx int) {
-	for _, f := range files(h) {
+// own records h's file list as owned by the package at idx. An error is the
+// database's, not the record's: the lists built so far and this one pass
+// MaxFileListBytes together, and a reader that stopped recording there would
+// leave files with no owner and nothing to say why.
+func (r *Result) own(h header, idx int) error {
+	l := fileListOf(h)
+	n := l.size()
+	if n > MaxFileListBytes-r.fileBytes {
+		return fmt.Errorf("its packages' file lists spell more than %d bytes of paths, the most this reader builds from one database", MaxFileListBytes)
+	}
+	r.fileBytes += n
+	for _, f := range l.paths() {
 		if r.Files == nil {
 			r.Files = map[string]int{}
 		}
 		r.Files[f] = idx
 	}
+	return nil
 }
 
 // ReadSQLite reads an rpmdb.sqlite and returns the packages it holds.
@@ -171,8 +183,7 @@ func ReadSQLite(db []byte, walSize int64, ecosystem, path string) (Result, error
 			return nil
 		}
 		out.Packages = append(out.Packages, p)
-		out.own(h, len(out.Packages)-1)
-		return nil
+		return out.own(h, len(out.Packages)-1)
 	})
 	if err != nil {
 		return Result{}, fmt.Errorf("%w: %s: %v", ErrSQLite, path, err)
@@ -187,6 +198,8 @@ type sqliteFile struct {
 	pageSize int // as declared in the header
 	usable   int // pageSize minus the reserved tail; every payload formula uses this, not pageSize
 	pages    int
+	// payload is the bytes of every row read so far, over every table.
+	payload uint64
 }
 
 func openSQLite(db []byte) (*sqliteFile, error) {
@@ -357,6 +370,15 @@ func (f *sqliteFile) leafCell(b btreePage, off int) (int64, []byte, error) {
 	body := cell[n1+n2:]
 	if size > uint64(len(f.data)) {
 		return 0, nil, fmt.Errorf("cell claims a %d-byte payload, larger than the file", size)
+	}
+
+	// Every row's bytes are its own, so together they hold at most the file.
+	// Cells that share an overflow chain, or cell pointers that share a
+	// cell, are not a database SQLite wrote, and each would decode the whole
+	// payload again: a 205 KB file with 100 rows on one 197,000-byte header
+	// was 20 MB.
+	if f.payload += size; f.payload > uint64(len(f.data)) {
+		return 0, nil, fmt.Errorf("the rows hold more bytes than the file's %d; they share their overflow pages", len(f.data))
 	}
 
 	// The format's own thresholds, spelled as the specification spells them so

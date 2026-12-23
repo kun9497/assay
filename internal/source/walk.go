@@ -81,14 +81,57 @@ var unresolvedLinks = fmt.Sprintf("still a link after %d symbolic links (a chain
 // /etc/os-release would otherwise cost forty-one full reads of the image.
 const unresolvedCycle = "a symbolic link cycle (Linux refuses it with ELOOP); what it leads to was not read"
 
+// maxEntryName and maxLinkTarget are the longest entry name and the longest
+// link target a walk looks at, in bytes. archive/tar hands on names of about
+// a mebibyte, and what is done with one -- its ancestors looked up, a ".."
+// in it resolved -- costs the square of its length: 28.9 seconds for one
+// entry named "a/" 80,000 times.
+//
+// Both are PATH_MAX (4,096 with its NUL). symlink() refuses a longer target,
+// so no container has such a link, and it is one that does not resolve. A
+// longer NAME can exist, reached a directory at a time, so an entry that has
+// one is counted and said to be unread.
+const (
+	maxEntryName  = 4096
+	maxLinkTarget = 4095
+)
+
+// LongTarget is the reason for a path behind a link whose target is n bytes,
+// past maxLinkTarget. The target itself is not quoted.
+func LongTarget(n int) string {
+	return fmt.Sprintf("a link whose target is %d bytes long, past the %d Linux allows, so it was not followed", n, maxLinkTarget)
+}
+
+// longNamesPath is what stands in for the paths of the entries passed over
+// for their names: there may be thousands, of thousands of bytes each.
+const longNamesPath = "(entries with very long names)"
+
+func longNamesReason(n int) string {
+	if n == 1 {
+		return fmt.Sprintf("1 entry in this image's layers has a name longer than %d bytes, the longest path Linux opens, and was not looked at", maxEntryName)
+	}
+	return fmt.Sprintf("%d entries in this image's layers have names longer than %d bytes, the longest path Linux opens, and were not looked at", n, maxEntryName)
+}
+
 // Unresolved returns every path a Files call on this image could not finish
 // resolving, sorted by path. It lives on the Image beside the read budget,
 // for the budget's reason: the Image is the scan, and every Files call the
 // scan makes -- the distro probe and Bitnami's legacy path alike -- reports
 // into it, so a path the scan gave up on is learnt here rather than from a
 // result that simply lacks the key, which is what an absent file looks like.
+//
+// The entries every pass passed over for the length of their names are one
+// more, with their number: an entry per layer it is in, counted once however
+// many passes the scan made.
 func (img *Image) Unresolved() []Unresolved {
 	out := append([]Unresolved(nil), img.unresolved...)
+	long := 0
+	for _, n := range img.longNames {
+		long += n
+	}
+	if long > 0 {
+		out = append(out, Unresolved{Path: longNamesPath, Reason: longNamesReason(long)})
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
 }
@@ -148,10 +191,26 @@ func (img *Image) noteUnresolved(p, reason string) {
 // the image read as having no distro, with nothing saying resolution stopped.
 //
 // Every file copied out is bounded by MaxFileBytes and counted against the
-// image's MaxScanBytes budget, and ctx is checked between tar entries (D112):
+// image's MaxScanBytes budget, and ctx is checked before every tar
+// entry and inside one, at least once per MiB read (D112, readLayer):
 // an over-limit file, an exhausted budget or a cancelled context is an error,
 // never a shorter result.
 func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFromLayer, error) {
+	out, _, err := img.FilesAndBeneath(ctx, want, "")
+	return out, err
+}
+
+// FilesAndBeneath is Files that also says whether any layer holds an entry
+// beneath dir. The first pass visits every entry of every layer whatever it
+// is asked for, so the answer costs nothing: it is what tells a caller that
+// a pass to collect dir (FilesUnder) would find something. Only that is
+// said: an entry an upper layer deleted counts, and a link at dir itself
+// does not.
+func (img *Image) FilesAndBeneath(ctx context.Context, want []string, dir string) (_ map[string]FileFromLayer, beneath bool, _ error) {
+	note := func(name string) { beneath = beneath || strings.HasPrefix(name, dir+"/") }
+	if dir == "" {
+		note = func(string) {}
+	}
 	newest := len(img.Layers) - 1
 	qs := make([]query, 0, len(want))
 	requested := make(map[string]bool, len(want))
@@ -184,9 +243,9 @@ func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFrom
 	// and none past maxSymlinks is queued, so there are at most maxSymlinks+1
 	// passes; a cycle ends at its first repeated lookup.
 	for len(qs) > 0 {
-		next, err := img.resolvePass(ctx, qs, out)
+		next, err := img.resolvePass(ctx, qs, out, note)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		// Whatever comes back was a link; whatever came back nothing either
 		// does not exist or was answered.
@@ -205,7 +264,7 @@ func (img *Image) Files(ctx context.Context, want []string) (map[string]FileFrom
 			qs = append(qs, q)
 		}
 	}
-	return out, nil
+	return out, beneath, nil
 }
 
 // query is one path still being resolved: the caller's name it will answer
@@ -301,7 +360,9 @@ type layerHit struct {
 // against MaxScanBytes for nothing; the budget is generous by two orders of
 // magnitude over a real package database, and only an image that writes the
 // same database repeatedly pays it.
-func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]FileFromLayer) ([]query, error) {
+//
+// note is told the name of every entry met.
+func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]FileFromLayer, note func(name string)) ([]query, error) {
 	var next []query
 	done := make([]bool, len(qs))
 	// answered is the queries a layer decided by a file or a link. done is
@@ -391,8 +452,9 @@ func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]Fi
 		layerDirs := make([]map[string]bool, len(qs))
 		pos := -1
 
-		err := readLayer(ctx, l, func(name string, h *tar.Header, r io.Reader) error {
+		err := img.readLayer(ctx, i, func(name string, h *tar.Header, r io.Reader) error {
 			pos++
+			note(name)
 			dir, base := path.Split(name)
 			marker, removed := false, ""
 			switch {
@@ -564,6 +626,10 @@ func (img *Image) resolvePass(ctx context.Context, qs []query, out map[string]Fi
 				// Record the link and stop looking for this path: a lower
 				// layer's copy is shadowed by the link that replaced it.
 				answered[k] = true
+				if n := len(hit.linkname); n > maxLinkTarget {
+					img.noteUnresolved(qs[k].want, LongTarget(n))
+					continue
+				}
 				next = append(next, follow(qs[k], hit, i, newest))
 			}
 			// hitGone ends the query unanswered, as for an absent file: a
@@ -932,7 +998,10 @@ func normaliseEntry(name string) string {
 	return strings.TrimPrefix(n, "/")
 }
 
-// readLayer streams one layer's tar entries to visit.
+// readLayer streams the tar entries of layer i to visit. An entry whose name
+// is past maxEntryName is not among them; how many there were is kept for
+// Unresolved. The name measured is the one the entry has in the image
+// (normaliseEntry), not its spelling in the archive.
 //
 // ctx is checked before every entry (D112), so a cancelled or expired scan
 // stops at the next entry rather than at the end of the layer — a layer is
@@ -941,22 +1010,24 @@ func normaliseEntry(name string) string {
 // errors.Is still recognises it after each caller's "read layer <diff id>"
 // wrapping names where the walk was.
 //
-// A single entry is not interrupted part-way. A wanted one is bounded in
-// size by MaxFileBytes; an unwanted one is skipped by tar.Reader.Next, which
-// reads through it before the next check runs, so a docker-archive or
-// oci-dir layer holding one enormous entry delays an expired context by
-// however long that entry takes to decompress. A registry layer does not
-// have that gap: its blob is fetched on a request carrying the same context,
-// so the read itself fails once the context is done, and a pass over the
-// held copy of it (D186) checks the same context on every read.
-func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Header, r io.Reader) error) error {
-	rc, err := l.Open()
+// It is checked inside an entry too, on both sides of the tar reader. The
+// layer's own bytes, which Next reads through to pass over an entry nobody
+// wants, come through a ctxReader; and so does what visit reads of an entry.
+// The second is not the first again: for a GNU sparse entry the tar reader
+// makes up the holes without touching the layer, and a visitor that streams
+// a file of any size (Digest) read 2^62 zeros out of a 3,072-byte layer with
+// no check at all. A visitor's reader need not return the context's error:
+// the check before the next entry does.
+func (img *Image) readLayer(ctx context.Context, i int, visit func(name string, h *tar.Header, r io.Reader) error) error {
+	rc, err := img.Layers[i].Open()
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
 
-	tr := tar.NewReader(rc)
+	tr := tar.NewReader(&ctxReader{ctx: ctx, r: rc})
+	entry := &ctxReader{ctx: ctx, r: tr}
+	long := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -974,7 +1045,17 @@ func readLayer(ctx context.Context, l Layer, visit func(name string, h *tar.Head
 		// Directory entries are visited too: a directory at a wanted path, or
 		// at a file's place in a lower layer, shadows that file (A10). Every
 		// visitor reads only TypeReg entries as file content.
-		if err := visit(normaliseEntry(h.Name), h, tr); err != nil {
+		name := normaliseEntry(h.Name)
+		if len(name) > maxEntryName {
+			if long++; long > img.longNames[i] {
+				if img.longNames == nil {
+					img.longNames = map[int]int{}
+				}
+				img.longNames[i] = long
+			}
+			continue
+		}
+		if err := visit(name, h, entry); err != nil {
 			return err
 		}
 	}

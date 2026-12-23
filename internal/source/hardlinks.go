@@ -104,7 +104,7 @@ func (img *Image) HardlinkedFiles(ctx context.Context, links map[string]Link, de
 		deleted := map[string]bool{}
 		opaque := map[string]bool{}
 
-		err := readLayer(ctx, l, func(name string, h *tar.Header, r io.Reader) error {
+		err := img.readLayer(ctx, i, func(name string, h *tar.Header, r io.Reader) error {
 			d, base := path.Split(name)
 			switch {
 			case base == whiteoutOpaque:

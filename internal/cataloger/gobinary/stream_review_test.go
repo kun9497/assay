@@ -70,6 +70,27 @@ func TestReadStream_ProgramHeadersAfterTheData(t *testing.T) {
 	}
 }
 
+// A table behind one writable segment and before another: what the read went
+// past matters only when the blob is not found in what it did not.
+func TestReadStream_ProgramHeadersBetweenTwoSegments(t *testing.T) {
+	const phoff, second = 64 + 4096, 64 + 4096 + 2*56
+	seg := append(syntheticBlob("go1.99.1", "path\tx\n"), make([]byte, 64)...)
+	table := elfWith([]synSeg{
+		{flags: 6, off: 64, vaddr: 64, size: 4096},
+		{flags: 6, off: second, vaddr: 0, size: uint64(len(seg))},
+	}, nil)
+	data := append([]byte(nil), table[:64]...)
+	binary.LittleEndian.PutUint64(data[0x20:], phoff)
+	data = append(data, make([]byte, 4096)...)
+	data = append(data, table[64:]...)
+	if vers, _, err := ReadStream(bytes.NewReader(append(data, seg...))); err != nil || vers != "go1.99.1" {
+		t.Errorf("blob after the table: %q, %v; want it read", vers, err)
+	}
+	if _, _, err := ReadStream(bytes.NewReader(append(data, make([]byte, len(seg))...))); !errors.Is(err, ErrNotStreamable) {
+		t.Errorf("no blob after the table: %v, want ErrNotStreamable", err)
+	}
+}
+
 // D180 review: an offset 2^63 or more away is no place in a file. Converted
 // to int64 it was negative, nothing was skipped, and the bytes at hand were
 // read as what had been asked for: a file debug/buildinfo refuses came back

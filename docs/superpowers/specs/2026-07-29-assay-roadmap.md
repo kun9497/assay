@@ -1671,6 +1671,14 @@ join_lines; PEP 508's parentheses around a specifier set are removed before the 
 applies; and the file is decoded by its BOM (UTF-8, UTF-16LE/BE), while UTF-32 and truncated UTF-16
 are reported not read. D38's rule itself is unchanged: an include is still not followed.
 
+**Revised (2026-12-23), lines end where Python ends them.** The file was split at line feeds
+alone. pip reads it with `str.splitlines()`, which also ends a line at a carriage return,
+takes CR LF as one ending, and ends one at VT, FF, FS, GS, RS, the next-line mark and the
+line and paragraph separators. A file written with bare carriage returns was therefore one
+line: `# pinned`, CR, `requests==2.20.0` was a comment and no package. Lines now end where
+Python ends them. The text is walked by character, so a byte 0x85 inside another character
+ends nothing, and a UTF-16 file goes through the same split.
+
 ### D39 — There is no upstream vector file for semver or PEP 440, and the hand tables are stronger than the corpora that exist
 
 The apk comparer replays apk-tools' own 738-comparison vector file, and that replay caught a
@@ -2429,6 +2437,22 @@ DIRECTORY COMPONENT of the path is not followed. If some image made `var/lib/dpk
 link, this would find nothing and the scan would refuse with its "no supported package
 database" error rather than report clean.
 
+**Revised (2026-12-23).** `status.d` is also the inventory where a `status` file is there and
+holds no package, and it is reported not read where both hold packages (D170, revision of
+this date). Beside a `status` file, the pass that collects it runs only when the first pass
+saw an entry beneath it.
+
+A directory collected by name (this one, dpkg's journal, pacman's local database, Bitnami's
+markers) that an upper layer replaced by a link, at the directory itself or above it, is no
+longer collected from the layers below. The merged filesystem does not hold those files, and
+they had been read as a stale database: an image whose pacman database moved behind a link
+scanned as its old inventory, exit 0, and a stale `status.d` under a linked `var/lib/dpkg` was
+listed as a second database once D170 compared the two (third review round of the same day).
+An entry that is not a directory hides what lies beneath its name in the layers below, as a
+whiteout does; the layer's own entries on either side of it stand; a directory written there
+again in a higher layer holds only what is written from there up. What is behind the link is
+not collected (deferred-decisions, Known hazards).
+
 ### D55 — SARIF puts the skips where the consumer will see them, not only where the spec says
 
 **Decision.** `--output sarif` writes SARIF 2.1.0. Packages that could not be evaluated are
@@ -3090,6 +3114,15 @@ definition store and matcher share.
 (D61) is untouched: pnpm and yarn berry still refuse. And the counted-skip invariant —
 Components == Cataloged + skips, held by every cataloger since slice ⑥ — is asserted for
 each of the three by the caller-first tests, before the parsers' own.
+
+**Revised (2026-12-23), the other name each tool writes.** Bundler names the lockfile of a
+`gems.rb` project `gems.locked` (`shared_helpers.rb`, `default_lockfile`, rubygems v3.5.0).
+NuGet writes `packages.<project>.lock.json` where several projects share a directory (NuGet's
+PackageReference page, and `PackagesLockFileUtilities.GetNuGetLockFilePath` in NuGet.Client).
+Both were read on 2026-12-23. Neither name was looked for: a `gems.locked` with 39 findings
+scanned as nothing, exit 0. Both now go to the existing readers, with the same refusals,
+counts and depth limit. The match is case-sensitive, and an empty project name is no match.
+Where a directory holds both names of one format, both are read.
 
 ---
 
@@ -5466,6 +5499,43 @@ config only.
 
 100 MiB is the registry library's own manifest limit, so a layout or an archive is held to
 what a registry pull of the same image already was.
+
+**Revised (2026-12-23), the deadline inside an entry, names no Linux path has, and two more
+bounds.** Four things a crafted layer or database could still cost.
+
+- The deadline was asked only between tar entries. An entry that declares 2^62 bytes, as a Go
+  binary's data segment, a Java archive's entry or a runtime's version text, was read or
+  skipped without the context being asked: `--timeout 2s` returned after 26 s on a 1 TiB entry
+  and not at all on a larger one. Every layer pass reads through `readLayer`, which now wraps
+  the layer and each entry in a reader that asks the context at least once per MiB
+  (`ctxReadBytes`). The same inputs return in 2.0 to 2.4 s from a docker-archive, an OCI
+  layout and a registry. No size limit was added. An archive already held in memory is still
+  parsed to the end of its budget, as the revision of 2026-11-02 says: a nested jar that
+  inflates to the 2 GiB budget ended at 27.9 s under a 500 ms deadline, bounded and not
+  interrupted.
+- Long names. Resolving a path costs time that grows with the square of its length, and a
+  link's target or an entry's name can be megabytes. A link target longer than 4,095 bytes,
+  the longest Linux follows, is not followed: the wanted path is listed in `unread[]` (`a link
+  whose target is N bytes long, past the 4095 Linux allows, so it was not followed`), as a
+  chain past 40 links is. An entry whose cleaned name is longer than 4,096 bytes is handed to
+  no reader; such entries are counted per layer and reported once, as the unread path
+  `(entries with very long names)`. A target of 80,016 bytes had cost 13.7 s and a name of
+  160,000 bytes 38.2 s; neither is measurable now.
+- File lists. The paths an rpm or apk database's file lists spell (D162) were built without a
+  bound. `rpmdb.MaxFileListBytes` and `apkdb.MaxFileListBytes`, 512 MiB each, bound the sum
+  over one database, checked before the paths are built. Past it the database does not read
+  (`its packages' file lists spell more than N bytes of paths, the most this reader builds
+  from one database`): exit 2, or an `unread[]` entry where a second database holds the
+  inventory.
+- Shared overflow pages. BerkeleyDB and SQLite records may point at one chain of overflow
+  pages, so 100 records of a 200 KB database each decoded the same 197,000 bytes, 20.7 MB in
+  all and growing with their number. The records of one database may now hold at most as many
+  bytes as its file, and past that the file is refused. The BerkeleyDB reader also no longer
+  allocates the length an item claims before following its chain: 18 to 37 MB for 90 to 180
+  such items in a 209 KB file, now 25 to 53 KB.
+
+Gives up: a chain of links each under the limit can still build a long path, and without
+`--timeout` its resolution takes minutes (deferred-decisions, Known hazards).
 
 ---
 
@@ -10629,6 +10699,47 @@ No schema change: `unread[]` gains an entry. Tests:
 `TestCatalogFromImage_NoRPMDatabaseHoldsAPackage_ThePreferredOneAnswers`; eight mutations,
 all caught.
 
+**Revised (2026-12-23), two databases of one format: dpkg and apk.** The rpm rule of
+2026-12-16, that the first database holding a package is read and another holding one is
+reported, had no twin for the two other formats that keep a database in more than one place.
+
+- dpkg. `status.d` was looked for only where there was no `status` file (D54). A distroless
+  image with a one-package `status` file written over it lost every package it came with: 119
+  findings became 0, nothing unread, exit 0. An empty `status` file made it an image with no
+  package database at all, exit 2.
+- apk. The first of the three paths that existed was read. A one-record
+  `lib/apk/db/installed` over a Wolfi image, whose database is at `usr/lib`, took it from 123
+  findings to 0 with nothing said.
+
+Both formats now follow the rpm rule. Of `status` (with its journal applied) and `status.d`,
+and of the three apk paths in their order, the first that holds a package is the inventory;
+where none does, the first stands and the read reports it as before. Another one is listed in
+`unread[]` when it holds a package record, holds a link where a record should be, or did not
+read: `a second dpkg database holding N package record(s); the one at <path> was read as this
+image's inventory and this one was not`. A `status` file with no package whose journal dpkg
+refuses, or whose journal entries are links, is one that did not read. Where the database
+chosen holds no package, or none was used, the reason says what the other one is and names no
+inventory.
+
+Three are not listed, because nothing is lost with them: an empty one; for apk, one whose
+bytes are the chosen one's, the same file reached through the `lib` link; and, for both
+formats, one that read whole and whose every record has the name, version and architecture of
+a record in the inventory. The last is the dpkg form of "the same bytes": `status` and
+`status.d` can never be equal byte for byte, and Bazel's `rules_distroless` writes both from
+one package list. It also covers an apk database that one layer wrote through the `lib`
+link's name, which leaves the lower layer's copy under `usr/lib`, because a layer's entry is
+read under the name it was written by. rpm keeps its rule as it was.
+
+Cost: the first layer pass, which already visits every entry, now says whether anything lies
+beneath `status.d`, so an image with a `status` file and no `status.d` pays nothing (5 layer
+opens on a Debian image before and after), and one with both pays one pass (6).
+
+Gives up, both in deferred-decisions, Known hazards: `status.d` is found where a layer spells
+it, so one that is itself a link, or sits under a linked `var/lib/dpkg`, is neither looked
+for nor reported, as before; and a layer that rewrites the apk database through the link's
+name with a version changed leaves a lower copy that is no longer covered, which is listed,
+so `--fail-on-incomplete` exits 2 on an image whose inventory is complete.
+
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 
 Decided 2026-11-23, from the 2026-11-20 QA audit. An errata record — an ALAS, ELSA, RLSA, ALSA
@@ -10995,6 +11106,16 @@ symlink, Python 2 and an application that vendors its dependencies outside a sit
 still not read. They are disclosed as "Python packages elsewhere", never as `partial`. An OS
 package that installs a distribution it does not list in its file list is reported once as PyPI
 too.
+
+**Revised (2026-12-23), an egg directory.** `setup.py install` and `easy_install` leave a
+distribution as `<site>/<name>-<version>-py3.N.egg/EGG-INFO/PKG-INFO`, a third shape beside
+`.dist-info` and `.egg-info`. It was not read: requests 2.20.0 installed that way was no
+package, exit 0. It is read now, in the standard site directories and by D180's anywhere
+rule. The name test is the `.egg` suffix, which also admits the platform-tagged name a
+compiled extension gets. The distribution's directory is the one that holds the `.egg`, so
+an egg beside a dist-info of the same name and version is one package with two locations,
+and an OS-owned egg is left to the OS inventory as the other two shapes are. A zipped `.egg`
+file is not read and not counted (deferred-decisions).
 
 ### D179 — An Alpine result states that its scope is Alpine's recorded fixes; tracker candidates are a separate list that never gates by default
 
@@ -11470,6 +11591,23 @@ libraries. A distribution a third-party OS package ships inside its own virtual 
 left to the OS inventory by rule 5, although no distribution advisory covers it. A
 `package.json` over the per-file limit still fails the scan, as it did under the roots.
 
+**Revised (2026-12-23), a Go binary whose build info does not read is listed.** Stage 2
+listed a binary unread only when its build info lay past the stream reader's bounds. One
+whose build info is there and does not parse, a length that runs past its data or pointers
+that lead nowhere, was taken for a file that is no Go binary and dropped: nothing cataloged,
+nothing unread, exit 0 under `--fail-on-incomplete`. `gobinary.ParseBytes` now returns
+`ErrNotGo` only when the file holds no build info, which it decides by the stream reader's
+own search (the magic, 16-aligned, in a writable segment) over the bytes it holds. Any other
+failure is an `unread[]` entry, `executable whose Go build info could not be read: <reason>`,
+and the Go scope is `partial`. The same search is the fallback where `debug/buildinfo` cannot
+locate build info that is intact, as in an ELF without its section header table: the
+inventory is built from the text the search finds, in a bin directory as anywhere else. A
+held file's reasons speak of the file, not of a stream (`the length given for the toolchain
+version runs past the end of its data`). One existing test had asserted the defect: its
+"pre-1.18" fixture was a Go 1.26 binary with one flag cleared, whose pointers were garbage,
+and "it is read whole there" passed because the file was dropped. The fixture is now laid out
+as Go 1.17 wrote it; the assertion is unchanged.
+
 ### D181 — a Go record limited to a platform is held to that platform, and what is set aside is shown
 
 **Decision (2026-12-10).** The Go vulnerability database limits some records to the platforms
@@ -11555,6 +11693,16 @@ records). Symbol-level reachability, which is how Grype came to drop this CVE, i
 record that applies to the binary's platform is reported whether or not the binary links the
 flawed function. An image's own platform (D119) is not used: the binary's build info is the
 closer evidence, and an image scan reads only ELF files in any case.
+
+**Revised (2026-12-23), a universal binary with a slice that does not fit.** A universal
+binary one of whose slices ran past the end of the file was treated as not universal, so the
+slices that did fit were not read as its slices either. The arch table alone now decides
+that a file is universal. A slice that does not fit is an unread slice (`its N bytes at
+offset M run past the end of the S-byte file`), named on stderr and counted, and the slices
+that fit are read as before; if none does the scan is exit 2. A Java class file has the same
+magic, `0xcafebabe`, and is told apart by the next word: a class version is 45 or more, and a
+slice count that high is not a universal binary's. One existing row, which expected "not
+universal" for a slice past the end, was removed with this change.
 
 ### D183 — an image with no OS package database is scanned for what it does hold, and a program whose own module has no version is counted
 
@@ -12877,6 +13025,15 @@ buffer sizing is held by `TestParse_ALockfilesParserIsHandedABufferSizedFromStat
 `TestParse_ALockfileLargerThanItsStatIsReadAndHashedWhole` (a `Stat` that understates) and
 `TestReadWhole_SizesItsBufferFromStat`; 5 more mutations, the deleted call among them, all caught.
 
+**Revised (2026-12-23), a pom.properties that holds an expression.** A `pom.properties` whose
+`version` is `${revision}`, or whose `groupId` or `artifactId` holds a `${`, comes from a
+build that never resolved its own coordinates. It was cataloged under that text: log4j-core
+with `version=${revision}` gave 3 of the 8 findings version 2.14.0 has, Log4Shell not among
+them, and was counted evaluated. Such an entry now names no package. It is counted not
+evaluated and listed in `unidentifiedArchives[]` under the existing reason
+`pom-properties-incomplete`, in directory, jar and image scans alike. A lone `$`, or braces
+without one, is still a value.
+
 ### D197 — a version is advised only if the matcher's own range test clears it
 
 **Decision (2026-12-14, on the Codex review, R4; R5 and R6 with it).** The fix a finding
@@ -13325,6 +13482,21 @@ exit 2 under `--fail-on-incomplete`; the two shapes that move the other way are 
 or npm version, now read, and the empty `poetry.lock` with a tab in its array. Tests:
 `TestRun_ADeployedLibraryNoTargetPlacesIsCounted` and
 `TestRun_ANullCategoryOrAVersion3LockIsNotRead`.
+
+**Revised (2026-12-23), a Gemfile.lock with a merge conflict.** A conflict marker is an
+unindented line, which this reader, like Bundler's, takes for the start of a section. The
+specs after it were neither cataloged nor counted: a conflicted lockfile of 62 findings
+scanned as 0, exit 0 under every gate. Bundler refuses such a file. Its `lockfile_parser.rb`
+raises when the file holds `<<<<<<<`, `=======`, `>>>>>>>` or `|||||||` anywhere (read at
+bundler-v1.17.3, bundler-v2.2.33, v4.0.0, v4.1.0 and the default branch), and the scan now
+does the same: the file is unread, with the first marker's line named. Nothing else that
+Bundler reads is refused. A first form of this rule refused every unindented line outside a
+list of the sections Bundler writes. The list was short by the three Bundler 4.1 added
+(`OVERRIDES`, `CONTENT ADDRESSES`, `RUBY ABIS`), and the next section Bundler adds would have
+made every lockfile it writes unread, so the rule was cut back to Bundler's own before it
+merged. Seventeen real lockfiles of 2.5 KB to 155 KB (rails, gitlabhq, discourse, mastodon
+and thirteen more) hold no marker, and a file without one is read by the code that read it
+before.
 
 ### D201 — the renderers state what the JSON states
 

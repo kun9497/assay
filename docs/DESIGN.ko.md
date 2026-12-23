@@ -224,7 +224,8 @@ assay scan ./app.jar                  # Java 아카이브(신원은 pom.properti
 
 **디렉터리** 스캔은 찾은 락파일을 모두 읽습니다 — `go.mod`, `package-lock.json`,
 `npm-shrinkwrap.json`, `yarn.lock`(v1), `poetry.lock`, `Pipfile.lock`, `uv.lock`, `Cargo.lock`,
-`Gemfile.lock`, `composer.lock`, `packages.lock.json`. 표준 라이브러리만 쓰고
+`Gemfile.lock`(또는 `gems.locked`), `composer.lock`, `packages.lock.json`(또는
+`packages.<project>.lock.json`), 그리고 `requirements.txt`입니다. 표준 라이브러리만 쓰고
 `go`·`npm`·`pip`·`uv`·`cargo`를 호출하지 않으므로 오프라인에서 툴체인 없이 동작합니다.
 
 트리에서 찾은 모든 `*.jar`/`*.war`도 함께 읽습니다 — 신원은 `pom.properties` 항목에서 가져오며,
@@ -769,7 +770,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       contrib 폴드, 그리고 끝에서 끝까지 동작하는 SBOM 스캔; lockfile cataloger는 다음
       슬라이스
 - [x] `Gemfile.lock`, `composer.lock`, `packages.lock.json` cataloger (D69) — 이제 checkout도
-      SBOM이 매칭되는 모든 곳에서 매칭됩니다; Maven은 락파일이 없고, 그 경로는 jar 스캔입니다
+      SBOM이 매칭되는 모든 곳에서 매칭됩니다; Maven은 락파일이 없고, 그 경로는 jar 스캔입니다;
+      2026-12-23부터 `gems.locked`와 `packages.<project>.lock.json`도 읽습니다
 - [x] jar와 fat-jar 스캔 (D70) — 아카이브 안의 모든 `pom.properties`, 깊이 3까지 중첩
       탐색; 합성 Spring Boot jar 안에서 log4shell을 끝에서 끝까지 찾아냄; 파일명 추측은
       거부
