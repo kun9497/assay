@@ -11,6 +11,9 @@ import (
 func lowerFileListBound(t *testing.T, n int64) {
 	t.Helper()
 	prev := MaxFileListBytes
+	if prev != 512<<20 {
+		t.Errorf("the bound is %d bytes before this test lowers it, want 512 MiB", prev)
+	}
 	MaxFileListBytes = n
 	t.Cleanup(func() { MaxFileListBytes = prev })
 }
