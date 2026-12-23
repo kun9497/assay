@@ -42,7 +42,8 @@ func TestUpdate_ResumesNVDFromSeedCheckpoint(t *testing.T) {
 		if err != nil {
 			t.Error(err)
 		}
-		io.WriteString(w, `{"totalResults":0,"timestamp":"2026-09-21T00:00:01.000","vulnerabilities":[]}`)
+		// One record, because no record for a day or more is refused.
+		io.WriteString(w, `{"totalResults":1,"timestamp":"2026-09-21T00:00:01.000","vulnerabilities":[{"cve":{"id":"CVE-2026-1","metrics":{"cvssMetricV31":[{"cvssData":{"vectorString":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}]}}}]}`)
 	}))
 	defer srv.Close()
 	pause := time.Duration(0)

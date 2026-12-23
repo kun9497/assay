@@ -293,6 +293,11 @@ func nlFmt(s string) string { return s + string(rune(10)) }
 // even seconds is answered with 404, not a helpful error.
 const maxWindow = 120 * 24 * time.Hour
 
+// emptyWindowLimit is the shortest request window for which zero results is a
+// failed answer rather than a quiet stretch. Every scheduled delta is at
+// least this wide: ResumeFrom steps back 24 hours from the seed's checkpoint.
+const emptyWindowLimit = 24 * time.Hour
+
 // windowLabel describes what a run covered, for Provenance.Window. An
 // unbounded run says so in words rather than returning "" — an empty Window
 // is indistinguishable from a database built before this field existed, and
@@ -671,6 +676,17 @@ func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until t
 	// mid-walk, under a window recorded as covered (QA 2026-11-20).
 	if body.TotalResults == nil {
 		return apiResponse{}, time.Time{}, fmt.Errorf("nvd: a 200 response without totalResults is not a CVE page")
+	}
+	// Nor is a day or more of NVD holding nothing: an empty answer was read
+	// as the window's content, nothing was emitted, and CoversUntil moved to
+	// the request's end, so the next delta resumed past ratings nobody had
+	// read (review of c68ec056). A zero `since` is the whole feed, the
+	// longest window there is. Refused here, beside the other 200s that are
+	// not the answer asked for, so fetchPageRetrying asks again first.
+	if *body.TotalResults == 0 && (since.IsZero() || until.Sub(since) >= emptyWindowLimit) {
+		return apiResponse{}, time.Time{}, fmt.Errorf(
+			"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more is a failed one and the window is not recorded as covered",
+			windowLabel(since, until), int(emptyWindowLimit/time.Hour))
 	}
 	// A page that begins somewhere other than where it was asked to is not
 	// the page asked for. Read as it was, an answer repeating page one for

@@ -254,7 +254,7 @@ func TestAnnotate_ResumeFailureDoesNotClaimCoverage(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		io.WriteString(w, `{"totalResults":0,"timestamp":"2026-09-21T00:00:00.000","vulnerabilities":[]}`)
+		io.WriteString(w, onePage("2026-09-21T00:00:00.000"))
 	}))
 	defer srv.Close()
 	p := New(Options{BaseURL: srv.URL, Since: now.Add(-3 * 24 * time.Hour), Pause: durPtr(0)})
