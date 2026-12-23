@@ -680,10 +680,11 @@ func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until t
 	// Nor is a day or more of NVD holding nothing: an empty answer was read
 	// as the window's content, nothing was emitted, and CoversUntil moved to
 	// the request's end, so the next delta resumed past ratings nobody had
-	// read (review of c68ec056). A zero `since` is the whole feed, the
-	// longest window there is. Refused here, beside the other 200s that are
+	// read (review of c68ec056). A zero `since` is the whole feed and needs
+	// no case of its own: measured from the year 1 it is the longest window
+	// there is. Refused here, beside the other 200s that are
 	// not the answer asked for, so fetchPageRetrying asks again first.
-	if *body.TotalResults == 0 && (since.IsZero() || until.Sub(since) >= emptyWindowLimit) {
+	if *body.TotalResults == 0 && until.Sub(since) >= emptyWindowLimit {
 		return apiResponse{}, time.Time{}, fmt.Errorf(
 			"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more is a failed one and the window is not recorded as covered",
 			windowLabel(since, until), int(emptyWindowLimit/time.Hour))
