@@ -150,7 +150,7 @@ Scan flags (any order, before or after the target):
                         promises how current both are.
   --timeout <dur>       Stop an image scan still fetching or reading its layers
                         after <dur> (10m, 1h), and exit 2. The layer reads
-                        stop at the next file, not the end of the layer. Off
+                        stop inside the file being read, not at its end. Off
                         by default.
   --platform <os/arch[/variant]>
                         Which platform's image to scan from a multi-platform
