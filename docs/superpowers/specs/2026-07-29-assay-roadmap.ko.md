@@ -3439,6 +3439,16 @@ deb 와 apk 에 대해 이 property 를 읽는다. deb 는 버전의 세 조각�
 source 는 epoch 없는 fix 를 넘는다, 그리고 apk 의 join. Trivy 의 SPDX 출력과 source 를 아예 적지 않는
 생성기는 기록된 공백이다(`docs/deferred-decisions.md`).
 
+**개정 (2026-12-23), rpm.** "deb 와 apk 에 대해"는 이유를 적지 않은 채 rpm 을 빼놓았는데, Trivy 가
+나열하는 모든 rpm 에 같은 property 가 있다. 실제 `trivy vm` Rocky 9 문서에서 rpm 421 개가 모두
+`SrcName` 을 적었고(221 개는 자기 이름과 다른 이름) 읽힌 것은 0 개였다. 하위 패키지는 자기
+이름으로만 조회됐다. Rocky 9 아래의 `openssl-libs` 3.0.7-24.el9 는 소스가 가진 finding 12 건 중
+2 건만 보였고 evaluated 로 집계됐다. 이제 rpm 도 같은 방식으로 읽는다. 버전은 Trivy 가 적은
+`[epoch:]version-release` 그대로다. 다른 목록에서 소스 epoch 를 추론하는 D153 의 패스는 거치지
+않는다. Trivy 가 epoch 를 직접 적기 때문이다(`Upstream` 은 비워 둔다). fixed 버전에 epoch 가 없는
+키(Azure Linux, Photon)에서는 D153 과 같이 epoch 를 뺀다. `Run` 을 통해 Rocky 문서로 지킨다: fix
+아래와 fix 위치, purl 의 `upstream` 유지, 적힌 epoch, Azure Linux 키에서 epoch 없음.
+
 **좁힘 (2026-12-16, D202).** 불일치에서 OS 컴포넌트가 이기는 것은 한 배포판 계열 안이나 D202의 호환
 관계가 나열한 쌍에서뿐이다(RHEL 아래의 Rocky purl은 여전히 `Red Hat:9` 키를 받는다). 지원되는 다른
 배포판을 지목하는 한정자는 이제 미평가다. 이 항목의 Oracle 예도 그렇다. RHEL 아래의 Oracle purl은
@@ -6668,6 +6678,13 @@ provenance sidecar 2)을 릴리스 페이지로 옮기는 장치가 없었다. �
 **남은 불확실성.** 알림 잡은 아예 시작하지 않은 워크플로(꺼진 스케줄, Actions 장애)를 보고할 수 없다.
 그것을 잡는 것은 `lastSuccess.finishedAt` 에 대한 모니터이고, 아직 하나도 설정되어 있지 않다. GitHub 는
 고정 이슈를 셋까지만 허용하므로 네 번째로 실패한 워크플로는 열리고 알림도 가지만 고정되지는 않는다.
+
+**개정 (2026-12-23), main의 상태는 main 실행만 말한다.** "다음 성공이 닫는다"는 어느 실행인지
+말하지 않았다. `scanner-diff`는 변경을 하한에 대어 보려고 브랜치에서 수동 실행되고(2주에 약 40회),
+그 이슈의 제목은 하나다. 자기 상한을 가진 상한 조정 브랜치의 성공 실행이 `main`이 아직 실패인데
+#507을 닫았고, 문서 브랜치의 실패 실행이 멀쩡한 `main`에 대해 #479를 열었다. 이제 `scanner-diff`의
+알림 job은 `refs/heads/main`에서만 돌고, `internal/ciguard`가 그 조건을 지킨다. 나머지 알림 job
+넷은 그대로다. 그 워크플로들은 `main`이나 태그에서 돈다.
 
 ### D139 — 데이터베이스가 빌드된 지 7일이 넘으면 스캔이 경고한다
 
