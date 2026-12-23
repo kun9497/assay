@@ -199,6 +199,13 @@
   전에는 PyPI, RubyGems, Packagist, NuGet, Maven 패키지를 전부 잃은 후보가 두 모드 모두
   통과했습니다. `scandiff`는 대상의 캡처가 지니지만 하한을 두지 않은 프로브 생태계를 가리키는
   `info:` 줄을 출력하며, 위반하지는 않습니다.
+- 스캐너 차등의 회귀 하한을, 대상이 재는 값의 절반 아래로 떨어져 있던 곳에서 다시 잡았습니다
+  (D145 개정). 16개 대상의 하한 30개를 각각 최근 야간 캡처 14회의 최저값의 85%로 두었습니다.
+  `photon5`는 발견 162건에 `minFindings` 5, `hummingbird`는 190건에 2, `alpaquita`와
+  `liberica21`은 132건과 164건에 1이어서, 한 대상의 매칭을 95% 잃은 후보 데이터베이스가 야간
+  게이트를 통과했습니다. `scandiff`는 하한이 측정값의 절반 아래이면 두 모드 모두에서 `info:` 줄을
+  출력합니다. 대상이 `lowFloors`에 이유를 적어 두었으면 출력하지 않습니다. 이 줄은 위반하지
+  않습니다.
 
 - 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
   됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴

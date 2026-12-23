@@ -7362,6 +7362,49 @@ either comparison made inclusive, the wrong counter or allowance in either compa
 breach demoted to a ceiling, each of the four JSON tags, and each target's floors returned to
 zero.
 
+**Revised (2026-12-23), the rest re-seeded, and a line that says when a floor drifts.** "A
+re-seed of the rest needs the same per-floor look" was left above as given up, and D177 then
+stopped judging `maxFindings`, the one breach that had made a human look at a target again. On
+2026-12-22 `photon5` held `minFindings` 5 against 162 findings, `hummingbird` 2 against 190,
+`alpaquita` and `liberica21` 1 against 132 and 164. That night's capture, replayed with photon5
+cut from 162 findings to 8, was judged `ok` in both modes: the D90 collapse the gate exists to
+stop (found by the source review of 2026-12-23 and reproduced).
+
+The per-floor look was taken from the grype table of the 37 successful nightly gates of
+2026-11-16 to 2026-12-22. Counts on a pinned image mostly grow. The largest fall below the low
+of the previous fourteen captures was `ubuntu2204`'s 12.8% on 2026-12-11 (312 to 272, a real
+Canonical batch), and nothing else fell more than 6%. A floor kept at 85% of the low of the
+previous fourteen captures would not have breached once in 1,196 judgements.
+
+So every `minFindings` and `minAgree` under half of the lowest count the last fourteen captures
+showed (2026-12-10 to 12-22) is re-seeded to 85% of that low, D93's figure: 30 floors on 16
+targets (`ubuntu2204`, `ubi9`, `rocky9`, `alma9`, `ol9`, `fedora`, `az2023`, `leap156`,
+`bci156`, `alpaquita`, `liberica21`, `photon4`, `photon5`, `archlinux`, `hummingbird`,
+`amazonlinux2`). A floor at or above half is left: it still stops a collapse of that size, and
+every tighter floor is one more way a real upstream retraction withholds a publish. Not
+re-seeded: `wolfi` and `cleanstart-postgres`, whose floors are low for the reasons recorded
+above and at `Target.MinComponents`, and which now say so in a `lowFloors` string in the file;
+`leap156`'s `minAgree`, because grype holds no Leap 15.6 data and the agreement is 0; and the
+trivy floors, because the nightly log does not print trivy's counts and there was no history to
+seed them from (assay's own count is held by `minFindings` whichever second scanner runs).
+
+So that it is seen next time, scandiff prints `info: target=… floor=minFindings N is under half
+of the M measured (not judged: re-seed it, D145)` for a set floor under half of the capture's
+count, in both modes, unless the target states `lowFloors`. Information only: the re-seed stays
+a human's decision.
+
+**Gives up.** A floor at 85% of a fourteen-night low withholds a publish when an upstream
+really retracts more than that in a night. It did not happen in the 37 nights measured; the
+remedy is a re-band by a human, as for any floor. The trivy floors are as they were.
+
+**Verified.** A caller test drives `run` offline in both modes: both lines, each alone, exactly
+half, unset floors and a target with `lowFloors`, the exit code unchanged. A second test holds
+the committed file to the measured lows: no re-seeded floor under half of its low or above it,
+and the two exempt targets state their reason. Eleven mutations, eleven caught: the call site,
+an unset floor speaking, exactly half counting, `lowFloors` ignored, the two lines swapped,
+either floor held against the other counter, the two counts swapped at the call, one floor
+returned to its old value, an exempt target's reason removed, and the JSON tag.
+
 ---
 
 ### D146 — The differential bounds assay-only tuples that carry a fix

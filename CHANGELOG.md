@@ -212,6 +212,13 @@ All notable changes to this project are documented here. The format follows
   it, a candidate that lost every PyPI, RubyGems, Packagist, NuGet or Maven package passed both
   modes. `scandiff` prints an `info:` line naming a probed ecosystem a target's capture holds
   and does not floor; it never breaches.
+- The scanner differential's regression floors are re-seeded where they had fallen under half
+  of what the target measures (D145 revised): 30 floors on 16 targets, each set to 85% of the
+  lowest count its last fourteen nightly captures showed. `photon5` had held `minFindings` 5
+  against 162 findings, `hummingbird` 2 against 190, `alpaquita` and `liberica21` 1 against 132
+  and 164, so a candidate database that lost 95% of a target's matches passed the nightly gate.
+  `scandiff` prints an `info:` line, in both modes, for a floor under half of the measured
+  count, unless the target states why in `lowFloors`; it never breaches.
 
 - Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
   ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
