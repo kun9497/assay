@@ -113,6 +113,19 @@ func TestRun_TrivyFamilyNamesAreHeldToTheSameChecks(t *testing.T) {
 	}
 }
 
+// A generation of Amazon Linux that is not read is reported as the document
+// writes it: Amazon Linux 2022 has no advisory key by either spelling, so the
+// verdict alone does not show whether its text was read.
+func TestRun_TrivyAmazonTextOfAnotherGenerationIsLeftAsWritten(t *testing.T) {
+	db := qaDB(t, qaRec{"TFAM-0001", "Amazon Linux:2023", "gadget", "9.0-1"})
+	for _, text := range []string{"2022 (Amazon Linux)", "2022.0.20230118 (Amazon Linux)"} {
+		_, doc, stderr := runSBOMJSON(t, db, writeSBOM(t, "cyclonedx", trivyBOM("amazon", text, "pkg:rpm/amazon/gadget@1.0-1?arch=x86_64", "gadget", "1.0-1", "")))
+		if d := doc.Distro; d == nil || d.VersionID != text {
+			t.Errorf("%s: distro %+v, want the release as written\nstderr: %s", text, d, stderr)
+		}
+	}
+}
+
 // syft's properties beside Trivy's names state the same release, not two.
 func TestRun_TrivyFamilyNamesAgreeWithOSReleaseProperties(t *testing.T) {
 	for _, tc := range trivyFamilyRows {

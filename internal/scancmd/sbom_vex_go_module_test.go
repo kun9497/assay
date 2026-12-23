@@ -58,6 +58,7 @@ func TestRun_VEXNamesTheGoModuleAFindingIsJudgedUnder(t *testing.T) {
 		// Named by its purl's path: as before.
 		{"plain: the module", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/plain/kit", true},
 		{"plain: the product's subpath says nothing", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/plain/kit@v1.0.0#cmd/x", true},
+		{"plain: the path split at a subpath", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/plain#kit", false},
 		{"plain: another case", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/Plain/kit", false},
 		{"plain: a shorter path", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/plain", false},
 		{"plain: a longer path", "example.org/plain/kit", "pkg:golang/example.org/plain/kit@v1.0.0", "pkg:golang/example.org/plain/kit/v2", false},

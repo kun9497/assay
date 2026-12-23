@@ -121,7 +121,8 @@ func TestRun_TrivySPDXSourceInfoDoesNotSettleAContradiction(t *testing.T) {
 		spdxOS("zlib", "pkg:rpm/rocky/zlib@1.2.11-1.el9?arch=src", ""),
 		spdxOS("bzip2", "pkg:rpm/rocky/bzip2@1.0.8-1.el9?arch=src", ""))
 	_, got, stderr := runSBOMJSON(t, qaDB(t, qaRec{"TSRC-2", "Rocky Linux:9", "openssl", "9.9-1"}), writeSBOM(t, "spdx", doc))
-	if len(got.Findings) != 0 || len(got.Skipped) != 1 || !strings.Contains(got.Skipped[0].Reason, "two source rpms") {
+	// The report's package names no source either: the document states two.
+	if len(got.Findings) != 0 || len(got.Skipped) != 1 || !strings.Contains(got.Skipped[0].Reason, "two source rpms") || got.Skipped[0].Package.Source != nil {
 		t.Errorf("findings %d skipped %+v, want none and one naming the two source rpms\nstderr: %s", len(got.Findings), got.Skipped, stderr)
 	}
 }
