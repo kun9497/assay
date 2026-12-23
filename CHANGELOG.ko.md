@@ -453,6 +453,12 @@
 
   옛 표기(cdxgen 13.4.0까지. 12.9.3이 아직 npm에서 `@cyclonedx/cdxgen`의 `latest`입니다)는 purl에
   `distro` qualifier도, 소스도, rpm 릴리스도 없습니다. 그 OS 패키지는 전과 같이 미평가로 보고합니다.
+- 레지스트리 호스트로 시작하는 `pnpm-lock.yaml` 키(`registry.npmjs.org/lodash/4.17.20`. pnpm이
+  lockfile 버전 6까지, 프로젝트의 레지스트리가 아닌 곳에서 받은 패키지에 쓰는 형태)를 그 항목이
+  적은 패키지로 읽습니다. 전에는 호스트가 이름에 남았습니다. lodash 4.17.20이
+  `registry.npmjs.org/lodash`로 카탈로그되어 evaluated로 집계됐고 어떤 권고와도 맞지 않았습니다.
+  키에 호스트나 경로가 있는데 항목이 일치하는 `name:`을 적지 않으면 이제 집계되는 skip입니다.
+  그런 lockfile은 `--fail-on-incomplete`에서 exit 0 대신 exit 2가 됩니다.
 - `db status`는 다이제스트로 받은 데이터베이스의 다이제스트를 한 번만 씁니다. `pulled:` 줄이
   `repo@sha256:…@sha256:…`로 나왔습니다.
 - `db push`는 한 데이터베이스를 한 레이어 다이제스트로 게시합니다. 바뀌지 않은 같은 데이터베이스가 push

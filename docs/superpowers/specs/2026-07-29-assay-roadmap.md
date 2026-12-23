@@ -4569,6 +4569,19 @@ does not parse is still unread. No JSON report field changed. Requiring the dire
 means a lockfile scanned without its checkout keeps the incomplete answer: the strict gate
 passes only on what the scan could see.
 
+**Revised (2026-12-23), a key under a registry host.** The key grammar above assumed a leading
+`/` before the name. pnpm up to lockfile version 6 writes `registry.npmjs.org/lodash/4.17.20`
+(no leading `/`) for a package resolved from another registry than the project's own, and its
+own dep-path parser drops the host. Read as written, the host stayed in the name: lodash
+4.17.20 was cataloged as `registry.npmjs.org/lodash`, counted evaluated and matched by nothing.
+The key alone cannot tell this from a URL dependency, whose key has the same three parts, so
+the entry's own `name:` decides: the key must be a host (a first part holding `.` or `:` and
+no `@`), that name, and the version, and a `version:` the entry states must be the key's. An
+entry that would be cataloged under a name no registry can hold (`a/b`, a host left in it) is
+a counted skip instead. That pnpm writes `name:` on every such entry is from its source as
+remembered, not from a lockfile measured here; an entry without one is the counted skip, so a
+wrong memory costs an exit 2, not a miss.
+
 ### D104 — OpenVEX input: a producer's exoneration, applied with assay's discipline
 
 **Decision.** A repeatable `--vex <path>` reads OpenVEX documents — both v0.2.0 and the

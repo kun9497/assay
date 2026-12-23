@@ -488,6 +488,13 @@ All notable changes to this project are documented here. The format follows
   The older spelling (cdxgen up to 13.4.0; 12.9.3 is still npm's `latest` of
   `@cyclonedx/cdxgen`) puts no `distro` qualifier, no source and no rpm release in a purl.
   Its OS packages are reported not evaluated, as before.
+- A `pnpm-lock.yaml` key that begins with a registry host
+  (`registry.npmjs.org/lodash/4.17.20`, which pnpm up to lockfile version 6 writes for a
+  package resolved from another registry than the project's own) is read as the package its
+  entry names. The host had stayed in the name: lodash 4.17.20 was cataloged as
+  `registry.npmjs.org/lodash`, counted evaluated and matched by no advisory. An entry whose key
+  holds a host or a path and that states no matching `name:` is now a counted skip, so such a
+  lockfile exits 2 under `--fail-on-incomplete` where it had exited 0.
 - `db status` names the digest of a database pulled by digest once. The `pulled:` line had
   printed `repo@sha256:…@sha256:…`.
 - `db push` publishes one database under one layer digest. The same unchanged database had
