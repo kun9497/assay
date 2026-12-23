@@ -129,9 +129,11 @@ type fatArch struct {
 	offset, size int64
 }
 
-// fits reports whether the slice lies inside a file of size bytes.
+// fits reports whether the slice lies inside a file of size bytes. One that
+// starts past the end has less than nothing left to fit in, and fatArches
+// admits no empty slice, so one comparison answers for both ends.
 func (a fatArch) fits(size int64) bool {
-	return a.offset <= size && a.size <= size-a.offset
+	return a.size <= size-a.offset
 }
 
 // minClassFileVersion is the major version of the oldest Java class file
