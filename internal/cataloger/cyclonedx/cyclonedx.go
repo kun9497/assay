@@ -2300,7 +2300,9 @@ func readOS(c component) osRead {
 		}
 	}
 
-	name := strings.ToLower(c.Name)
+	// Trivy names the component by its own family word and, for Amazon Linux,
+	// a release os-release does not write.
+	name, version := pkgmeta.OSReleaseSpelling(strings.ToLower(c.Name), c.Version)
 	r.distro.ID = name
 	r.ubuntu = name == "ubuntu"
 	if len(ids) > 0 {
@@ -2325,7 +2327,7 @@ func readOS(c component) osRead {
 		r.ubuntu = r.distro.ID == "ubuntu"
 	}
 
-	r.distro.VersionID = c.Version
+	r.distro.VersionID = version
 	if len(versions) > 0 {
 		// The longest value must refine every other value. Comparing
 		// only adjacent values as they arrive could accept 22.04.4 and
@@ -2346,7 +2348,7 @@ func readOS(c component) osRead {
 				break
 			}
 		}
-		if r.conflict == "" && c.Version != "" && !versionsAgree(longest, c.Version) {
+		if r.conflict == "" && version != "" && !versionsAgree(longest, version) {
 			r.conflict = fmt.Sprintf("component version %q and syft:distro:versionID %q", c.Version, longest)
 		}
 	}

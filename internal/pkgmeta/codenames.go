@@ -1,6 +1,9 @@
 package pkgmeta
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // DebianReleases maps Debian codenames to the release number the store keys
 // them on (Distro.Ecosystem's Debian rule): the bare major from wheezy on,
@@ -82,17 +85,66 @@ func CanonicalDistroQualifier(q string) string {
 			return "debian-" + point
 		}
 	}
-	// "redhat" is the purl namespace Red Hat's rpms are written under, and
-	// cdxgen 13.x writes it as the qualifier's vendor too (distro=redhat-9.9
-	// on every rpm of a RHEL 9 UBI container, measured 2026-12-18), where
-	// os-release's ID is rhel. It names the one distribution: no os-release
-	// says ID=redhat, and Hummingbird, the other distribution under that
-	// namespace, is qualified hummingbird-<n> (OSPackagePURL).
-	if family == "redhat" && name != "" {
-		return "rhel-" + name
+	// A producer's own word for a family (producerFamilies). Asked of the
+	// whole qualifier: one of them holds a hyphen.
+	for word := range producerFamilies {
+		if release, ok := strings.CutPrefix(strings.ToLower(q), word+"-"); ok && release != "" {
+			id, versionID := OSReleaseSpelling(word, release)
+			return id + "-" + versionID
+		}
 	}
 	if KnownDistroID(family) {
 		return strings.ToLower(q)
 	}
 	return q
+}
+
+// producerFamilies maps the word an SBOM producer writes for a distribution
+// to its os-release ID, for the words measured to differ from it. Trivy names
+// the operating-system component and the vendor half of the purl's distro
+// qualifier by its own family word; measured 2026-12-23 on Trivy 0.74.0
+// documents of almalinux:9, oraclelinux:9, amazonlinux:2023 and :2,
+// cbl-mariner/base/core:2.0 and ubi8/nodejs-18. Read as no distribution, the
+// first four left every OS package without a key: 629 packages of the five
+// images, 0 findings.
+//
+// The same measurement found the os-release ID itself for Azure Linux 3
+// (azurelinux), Rocky Linux, Photon OS, SLES, openSUSE Leap and Wolfi. A word
+// not measured is not listed.
+//
+// "redhat" is also the purl namespace Red Hat's rpms are written under, and
+// cdxgen 13.x writes it as the qualifier's vendor (distro=redhat-9.9 on every
+// rpm of a RHEL 9 UBI container, measured 2026-12-18). It names the one
+// distribution: no os-release says ID=redhat, and Hummingbird, the other
+// distribution under that namespace, is qualified hummingbird-<n>
+// (OSPackagePURL).
+var producerFamilies = map[string]string{
+	"alma":        "almalinux",
+	"oracle":      "ol",
+	"amazon":      "amzn",
+	"cbl-mariner": "mariner",
+	"redhat":      "rhel",
+}
+
+// amazonRelease is the release text Trivy writes for Amazon Linux, taken from
+// /etc/system-release and not from os-release: "2023.12.20261217 (Amazon
+// Linux)" where VERSION_ID is "2023", and "2 (Karoo)" where it is "2" (the
+// two images above). The two shapes measured and no other: any other text is
+// left as written and names no release.
+var amazonRelease = regexp.MustCompile(`(?i)^(?:(2023)\.[0-9]+\.[0-9]{8} \(Amazon Linux\)|(2) \(Karoo\))$`)
+
+// OSReleaseSpelling is a producer's family word and release as os-release
+// spells them, ID and VERSION_ID (producerFamilies). Any other name, an
+// os-release ID among them, comes back with its release as given.
+func OSReleaseSpelling(family, release string) (id, versionID string) {
+	id, ok := producerFamilies[strings.ToLower(family)]
+	if !ok {
+		return family, release
+	}
+	if id == "amzn" {
+		if m := amazonRelease.FindStringSubmatch(release); m != nil {
+			release = m[1] + m[2]
+		}
+	}
+	return id, release
 }
