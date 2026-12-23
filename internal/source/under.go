@@ -75,11 +75,22 @@ type underHit struct {
 // Link is a link entry a probe pass found as the final entry at a name: what
 // the image has there instead of a file. Target is the header's linkname as
 // written (relative or absolute, not resolved); Hard is a hardlink, whose
-// target is an archive path; DiffID is the layer that put it there.
+// target is an archive path; DiffID is the layer that put it there. TooLong
+// is the target's length in bytes when no Linux link can have it (past
+// maxLinkTarget), and Target is then "": such a link leads nowhere, and what
+// is behind it is unread for the reason LongTarget gives.
 type Link struct {
-	Target string
-	Hard   bool
-	DiffID string
+	Target  string
+	Hard    bool
+	DiffID  string
+	TooLong int
+}
+
+func linkOf(hit underHit, diffID string) Link {
+	if n := len(hit.linkname); n > maxLinkTarget {
+		return Link{TooLong: n, Hard: hit.hard, DiffID: diffID}
+	}
+	return Link{Target: hit.linkname, Hard: hit.hard, DiffID: diffID}
 }
 
 // collect is the walk FilesUnder, FilesNamed and FilesMatching share: every
@@ -202,7 +213,7 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 		// (found): it still replaced what lower layers hold beneath it.
 		layerNonDir := map[string]bool{}
 
-		err := readLayer(ctx, l, func(name string, h *tar.Header, r io.Reader) error {
+		err := img.readLayer(ctx, i, func(name string, h *tar.Header, r io.Reader) error {
 			if underReplaced(name, replaced) {
 				return nil
 			}
@@ -341,7 +352,7 @@ func (img *Image) collectWith(ctx context.Context, roots []string, match func(na
 				// not per link entry: a link a later entry replaced is not
 				// a file this scan failed to read.
 				if keepTargets {
-					links[name] = Link{Target: hit.linkname, Hard: hit.hard, DiffID: l.DiffID}
+					links[name] = linkOf(hit, l.DiffID)
 				} else {
 					links[name] = Link{}
 				}

@@ -326,7 +326,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				default:
 					unresolvedWidePy++
 				}
-				img.NoteUnresolved(name, fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target))
+				why := fmt.Sprintf("hardlink to %q does not resolve to a file the probe can read", want[name].Target)
+				if n := want[name].TooLong; n > 0 {
+					why = source.LongTarget(n)
+				}
+				img.NoteUnresolved(name, why)
 				continue
 			}
 			// A hardlinked METADATA directly in a standard site directory
@@ -1303,6 +1307,18 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			continue
 		}
 		switch {
+		case l.TooLong > 0 && underAny(n, npminstalled.Roots):
+			// A link no container can have, at any of the names below: what
+			// it stands for is unread, by the name the arm for it uses. (A
+			// root that is one was listed by readPhysicalRoots.)
+			switch {
+			case isPackageDir(n):
+				n += "/package.json"
+			case !isScopeDir(n) && !npminstalled.IsInstalledPackageJSON(n):
+				continue
+			}
+			unresolved++
+			img.NoteUnresolved(n, source.LongTarget(l.TooLong))
 		case isNpmRoot(n):
 			// A global node_modules root that is itself a link. Its target
 			// is enumerated when the pass already read it -- a directory
@@ -1363,7 +1379,7 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			final, followed, cyclic := resolveChain(path.Dir(n), l.Target, links)
 			if cyclic {
 				unresolved++
-				img.NoteUnresolved(n, fmt.Sprintf("npm package link to %q is a symbolic link cycle; nothing was read", l.Target))
+				img.NoteUnresolved(n, fmt.Sprintf("npm package link to %q %s; nothing was read", l.Target, whyNotFollowed(final, links)))
 				continue
 			}
 			cands = append(cands, cand{logical: n, read: final, link: l.Target, changed: linkLayers(append(followed, n), links)})
@@ -1373,7 +1389,7 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 				// Named by the install the link stands for, as a missing
 				// target is, so one shape reads the same whatever failed.
 				unresolved++
-				img.NoteUnresolved(n+"/package.json", fmt.Sprintf("npm package link to %q is a symbolic link cycle; nothing was read", l.Target))
+				img.NoteUnresolved(n+"/package.json", fmt.Sprintf("npm package link to %q %s; nothing was read", l.Target, whyNotFollowed(final, links)))
 				continue
 			}
 			if _, ok := groups[final]; !ok {
@@ -1421,9 +1437,9 @@ func resolveNpmLinks(ctx context.Context, img *source.Image, links map[string]so
 			mfinal, mfollowed, mcyclic := resolveChain(final, ml.Target, links)
 			if mcyclic {
 				unresolved += 1 + len(c.aliases)
-				img.NoteUnresolved(logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that is a symbolic link cycle; nothing was read", m.link, ml.Target))
+				img.NoteUnresolved(logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that %s; nothing was read", m.link, ml.Target, whyNotFollowed(mfinal, links)))
 				for _, a := range c.aliases {
-					img.NoteUnresolved(a.logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that is a symbolic link cycle; nothing was read", a.link, ml.Target))
+					img.NoteUnresolved(a.logical, fmt.Sprintf("npm package link to %q leads to a manifest link to %q that %s; nothing was read", a.link, ml.Target, whyNotFollowed(mfinal, links)))
 				}
 				continue
 			}
@@ -1574,7 +1590,7 @@ func readPhysicalRoots(ctx context.Context, img *source.Image, files map[string]
 				if !noted[r] {
 					noted[r] = true
 					unread++
-					img.NoteUnresolved(r, "npm root or one of its parent directories is a symbolic link cycle; the packages behind it are not enumerated")
+					img.NoteUnresolved(r, "npm root or one of its parent directories "+whyNotFollowed(final, links)+"; the packages behind it are not enumerated")
 				}
 				continue
 			case final == r || final == "":
@@ -1820,7 +1836,9 @@ func resolveLink(dir, target string, links map[string]source.Link) string {
 // resolveChain is resolveLink that also reports the links it followed (in
 // order) and whether it met one twice -- a cycle, which Linux refuses with
 // ELOOP and this scan reports as unread rather than taking the last link
-// seen for an install (QA 2026-11-11).
+// seen for an install (QA 2026-11-11). A link whose target no Linux link can
+// have ends the chain the same way; final is then the link it ended at, and
+// whyNotFollowed tells the two apart.
 func resolveChain(dir, target string, links map[string]source.Link) (final string, followed []string, cyclic bool) {
 	var cur []string
 	if !strings.HasPrefix(target, "/") {
@@ -1867,6 +1885,9 @@ func resolveChain(dir, target string, links map[string]source.Link) (final strin
 		own++
 		name := strings.Join(cur, "/")
 		l, ok := links[name]
+		if l.TooLong > 0 {
+			return name, followed, true
+		}
 		if !ok || l.Hard || l.Target == "" {
 			continue
 		}
@@ -1887,6 +1908,15 @@ func resolveChain(dir, target string, links map[string]source.Link) (final strin
 		queue = append(strings.Split(l.Target, "/"), queue...)
 	}
 	return strings.Join(cur, "/"), followed, false
+}
+
+// whyNotFollowed says, after what it is said of, why resolveChain gave up at
+// the link at.
+func whyNotFollowed(at string, links map[string]source.Link) string {
+	if n := links[at].TooLong; n > 0 {
+		return "is behind " + source.LongTarget(n)
+	}
+	return "is a symbolic link cycle"
 }
 
 // resolveLinkTo is resolveLink; with followFinal false, a link at the last
