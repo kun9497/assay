@@ -216,8 +216,24 @@ func ParseReader(path string, r io.Reader) ([]pkgmeta.Package, cyclonedx.Stats, 
 				continue
 			}
 
+			if n, v, hosted := registryHosted(name, version, entry); hosted {
+				name, version = n, v
+			}
+
 			switch classifyResolution(readResolution(entry), name, version) {
 			case causeRegistry:
+				if !isPackageName(name) {
+					// A name the registry cannot hold: a host or a path is
+					// still part of it. Cataloged, it is a package no
+					// advisory names, counted as evaluated.
+					stats.Components++
+					stats.SkippedNoPURL++
+					skipped = append(skipped, Skipped{
+						Name:   name + "@" + version,
+						Reason: "the packages: key holds a host or a path and the entry states no name of its own, so the package it is cannot be told",
+					})
+					continue
+				}
 				dedupeKey := name + "@" + version
 				if seen[dedupeKey] {
 					// The same package can legitimately appear more than
@@ -277,6 +293,51 @@ func ParseReader(path string, r io.Reader) ([]pkgmeta.Package, cyclonedx.Stats, 
 	}
 
 	return pkgs, stats, skipped, nil
+}
+
+// registryHosted reads a packages: entry whose key begins with a registry
+// host, "registry.npmjs.org/lodash/4.17.20" or
+// "registry.npmjs.org/@babel/core@7.0.0". pnpm up to lockfileVersion 6
+// writes a key with no leading "/" when the package came from another
+// registry than the project's own (a project resolved through a mirror),
+// and its own dep-path parser drops the host before it reads the name. Read
+// as written the host stayed in the name: lodash 4.17.20 was cataloged as
+// "registry.npmjs.org/lodash", counted evaluated and matched by nothing
+// (review of 2026-12-23).
+//
+// The key alone does not say which it is -- a URL dependency's key has the
+// same three parts -- so the entry's own name: field decides, which pnpm
+// writes on every such entry: the key must be a host, that name and the
+// version, and a version: the entry states must be the key's.
+func registryHosted(name, version string, entry *yaml.Node) (string, string, bool) {
+	host, rest, cut := strings.Cut(name, "/")
+	if !cut || strings.HasPrefix(host, "@") || !strings.ContainsAny(host, ".:") {
+		return "", "", false
+	}
+	own := scalarValue(findMapValue(entry, "name"))
+	// For the reader: a stated name that is itself a path is refused here
+	// and, were it not, by the caller's own isPackageName check on the
+	// name it would be cataloged under -- so a mutation dropping this one
+	// survives. It is kept so the function never returns such a name.
+	if own == "" || own != rest || !isPackageName(own) {
+		return "", "", false
+	}
+	if v := scalarValue(findMapValue(entry, "version")); v != "" && v != version {
+		return "", "", false
+	}
+	return own, version, true
+}
+
+// isPackageName reports whether name has the shape of an npm package name:
+// "lodash" or "@scope/name", and nothing with a host, a path or a URL in it.
+func isPackageName(name string) bool {
+	if name == "" || strings.Contains(name, ":") {
+		return false
+	}
+	if scoped := strings.HasPrefix(name, "@"); scoped {
+		return strings.Count(name, "/") == 1
+	}
+	return !strings.Contains(name, "/")
 }
 
 // parseKeyV5 parses a lockfileVersion < 6.0 packages: key, e.g.

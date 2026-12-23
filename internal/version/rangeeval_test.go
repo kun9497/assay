@@ -469,3 +469,53 @@ func TestAffectsVersion_TheAdvisedFixClearsTheWholeAdvisory(t *testing.T) {
 		t.Errorf("open window beside the fix: fixed %q, want 2.0.0", ev.Fixed)
 	}
 }
+
+// A PyPI build with a local label (torch 2.0.0+cu118) is the public release
+// 2.0.0 wherever a record INCLUDES a version: a listed version, a
+// last_affected, a one-version window. It stays above 2.0.0 for an exclusive
+// fixed bound, and a bound that states a local label is compared as written.
+// Each "false" row is what an over-reaching fix would turn true.
+func TestAffectsVersion_PEP440LocalLabelOnInclusiveBounds(t *testing.T) {
+	eco := func(events ...advisory.Event) advisory.Affected {
+		return advisory.Affected{Ranges: []advisory.Range{rng(advisory.RangeEcosystem, events...)}}
+	}
+	listed := func(vs ...string) advisory.Affected { return advisory.Affected{Versions: vs} }
+	for _, tc := range []struct {
+		name string
+		v    string
+		a    advisory.Affected
+		want bool
+	}{
+		{"last_affected at the public version", "2.0.0+cu118", eco(intro("0"), lastAff("2.0.0")), true},
+		{"last_affected below it", "2.0.1+cu118", eco(intro("0"), lastAff("2.0.0")), false},
+		{"listed public version", "2.0.0+cu118", listed("1.9.0", "2.0.0"), true},
+		{"listed another version", "2.0.1+cu118", listed("2.0.0"), false},
+		{"one-version window", "2.0.0+cu118", eco(intro("2.0.0"), lastAff("2.0.0")), true},
+		{"one-version window, next release", "2.0.1+cu118", eco(intro("2.0.0"), lastAff("2.0.0")), false},
+		{"fixed at the public version stays exclusive", "2.0.0+cu118", eco(intro("0"), fixed("2.0.0")), false},
+		{"fixed above it", "2.0.0+cu118", eco(intro("0"), fixed("2.0.1")), true},
+		{"a listed local label is exact", "2.0.0+cu117", listed("2.0.0+cu118"), false},
+		{"a listed local label, same label", "2.0.0+cu118", listed("2.0.0+cu118"), true},
+		{"a listed local label does not name the public release", "2.0.0", listed("2.0.0+cu118"), false},
+		{"last_affected with a label of its own", "2.0.0+cu119", eco(intro("0"), lastAff("2.0.0+cu118")), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hit, _, unreadable, err := AffectsVersion(PEP440{}, tc.v, tc.a)
+			if err != nil || len(unreadable) != 0 {
+				t.Fatalf("err=%v unreadable=%v", err, unreadable)
+			}
+			if hit != tc.want {
+				t.Errorf("affected=%v, want %v", hit, tc.want)
+			}
+		})
+	}
+}
+
+// The rule is PEP 440's and no other ecosystem's: a Debian version's "+" is
+// part of the version (1.0+dfsg is not 1.0).
+func TestAffectsVersion_InclusiveOperandIsPEP440Only(t *testing.T) {
+	a := advisory.Affected{Versions: []string{"1.0"}}
+	if hit, _, _, err := AffectsVersion(Deb{}, "1.0+dfsg", a); err != nil || hit {
+		t.Errorf("deb 1.0+dfsg listed as 1.0: hit=%v err=%v", hit, err)
+	}
+}

@@ -102,6 +102,14 @@ type Target struct {
 	// week, while tripping on about 26 injected tuples where maxFindings
 	// needs 100 to 400. Omitted means 0; every committed target names it.
 	MaxAssayOnlyFixed int `json:"maxAssayOnlyFixed,omitempty"`
+	// LowFloors is the reason this target's minAgree and minFindings sit
+	// far under what it measures, where that is deliberate (wolfi: the
+	// bare-ID bridge moves the count with grype's own coverage, D145;
+	// cleanstart-postgres: its honest finding count is near zero and
+	// minComponents is its floor). A target that states one is left out of
+	// driftedFloors' info lines, which would otherwise repeat every run and
+	// teach a reader to skip them. It changes no judgement.
+	LowFloors string `json:"lowFloors,omitempty"`
 	// MinApplicationPackages is D167's per-ecosystem floor on the
 	// application packages an image scan's probes inventoried (D160): the
 	// candidate's coverage[].packages for that ecosystem key ("npm", "Go" --
