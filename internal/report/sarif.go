@@ -74,8 +74,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	// separateInstalls.
 	var instances []string
 	// entries[i] is result i's nesting levels (entrySpelling), "" for a
-	// result whose package is not in a nested archive; see separateEntries.
-	var entries []string
+	// result whose package is not in a nested archive; arches[i] and purls[i]
+	// are its package's architecture and purl. See separateStillShared.
+	var entries, arches, purls []string
 
 	for _, f := range res.Findings {
 		id := ruleID(f)
@@ -101,6 +102,8 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		})
 		instances = append(instances, installIdentity(f))
 		entries = append(entries, entrySpelling(f))
+		arches = append(arches, f.Package.Arch)
+		purls = append(purls, f.Package.PURL)
 	}
 
 	// Suppressed findings become results too, marked with SARIF suppressions
@@ -133,6 +136,8 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		})
 		instances = append(instances, installIdentity(f))
 		entries = append(entries, entrySpelling(f))
+		arches = append(arches, f.Package.Arch)
+		purls = append(purls, f.Package.PURL)
 	}
 
 	var notes []sarifNotification
@@ -353,7 +358,9 @@ func SARIF(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	}
 
 	separateInstalls(results, instances)
-	separateEntries(results, instances, entries)
+	separateStillShared(results, instances, entries)
+	separateStillShared(results, instances, arches)
+	separateStillShared(results, instances, purls)
 	addPrimaryLocationLineHash(results)
 	markUnsuppressed(results)
 
@@ -961,38 +968,47 @@ func nestedLogicalLocations(f matcher.Finding) []sarifLogicalLocation {
 	return []sarifLogicalLocation{{Name: l.EntryPath[len(l.EntryPath)-1], FullyQualifiedName: l.EntrySpelling()}}
 }
 
-// separateEntries is separateInstalls for the nesting levels (D201, revised
-// 2026-12-15). Two results that still share a rule and a fingerprint after
-// it, and so one version and one location path, are two installs when their
-// levels differ: an entry named "a.jar!b.jar" and b.jar inside a nested a.jar.
-// Each of those whose package was read from a nested archive is rehashed
-// with its levels; a result with no levels keeps the fingerprint it had, and
-// so does every result whose fingerprint no result with other levels shares.
-// The levels are not part of installIdentity: that would change the
-// fingerprint of every nested result separateInstalls rehashes, two versions
-// of one library in two nested jars among them, where nothing collided.
+// separateStillShared is separateInstalls for one further property of an
+// install, values. Two results that still share a rule and a fingerprint
+// after the steps before it, and so one version and one location path, are
+// two installs when that property differs. Each of those that has the
+// property is rehashed with it; a result without it keeps the fingerprint it
+// had, and so does every result whose fingerprint no result with another
+// value shares. It is called for three properties, in this order:
 //
-// instances and entries are parallel to results, as separateInstalls reads them.
-func separateEntries(results []sarifResult, instances, entries []string) {
+//   - the nesting levels (D201, revised 2026-12-15): an entry named
+//     "a.jar!b.jar" and b.jar inside a nested a.jar.
+//   - the architecture (review 2026-12-23): libssl3 3.0.1 for amd64 and for
+//     i386, both read from var/lib/dpkg/status. With one of them waived, an
+//     active result and a suppressed one shared a fingerprint, E13's defect
+//     with the architecture in the version's place.
+//   - the purl, for what the architecture does not tell apart.
+//
+// None is part of installIdentity: that would change the fingerprint of every
+// result separateInstalls rehashes, two versions of one library in two nested
+// jars among them, where nothing collided.
+//
+// instances and values are parallel to results, as separateInstalls reads them.
+func separateStillShared(results []sarifResult, instances, values []string) {
 	type key struct{ rule, fp string }
-	levels := map[key]map[string]bool{}
+	distinct := map[key]map[string]bool{}
 	for i, inst := range instances {
 		if inst == "" {
 			continue
 		}
 		k := key{results[i].RuleID, results[i].PartialFingerprints[fingerprintKey]}
-		if levels[k] == nil {
-			levels[k] = map[string]bool{}
+		if distinct[k] == nil {
+			distinct[k] = map[string]bool{}
 		}
-		levels[k][entries[i]] = true
+		distinct[k][values[i]] = true
 	}
 	for i, inst := range instances {
-		if inst == "" || entries[i] == "" {
+		if inst == "" || values[i] == "" {
 			continue
 		}
 		base := results[i].PartialFingerprints[fingerprintKey]
-		if len(levels[key{results[i].RuleID, base}]) > 1 {
-			results[i].PartialFingerprints[fingerprintKey] = hash(base, entries[i])
+		if len(distinct[key{results[i].RuleID, base}]) > 1 {
+			results[i].PartialFingerprints[fingerprintKey] = hash(base, values[i])
 		}
 	}
 }
