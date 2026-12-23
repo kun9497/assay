@@ -264,9 +264,9 @@ func (e *httpStatusError) Error() string { return e.msg }
 // each attempt on stderr. Silence here would be worse than the failure: a
 // sync that stalls for a minute with no output is indistinguishable from one
 // that has hung, and this one already takes hours.
-func (p *Provider) fetchPageRetrying(ctx context.Context, startIndex int, since, until time.Time) (apiResponse, time.Time, error) {
+func (p *Provider) fetchPageRetrying(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool) (apiResponse, time.Time, error) {
 	for attempt := 0; ; attempt++ {
-		page, asOf, err := p.fetchPage(ctx, startIndex, since, until)
+		page, asOf, err := p.fetchPage(ctx, startIndex, since, until, mayBeEmpty)
 		if err == nil {
 			return page, asOf, nil
 		}
@@ -296,6 +296,13 @@ const maxWindow = 120 * 24 * time.Hour
 // emptyWindowLimit is the shortest request window for which zero results is a
 // failed answer rather than a quiet stretch. Every scheduled delta is at
 // least this wide: ResumeFrom steps back 24 hours from the seed's checkpoint.
+//
+// It is also how far before the run a window may end and still be held to
+// that. NVD filters on each record's CURRENT lastModified, so a period that
+// closed longer ago empties as its records are modified again, and zero is
+// then the true answer: every window sampled between 2022-01 and 2023-08
+// returned totalResults 0 on 2026-12-23. Refused, one such slice ended the
+// documented backfill for good.
 const emptyWindowLimit = 24 * time.Hour
 
 // windowLabel describes what a run covered, for Provenance.Window. An
@@ -338,7 +345,8 @@ func (p *Provider) Annotate(ctx context.Context, emit func(advisory.Rating) erro
 // review, #5). Only records the API actually returned are withdrawn; a CVE
 // outside the window is not mentioned and keeps whatever it had.
 func (p *Provider) AnnotateWithdrawing(ctx context.Context, emit func(advisory.Rating) error, withdraw func(cve string) error) (store.Provenance, error) {
-	until := nowUTC()
+	now := nowUTC()
+	until := now
 	// A slice with an explicit end asks for a range that closed in the past.
 	// A future or zero end stays "now": clamping to now rather than refusing
 	// keeps a clock skew from turning into a failed seven-hour build.
@@ -421,7 +429,11 @@ func (p *Provider) AnnotateWithdrawing(ctx context.Context, emit func(advisory.R
 		if !start.IsZero() && until.Sub(start) > maxWindow {
 			end = start.Add(maxWindow)
 		}
-		part, unscored, err := p.annotateWindow(ctx, emit, withdraw, start, end)
+		// Judged by the run's one clock reading, so a retry minutes later
+		// cannot turn a refused answer into an accepted one. A zero start is
+		// a request with no dates at all, whatever until says.
+		mayBeEmpty := !start.IsZero() && now.Sub(end) > emptyWindowLimit
+		part, unscored, err := p.annotateWindow(ctx, emit, withdraw, start, end, mayBeEmpty)
 		if err != nil {
 			return store.Provenance{}, err
 		}
@@ -474,7 +486,7 @@ func (p *Provider) ResumeFrom(seed store.Provenance) error {
 
 // annotateWindow syncs one API window. The int is how many returned records
 // carried no score and were withdrawn (D136).
-func (p *Provider) annotateWindow(ctx context.Context, emit func(advisory.Rating) error, withdraw func(cve string) error, since, until time.Time) (store.Provenance, int, error) {
+func (p *Provider) annotateWindow(ctx context.Context, emit func(advisory.Rating) error, withdraw func(cve string) error, since, until time.Time, mayBeEmpty bool) (store.Provenance, int, error) {
 	var startIndex, total, records, unscored, rewinds int
 	var asOf time.Time
 	first := true
@@ -506,7 +518,7 @@ func (p *Provider) annotateWindow(ctx context.Context, emit func(advisory.Rating
 		}
 		first = false
 
-		page, pageAsOf, err := p.fetchPageRetrying(ctx, startIndex, since, until)
+		page, pageAsOf, err := p.fetchPageRetrying(ctx, startIndex, since, until, mayBeEmpty)
 		if err != nil {
 			return store.Provenance{}, 0, err
 		}
@@ -636,7 +648,9 @@ var nowUTC = func() time.Time { return time.Now().UTC() }
 // where it is never emitted. That is a rating silently absent from the
 // database, so a finding keeps the lower band. NVD's own guidance is to
 // hold the range fixed across a paged read.
-func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until time.Time) (apiResponse, time.Time, error) {
+//
+// mayBeEmpty is whether zero results is an answer (emptyWindowLimit).
+func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until time.Time, mayBeEmpty bool) (apiResponse, time.Time, error) {
 	u := fmt.Sprintf("%s?resultsPerPage=%d&startIndex=%d", p.baseURL, p.pageSize, startIndex)
 	if !since.IsZero() {
 		// NVD requires both bounds together and caps the span at 120 days.
@@ -677,16 +691,16 @@ func (p *Provider) fetchPage(ctx context.Context, startIndex int, since, until t
 	if body.TotalResults == nil {
 		return apiResponse{}, time.Time{}, fmt.Errorf("nvd: a 200 response without totalResults is not a CVE page")
 	}
-	// Nor is a day or more of NVD holding nothing: an empty answer was read
-	// as the window's content, nothing was emitted, and CoversUntil moved to
+	// Nor is a day or more of NVD, up to the present, holding nothing: an
+	// empty answer was read as the window's content, nothing was emitted, and CoversUntil moved to
 	// the request's end, so the next delta resumed past ratings nobody had
 	// read (review of c68ec056). A zero `since` is the whole feed and needs
 	// no case of its own: measured from the year 1 it is the longest window
 	// there is. Refused here, beside the other 200s that are
 	// not the answer asked for, so fetchPageRetrying asks again first.
-	if *body.TotalResults == 0 && until.Sub(since) >= emptyWindowLimit {
+	if *body.TotalResults == 0 && !mayBeEmpty && until.Sub(since) >= emptyWindowLimit {
 		return apiResponse{}, time.Time{}, fmt.Errorf(
-			"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more is a failed one and the window is not recorded as covered",
+			"nvd: totalResults 0 for %s; NVD modifies records every day, so an empty answer for %d hours or more up to the present is a failed one and the window is not recorded as covered",
 			windowLabel(since, until), int(emptyWindowLimit/time.Hour))
 	}
 	// A page that begins somewhere other than where it was asked to is not
