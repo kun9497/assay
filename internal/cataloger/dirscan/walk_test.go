@@ -144,9 +144,21 @@ func TestWalk_DepthIsCappedAtItsBoundary(t *testing.T) {
 	if len(unread) != 1 || unread[0].Path != pastLimit || !unread[0].Failed || unread[0].Reason != depthReason {
 		t.Errorf("unread = %+v, want only %q, failed, for the depth limit", unread, pastLimit)
 	}
-	root = mkdir(t, map[string]string{atLimit: "{}", "a/b/c/d/e/f/g/h/i/Main.java": "class Main {}", "a/b/c/d/e/f/g/requirements.txt": "x==1"})
+	root = mkdir(t, map[string]string{atLimit: "{}", "a/b/c/d/e/f/g/h/i/Main.java": "class Main {}"})
 	if _, unread, err := Walk(root); err != nil || len(unread) != 0 {
 		t.Errorf("deep tree without a read manifest: unread = %+v, err = %v; want none", unread, err)
+	}
+	// Until 2026-12-23 the row above also held a requirements.txt at depth 7
+	// and wanted nothing said about it, on the belief that requirements.txt
+	// is read at no depth. It has been read since D38 (and uv.lock since
+	// D63), so past the cap each is a manifest that was there and was not
+	// read, like the lockfile above.
+	for _, name := range []string{"requirements.txt", "uv.lock"} {
+		deep := "a/b/c/d/e/f/g/" + name
+		root = mkdir(t, map[string]string{atLimit: "{}", "a/b/c/d/e/f/g/h/i/Main.java": "class Main {}", deep: "x==1"})
+		if _, unread, err := Walk(root); err != nil || len(unread) != 1 || unread[0].Path != deep || !unread[0].Failed || unread[0].Reason != depthReason {
+			t.Errorf("%s past the cap: unread = %+v, err = %v; want it named for the depth limit", name, unread, err)
+		}
 	}
 }
 

@@ -399,6 +399,17 @@
   - VEX나 무시 규칙이 억제한 SARIF 결과는 더는 권고가 패키지에 "affects"라고 하거나 수정을 이름 붙이지
     않습니다. 메시지는 억제되었다는 것, 무엇이 억제했는지, 왜인지를 말합니다. 규칙 id, level, locations,
     fingerprint, `suppressions` 객체는 바뀌지 않습니다.
+- 디렉터리 스캔의 여섯 단계 깊이 한도 아래에 있는 `requirements.txt`와 `uv.lock`도, 2026-12-07부터
+  다른 lockfile이 그랬듯 읽지 않은 것으로 이름이 나오고 불완전으로 집계됩니다. 이 두 종류는 빠져
+  있었습니다. 버전이 고정된 Django가 한도보다 한 단계 아래에 있으면 패키지도, 안내 줄도 없이
+  `--fail-on-incomplete`에서 exit 0이었고, 같은 파일이 한 단계 위에 있으면 발견 27건이 나왔습니다.
+- 문서와 도움말을 코드에 맞췄습니다. `docs/operating-envelope.md`(레지스트리 스캔은 D186부터 압축된
+  레이어를 임시 파일에 최대 2 GiB까지 둡니다. 깊이 한도와 잃어버린 패키지 데이터베이스가 하는 일),
+  `docs/compatibility.md`(스키마 22, 29, 34, 37도 순수한 추가가 아니었습니다. 스키마 29는 Go
+  레코드뿐 아니라 PyPI 레코드에서도 `roots`를 뺐습니다), `docs/DESIGN.md`(`db push`에서 EPSS와 KEV는
+  5%까지만 줄 수 있습니다. 아무것도 평가하지 못한 출처는 거부합니다. 이미지 안에서 아직 읽지 않는
+  것), `AZURELINUX_ENABLE`과 `NVD_UNTIL_DAYS` 도움말, 그리고 하위 명령 목록에 `verify`를 넣은
+  `assay db`.
 - 문서: README의 `--list-all-pkgs` 예시는 CI 명령에 플래그를 더한 것이므로 게이트가 남습니다. 비교
   페이지와 운영 범위 페이지는 차등 비교의 현재 대상 30개, 그중 trivy 22개를 적습니다. (D201)
 - **3d4d7321에 대한 Codex 리뷰의 수정. 몇 가지는 exit 0이던 스캔을 `--fail-on-incomplete`에서 exit 2로
