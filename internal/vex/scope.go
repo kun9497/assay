@@ -242,9 +242,19 @@ func normalizeArch(a string) (arch, variant string) {
 // (review 2026-12-23). Two different tags are held as two digests are: the
 // target must carry both, which none does. Platform qualifiers from both are
 // held together.
+//
+// The @id's tag counts only when the @id names the purl's own repository. A
+// tag means nothing apart from its repository, and an @id is free text: a
+// product label such as "myproduct:release" has the shape of an image
+// reference (docker.io/library/myproduct), and its "release" narrowed a purl
+// saying tag=1.0 to no image at all (second round of the same review). An
+// @id naming another repository, or a pkg:oci purl with no repository_url,
+// adds no tag, and the purl is read as if it stood alone.
 func combineImageRefs(fromPURL, fromID imageRef) imageRef {
 	out := fromPURL
 	switch {
+	case out.digest == "" && fromID.digest == "" && fromID.repository != out.repository:
+		// Another image's tag, or one with no repository to go with it.
 	case out.digest == "" && fromID.digest == "":
 		if out.tag == "" {
 			out.tag = fromID.tag

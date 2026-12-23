@@ -11,6 +11,9 @@ import (
 // waived the finding on app:2.0 as well (review 2026-12-23). Two different
 // tags name no one image and are held as two different digests are: matching
 // nothing, counted as naming another image, without a warning of their own.
+// The @id's tag counts only where the @id names the purl's own repository: a
+// product label shaped like one (myproduct:release) is about something else
+// (review 2026-12-23, second round).
 func TestRun_VEXTagOnEitherIdentifierNarrowsTheProduct(t *testing.T) {
 	isolateCredentials(t)
 	ar := openRegistry(t)
@@ -34,6 +37,14 @@ func TestRun_VEXTagOnEitherIdentifierNarrowsTheProduct(t *testing.T) {
 		// Controls: no tag anywhere is every tag.
 		{"repository @id, repository purl", repo, repoPURL, true, true},
 		{"IRI @id, repository purl", "https://example.com/products/tagged", repoPURL, true, true},
+
+		// An @id that does not name the purl's repository narrows nothing:
+		// the purl's reading stands.
+		{"product label @id, tag purl", "myproduct:release", repoPURL + "&tag=one", true, false},
+		{"product label @id, repository purl", "myproduct:release", repoPURL, true, true},
+		{"another repository's tag, tag purl", ar.host + "/qa/another:two", repoPURL + "&tag=one", true, false},
+		{"another repository's tag, repository purl", ar.host + "/qa/another:two", repoPURL, true, true},
+		{"tag purl @id naming no repository", "pkg:oci/tagged?tag=two", repoPURL + "&tag=one", true, false},
 	} {
 		vexPath := writeVEX(t, `{"vulnerability":{"name":"CVE-2031-9002"},"products":[{"@id":"`+tc.id+
 			`","identifiers":{"purl":"`+tc.purl+`"},"subcomponents":[{"@id":"pkg:apk/alpine/libssl3"}]}],`+
