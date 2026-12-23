@@ -315,6 +315,14 @@ func (p *Provider) changedSince(ctx context.Context, cutoff time.Time) ([]string
 		// rec is reused by the reader, so the string has to be copied out.
 		out = append(out, string([]byte(rec[0])))
 	}
+	// The file lists every document published, so one with no rows is a
+	// failed answer behind a 200 -- a truncated regeneration, a proxy's empty
+	// body -- and not the statement "nothing changed since the archive",
+	// which is rows that are all older than the cutoff.
+	if rows == 0 {
+		return nil, fmt.Errorf("redhat: %s lists no documents; the feed lists every document it "+
+			"publishes, so an empty file is a failed download and not an archive with nothing newer", changesFile)
+	}
 	return out, nil
 }
 

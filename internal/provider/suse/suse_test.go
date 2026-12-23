@@ -35,15 +35,22 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
+// unchangedSince is a changes.csv whose one row is older than every fixture
+// archive. The real file lists every document published, so "nothing changed"
+// is old rows, never no rows.
+var unchangedSince = changesCSV([2]string{"1999/cve-1999-0001.json", "1999-12-31T00:00:00Z"})
+
 // feed is a whole SUSE CSAF VEX endpoint: the archive (with its own
 // Last-Modified), changes.csv, and the individual documents a delta pass
 // fetches.
 type feed struct {
 	archive         []byte
 	archiveModified time.Time // zero means "no Last-Modified header at all"
-	// changes is the body served at csaf-vex/changes.csv. Empty means no
-	// rows -- a delta pass that finds nothing changed.
+	// changes is the body served at csaf-vex/changes.csv. Empty means
+	// unchangedSince -- a delta pass that finds nothing changed.
 	changes string
+	// changesEmpty serves a changes.csv of zero bytes with a 200 instead.
+	changesEmpty bool
 	// docs are served at their own paths under csaf-vex/; anything listed in
 	// changes and absent here 404s (the withdrawn-between-files race).
 	docs map[string]string
@@ -87,7 +94,13 @@ func serve(t *testing.T, f *feed) *httptest.Server {
 			}
 			w.Write(f.archive)
 		case p == "csaf-vex/"+changesFile:
-			fmt.Fprint(w, f.changes)
+			switch {
+			case f.changesEmpty:
+			case f.changes == "":
+				fmt.Fprint(w, unchangedSince)
+			default:
+				fmt.Fprint(w, f.changes)
+			}
 		case f.docs[strings.TrimPrefix(p, "csaf-vex/")] != "":
 			fmt.Fprint(w, f.docs[strings.TrimPrefix(p, "csaf-vex/")])
 		case strings.HasPrefix(p, "csaf-vex/") && strings.HasSuffix(p, ".json"):
@@ -691,4 +704,38 @@ func docJSONWithNotAffected(cve string, platforms []string, packages map[string]
 		}},
 	})
 	return string(b)
+}
+
+// changes.csv lists every document published, about 71,600 rows, so one with
+// no rows is a failed answer and not "nothing changed since the archive"
+// (review of c68ec056), matching redhat's test of the same name.
+func TestDelta_AChangesFileWithNoRowsFailsTheFetch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		feed *feed
+		want string // empty: the fetch succeeds
+	}{
+		{"zero bytes", &feed{changesEmpty: true}, "changes.csv lists no documents"},
+		{"blank lines only", &feed{changes: nl + nl}, "changes.csv lists no documents"},
+		// The control: rows, none of them newer than the archive.
+		{"one older row", &feed{changes: changesCSV([2]string{"2020/cve-2020-1111.json", "2020-01-01T00:00:00Z"})}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := tc.feed
+			f.archive, f.archiveModified = fixture(t, "archive.tar.bz2"), archiveBuilt2026
+			got, progress, err := fetchAll(t, serve(t, f))
+			if tc.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want %q", err, tc.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 || !strings.Contains(progress, "0 changed since the archive") {
+				t.Errorf("%d advisories, progress %q; want the archive's two and an empty delta", len(got), progress)
+			}
+		})
+	}
 }

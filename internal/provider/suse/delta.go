@@ -256,6 +256,12 @@ func (p *Provider) changedSince(ctx context.Context, cutoff time.Time) ([]string
 		// rec is reused by the reader, so the string has to be copied out.
 		out = append(out, string([]byte(rec[0])))
 	}
+	// Matching redhat.changedSince: "nothing changed" is rows that are all
+	// older than the cutoff, and no rows at all is a failed answer.
+	if rows == 0 {
+		return nil, fmt.Errorf("suse: %s lists no documents; the feed lists every document it "+
+			"publishes, so an empty file is a failed download and not an archive with nothing newer", changesFile)
+	}
 	return out, nil
 }
 
