@@ -283,6 +283,13 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 			r.Type, ErrInvalid)
 	}
 
+	// Two bounds that do not order against each other refuse the range.
+	// Asked of the range as written, before a limit can answer and before
+	// splitDegenerate takes anything out of it (boundsOrder says why).
+	if err := boundsOrder(c, r.Events); err != nil {
+		return false, Evidence{}, err
+	}
+
 	// OSV only *recommends* that events arrive sorted, and its reference
 	// algorithm sorts before walking. An advisory that lists a later window
 	// first is well-formed, and walking it in file order returns "not
@@ -297,11 +304,6 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// when it is below some limit ("*" is no bound). Parked at the end of
 	// the sort and never acted on, a limit of 2.0.0 had left 2.0.0 and 2.0.1
 	// affected. A limit is no fix, so it never becomes Evidence.Fixed.
-	// Asked of the range as written, before a limit can answer and before
-	// splitDegenerate takes anything out of it (boundsOrder says why).
-	if err := boundsOrder(c, r.Events); err != nil {
-		return false, Evidence{}, err
-	}
 	below, err := beforeLimits(c, v, r.Events)
 	if err != nil {
 		return false, Evidence{}, err
