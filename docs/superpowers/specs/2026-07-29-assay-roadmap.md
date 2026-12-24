@@ -4735,8 +4735,12 @@ fixes at `2.90-4.2`. So every fix keeps its range and opens it where its own lin
   main line, and a branch's fix says nothing of main builds later than the one it was cut
   from.
 
-A key with a version no line can be read from keeps `[0, fix)`. Ingestion now orders fixes
-with the RPM comparer, as Oracle's provider does.
+A key with a version no line can be read from keeps `[0, fix)`. So does a key one of whose
+ranges would not open below its own fix: rpm puts a pre-release under its release, so
+`3.6~rc1-1` is below `3.6`, where the series above 3.5 opens, and stored so the range closed
+under its start and every build from 3.6 on was reported (the review of the merged branches,
+2026-12-25). No fix of the feed is written so: of 259,355 ranges built from it, none is
+inverted. Ingestion now orders fixes with the RPM comparer, as Oracle's provider does.
 
 10,536 of the 46,723 keys are held to lines; the other 36,187 are fixes of one line and stay
 as they were. On the published images `photon:5.0-20260214` goes from 308 findings to 269 (all
@@ -7985,16 +7989,18 @@ point-release copy (`...:9:4:appstream_patch`), a frozen update-level channel
 are not read as repositories.
 
 On the archive of 2026-12-24 (11,527 definitions; a download earlier that day held 11,526) 54
-names change: 10 on Oracle 7 (x86_64),
-2 on Oracle 8, 42 on Oracle 9, all of qemu, libvirt and edk2. The build log's `build lines`
-part counts 672 fixes of those names held to their own line. No fixed version changes, only
-where windows open. The branch's independent verification read Oracle's own yum metadata for
-16 repositories: all 51 ELSAs whose windows moved are published only to the KVM repositories
-for the architecture concerned, no CVE is added to a main-line build, and the CVEs added to
-KVM builds (38 on Oracle 8, 264 on Oracle 9) are each below a fix of their own line, which
-D144's train start had hidden. Left as they were: an epoch bump inside one repository
-(podman, nginx, container-tools, runc), conmon, and Oracle 7's OVMF, whose `latest` has had no
-fix since the higher line appeared, so the dates cannot tell a second line from a move.
+names change: 10 on Oracle 7 (x86_64), 2 on Oracle 8, 42 on Oracle 9, all of qemu, libvirt and
+edk2. The build log's `build lines` part counts 463 fixes of those names held to their own line,
+a fix being a definition's of one package in one module stream whose window opens at its line's
+floor (the first form counted 672: once per architecture branch, and fixes of the line that open
+at their own train). No fixed version changes, only where windows open. The branch's independent
+verification read Oracle's own yum metadata for 16 repositories: all 51 ELSAs whose windows
+moved are published only to the KVM repositories for the architecture concerned, no CVE is added
+to a main-line build, and the CVEs added to KVM builds (38 on Oracle 8, 264 on Oracle 9) are
+each below a fix of their own line, which D144's train start had hidden. Left as they were: an
+epoch bump inside one repository (podman, nginx, container-tools, runc), conmon, and Oracle 7's
+OVMF, whose `latest` has had no fix since the higher line appeared, so the dates cannot tell a
+second line from a move.
 
 **Gives up, stated.** A CVE Oracle fixed only for the KVM stack is no longer reported on the
 main line, even where the main line has it unfixed; Oracle's archive has no word for that
@@ -8008,6 +8014,15 @@ held to the KVM stack's fixes. Telling such a build "not compared" instead needs
 record can state without naming a fix, which is not built.
 Until the main line is fixed once after a new line's first ELSA, that line's fixes still open
 at 0: Oracle 10's `kvm_utils` already publishes qemu 32 with no ELSA so far.
+
+A window opens at its line's floor when no train of the line is below it: when it is the
+group's lowest, or the train before it is of an epoch under the floor. The first form asked
+whether the train before had another floor, and two epochs of an upper line can have
+different ones (one whose fixes state no repository has none; a lower line fixed at a second
+epoch in between gives two): the higher fix then opened at its floor, under the lower one,
+and held builds that have the lower fix, which D144's train start had left clean. The review
+of the merged branches found it (2026-12-25). The archive of 2026-12-24 holds no such group,
+and its 116,411 entries are stored as before the correction.
 
 ---
 
