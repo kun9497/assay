@@ -14,9 +14,9 @@ handling of externally supplied targets" is the design-side record of the same b
 page is its operational reading.
 
 The short version: assay bounds **what it reads** (bytes per file, bytes per scan, link hops,
-config size) and, when asked, **how long an image scan may take**. It does not bound **where
-it connects**, **which credentials it finds**, **how much memory or CPU the process takes**, or
-**what happens when it is killed**. Those four are the deployment's.
+config size) and, when asked, **how long an image scan may spend fetching and reading layers**.
+It does not bound **where it connects**, **which credentials it finds**, **how much memory or
+CPU the process takes**, or **what happens when it is killed**. Those four are the deployment's.
 
 ## 1. What assay bounds itself
 
@@ -43,7 +43,7 @@ variables only so a test can lower them (`internal/source/limits.go`).
 | Link hops | **40** links per wanted path (`maxSymlinks`, `internal/source/walk.go`) — Linux's `MAXSYMLINKS`; a cycle ends at its first repeat | symlinks and hardlinks met while resolving `/etc/os-release` and the package databases inside an image | not exit 2 by itself: the path is reported `not read: <path> (still a link after 40 symbolic links ...)` on stderr, in the JSON `unread[]` and as SARIF `assay/not-read`, and trips `--fail-on-incomplete` (either scope). When the lost path was the package database, the OS packages are listed not read as well (`(OS package database)` in `unread[]`), and the scan is exit 2 by itself only when nothing else in the image was read (D183) | D109, D130, D183, audit 2026-10-22 |
 | Nested jars | **3** levels (`maxNestedDepth`, `internal/cataloger/jar/jar.go`) | archives inside a jar or war | an archive past the third level is a counted skip, never silent truncation | D70 |
 | Directory depth | **6** levels below the root (`maxDepth`, `internal/cataloger/dirscan/walk.go`) | `dir:` targets | deeper directories are not read. A lockfile found below the limit is reported `not read: <path> (past the directory walk's depth limit ...)` on stderr, in the JSON `unread[]` and as SARIF `assay/not-read`, and trips `--fail-on-incomplete` (either scope); a deeper tree that holds no lockfile says nothing. The look below the limit reads names only and is itself bounded at 32 levels and 100,000 entries | D26, QA 2026-12-07 |
-| Time | **`--timeout <duration>`**, off by default | a registry fetch (`remote.WithContext`, `internal/source/image.go`), local OCI metadata reads (`internal/source/layoutmetadata.go`) and the layer walks, which check the context before every tar entry and between 32 KiB chunks of the digest drain (`readLayer`, `drainLayer` in `internal/source/layerdigest.go`) | exit 2: `error: scan did not finish within <duration> (--timeout): <where the walk was>` | D112 |
+| Time | **`--timeout <duration>`**, off by default | a registry fetch (`remote.WithContext`, `internal/source/image.go`) but not a docker credential helper run for it, local OCI metadata reads (`internal/source/layoutmetadata.go`) and the layer walks, which check the context before every tar entry and between 32 KiB chunks of the digest drain (`readLayer`, `drainLayer` in `internal/source/layerdigest.go`) | exit 2: `error: scan did not finish within <duration> (--timeout): <where the walk was>` | D112 |
 
 Three things the table implies but a wrapper should read as plain statements:
 
@@ -71,7 +71,8 @@ with the square of the path's length. Three kinds of work are not ended by the f
 because the deadline is not asked inside them: resolving the links under the npm roots, reading
 an rpm database in the ndb format, and building a catalog after the last pass (measured on
 crafted inputs, 21 s under a 3 s deadline to 4 min 41 s under 5 s; `docs/deferred-decisions.md`,
-Known hazards).
+Known hazards). Nor does it end matching and rendering, whose length the image's own package list
+decides (37 s under a 2 s deadline, exit 0), or a docker credential helper (12.2 s under 3 s).
 
 **Layer passes multiply time, not memory.** Every lookup is a full pass over every layer,
 newest first (`resolvePass` in `internal/source/walk.go`), and every pass reads each layer to
@@ -83,7 +84,7 @@ pacman pass only when no apk, dpkg or rpm database was found; the two Bitnami pa
 (`catalogFromImage` and `catalogBitnami` in `internal/scancmd/scancmd.go`), and so does the
 application-probe pass (D160, `catalogApplicationProbes`). A minimal Alpine image therefore costs
 at least five full passes, which is why `--timeout` exists: the size limits bound
-what is kept, not how often a layer is decompressed.
+the file content that is kept, not how often a layer is decompressed.
 
 ## 2. What the registry library bounds
 
@@ -131,7 +132,9 @@ at most 100 MiB, and each config is at most 16 MiB. These are **per-blob limits*
 aggregate metadata or process-memory ceiling: platform selection can retain several
 candidate manifests and configs, and decoded objects and library copies add memory. The
 2 GiB file budget does not include those objects. The rest of each layer is
-drained through a 32 KiB buffer and discarded (`drainLayer`); it costs time, not memory. An
+drained through a 32 KiB buffer and discarded (`drainLayer`); it costs time, not memory, except
+that the application-probe pass keeps every entry's name and each directory above it, with no
+bound (571 MiB from a crafted 30 KB archive). An
 SBOM is streamed through its decoder under the same 512 MiB read limit; the decoded structure
 is the decoder's and is proportional to the document. A jar inflates at most 512 MiB per
 entry and 2 GiB per archive. A Go binary is read through `debug/buildinfo.ReadFile`

@@ -223,7 +223,7 @@ has a top-level `spdxVersion`. A file that is none of those is an error naming t
 kinds and the prefixes that override them, never a silent guess. Anything that is
 not a path at all is a registry reference.
 
-The prefixes `file:`, `dir:` and `sbom:` override the sniff, alongside `docker-archive:` and
+The prefixes `file:`, `dir:`, `sbom:` and `jar:` override the sniff, alongside `docker-archive:` and
 `oci-dir:`. Every scan prints how it classified the target on stderr, so a wrong guess is
 visible in the output rather than inferred from a confusing parse error.
 
@@ -648,8 +648,8 @@ pending runs do not replace each other; a full queue and job timeouts can still 
 | Code | Meaning |
 |-----:|---------|
 | `0` | Scan completed; nothing tripped a gate |
-| `1` | Scan completed; findings at or above `--fail-on`, or unrated findings with `--fail-on-unknown` |
-| `2` | Scan could not complete, or its result cannot be trusted — including `--fail-on-incomplete` |
+| `1` | Scan completed; findings at or above `--fail-on`, unrated findings with `--fail-on-unknown`, or `--fail-on-unfixable`, `--fail-on-kev`, `--fail-on-epss` or `--fail-on-eol` tripped |
+| `2` | Scan could not complete, or its result cannot be trusted — including `--fail-on-incomplete`, `--db-max-age` and `--db-max-rating-age` |
 
 When more than one applies, **the highest wins**: `2` outranks `1` outranks `0`. An
 untrustworthy result outranks the content of the result.
@@ -831,7 +831,8 @@ exited 0 while 24 findings went unmentioned.
       cross-definition ambiguity dropped-and-counted; v2-only definitions fall to the NVD
       join; ksplice/FIPS lineages filtered since D79
 - [x] Fedora current releases from Bodhi (D75) — prose-CVE misses counted (81.7%
-      ceiling), EOL freeze disclosed, unspecified severity stays Unknown; the buildable
+      coverage when measured 2026-08-19), EOL freeze disclosed, unspecified severity stays
+      Unknown; the buildable
       RPM family closes
 - [x] ndb rpmdb backend (D76) — openSUSE's and SLES's own package-database container
       format, the third alongside BerkeleyDB and SQLite (D44); cataloging only, no SUSE
@@ -1705,7 +1706,8 @@ core in a repo layout D78 did not reach, and `db build` prints that gap at build
 rather than leaving it to be discovered on a scan that needed them.
 
 A Fedora verdict inherits two disclosed limits: CVE extraction from Bodhi's update prose
-tops out at a measured 81.7%, and an EOL'd release's advisories freeze in place rather than
+reached 81.7% of updates when measured 2026-08-19 and about 65% of a sample of 600 on
+2026-12-24, and an EOL'd release's advisories freeze in place rather than
 stopping the scan — `db build` prints both at build time rather than leaving them to be
 found later.
 

@@ -1269,7 +1269,8 @@ emitting `TOKEN_DIGIT`, and its demotion whitelist names that transition. apk-to
 rejects them — `token_next()`'s digit case lists only `INITIAL_DIGIT`, `DIGIT` and `SUFFIX`
 before `default: goto invalid` — and asserts so in its own vectors (`!0.1a1`, `!0.1bc1`).
 
-Three facts decide it. Every *released* Alpine ships apk-tools 2.14.x; only edge ships 3.x.
+Three facts decide it. Every *released* Alpine up to v3.22 ships apk-tools 2.14.x; v3.23 and
+edge ship 3.x (corrected 2026-12-24).
 Alpine ships the versions regardless. And 3.x's rejection is not a safe conservatism: both
 sides of `3.3.3p1-r3` vs `3.3.3p1-r2` reach `TOKEN_INVALID` at the same offset, so
 `apk_version_compare_fuzzy` returns **EQUAL** and an unpatched host reads as fixed.
@@ -1471,7 +1472,9 @@ same reason: nothing in the data asks for more.
 
 **Chosen over pep440 leniency on frequency, not on count.** The pep440 residue is larger — 45
 bounds against semver's 40 at the time — but it sits on `buildbot`, `trac`, `neutron` and
-`asterix-decoder`, packages a real inventory rarely carries. The semver residue sat on
+`asterix-decoder`, packages a real inventory rarely carries. (Measured again on 2026-12-24,
+it also sits on `torch` and `apache-airflow`, which real inventories do carry.) The semver
+residue sat on
 `docker/docker`, `moby/moby`, `go-redis`, `argo-cd` and `grafana`. A bound is worth what it
 costs when it fires, and these fire.
 
@@ -3507,7 +3510,8 @@ value-per-effort, and the answer is not to skip it but to ship every weakness lo
 1. **The API is slow and bot-fronted** — sequential pagination, descriptive User-Agent,
    and up to three attempts per page for 429/5xx, a reset or truncated transfer, or the
    individual HTTP request timing out. A cancelled or expired build stops immediately.
-2. **CVEs come from prose** — regex over title+notes, measured ceiling 81.7%. Every update
+2. **CVEs come from prose** — regex over title+notes, 81.7% of updates when measured
+   2026-08-19, about 65% of a sample of 600 on 2026-12-24. Every update
    with no extractable CVE is COUNTED and the build log says so; the miss is never silent.
 3. **The 13-month EOL freeze** — an EOL'd release gets no new advisories, so its lower
    bound silently freezes. Fetch names which releases were fetched and says exactly that;
@@ -4939,7 +4943,7 @@ unkeyed and they would surface as not-evaluated, tripping it. Independent mutati
 convention; yaml.v3 was already in the module graph, so promoting it added no code). A rule
 matches on `vulnerability` (a CVE/advisory id, checked against the finding's identifiers so
 an alias counts), `package`, and `ecosystem` — all it names must match (AND within a rule,
-OR across). `reason` is MANDATORY and `expires` (YYYY-MM-DD, inclusive) is optional. The
+OR across). `reason` is MANDATORY and `expires` (YYYY-MM-DD, inclusive, a UTC day) is optional. The
 matcher never sees the rules: suppression is a scancmd step AFTER Match that moves waived
 findings from `Result.Findings` into `Result.Suppressed`, so the matcher stays a pure
 function of (target, store).
@@ -5666,7 +5670,9 @@ passes on a minimal Alpine image); those multiply time, which `--timeout` now bo
 memory, which the two size limits bound. `--timeout` reaches the registry fetch and the layer
 walks and nothing else: an SBOM, directory, binary or jar target never consults the context,
 so a deadline that expires after the walk has finished does not fail the scan — the flag
-bounds the one phase an untrusted layer can stretch, and the usage text says so. No per-file limit on `dir:` targets: a directory the
+bounds fetching and reading layers, and the usage text says so (an image's own package list can
+stretch matching and rendering too, measured 2026-12-24). No per-file limit on
+`dir:` targets: a directory the
 operator points at is theirs, and D109 already reports what in it could not be read. No
 configurable limits: a number that moves per deployment is a number nobody can reason about
 in a bug report; the service wrapper that needs a smaller envelope sets it on the process.
@@ -6025,7 +6031,8 @@ at once, naming the lock file and saying another writer holds it. Readers are un
 a scan opens the database read-only and never looks at the lock. `PullSeed` is untouched
 too: it already writes into a private temporary directory. The temp name stays
 `<dbPath>.tmp`; under the lock nothing else can be writing it, and a `.tmp` a crashed
-writer left behind is removed by the next one exactly as today.
+writer left behind is removed by the next one exactly as today, except on Windows while another
+program holds it open: the build then writes into it (measured 2026-12-24).
 
 **Why.** Two writers pointed at one `ASSAY_DB_DIR` used the same temporary filename with no
 lock between them (deferred-decisions, "Concurrent `db build` and `db update` writers
@@ -8022,8 +8029,8 @@ each, hummingbird 7, and 0 to 2 on the rest. Seeded ceilings run from 25 to 1,00
 captures replay with the same verdicts as before, with and without `-regressions-only`.
 
 **Gives up.** A false-positive regression confined to the no-fix states is not bounded here;
-`maxFindings` still bounds it, at its coarser threshold. The classification the audit also
-asked for, saying which of today's tuples are false positives, is not done. The ceiling says
+`maxFindings` bounded it, at its coarser threshold, until D177. The classification the audit
+also asked for, saying which of today's tuples are false positives, is not done. The ceiling says
 when the count moves, not which tuple is wrong.
 
 **Verified.** Caller tests drive `run` offline on a literal assay document with seven
@@ -8923,7 +8930,8 @@ Publish step reads through `env` and turns into `--force` only when it is the li
 a schedule run has no inputs and so never forces. The D114 gate still runs and still refuses
 before Publish: the override covers `db push`'s count comparisons, nothing else. The refusal
 stays the default behaviour and the override is a decision a human records in the run's
-dispatch, which the log and `status.json` then show. `internal/ciguard` holds `--force` to
+dispatch, which the run's log then shows (`status.json` links the run and has no field for
+it). `internal/ciguard` holds `--force` to
 that one site behind that one test.
 
 **Verified.**
@@ -11319,7 +11327,8 @@ name is nobody's line, and its builds keep the reports of the lines above.
 and 5.15, postgresql 13.22 for 17 of postgresql 14, each naming another line's fix. Measured on the
 live feeds of 2026-11-23, over every published build: 4,734,669 (package, CVE, repository pair)
 reports of a CVE the build's own repository had fixed, to 1,376, over 13 names whose repositories
-ship one line side by side (docker, golang) and so are not cut. Those patched builds draw none now.
+ship one line side by side (docker, golang) and so are not cut. Those patched builds draw none now;
+a build newer than its line's last advisory still does (measured 2026-12-24).
 
 **A lower bound on every range was rejected.** It also clears the lines nobody publishes for: 16
 repositories (kernel-ng, php 7.2 to 7.4, postgresql 9.6 and 10) would have read clean. php 7.4.33
@@ -12929,8 +12938,9 @@ a bin directory is already held, and one elsewhere is already read as a stream f
 build info.
 
 **Where it says nothing.** Two places where "no OS package owns it" is not something the
-scan can state. An image whose OS packages came with no file list at all (distroless: dpkg's
-`status.d` names packages and not their files) gives no evidence of who owns anything, so
+scan can state. An image whose OS packages came with no file list the scan reads (distroless:
+dpkg's `status.d` names packages, and the `.md5sums` lists beside it are not read) gives the
+scan no evidence of who owns anything, so
 nothing is listed there. And a runtime under `opt/bitnami` is the component Bitnami's own
 marker inventories and its records judge (D99).
 

@@ -231,7 +231,7 @@ ignore:
   - vulnerability: CVE-2024-58251   # CVE나 advisory id (alias도 셈)
     package: busybox                # 선택: 이 패키지에만 적용
     reason: not reachable in our build path   # 필수 — 이유 없는 waiver는 거부됨
-    expires: 2026-12-31             # 선택: 이 날짜 이후로는 규칙이 waive를 멈추고 경고함
+    expires: 2026-12-31             # 선택: 이 날짜(UTC 기준 하루) 이후로는 규칙이 waive를 멈추고 경고함
 ```
 
 `--config` 가 없으면 이 파일은 타깃이 아니라 **스캔을 실행한 작업 디렉터리**에서 찾아
@@ -284,8 +284,13 @@ waiver가 당신이 아니라 소프트웨어의 '생산자'로부터 온 것이
 결코 아무것도 억제하지 않습니다.
 
 ```sh
-assay scan docker-archive:my-image.tar --vex vendor.openvex.json --fail-on high
+assay scan registry.example.com/team/my-image:1.2.3 --vex vendor.openvex.json --fail-on high
 ```
+
+이미지를 태그로 지목하는 statement에는 이것과 같은 레지스트리 참조가 필요하고, 레지스트리
+다이제스트를 지목하는 statement에는 레지스트리의 manifest를 유지하는 대상이 필요합니다.
+`docker-archive:` 대상은 어느 쪽과도 맞지 않습니다. 패키지를 지목하는 statement나, assay가 그
+아카이브에 대해 출력하는 다이제스트를 지목하는 statement는 거기에 적용됩니다.
 
 ## 결과 확인
 

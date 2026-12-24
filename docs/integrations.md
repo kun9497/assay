@@ -242,7 +242,7 @@ ignore:
   - vulnerability: CVE-2024-58251   # a CVE or advisory id (an alias counts)
     package: busybox                # optional: only on this package
     reason: not reachable in our build path   # required — an unexplained waiver is refused
-    expires: 2026-12-31             # optional: after this date the rule stops waiving and warns
+    expires: 2026-12-31             # optional: after this date (a UTC day) the rule stops waiving and warns
 ```
 
 With no `--config`, the file is discovered in the **working directory the scan runs from**
@@ -296,8 +296,13 @@ with no stated reason is skipped with a warning rather than honoured. `affected`
 `under_investigation` statements never suppress anything.
 
 ```sh
-assay scan docker-archive:my-image.tar --vex vendor.openvex.json --fail-on high
+assay scan registry.example.com/team/my-image:1.2.3 --vex vendor.openvex.json --fail-on high
 ```
+
+A statement that names its image by tag needs a registry reference like this one, and one that
+names the registry digest needs a target that keeps the registry's manifest; a `docker-archive:`
+target is matched by neither. Statements that name packages, or the digest assay prints for the
+archive, apply to it.
 
 ## Reading the results
 
