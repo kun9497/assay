@@ -146,6 +146,8 @@ func TestFetch_ATitleTokenIsTrustedOnlyWhole(t *testing.T) {
 		{"Rocky Linux", "RLSA-2031:0001", "Moderate: go-toolset:rhel8-beta security update", ""},
 		{"Rocky Linux", "RLSA-2031:0001", "Moderate: go-toolset:rhel8+1 security update", ""},
 		{"Rocky Linux", "RLSA-2031:0001", "Moderate: go-toolset:rhel8 update2 security update", ""},
+		// A token written twice is one stream, and each writing is held.
+		{"Rocky Linux", "RLSA-2031:0001", "Moderate: go-toolset:rhel8 security update, go-toolset:rhel8-beta", ""},
 		// Rocky's rebranding is undone on Rocky's records only.
 		{"AlmaLinux", "ALSA-2031:0001", "Moderate: go-toolset:Rocky Linux8 security update", ""},
 
@@ -167,6 +169,17 @@ func TestFetch_ATitleTokenIsTrustedOnlyWhole(t *testing.T) {
 					streams, len(res.Findings), len(res.Skipped), tc.stream, findings, skipped)
 			}
 		})
+	}
+}
+
+// The stream is turned back with the digit its title gives. Every rebranded
+// title in the archive says 8, so nothing else holds that the digit is read.
+func TestFetch_ARebrandedStreamKeepsTheTitlesDigit(t *testing.T) {
+	streams, _, _ := judgeTitled(t, "Rocky Linux", titledRecord(t, "RLSA-2031:0001", "Rocky Linux:9",
+		"Moderate: go-toolset:Rocky Linux9 security update",
+		[][2]string{{"golang", "0:1.19.6-1.module+el9.2.0+1263+19d1a562"}}), goToolset("Rocky Linux:9"))
+	if len(streams) != 1 || streams[0] != "go-toolset:rhel9" {
+		t.Errorf("stream %q, want go-toolset:rhel9", streams)
 	}
 }
 
