@@ -243,7 +243,8 @@ func (p *Provider) UbuntuTrackerEnabled() bool { return p.ubuntuTrackerEnabled }
 // reads.
 const ubuntuTrackerDisabledDisclosure = "osv: UBUNTU_TRACKER_ENABLE=0 -- Ubuntu findings with no " +
 	"fixed version will report FixState unknown rather than wont-fix/not-fixed; Canonical's own " +
-	"CVE tracker was not consulted"
+	"CVE tracker was not consulted. A CVE it states for a release only under Ubuntu Pro is not " +
+	"reported on that release's mainline packages"
 
 // loadUbuntuTracker syncs the spool (ubuntuTrackerSync) and parses it
 // (parseUbuntuTracker), printing one progress line for each step -- the

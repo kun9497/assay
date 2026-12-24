@@ -1541,7 +1541,8 @@ disagree zero times.
       evaluated rather than judged against mainline data. The measurement reversed what was
       expected here: the error is a silent false NEGATIVE on a FIPS host, not a false
       positive, because Canonical appends `+FipsN` to the same base version and dpkg sorts
-      it above
+      it above. A CVE recorded only for Ubuntu Pro gives the mainline key an entry with no
+      fix and the tracker's state (revised 2026-12-24)
 - [x] Distroless images keep their database in `var/lib/dpkg/status.d` as a directory (D54).
       `Image.FilesUnder` enumerates it with the same layer rules a named path gets — newest
       layer wins, a whiteout hides lower layers but not its own, an opaque marker replaces the
