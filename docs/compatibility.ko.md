@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 42 |
+| `report` | `assay scan --output json` | `schemaVersion` | 43 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -27,9 +27,9 @@
 증가는 두 종류이며, 변경 이력이 어느 쪽인지 밝힙니다.
 
 - **추가(Additive)**: 필드가 더해지고, 기존 필드는 이름, 타입, 의미를 모두 유지합니다. 지금까지의
-  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37)를 빼면 모두 이 종류였습니다.
+  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37, 43)를 빼면 모두 이 종류였습니다.
 - **깨짐(Breaking)**: 필드가 제거되거나, 이름이 바뀌거나, 타입이나 의미가 바뀝니다. 지금까지는 이렇습니다.
-  스키마 12, 17, 37은 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34는 소비자가 분기할 수 있는 필드에
+  스키마 12, 17, 37은 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34, 43은 소비자가 분기할 수 있는 필드에
   값을 하나나 둘 더했으며, 스키마 29는 `inventoryScope.applicationScope[]`의 두 레코드에서 `roots`를 빼고 npm
   레코드에서 `roots`의 의미를 바꿨습니다.
   이름이 바뀐 필드는 없습니다.
@@ -221,6 +221,10 @@
   아카이브 파일 자체에서 읽은 패키지와 그 밖의 모든 위치에는 없습니다. `path`는 이어 붙인 표기를 그대로
   유지하므로 `a.jar!b.jar`라는 이름의 엔트리와 중첩된 `a.jar` 안의 `b.jar`는 같은 `path`를 가집니다.
   `entryPath`만 다른 두 finding은 서로 다른 두 설치입니다.
+- 스키마 43 (`provenance.target.registryCredentials`로 분기하는 소비자에게는 **깨짐**, 새 필드는 없음):
+  제시한 자격 증명이 `DOCKER_AUTH_CONFIG` 변수에서 왔을 때 이 필드가 새 값
+  `docker-auth-config-variable`(D118 개정)을 가집니다. 지금까지는 `docker-config`로 적혔습니다.
+  `environment`, `docker-config`, `podman-auth-file`, `none`의 의미는 그대로입니다.
 
 ## provenance sidecar, status.json, `db status`
 

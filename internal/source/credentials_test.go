@@ -28,7 +28,8 @@ func isolateEnv(t *testing.T) {
 	t.Setenv("DOCKER_CONFIG", t.TempDir())
 	t.Setenv("REGISTRY_AUTH_FILE", "")
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	for _, v := range []string{EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, EnvRegistryAuthority} {
+	for _, v := range []string{EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, EnvRegistryAuthority,
+		EnvDockerAuthConfig} {
 		t.Setenv(v, "")
 	}
 }

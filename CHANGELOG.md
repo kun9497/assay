@@ -9,6 +9,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed (read before upgrading)
 
+- **`DOCKER_AUTH_CONFIG` is a link of the registry credential chain. JSON `schemaVersion` 43,
+  breaking for a consumer that switches on `provenance.target.registryCredentials`.** The chain
+  has four links: `ASSAY_REGISTRY_AUTH_*`, then `DOCKER_AUTH_CONFIG`, then the docker config,
+  then podman's file. The variable had been used only when some docker `config.json` existed,
+  and was reported as the docker config; it is now read with or without one, by the rules of
+  docker's own client, and is named on stderr and as `docker-auth-config-variable` in the
+  report. A job that sets it and has no `config.json` now offers its credentials where the pull
+  was anonymous or used podman's login, so a wrong login in the variable now fails that pull
+  with exit 2, as a stale `docker login` does. A value docker's client would refuse, such as one
+  with `credHelpers` or `credsStore` (GitLab documents both for its runner), is passed over
+  whole with one warning on stderr, and the scan goes on to the next link. Findings are
+  unchanged (D118 revised).
+
 - **Kernel images on Debian and Ubuntu, modular RPM rebuilds and Debian or Ubuntu packages
   named like another source are judged differently. Findings change with no flag changed;
   affects every release.** Five corrections to what a package is compared with (D8, D30, D71
@@ -258,6 +271,20 @@ All notable changes to this project are documented here. The format follows
   The README demo is regenerated with the new order, which v0.21.2 does not print.
 
 ### Fixed
+
+- **No message of `assay scan` quotes a registry credential. Affects every release since
+  v0.9.0.** These had printed one, or a piece of one: an `ASSAY_REGISTRY_AUTH_AUTHORITY` given
+  as a URL with `user:password@`; the output of a credential helper that failed; docker's
+  complaint about a `DOCKER_AUTH_CONFIG` it could not read; the open error of a
+  `REGISTRY_AUTH_FILE` or `DOCKER_CONFIG` that holds the JSON instead of a path; the key of a
+  podman entry; and the whole answer, a refresh token included, of a token server that gives no
+  token. An error now names the source and the kind of failure. If a CI log of such a failure
+  is kept, rotate the credential in it. Still printed: what a credential helper writes to its
+  own stderr, the body of a registry's refusal, and the target as it was typed, a credential
+  written into it included. `db update` and `db push` resolve through
+  the docker library as before, and there docker's complaint about the variable and the output
+  of a helper that fails are still printed (D118 revised; `docs/operating-envelope.md`
+  section 4).
 
 - **A modular RPM below a later rebuild of its own release is reported. Affects every
   release.** A module build's release ends in platform, build number and context hash, and a

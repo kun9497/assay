@@ -994,7 +994,7 @@ func TestParseScan_DBMaxRatingAge(t *testing.T) {
 // scan reads no environment must not return, and each variable must be named.
 func TestUsage_DocumentsRegistryAuthEnvironment(t *testing.T) {
 	for _, v := range []string{"ASSAY_REGISTRY_AUTH_USERNAME", "ASSAY_REGISTRY_AUTH_PASSWORD",
-		"ASSAY_REGISTRY_AUTH_TOKEN", "ASSAY_REGISTRY_AUTH_AUTHORITY"} {
+		"ASSAY_REGISTRY_AUTH_TOKEN", "ASSAY_REGISTRY_AUTH_AUTHORITY", "DOCKER_AUTH_CONFIG"} {
 		if !strings.Contains(usage, v+"=") {
 			t.Errorf("usage does not document %s", v)
 		}
@@ -1468,8 +1468,8 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// cannot notice that the shape changed under it. Bumping this is meant to
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
-	if doc.SchemaVersion != 42 {
-		t.Errorf("SchemaVersion = %d, want 32", doc.SchemaVersion)
+	if doc.SchemaVersion != 43 {
+		t.Errorf("SchemaVersion = %d, want 43", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
 	// is dropped by the cataloger and never reaches a Finding at all.

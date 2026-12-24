@@ -6204,6 +6204,59 @@ would be a sixth direct dependency for what a helper does. The air-gapped path i
 untouched — an SBOM, `docker-archive:` or `oci-dir:` scan never consults the chain. No
 schema change.
 
+**Revised (2026-12-24), `DOCKER_AUTH_CONFIG` is a link of the chain, and no message of assay's
+quotes a value.** Two findings of the review of 2026-12-24 (fourth round).
+
+*The variable.* docker's client library reads `DOCKER_AUTH_CONFIG` ahead of the config file,
+and assay did not know it had this source. The variable was used when some `config.json`
+existed and ignored when none did, its credentials were reported as the docker config's, a
+stale value shadowed a good login, and docker's complaint about a value it could not read went
+to stderr with a piece of the value in it. The chain is now four links:
+`ASSAY_REGISTRY_AUTH_*`, then `DOCKER_AUTH_CONFIG`, then the docker config, then podman's
+file. assay reads the variable itself, with or without a config file, by the rules of docker's
+client (v29.5.3): one JSON object whose `auths` map holds, for a registry, an `auth` that is
+the base64 of `user:password`. A key is matched exactly, the whole repository first and then
+the host, and Docker Hub is `https://index.docker.io/v1/`. The stderr source line and the 401
+message name the variable, and the report states `docker-auth-config-variable` (JSON schema
+43). The docker library, and any credential helper it starts, runs with the variable out of
+the environment.
+
+A value that client would refuse is passed over, as that client passes it over: `credsStore`,
+`credHelpers` or any other key, an entry without `auth`, an `auth` that is not the base64 of
+`user:password`, or a value that is not JSON of that shape. What that client accepts is
+accepted: white space alone and `null` are a config with no entry. The scan says the variable
+was passed over and why, quoting nothing: on a warning line once the image has been opened, and
+inside the error when the registry refuses a request. A layer is fetched after the image has
+opened, so a refusal there has both. A failure before that which is no refusal says nothing of
+it. The chain goes on. The whole value is passed over, its good entries included, which is what
+docker does. It does not stop the scan: GitLab documents `credHelpers` and `credsStore` in this
+variable for its runner, and a job that sets them scanned before and must still scan. A first
+form of this change exited 2 there, public images included, and the branch's own verification
+found it.
+
+*What is not quoted.* D118 said no credential value appears in any output. Three messages
+did: an `ASSAY_REGISTRY_AUTH_AUTHORITY` given as a URL with `user:password@` was printed back,
+a failing credential helper's output was passed on, and docker's complaint above. Reading
+every error path found three more: a path variable (`REGISTRY_AUTH_FILE`, `DOCKER_CONFIG`)
+that holds the JSON itself was quoted by the open error, the tail of a podman entry's key was
+quoted, and a token server that answers without a token had its whole answer printed, a
+refresh token included. An error of the chain now names the source and the kind of failure
+and quotes nothing that can be a value. Text from the docker config library and from a
+credential helper passes only in shapes the code recognises; an error of the pull itself
+passes as the registry library wrote it, less a token server's answer.
+
+The promise is narrowed to what assay writes of the credentials it resolves. Not withheld,
+and stated in the operating envelope: what a credential helper writes to its own stderr (it is
+connected to the terminal, and a device login prompts there); the body of a registry's or a
+token server's refusal, which is the diagnosis of a 401, as the registry library prints it
+(the code, message and detail of each entry in a JSON body's `errors` list, any other body as
+sent); the character at which a token server's answer stops being JSON; the target itself,
+which is printed back and recorded as it was typed, so a credential written into it
+(`https://user:password@host/image`, which is no reference) is shown; and `db update`,
+`db push` and `cmd/dbstatus`, which still resolve through the library alone, where docker's
+complaint about the variable, and the output of a credential helper that fails, are printed
+as before.
+
 ---
 
 ### D119 — `--platform` chooses an image's platform the way the container runtime would, and the scan records what it chose
