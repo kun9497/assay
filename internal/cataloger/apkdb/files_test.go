@@ -20,8 +20,8 @@ func TestParseFiles(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 	for p, n := range want {
-		if got[p] != n {
-			t.Errorf("%s owned by %q, want %q", p, got[p], n)
+		if got[p].Package != n {
+			t.Errorf("%s owned by %q, want %q", p, got[p].Package, n)
 		}
 	}
 }

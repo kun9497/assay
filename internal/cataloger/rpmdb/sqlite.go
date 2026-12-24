@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -64,10 +65,54 @@ type Result struct {
 	// with the leading slash) to the index in Packages of the package that
 	// owns it (D162). Built from BASENAMES/DIRNAMES/DIRINDEXES by every
 	// backend; a header whose three tags do not agree contributes nothing.
-	// Nil when no package listed a file.
+	// Nil when no package listed a file. A path several packages list is the
+	// last one's here; Owners gives them all.
 	Files map[string]int
+	// digests is what the package Files names states of the path's content,
+	// where it states anything; earlier is the other packages that list the
+	// path, in the database's order.
+	digests map[string]filedigest.Digest
+	earlier map[string][]FileOwner
 	// fileBytes is the total length of the paths own has built.
 	fileBytes int64
+}
+
+// FileOwner is one package that lists a path: its index in Packages, and the
+// digest its header states of the file's content, if it states one.
+type FileOwner struct {
+	Package int
+	Digest  filedigest.Digest
+}
+
+// Owners returns every package that lists path, the one Files names first.
+// A directory has many, and a file can have several: the two architectures
+// of one package share a path, and which of their files is there is what the
+// digests say.
+func (r *Result) Owners(path string) []FileOwner {
+	i, ok := r.Files[path]
+	if !ok {
+		return nil
+	}
+	out := []FileOwner{{Package: i, Digest: r.digests[path]}}
+	for e := len(r.earlier[path]) - 1; e >= 0; e-- {
+		out = append(out, r.earlier[path][e])
+	}
+	return out
+}
+
+// EachDigest calls f for every path a header states a digest for, once per
+// package that states one, in no order.
+func (r *Result) EachDigest(f func(path string, d filedigest.Digest)) {
+	for p, d := range r.digests {
+		f(p, d)
+	}
+	for p, owners := range r.earlier {
+		for _, o := range owners {
+			if o.Digest.Stated() {
+				f(p, o.Digest)
+			}
+		}
+	}
 }
 
 // own records h's file list as owned by the package at idx. An error is the
@@ -81,11 +126,21 @@ func (r *Result) own(h header, idx int) error {
 		return fmt.Errorf("its packages' file lists spell more than %d bytes of paths, the most this reader builds from one database", MaxFileListBytes)
 	}
 	r.fileBytes += n
-	for _, f := range l.paths() {
+	for i, f := range l.paths() {
 		if r.Files == nil {
 			r.Files = map[string]int{}
+			r.digests = map[string]filedigest.Digest{}
+			r.earlier = map[string][]FileOwner{}
+		}
+		if prev, listed := r.Files[f]; listed && prev != idx {
+			r.earlier[f] = append(r.earlier[f], FileOwner{Package: prev, Digest: r.digests[f]})
 		}
 		r.Files[f] = idx
+		if l.digests != nil && l.digests[i].Stated() {
+			r.digests[f] = l.digests[i]
+		} else {
+			delete(r.digests, f)
+		}
 	}
 	return nil
 }

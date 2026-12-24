@@ -28,7 +28,7 @@ func TestPackageDatabases_ReadALineOverTheScannerDefault(t *testing.T) {
 		t.Errorf("apk: %d packages, err %v; want both", len(apk), err)
 	}
 	files, err := apkdb.ParseFiles(strings.NewReader(apkText))
-	if err != nil || files["usr/bin/big"] == "" {
+	if err != nil || files["usr/bin/big"].Package == "" {
 		t.Errorf("apk files: %v, err %v; want usr/bin/big owned", files, err)
 	}
 	pac, err := pacmandb.ParseDesc(strings.NewReader(strings.Join([]string{

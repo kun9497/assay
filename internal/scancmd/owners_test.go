@@ -3,7 +3,9 @@ package scancmd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kun9497/assay/internal/cataloger/rpmdb"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/report"
 	"github.com/kun9497/assay/internal/source"
@@ -133,20 +136,40 @@ func TestCatalogFromImage_D162_RPMHeaderFileListNamesTheOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:rpm-owned", []probeLayerEntry{
-		{name: osReleasePath, body: []byte(osReleaseRHEL8)},
-		{name: "var/lib/rpm/Packages", body: db},
-		{name: "usr/bin/passwd", body: bin, mode: 0o755},
-		{name: "usr/bin/unlisted", body: bin, mode: 0o755},
-	})}}
-	target, _, _, err := catalogFromImage(context.Background(), "rpm-owned", img)
+	// The header states the SHA-256 of the real passwd, so the binary put
+	// there is not the package's file until the record is of it.
+	res, err := rpmdb.ReadBDB(db, "RHEL:8", "Packages")
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertOwners(t, target.Packages, map[string]*pkgmeta.Owner{
-		"usr/bin/passwd":   {Name: "passwd", Version: "0.80-4.el8"},
-		"usr/bin/unlisted": nil,
-	})
+	stated := []byte(hex.EncodeToString([]byte(res.Owners("/usr/bin/passwd")[0].Digest.Sum)))
+	if len(stated) != 64 || bytes.Count(db, stated) != 1 {
+		t.Fatalf("the fixture states %q for /usr/bin/passwd, %d times", stated, bytes.Count(db, stated))
+	}
+	sum := sha256.Sum256(bin)
+	recorded := bytes.Replace(db, stated, []byte(hex.EncodeToString(sum[:])), 1)
+	for _, tc := range []struct {
+		db   []byte
+		want *pkgmeta.Owner
+	}{
+		{recorded, &pkgmeta.Owner{Name: "passwd", Version: "0.80-4.el8"}},
+		{db, nil},
+	} {
+		img := &source.Image{Layers: []source.Layer{layerWithModes(t, "sha256:rpm-owned", []probeLayerEntry{
+			{name: osReleasePath, body: []byte(osReleaseRHEL8)},
+			{name: "var/lib/rpm/Packages", body: tc.db},
+			{name: "usr/bin/passwd", body: bin, mode: 0o755},
+			{name: "usr/bin/unlisted", body: bin, mode: 0o755},
+		})}}
+		target, _, _, err := catalogFromImage(context.Background(), "rpm-owned", img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOwners(t, target.Packages, map[string]*pkgmeta.Owner{
+			"usr/bin/passwd":   tc.want,
+			"usr/bin/unlisted": nil,
+		})
+	}
 }
 
 // pacman: the `files` beside each desc.
@@ -478,6 +501,13 @@ func TestRun_PR267_DpkgListOlderThanTheLinkDoesNotLendTheOwner(t *testing.T) {
 // paths. Written here because rpmdb's own fileListHeader is in another
 // package.
 func rpmHeaderWithFiles(name, version, release string, files []string) []byte {
+	return rpmHeaderWithDigests(name, version, release, files, nil, 0)
+}
+
+// rpmHeaderWithDigests is rpmHeaderWithFiles with what a real header says of
+// each file's content: FILEDIGESTS, one entry a file, and the
+// FILEDIGESTALGO they are in, which rpm leaves out (0 here) for MD5.
+func rpmHeaderWithDigests(name, version, release string, files, digests []string, algo int32) []byte {
 	var dirs []string
 	dirAt := map[string]int32{}
 	var bases []string
@@ -519,6 +549,13 @@ func rpmHeaderWithFiles(name, version, release string, files []string) []byte {
 	idxs = append(idxs, entry{1116, 4, uint32(len(data)), uint32(len(idx))})
 	for _, n := range idx {
 		data = binary.BigEndian.AppendUint32(data, uint32(n))
+	}
+	if algo != 0 {
+		idxs = append(idxs, entry{5011, 4, uint32(len(data)), 1})
+		data = binary.BigEndian.AppendUint32(data, uint32(algo))
+	}
+	if digests != nil {
+		strs(1035, digests)
 	}
 	buf := binary.BigEndian.AppendUint32(nil, uint32(len(idxs)))
 	buf = binary.BigEndian.AppendUint32(buf, uint32(len(data)))

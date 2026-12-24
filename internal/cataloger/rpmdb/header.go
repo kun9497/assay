@@ -22,12 +22,15 @@ package rpmdb
 
 import (
 	"bytes"
+	"crypto"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -60,7 +63,25 @@ const (
 	tagDirIndexes = 1116
 	tagBaseNames  = 1117
 	tagDirNames   = 1118
+	// The digest of each file's content as the package was built, in hex, in
+	// BASENAMES' order: "" for a directory, a link, a %ghost. The algorithm
+	// is one per header, and rpm leaves the tag out for its default, MD5
+	// (rpm's build/files.c).
+	tagFileDigests    = 1035
+	tagFileDigestAlgo = 5011
 )
+
+// digestAlgos are the FILEDIGESTALGO values, OpenPGP's hash ids, this build
+// can compare a file against. A header stating another states no digest
+// here.
+var digestAlgos = map[int32]crypto.Hash{
+	1:  crypto.MD5,
+	2:  crypto.SHA1,
+	8:  crypto.SHA256,
+	9:  crypto.SHA384,
+	10: crypto.SHA512,
+	11: crypto.SHA224,
+}
 
 // maxFilesPerHeader bounds a file list the way headerLimits bound the header:
 // the largest real package measured carries a few thousand files, and a
@@ -276,6 +297,7 @@ func (h header) i32Array(tag uint32) ([]int32, bool) {
 type fileList struct {
 	bases, dirs []string
 	at          []int32
+	digests     []filedigest.Digest // as long as bases, or nil for none stated
 }
 
 // size is the bytes paths would build.
@@ -318,7 +340,41 @@ func fileListOf(h header) fileList {
 			return fileList{}
 		}
 	}
-	return fileList{bases: bases, dirs: dirs, at: idx}
+	return fileList{bases: bases, dirs: dirs, at: idx, digests: fileDigestsOf(h, len(bases))}
+}
+
+// fileDigestsOf is what the header states of its n files' contents, nil when
+// it states nothing this build can use: no tag, an algorithm it does not
+// know, or a list that is not one entry per file, which cannot be paired
+// with them. An entry that is no digest of that algorithm is none stated for
+// its file and costs the others nothing.
+//
+// Every entry kept is its own bytes in the data store, so the list grows
+// with the header and needs no bound beside the store's own.
+func fileDigestsOf(h header, n int) []filedigest.Digest {
+	algo := crypto.MD5
+	if _, ok := h.find(tagFileDigestAlgo); ok {
+		// Present and unreadable is not absent: MD5 is what a missing tag
+		// means, not what a damaged one does.
+		id, ok := h.i32(tagFileDigestAlgo)
+		if !ok {
+			return nil
+		}
+		if algo, ok = digestAlgos[id]; !ok {
+			return nil
+		}
+	}
+	stated, ok := h.strArray(tagFileDigests)
+	if !ok || len(stated) != n {
+		return nil
+	}
+	out := make([]filedigest.Digest, n)
+	for i, s := range stated {
+		if b, err := hex.DecodeString(s); err == nil && len(b) == algo.Size() {
+			out[i] = filedigest.Digest{Hash: algo, Sum: string(b)}
+		}
+	}
+	return out
 }
 
 // toPackage turns one header into a normalized package.
