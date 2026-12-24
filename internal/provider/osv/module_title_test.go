@@ -183,3 +183,22 @@ func TestFetch_ACutShortStreamIsCounted(t *testing.T) {
 		t.Errorf("progress = %q, want it to contain %q", log, want)
 	}
 }
+
+// RXSA is Rocky's errata namespace for its cloud kernel. RXSA-2024:5101
+// carries no CVSS vector, as its twin RLSA-2024:5101 does not, and states
+// Important in the same title; it was stored with no rating at all.
+func TestConvert_ARockyCloudKernelRecordKeepsItsSeverityWord(t *testing.T) {
+	for id, fixed := range map[string]string{
+		"RLSA-2024:5101": "0:4.18.0-553.16.1.el8_10",
+		"RXSA-2024:5101": "0:4.18.0-553.16.1.el8_10.cloud.0.1",
+	} {
+		got, ok, err := Convert([]byte(titledRecord(t, id, "Rocky Linux:8", "Important: kernel security update",
+			[][2]string{{"kernel", fixed}})), "Rocky Linux")
+		if err != nil || !ok {
+			t.Fatalf("%s: ok=%v err=%v", id, ok, err)
+		}
+		if len(got.Severity) != 1 || got.Severity[0].Type != "VENDOR_WORD" || got.Severity[0].Score != "Important" {
+			t.Errorf("%s: severity = %+v, want the title's word Important", id, got.Severity)
+		}
+	}
+}

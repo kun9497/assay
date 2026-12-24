@@ -278,9 +278,15 @@ func databaseOf(id string) string {
 // siblings and a record's own GHSA twin all describe the SAME advisory, not
 // a different one the way a GHSA record's own `related` can (the hazard
 // distroAuthored's scope exists to avoid in the first place).
+//
+// "RXSA" is Rocky's own errata for its cloud kernel, titled as an RLSA is.
+// Left out, 9 of its 28 records -- the ones with no CVSS vector -- were
+// stored unrated, although their titles state a severity word and the RLSA of
+// the same number was rated by it. The word is all the namespace switches on
+// today: none of the 28 states a `related` field (2026-12-24).
 func distroAuthored(database string) bool {
 	switch database {
-	case "ALPINE", "DEBIAN", "UBUNTU", "RLSA", "ALSA", "ALBA", "ALEA", "CGA":
+	case "ALPINE", "DEBIAN", "UBUNTU", "RLSA", "RXSA", "ALSA", "ALBA", "ALEA", "CGA":
 		return true
 	default:
 		return false
