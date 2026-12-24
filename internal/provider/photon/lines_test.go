@@ -34,6 +34,10 @@ func TestFetch_ABuildIsJudgedByItsOwnLinesFix(t *testing.T) {
 	rows = append(rows, fixed("CVE-2026-8458", "curl", "8.22.0-1.ph5", "8.21.0-0.0.1.ph5")...)
 	rows = append(rows, fixed("CVE-2026-4892", "dnsmasq", "2.90-4.2.ph5", "2.90-4.1.ph5")...)
 	rows = append(rows, fixed("CVE-2026-1001", "stalld", "20231122-1.ph5", "20240101-1.ph5")...)
+	// A pre-release of the next series sorts below the series' own start
+	// ("3.6~rc1" below "3.6"): no line is read for the key (the final
+	// review, 2026-12-25). No version of the feed is written so.
+	rows = append(rows, fixed("CVE-2026-1002", "nettle", "3.5.7-2.ph5", "3.6~rc1-1.ph5")...)
 
 	srv := photonServer(t, map[string][]rawRow{"5.0": rows}, nil)
 	defer srv.Close()
@@ -87,6 +91,13 @@ func TestFetch_ABuildIsJudgedByItsOwnLinesFix(t *testing.T) {
 		{"curl", "8.21.0-2.ph5", []string{"CVE-2026-8458 8.22.0-1.ph5"}},
 		// No line to read in a date: the higher decides.
 		{"stalld", "20231122-1.ph5", []string{"CVE-2026-1001 20240101-1.ph5"}},
+		// Opened at "3.6", the second range closed below its start and never
+		// again: every build from 3.6 on was reported, and an unfixed
+		// pre-release was in neither range.
+		{"nettle", "3.6.0-1.ph5", nil},
+		{"nettle", "3.7.0-1.ph5", nil},
+		{"nettle", "3.6~rc0-1.ph5", []string{"CVE-2026-1002 3.6~rc1-1.ph5"}},
+		{"nettle", "3.5.7-1.ph5", []string{"CVE-2026-1002 3.6~rc1-1.ph5"}},
 	} {
 		res, err := matcher.New(db).Match(pkgmeta.Target{Packages: []pkgmeta.Package{
 			{Name: tc.pkg, Version: tc.installed, Type: "rpm", Ecosystem: "Photon OS:5"}}})
@@ -103,9 +114,10 @@ func TestFetch_ABuildIsJudgedByItsOwnLinesFix(t *testing.T) {
 		}
 	}
 
-	// Five of the eight keys have more than one line; the date's
-	// cannot be read, and the fixes of CVE-2026-43083 and dnsmasq's are of one.
-	if want := "8 key(s) carried more than one distinct fixed version, 5 of them held to each fix's own build line, 1 with a version no line could be read from"; !strings.Contains(progress.String(), want) {
+	// Five of the nine keys have more than one line; the date's and the
+	// pre-release's cannot be read, and the fixes of CVE-2026-43083 and
+	// dnsmasq's are of one.
+	if want := "9 key(s) carried more than one distinct fixed version, 5 of them held to each fix's own build line, 2 with a version no line could be read from"; !strings.Contains(progress.String(), want) {
 		t.Errorf("progress = %q, want it to contain %q", progress.String(), want)
 	}
 }
@@ -164,6 +176,15 @@ func TestRangesFor(t *testing.T) {
 		{"one the comparer refuses", []string{"3.0.18-2.ph5", "3.5.7 -2.ph5"},
 			"0 3.0.18-2.ph5; 0 3.5.7 -2.ph5", false, false},
 		{"no dist tag", []string{"1.22.7-2", "1.24.1-1"}, "0 1.22.7-2; 1.23 1.24.1-1", true, true},
+		// A start has to sort below the fix it opens for. "3.6~rc1" sorts
+		// below "3.6", where the series above 3.5 opens.
+		{"a pre-release of the next series", []string{"3.5.7-2.ph5", "3.6~rc1-1.ph5"},
+			"0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5", false, false},
+		{"a pre-release of the next series, three fixes", []string{"3.5.7-2.ph5", "3.6~rc1-1.ph5", "4.1.0-1.ph5"},
+			"0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5; 0 4.1.0-1.ph5", false, false},
+		// A pre-release inside a version is above its series' start.
+		{"a pre-release written after the third number", []string{"3.5.7-2.ph5", "3.6.0~rc1-1.ph5"},
+			"0 3.5.7-2.ph5; 3.6 3.6.0~rc1-1.ph5", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ranges, lines, read := rangesFor(tc.in)
@@ -173,6 +194,10 @@ func TestRangesFor(t *testing.T) {
 					t.Fatalf("range %+v", r)
 				}
 				got = append(got, r.Events[0].Introduced+" "+r.Events[1].Fixed)
+				// Whatever the lines are, no range closes at or below its start.
+				if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) >= 0 {
+					t.Errorf("range [%s, %s) does not open below its fix", in, r.Events[1].Fixed)
+				}
 			}
 			if s := strings.Join(got, "; "); s != tc.want || lines != tc.lines || read != tc.read {
 				t.Errorf("%q lines %v read %v, want %q lines %v read %v", s, lines, read, tc.want, tc.lines, tc.read)

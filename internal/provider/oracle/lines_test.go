@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/version"
 )
 
 // lineFix is one definition of a build-line case: the packages it fixes at
@@ -313,6 +314,124 @@ func TestBuildLines_TheFallbackKeepsTheLine(t *testing.T) {
 	aff, ok := affectedFor(a, ol9, "qemu-kvm")
 	if !ok || !eventsEqual(aff.Ranges[0].Events, []advisory.Event{{Introduced: "18:0"}, {Fixed: "30:6.1.1-6.el9"}}) {
 		t.Errorf("%+v, want [18:0, 30:6.1.1-6.el9)", aff)
+	}
+}
+
+// A window opens at its line's floor when no train of the line is below it:
+// when it is the group's lowest train, or the train before it is of an epoch
+// under the floor. "The train before has another floor" was read as that, and
+// two epochs of the upper line can have different floors: one whose fixes
+// state no repository has none, and a lower line fixed at a second epoch
+// between them gives the two different ones. The higher fix then opened at
+// its floor, below the lower one, and a build that has the lower fix was
+// reported until it reached the higher epoch, where D144's train start had
+// left it clean (the final review, 2026-12-25).
+func TestBuildLines_AFloorOpensOnlyAboveTheLineBelow(t *testing.T) {
+	const lo, mid, hi = "17:9.0.0-10.el9", "30:7.2.0-15.el9", "31:8.2.0-5.el9"
+	const cve = "CVE-2026-5401"
+	type fix struct{ id, issued, cpe, evr, cve string }
+	for _, tc := range []struct {
+		name    string
+		fixes   []fix
+		midFrom string // where the fix at mid opens
+	}{
+		{"the middle epoch states no repository", []fix{
+			{"ELSA-2026-8401", "2022-07-04", appstream, lo, cve},
+			{"ELSA-2026-8402", "2022-09-01", "9::u3_security_validation", mid, cve},
+			{"ELSA-2026-8403", "2022-10-10", kvmUtils, hi, cve},
+			{"ELSA-2026-8404", "2022-11-22", appstream, "17:9.1.0-1.el9", "CVE-2026-5409"}}, "30:7.2.0"},
+		{"the two upper epochs have different floors", []fix{
+			{"ELSA-2026-8401", "2022-07-04", appstream, lo, cve},
+			{"ELSA-2026-8402", "2022-09-01", kvmUtils, mid, cve},
+			{"ELSA-2026-8405", "2022-09-20", appstream, "18:9.0.5-1.el9", "CVE-2026-5408"},
+			{"ELSA-2026-8403", "2022-10-10", kvmUtils, hi, cve},
+			{"ELSA-2026-8404", "2022-11-22", appstream, "17:9.1.0-1.el9", "CVE-2026-5409"}}, "19:0"},
+		// The control: one floor for both, and the line's lowest train opens
+		// there.
+		{"both upper epochs are of one floor", []fix{
+			{"ELSA-2026-8401", "2022-07-04", appstream, lo, cve},
+			{"ELSA-2026-8402", "2022-09-01", kvmUtils, mid, cve},
+			{"ELSA-2026-8403", "2022-10-10", kvmUtils, hi, cve},
+			{"ELSA-2026-8404", "2022-11-22", appstream, "17:9.1.0-1.el9", "CVE-2026-5409"}}, "18:0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := &ovalBuilder{}
+			var defs []string
+			for _, f := range tc.fixes {
+				defs = append(defs, strings.Replace(
+					definitionXML(f.id, "elsa", "qemu", []cveFixture{{f.cve, ""}}, "LOW", o.platformCriterion(9)+o.fixCriterion("qemu-kvm", f.evr)),
+					`</advisory>`, fmt.Sprintf(`<issued date=%q/><affected_cpe_list><cpe>cpe:/a:oracle:linux:%s</cpe></affected_cpe_list></advisory>`, f.issued, f.cpe), 1))
+			}
+			advs, _ := normalized(t, o.doc(defs...))
+			for id, want := range map[string][]advisory.Event{
+				"ELSA-2026-8401": {{Introduced: "0"}, {Fixed: lo}},
+				"ELSA-2026-8402": {{Introduced: tc.midFrom}, {Fixed: mid}},
+				// D144's train start, in every case: the train before it is
+				// of its own line.
+				"ELSA-2026-8403": {{Introduced: "31:8.2.0"}, {Fixed: hi}},
+			} {
+				a, _ := findAdvisory(advs, id)
+				aff, ok := affectedFor(a, ol9, "qemu-kvm")
+				if !ok || !eventsEqual(aff.Ranges[0].Events, want) {
+					t.Errorf("%s: %+v, want %+v", id, aff.Ranges, want)
+					continue
+				}
+				// A build at the middle fix, and one past it, hold that fix
+				// and are below the higher epoch: no entry of the CVE holds
+				// them.
+				for _, v := range []string{mid, "30:7.2.0-16.el9", "30:7.9.0-1.el9"} {
+					if hit, _, _, err := version.AffectsVersion(version.RPM{}, v, aff); err != nil || hit {
+						t.Errorf("%s holds %s (err %v), a build that has the fix at %s", id, v, err, mid)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The floor is the first epoch of the line, so a train AT the floor is of the
+// line: the train above it opens at its own start, not at the floor again.
+func TestBuildLines_ATrainAtTheFloorIsOfTheLine(t *testing.T) {
+	floor := map[int]int{18: 18, 30: 18}
+	group := map[string]bool{"17:7.0.0-13.el9": true, "18:1.0.0-2.el9": true, "30:6.1.1-4.el9": true}
+	for fix, want := range map[string]string{
+		"17:7.0.0-13.el9": "0",
+		"18:1.0.0-2.el9":  "18:0",
+		"30:6.1.1-4.el9":  "30:6.1.1",
+	} {
+		got := windowsFor(map[string]bool{fix: true}, group, floor)
+		if !eventsEqual(got, []advisory.Event{{Introduced: want}, {Fixed: fix}}) {
+			t.Errorf("%s: %+v, want a window opening at %s", fix, got, want)
+		}
+	}
+}
+
+// The build's line counts an entry that judges from its line's floor, once:
+// counted per architecture branch, one entry naming two architectures was two,
+// and an entry of the line that opens at its own train was one as well.
+func TestBuildLines_TheCountIsOfEntriesThatOpenAtTheirFloor(t *testing.T) {
+	o := &ovalBuilder{}
+	pub := func(issued, cpe, def string) string {
+		return strings.Replace(def, `</advisory>`, fmt.Sprintf(
+			`<issued date=%q/><affected_cpe_list><cpe>cpe:/a:oracle:linux:%s</cpe></affected_cpe_list></advisory>`, issued, cpe), 1)
+	}
+	const mid, hi = "30:7.2.0-15.el9", "31:8.2.0-5.el9"
+	arches := func(evr string) string {
+		return o.platformCriterion(9) + orBranches(
+			o.archCriterion("x86_64")+o.fixCriterion("qemu-kvm", evr), o.archCriterion("aarch64")+o.fixCriterion("qemu-kvm", evr))
+	}
+	advs, st := normalized(t, o.doc(
+		pub("2022-09-01", kvmUtils, definitionXML("ELSA-2026-8501", "elsa", "qemu", []cveFixture{{"CVE-2026-5501", ""}}, "LOW", arches(mid))),
+		pub("2022-10-10", kvmUtils, definitionXML("ELSA-2026-8502", "elsa", "qemu", []cveFixture{{"CVE-2026-5501", ""}}, "LOW", arches(hi))),
+		pub("2022-11-22", appstream, definitionXML("ELSA-2026-8503", "elsa", "qemu", []cveFixture{{"CVE-2026-5509", ""}}, "LOW", arches("17:9.1.0-1.el9")))))
+	for id, want := range map[string]string{"ELSA-2026-8501": "18:0", "ELSA-2026-8502": "31:8.2.0"} {
+		a, _ := findAdvisory(advs, id)
+		if len(a.Affected) != 1 || len(a.Affected[0].Arches) != 2 || a.Affected[0].Ranges[0].Events[0].Introduced != want {
+			t.Fatalf("%s: %+v, want one entry for both architectures opening at %s", id, a.Affected, want)
+		}
+	}
+	if st.LineFixes != 1 || st.LineNames != 1 {
+		t.Errorf("LineFixes %d, LineNames %d; want 1 and 1: one entry opens at its floor", st.LineFixes, st.LineNames)
 	}
 }
 

@@ -1102,6 +1102,14 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 
 	floors := lineFloors(defs)
 	lineNames := map[lineKey]bool{}
+	// One per entry normalize will emit: the architectures of one stream
+	// whose events are the same become one entry there (mergeArch).
+	type lineEntry struct {
+		def, major  int
+		pkg, stream string
+		events      string
+	}
+	lineEntries := map[lineEntry]bool{}
 	events := map[dropKey][]advisory.Event{}
 	for di, d := range defs {
 		for major, pkgs := range d.perMajor {
@@ -1134,12 +1142,17 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 						continue
 					}
 					events[dk] = got
-					for evr := range own {
-						if floor[epochOf(evr)] > 0 {
+					// Counted where the entry does judge from its line's floor,
+					// and once: an entry of the line that opens at its own
+					// train was counted, and one entry naming two
+					// architectures twice (the final review, 2026-12-25).
+					if opensAtFloor(got, floor) {
+						ms, _ := splitScope(stream)
+						if e := (lineEntry{di, major, pkg, ms, fmt.Sprint(got)}); !lineEntries[e] {
+							lineEntries[e] = true
 							st.LineFixes++
-							lineNames[lineKey{major: major, pkg: pkg}] = true
-							break
 						}
+						lineNames[lineKey{major: major, pkg: pkg}] = true
 					}
 				}
 			}
@@ -1279,7 +1292,14 @@ func windowsFor(own, group map[string]bool, floor map[int]int) []advisory.Event 
 		}
 		start := "0"
 		line := floor[epochOf(lowest[t])]
-		if line > 0 && (i == 0 || floor[epochOf(lowest[trains[i-1]])] != line) {
+		// The train before this one is of the line below when its epoch is
+		// under this line's floor. Asked as "has another floor", an epoch of
+		// this same line that has none (its fixes state no repository) or a
+		// higher one (the line below was fixed at a second epoch in between)
+		// was taken for the line below: the window opened at the floor,
+		// under that train's fix, and held builds that have it (the final
+		// review, 2026-12-25).
+		if line > 0 && (i == 0 || epochOf(lowest[trains[i-1]]) < line) {
 			// A bare "N:0" sorts below every build of epoch N.
 			start = strconv.Itoa(line) + ":0"
 		} else if i > 0 {
@@ -1291,6 +1311,18 @@ func windowsFor(own, group map[string]bool, floor map[int]int) []advisory.Event 
 		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: mine[at]})
 	}
 	return events
+}
+
+// opensAtFloor reports whether one of an entry's windows opens at the floor
+// of the line its fix is on: the windows are pairs of an introduced and a
+// fixed event, as windowsFor writes them.
+func opensAtFloor(events []advisory.Event, floor map[int]int) bool {
+	for i := 0; i+1 < len(events); i += 2 {
+		if f := floor[epochOf(events[i+1].Fixed)]; f > 0 && events[i].Introduced == strconv.Itoa(f)+":0" {
+			return true
+		}
+	}
+	return false
 }
 
 // inOrder is evrs in rpm's order, equal ones by their spelling, so that

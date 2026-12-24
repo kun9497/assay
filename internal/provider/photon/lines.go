@@ -95,10 +95,7 @@ func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
 	for _, v := range versions {
 		f, ok := readLineFix(v)
 		if _, err := (version.RPM{}).Compare(v, v); !ok || err != nil {
-			for _, v := range versions {
-				ranges = append(ranges, rangeOf("0", v))
-			}
-			return ranges, false, len(versions) == 1
+			return fromZero(versions), false, len(versions) == 1
 		}
 		fixes = append(fixes, f)
 	}
@@ -113,12 +110,32 @@ func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
 		var rs []advisory.Range
 		rs, start = seriesRanges(fixes[:n], start)
 		for _, r := range rs {
+			// A start has to sort below the fix it opens for, and rpm puts
+			// a pre-release below its release: "3.6~rc1-1" is below "3.6",
+			// where the series above 3.5 opens. Stored so, the range closed
+			// under its start and never again, every build from 3.6 on was
+			// reported with no fix, and an unfixed 3.6~rc0 was in no range
+			// (the final review, 2026-12-25). No line is read from such a
+			// key: every range opens at 0, as it did before lines were read.
+			if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) >= 0 {
+				return fromZero(versions), false, len(versions) == 1
+			}
 			lines = lines || r.Events[0].Introduced != "0"
 		}
 		ranges = append(ranges, rs...)
 		fixes = fixes[n:]
 	}
 	return ranges, lines, true
+}
+
+// fromZero is one range per stated fix, each opening at 0: what a key is
+// given when no line can be read from it.
+func fromZero(versions []string) []advisory.Range {
+	ranges := make([]advisory.Range, 0, len(versions))
+	for _, v := range versions {
+		ranges = append(ranges, rangeOf("0", v))
+	}
+	return ranges
 }
 
 // seriesRanges is the ranges of one series' fixes, in rpm's order, the first
