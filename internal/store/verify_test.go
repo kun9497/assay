@@ -68,7 +68,9 @@ func TestVerify_ReadsEveryBucket(t *testing.T) {
 		"index entry gone": func(tx *bolt.Tx) error { c := tx.Bucket(bucketAdvisories).Cursor(); c.First(); return c.Delete() },
 		"record changed":   func(tx *bolt.Tx) error { return tx.Bucket(bucketByID).Put([]byte("GHSA-00001"), []byte("{}")) },
 		"rating gone":      func(tx *bolt.Tx) error { c := tx.Bucket(bucketRatings).Cursor(); c.First(); return c.Delete() },
-		"enrichment added": func(tx *bolt.Tx) error { return tx.Bucket(bucketEnrichment).Put([]byte("k"), []byte("v")) },
+		// Empty, so its digest is that of no bucket at all.
+		"empty bucket gone": func(tx *bolt.Tx) error { return tx.DeleteBucket(bucketEnrichment) },
+		"enrichment added":  func(tx *bolt.Tx) error { return tx.Bucket(bucketEnrichment).Put([]byte("k"), []byte("v")) },
 		"key length shifts": func(tx *bolt.Tx) error {
 			b := tx.Bucket(bucketRatings)
 			c := b.Cursor()

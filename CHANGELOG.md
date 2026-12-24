@@ -338,6 +338,15 @@ All notable changes to this project are documented here. The format follows
   `var/lib/rpm` link to the relocated database, are not reported. No official image of the 25
   measured has two; the JSON schema does not change (D170 revised).
 
+- **`db verify` and `--verify-db` refuse a database whose index pages are damaged. Affects
+  every release that has them.** The check compared what a walk of the database reads with
+  the digests its build recorded, and a walk does not check the keys that route a lookup. With
+  one such key changed on disk the check passed and lookups came back empty: a scan with
+  `--verify-db` reported a vulnerable package clean. Both now also require that a lookup
+  reaches what the walk reads, by key and by prefix, and exit 2 with `vulnerability database
+  is damaged` when it does not. `db update`, `db push` and `db build --seed` use the same
+  check. It adds about 1.3 s to the 6.8 s the published database takes (D173 revised).
+
 - **A scan of an Ubuntu or RHEL kernel package no longer holds gigabytes of memory. Affects
   every release.** A lookup decoded each advisory whole, and one kernel CVE lists every kernel
   flavour of every release with its versions: one Ubuntu 24.04 kernel package cost 4.5 GiB,
