@@ -78,6 +78,9 @@ func TestPackedWithUPX(t *testing.T) {
 			packedELF(1, be, 52, carried{0x70000003, 216, 24, 8}, carried{0x70000000, 240, 24, 4}, gnuStack), true},
 		// The table ends at 288; the note is 99 bytes and l_info aligned.
 		{"a Go binary's note between (5)", packedELF(2, le, 100, carried{note, 288, 99, 4}, gnuStack), true},
+		// The layouts of go2rtc's Linux releases, packed with UPX 5.30.
+		{"go2rtc on amd64", packedELF(2, le, 100, carried{note, 288, 100, 4}, gnuStack), true},
+		{"go2rtc on mipsel", packedELF(1, le, 128, carried{0x70000003, 216, 24, 8}, carried{note, 240, 100, 4}, gnuStack), true},
 		{"a body aligned past 8 is padded to 8", packedELF(1, le, 36, carried{note, 152, 32, 64}), true},
 		{"a body of no alignment", packedELF(2, le, 4, carried{note, 232, 4, 0}), true},
 

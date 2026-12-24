@@ -385,4 +385,13 @@ func TestRun_APackedRuntimeIsStillNamed(t *testing.T) {
 	if want := []string{"Node.js @ opt/node/node", "Node.js @ usr/local/bin/node"}; !equalStrings(got, want) || len(doc.Unread) != 2 {
 		t.Errorf("runtimes = %v, unread = %+v; want %v and both\n%s", got, doc.Unread, want, stderr)
 	}
+
+	// A Go binary called node whose build info does not read is known to be
+	// Go, and is no interpreter.
+	old := oldFormat(t, bboltBinary(t))
+	doc, stderr, _ = scanAppScope(t, alpineLayer(), []probeLayerEntry{
+		{name: "usr/local/bin/node", body: old, mode: 0o755}, {name: "opt/node/node", body: old, mode: 0o755}})
+	if len(doc.InventoryScope.UnpackagedRuntimes) != 0 || len(doc.Unread) != 2 {
+		t.Errorf("Go binaries: runtimes = %+v, unread = %+v; want none and both\n%s", doc.InventoryScope.UnpackagedRuntimes, doc.Unread, stderr)
+	}
 }

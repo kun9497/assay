@@ -259,7 +259,8 @@ func writableSegments(s *streamReader) (segs []segment, passedUnseen, packed, ok
 // loads (PT_NOTE, which every Go binary has, and two of MIPS's) in between:
 // in table order, each padded to its alignment or 8, whichever is less, and
 // the last to 4 (generateElfHdr in UPX's src/p_lx_elf.cpp). The bodies must sit
-// exactly there for the offset to be UPX's.
+// exactly there for the offset to be UPX's. Right after the table alone, a
+// Go binary packed by UPX 5 would be missed (go2rtc's releases are).
 //
 // Not told by this: a file whose l_info was altered to hide it, another
 // packer, and a shared library, whose l_info UPX puts at the start of its
