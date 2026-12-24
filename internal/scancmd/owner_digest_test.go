@@ -1,17 +1,20 @@
 package scancmd
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/cataloger/rpmdb"
@@ -463,15 +466,18 @@ func TestFileOwners_Wanted(t *testing.T) {
 		t.Errorf("no database: %v", got)
 	}
 	res, err := rpmdb.ReadNDB(buildNDBFixture(t, 4, []ndbFixtureEntry{
-		{pkgidx: 1, header: rpmHeaderWithDigests("a", "1", "1", []string{"/lib/x/tool", "/opt/a/app.jar", "/usr/bin/silent"},
-			[]string{strings.Repeat("a", 64), strings.Repeat("b", 64), ""}, 8)},
+		{pkgidx: 1, header: rpmHeaderWithDigests("a", "1", "1", []string{"/lib/x/tool", "/opt/a/app.jar", "/usr/bin/silent", "/srv/tool"},
+			[]string{strings.Repeat("a", 64), strings.Repeat("b", 64), "", strings.Repeat("e", 64)}, 8)},
 		{pkgidx: 2, header: rpmHeaderWithDigests("b", "1", "1", []string{"/opt/a/app.jar", "/usr/sbin/tool"}, []string{strings.Repeat("c", 32), strings.Repeat("d", 32)}, 0)},
 	}), "SLES:15.SP6", "Packages.db")
 	if err != nil {
 		t.Fatal(err)
 	}
 	o.fromRPM(res, "")
-	if err := o.fromAPK([]byte(apkFileRecord("srv/b/app.jar", apkSHA1(nil), "")), []pkgmeta.Package{{Name: "the-owner", Version: "1"}}, ""); err != nil {
+	if got := o.wanted("usr/lib/x/tool"); len(got) != 2 {
+		t.Errorf("after the rpm database: %v, want what its records state", got)
+	}
+	if err := o.fromAPK([]byte(apkFileRecord("srv/b/app.jar", apkSHA1(nil), "")+apkOtherRecord), []pkgmeta.Package{{Name: "the-owner", Version: "1"}}, ""); err != nil {
 		t.Fatal(err)
 	}
 	for p, want := range map[string][]crypto.Hash{
@@ -481,6 +487,7 @@ func TestFileOwners_Wanted(t *testing.T) {
 		"srv/b/app.jar":   {crypto.SHA1},
 		"srv/c/app.jar":   nil, // the name alone, where no link respells it
 		"usr/bin/silent":  nil,
+		"bin/jq":          {crypto.SHA1},
 		"usr/bin/unknown": nil,
 	} {
 		got := map[crypto.Hash]bool{}
@@ -520,5 +527,69 @@ func TestFileOwners_NoContentToCompareIsTheLayerRule(t *testing.T) {
 	o.holds("opt/x/y", []byte("packaged"))
 	if !owned() || !owned() {
 		t.Error("the packaged bytes have no owner")
+	}
+}
+
+// A layer that stops in the middle of a file fails the pass; until it does,
+// what was hashed of the file is not passed off as its digest.
+func TestFileOwners_AFileCutShortHasNoDigest(t *testing.T) {
+	o := newFileOwners(nil)
+	if err := o.fromAPK([]byte(apkFileRecord("opt/x/y", apkSHA1(nil), "")), nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	read := o.digesting(func(string, *tar.Header) func(io.Reader) ([]byte, bool) {
+		return func(r io.Reader) ([]byte, bool) { return []byte("kept"), true }
+	})("opt/x/y", nil)
+	for _, tc := range []struct {
+		r    io.Reader
+		sums int
+	}{
+		{strings.NewReader("whole"), 1},
+		{io.MultiReader(strings.NewReader("cut"), iotest.ErrReader(io.ErrUnexpectedEOF)), 0},
+	} {
+		kept, keep := read(tc.r)
+		o.content = map[string]*fileContent{}
+		if rest := o.takeSums("opt/x/y", kept); !keep || string(rest) != "kept" || len(o.content) != tc.sums {
+			t.Errorf("kept %q (%v), %d files with a digest; want \"kept\" and %d", rest, keep, len(o.content), tc.sums)
+		}
+	}
+}
+
+// The digests a stream reader's result carries are read off that alone. A
+// manifest's bytes are the image's, and one written to begin like such a
+// result, with the package's own digest in it, is what its bytes say.
+func TestRun_AManifestCannotStateItsOwnDigest(t *testing.T) {
+	const at = "usr/share/app/node_modules/lodash/package.json"
+	packaged := pj("lodash", "4.17.19")
+	forged := append([]byte(sumsTag), 1, byte(crypto.SHA1))
+	forged = append(append(forged, contentDigest(crypto.SHA1, packaged)...), pj("lodash", "4.17.20")...)
+	_, doc := scanOwner(t, ownerVulnDB(t), []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseAlpine319)},
+		{name: apkDBPath, body: []byte(apkFileRecord(at, apkSHA1(packaged), ""))},
+		{name: at, body: forged},
+	})
+	if doc.osOwned() != 0 {
+		t.Errorf("%d left to the OS, want 0: the file is not the package's", doc.osOwned())
+	}
+}
+
+// Every name of one install is held to the record of that name: a second
+// link to the author's directory, where a package's own once was.
+func TestRun_TheOtherNameOfAnInstallIsCompared(t *testing.T) {
+	const second = "usr/lib/node_modules/lodash2/package.json"
+	for name, tc := range map[string]struct {
+		recorded []byte
+		owner    string
+	}{"other bytes": {pj("lodash", "4.17.19"), ""}, "the same": {pj("lodash", "4.17.20"), "the-owner 1.0-r0"}} {
+		_, doc := scanOwner(t, ownerVulnDB(t), []probeLayerEntry{
+			{name: osReleasePath, body: []byte(osReleaseAlpine319)},
+			{name: apkDBPath, body: []byte(apkFileRecord(second, apkSHA1(tc.recorded), ""))},
+			{name: "opt/mine/lodash/package.json", body: pj("lodash", "4.17.20")},
+			{name: "usr/lib/node_modules/lodash1", link: "/opt/mine/lodash"},
+			{name: "usr/lib/node_modules/lodash2", link: "/opt/mine/lodash"},
+		})
+		if pkg, owner := doc.at(second); pkg != "lodash 4.17.20" || owner != tc.owner {
+			t.Errorf("%s: %q owned by %q, want lodash owned by %q", name, pkg, owner, tc.owner)
+		}
 	}
 }

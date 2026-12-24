@@ -488,6 +488,9 @@ func (o *fileOwners) contradicted(p string, stated filedigest.Digest) bool {
 		if c.sums == nil {
 			c.sums = map[crypto.Hash]string{}
 		}
+		// Kept for the next lookup of the path: a binary is asked about up
+		// to three times. It changes no answer, so a mutation dropping it
+		// survives.
 		c.sums[stated.Hash] = sum
 	}
 	return !stated.Is(sum)
