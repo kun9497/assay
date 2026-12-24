@@ -1090,7 +1090,9 @@ exited 0 while 24 findings went unmentioned.
       source 605 → 33,146 of 33,898
 - [x] Oracle Linux: a non-kernel package two ELSAs fix for one CVE is held to its own train's
       lowest fix instead of being dropped (D144, audit A2) — live archive: 9,090 groups
-      windowed, records 9,893 → 10,518; the kernel family keeps D74's drop
+      windowed, records 9,893 → 10,518; the kernel family keeps D74's drop; a KVM-stack fix
+      opens at its own epoch line, read from issue dates and repositories (revised
+      2026-12-24)
 - [x] The differential's floors hold az2023 and wolfi and read the incompleteness counters
       (D145, audit A8/A17) — their zero `minAgree` / `minFindings` re-seeded at 85% of the
       2026-10-26 capture, cut where a floor tracks grype's or trivy's own feed so every
@@ -1373,7 +1375,9 @@ exited 0 while 24 findings went unmentioned.
       package carries (10.74% of the corpus); a third apk db path (`var/lib`) en route
 - [x] Photon OS (D96) — a new flat-JSON provider with the D90 collision avoided by
       construction (one advisory per CVE across three majors), Fixed-wins and BDSA-drop
-      policies measured and counted; first differential at perfect parity (22/22, 7/7)
+      policies measured and counted; first differential at perfect parity (22/22, 7/7); a
+      key with more than one fix opens each where its own build line starts (revised
+      2026-12-24)
 - [x] Arch Linux (D97) — a release-less `Arch:rolling` key, a new pacman cataloger with
       `%BASE%` as the D8 source, and a `Pacman{}` comparer that a test forbids from ever
       being aliased onto rpm (the tensorflow `2.4.0rc4` false negative, measured)

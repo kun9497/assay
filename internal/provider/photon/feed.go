@@ -312,18 +312,16 @@ type affectedKey struct {
 //
 // A (CVE, package) pair carrying more than one distinct Fixed res_ver
 // (processMajor's MultiFixedVersionKeys, 14,939 measured) becomes MULTIPLE
-// Range entries on one Affected, each {introduced:"0", fixed:v} -- the exact
-// shape redhat.convert's own fixed[k] loop uses for a package fixed at
-// different EVRs on different point releases sharing one ecosystem key.
+// Range entries on one Affected, one per stated fix -- the shape
+// redhat.convert's own fixed[k] loop uses for a package fixed at different
+// EVRs on different point releases sharing one ecosystem key.
 // version.AffectsVersion evaluates a package's Ranges with OR semantics (any
-// range that reports a hit wins), and every range here starts at
-// introduced="0", so this is equivalent to comparing against the single
-// HIGHEST fixed version without this package ever needing to run a
-// comparison itself -- multiple ranges were chosen over pre-computing a max
-// specifically so ingestion stays comparer-free, matching every other
-// provider in this project (D9's per-ecosystem Comparer lives in
-// internal/version, never inside a provider).
-func buildAdvisories(byMajor []majorResult, majorEco []string) []advisory.Advisory {
+// range that reports a hit wins). Every range used to start at "0", which
+// made the single HIGHEST fix the only one that decided; since the review of
+// 3c259232 each opens where its own build line does (rangesFor), which is
+// also why ingestion now orders the fixes with the RPM comparer, as Oracle's
+// provider does.
+func buildAdvisories(byMajor []majorResult, majorEco []string, st *stats) []advisory.Advisory {
 	merged := map[string]map[affectedKey]map[string]bool{} // cve -> affectedKey -> fixed version set
 	cveOrder := make([]string, 0, 16384)
 	seenCVE := map[string]bool{}
@@ -374,13 +372,12 @@ func buildAdvisories(byMajor []majorResult, majorEco []string) []advisory.Adviso
 
 		affected := make([]advisory.Affected, 0, len(keys))
 		for _, k := range keys {
-			versions := sortedStrings(byAff[k])
-			ranges := make([]advisory.Range, 0, len(versions))
-			for _, v := range versions {
-				ranges = append(ranges, advisory.Range{
-					Type:   advisory.RangeEcosystem,
-					Events: []advisory.Event{{Introduced: "0"}, {Fixed: v}},
-				})
+			ranges, lines, read := rangesFor(sortedStrings(byAff[k]))
+			switch {
+			case lines:
+				st.LineKeys++
+			case !read:
+				st.UnreadLineKeys++
 			}
 			affected = append(affected, advisory.Affected{
 				Ecosystem: k.Ecosystem,
@@ -461,6 +458,11 @@ type stats struct {
 	NotAffectedRows       int
 	FixedWinsConflicts    int
 	MultiFixedVersionKeys int
+	// LineKeys is the (cve, pkg, major) keys whose fixes are held to more
+	// than one build line (rangesFor); UnreadLineKeys the ones with several
+	// fixes and a version no line can be read from, left to the highest.
+	LineKeys       int
+	UnreadLineKeys int
 	// UntaggedFixed is the Fixed rows checkDistTags could not hold to a
 	// major because their res_ver ends in no ".phN" (4 measured).
 	UntaggedFixed int
@@ -474,9 +476,11 @@ func (s stats) String() string {
 			"%d with a garbled/sentinel id, %d with no package name, %d Fixed rows with no usable res_ver; "+
 			"%d row(s) carried a status other than Fixed/Not Affected; "+
 			"%d (cve,pkg,major) key(s) carried both Fixed and Not-Affected rows (Fixed won); "+
-			"%d key(s) carried more than one distinct fixed version; "+
+			"%d key(s) carried more than one distinct fixed version, "+
+			"%d of them held to each fix's own build line, %d with a version no line could be read from; "+
 			"%d Fixed row(s) carried no .phN dist tag, so their file's major could not be checked against them",
 		s.Records, s.Advisories, s.FixedRows, s.NotAffectedRows,
 		s.BDSADropped, s.SentinelDropped, s.SkippedNoPackage, s.SkippedUnusableFixed,
-		s.UnrecognizedStatus, s.FixedWinsConflicts, s.MultiFixedVersionKeys, s.UntaggedFixed)
+		s.UnrecognizedStatus, s.FixedWinsConflicts, s.MultiFixedVersionKeys,
+		s.LineKeys, s.UnreadLineKeys, s.UntaggedFixed)
 }
