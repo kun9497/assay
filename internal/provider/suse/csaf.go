@@ -197,7 +197,13 @@ var (
 	// project's SLES key promises to describe. See collectPlatforms and
 	// convert's mainline-wins pass for what happens when a document
 	// carries BOTH a bare/module entry and this one for the same package.
-	ltssSP = regexp.MustCompile(`^SUSE Linux Enterprise Server (\d+)(?: SP(\d+))?-LTSS$`)
+	//
+	// SUSE also writes a space for the hyphen, on SLES 11 alone: "SUSE Linux
+	// Enterprise Server 11 SP4 LTSS". Refused until 2026-12-24, that name was
+	// all that 3,568 (document, package) pairs of the archive had to store on
+	// SLES 11 SP4, and every one read as clean. The $ keeps "11 SP4 LTSS
+	// EXTREME CORE" out, as it does the Teradata names.
+	ltssSP = regexp.MustCompile(`^SUSE Linux Enterprise Server (\d+)(?: SP(\d+))?[- ]LTSS$`)
 )
 
 // purlNamespace is the namespace every product_version leaf's rpm purl
@@ -741,6 +747,13 @@ type stats struct {
 	// product, usually) that the replacement dropped, as D128 counts its
 	// own.
 	LTSSFixReplacedWithReason int
+	// LTSSAffectedBesideHyphenFix counts known_affected ids under the LTSS
+	// name written with a space, for a package the same document gives a fix
+	// under the name written with a hyphen. Not stored: see convert.
+	LTSSAffectedBesideHyphenFix int
+	// LTSSAffectedBesideHyphenNotAffected counts the same ids for a package
+	// the hyphenated name calls known_not_affected. Not stored either.
+	LTSSAffectedBesideHyphenNotAffected int
 
 	// MirroredToLeap and SkippedLeapNativeWins are D108's mirror pass firing.
 	// MirroredToLeap counts affected entries emitted onto an openSUSE Leap key
@@ -980,6 +993,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		key     productKey
 		version string
 		isFixed bool
+		// spaced marks a known_affected id under "SP4 LTSS" where "SP4-LTSS"
+		// is the usual name (ltssSP).
+		spaced bool
 	}
 
 	var sev []advisory.Severity
@@ -993,6 +1009,29 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		// for the SAME key turns up anywhere else in this vulnerability's
 		// arrays -- knowable only once both loops below finish.
 		var pendingLTSS []ltssEntry
+		// hyphenFixed marks the keys the hyphenated LTSS name gives a build
+		// for in this vulnerability.
+		hyphenFixed := map[productKey]bool{}
+		// hyphenNotAffected marks the keys the hyphenated LTSS name calls
+		// known_not_affected in this vulnerability.
+		hyphenNotAffected := map[productKey]bool{}
+		for _, id := range v.ProductStatus.KnownNotAffected {
+			// Not counted on refusal, for the remediation loop's reason
+			// below: nothing from this bucket is ever stored, so an id that
+			// does not resolve is not a discard. Two readers: the mirror
+			// pass looks a Leap key up (D125), and the LTSS pass below looks
+			// up what the hyphenated LTSS name says. An SLE not-affected
+			// entry under any other name has no consumer here.
+			plat, _, _ := strings.Cut(id, ":")
+			k, _, why := resolveProduct(id, true, folded, declared, packages, st)
+			switch {
+			case why != skipNone:
+			case strings.HasPrefix(k.eco, "openSUSE Leap:"):
+				leapNotAffected[k] = true
+			case isLTSSOrigin(plat) && !strings.HasSuffix(plat, " LTSS"):
+				hyphenNotAffected[k] = true
+			}
+		}
 		for _, id := range v.ProductStatus.Recommended {
 			plat, comp, _ := strings.Cut(id, ":")
 			k, version, why := resolveProduct(id, false, folded, declared, packages, st)
@@ -1014,7 +1053,10 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				splitBuild[k][version] = true
 			}
 			if isLTSSOrigin(plat) {
-				pendingLTSS = append(pendingLTSS, ltssEntry{k, version, true})
+				pendingLTSS = append(pendingLTSS, ltssEntry{key: k, version: version, isFixed: true})
+				if !strings.HasSuffix(plat, " LTSS") {
+					hyphenFixed[k] = true
+				}
 				continue
 			}
 			store(k, version, true)
@@ -1030,7 +1072,7 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				continue
 			}
 			if isLTSSOrigin(plat) {
-				pendingLTSS = append(pendingLTSS, ltssEntry{k, version, false})
+				pendingLTSS = append(pendingLTSS, ltssEntry{key: k, version: version, spaced: strings.HasSuffix(plat, " LTSS")})
 				continue
 			}
 			store(k, version, false)
@@ -1060,23 +1102,28 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				st.SkippedLTSSShadowedByMainline++
 				continue
 			}
-			store(p.key, p.version, p.isFixed)
-		}
-
-		for _, id := range v.ProductStatus.KnownNotAffected {
-			// Not counted on refusal, for the remediation loop's reason
-			// below: nothing from this bucket is ever stored, so an id that
-			// does not resolve is not a discard. Only a Leap key matters --
-			// an SLE not-affected entry has no consumer here, and a Leap one
-			// is read only by the mirror pass. The Leap guard is intent, not
-			// behaviour: dropping it is an equivalent mutation (verified
-			// 2026-10-21), because the mirror pass looks up Leap keys only
-			// and an SLE key in this map is never read.
-			k, _, why := resolveProduct(id, true, folded, declared, packages, st)
-			if why != skipNone || !strings.HasPrefix(k.eco, "openSUSE Leap:") {
+			// One product under two names, and the document says "affected"
+			// under one and "fixed" under the other: curl on SLES 11 SP4 for
+			// CVE-2021-22898, and 66 pairs like it. Stored together they would
+			// report the released build as affected at every version, so the
+			// fix stands, as it did while the spaced name was not read. An
+			// LTSS product listed as affected beside its own fix under ONE
+			// name still keeps both (5 entries on SLES 12 SP5).
+			if p.spaced && hyphenFixed[p.key] {
+				st.LTSSAffectedBesideHyphenFix++
 				continue
 			}
-			leapNotAffected[k] = true
+			// The same two names, and "not affected" under the hyphenated
+			// one: openssl on SLES 11 SP4 for CVE-2013-4353, where the
+			// release itself is called not affected as well, and 60 pairs
+			// like it. Stored, each would report the package as affected at
+			// every version with no fix, which no release before the spaced
+			// name was read ever said.
+			if p.spaced && hyphenNotAffected[p.key] {
+				st.LTSSAffectedBesideHyphenNotAffected++
+				continue
+			}
+			store(p.key, p.version, p.isFixed)
 		}
 
 		for _, r := range v.Remediations {

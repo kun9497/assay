@@ -278,9 +278,15 @@ func databaseOf(id string) string {
 // siblings and a record's own GHSA twin all describe the SAME advisory, not
 // a different one the way a GHSA record's own `related` can (the hazard
 // distroAuthored's scope exists to avoid in the first place).
+//
+// "RXSA" is Rocky's own errata for its cloud kernel, titled as an RLSA is.
+// Left out, 9 of its 28 records -- the ones with no CVSS vector -- were
+// stored unrated, although their titles state a severity word and the RLSA of
+// the same number was rated by it. The word is all the namespace switches on
+// today: none of the 28 states a `related` field (2026-12-24).
 func distroAuthored(database string) bool {
 	switch database {
-	case "ALPINE", "DEBIAN", "UBUNTU", "RLSA", "ALSA", "ALBA", "ALEA", "CGA":
+	case "ALPINE", "DEBIAN", "UBUNTU", "RLSA", "RXSA", "ALSA", "ALBA", "ALEA", "CGA":
 		return true
 	default:
 		return false
@@ -589,6 +595,36 @@ var moduleStreamSeverityPrefix = regexp.MustCompile(`^(?:Critical|Important|Mode
 // and the matcher passes over another stream's entry in silence.
 var moduleStreamTokenRe = regexp.MustCompile(`([A-Za-z0-9][\w-]*):([A-Za-z0-9][\w.]*)`)
 
+// rockyRebrandedStreamRe finds the stream Rocky's rebranding rewrote:
+// "go-toolset:rhel8" became "go-toolset:Rocky Linux8" in the titles of
+// RLSA-2023:3083 and RLSA-2023:3319, while the packages keep the label
+// go-toolset:rhel8, as AlmaLinux's twin of the first says.
+var rockyRebrandedStreamRe = regexp.MustCompile(`:Rocky Linux(\d)`)
+
+// moduleStreamEndRe matches what may follow a token whose stream is whole:
+// the end of the title, a comma or slash ("httpd:2.4/mod_http2"), or one of
+// the words a title goes on with. The token pattern stops at a character it
+// does not know, so on the rebranded titles above it read
+// "go-toolset:Rocky", a stream no package has, and the matcher passed over
+// the entries in silence. The words are a closed list because the two ways
+// of being wrong are not alike: a word missing here leaves a record without
+// a stream, which is reported as not evaluated, and a word too many brings
+// the silence back. The six are all that follow a token in the titles of the
+// 1,646 records with a module build in the two archives, AlmaLinux's bug-fix
+// and enhancement advisories, which are not stored, among them (2026-12-24).
+var moduleStreamEndRe = regexp.MustCompile(`^(?:\s*$|[,/]|\s+(?:and|bug|enhancement|metadata|security|update)\b)`)
+
+// streamCutShort reports whether any token in title is followed by something
+// that may be the rest of its stream's name.
+func streamCutShort(title string) bool {
+	for _, loc := range moduleStreamTokenRe.FindAllStringIndex(title, -1) {
+		if !moduleStreamEndRe.MatchString(title[loc[1]:]) {
+			return true
+		}
+	}
+	return false
+}
+
 // moduleStreamTokens extracts every distinct "name:stream" token from a
 // Rocky/AlmaLinux summary, in first-seen order. Zero tokens (no colon left
 // once the severity prefix is stripped, e.g. "go-toolset security update")
@@ -664,8 +700,13 @@ func rockyOrAlmaEcosystem(ecosystem string) bool {
 // stream-blind module bound: "python39:3.9 and python39-devel:3.9" names two
 // modules and OSV cannot say which component belongs to which, and three
 // real advisories name two streams of ONE module (idm:DL1 + idm:client) that
-// cannot be split at all. Ordinary, non-module entries in the same record --
-// Rocky/Alma or otherwise -- are never touched.
+// cannot be split at all. So does one token whose stream may go on past where
+// the reading stopped (streamCutShort). Ordinary, non-module entries in the
+// same record -- Rocky/Alma or otherwise -- are never touched.
+//
+// The title is read as its author wrote it before two rewrites: a leading
+// "ALSA-2022:5468:", the record's own id and shaped like a token, is not
+// part of it, and on a Rocky record a rebranded stream is turned back.
 func attachModuleStreams(out *advisory.Advisory, summary string, st *stats) {
 	var moduleEntries []int
 	for i, aff := range out.Affected {
@@ -676,8 +717,18 @@ func attachModuleStreams(out *advisory.Advisory, summary string, st *stats) {
 	if len(moduleEntries) == 0 {
 		return
 	}
-	switch tokens := moduleStreamTokens(summary); len(tokens) {
+	title := strings.TrimPrefix(summary, out.ID+":")
+	if familyMatches(out.Affected[moduleEntries[0]].Ecosystem, "Rocky Linux") {
+		title = rockyRebrandedStreamRe.ReplaceAllString(title, ":rhel${1}")
+	}
+	switch tokens := moduleStreamTokens(title); len(tokens) {
 	case 1:
+		if streamCutShort(title) {
+			if st != nil {
+				st.ModuleRecordsCutShort++
+			}
+			return
+		}
 		for _, i := range moduleEntries {
 			out.Affected[i].ModuleStream = tokens[0]
 		}
@@ -705,6 +756,7 @@ type stats struct {
 	ModuleEntriesStreamed   int // module-tagged Rocky/AlmaLinux entries that got a summary-derived ModuleStream (D82)
 	ModuleRecordsZeroToken  int // qualifying records whose summary yielded no stream token
 	ModuleRecordsMultiToken int // qualifying records whose summary yielded 2+ distinct stream tokens
+	ModuleRecordsCutShort   int // qualifying records whose one token may not be the whole stream (streamCutShort)
 
 	// D85: the Ubuntu CVE tracker's own counts. The first three are set once,
 	// while parseUbuntuTracker walks active/+retired/ (before any archive is
@@ -859,10 +911,11 @@ func (s stats) withdrawnSummary() string {
 func (s stats) String() string {
 	return fmt.Sprintf(
 		"module streams (D82): %d module-tagged Rocky/AlmaLinux entr(y/ies) streamed from summary prose, "+
-			"%d record(s) left stream-less for no token, %d record(s) left stream-less for 2+ tokens; "+
+			"%d record(s) left stream-less for no token, %d record(s) left stream-less for 2+ tokens, "+
+			"%d record(s) left stream-less for a token that may be cut short; "+
 			"ubuntu fix state (D85): %d range(s) stamped wont-fix, %d range(s) stamped not-fixed; "+
 			"echo not-affected sentinel (D92): %d range(s) dropped for fixed:\"1\"; "+
 			"withdrawn (D16) by affected ecosystem: %s",
-		s.ModuleEntriesStreamed, s.ModuleRecordsZeroToken, s.ModuleRecordsMultiToken,
+		s.ModuleEntriesStreamed, s.ModuleRecordsZeroToken, s.ModuleRecordsMultiToken, s.ModuleRecordsCutShort,
 		s.UbuntuStampedWontFix, s.UbuntuStampedNotFixed, s.EchoNotAffectedSentinel, s.withdrawnSummary())
 }
