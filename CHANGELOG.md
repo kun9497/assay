@@ -51,6 +51,15 @@ All notable changes to this project are documented here. The format follows
     these as `unknown` (`none` in the table) and `--fail-on` counts them.
   - In SARIF the result keeps its level; `--explain` marks the rating that says it.
 
+- **An image that holds an executable packed with UPX is reported as not fully read.** A
+  packed executable hides what it was built from, and was passed over as a file that is no Go
+  binary. It is now listed in `unread[]`, the Go record of `inventoryScope` is `partial`, and
+  `--fail-on-incomplete` exits 2 for such an image where it exited 0. This holds for a packed
+  program that is not written in Go as well, since the two cannot be told apart. A packed
+  executable an OS package owns outside the bin directories is left to the OS inventory, and
+  D180 lists what the check does not detect. Nothing changes for an image without one, and
+  the JSON schema does not change (D180 revised).
+
 - **An image scan reads the Maven packages inside Java archives (D193). Java images gain
   findings and not-evaluated counts; `--fail-on` can newly exit 1 and `--fail-on-incomplete`
   2. JSON `schemaVersion` 37.** Until now an image's jars were counted and not read.
@@ -353,6 +362,31 @@ All notable changes to this project are documented here. The format follows
   five passed 9 GiB. A lookup now decodes the entries of the package it was asked for: 0.37 GiB
   and 1.75 GiB, and faster (11.7 s to 7.1 s for one). Findings, exit codes and the database
   are unchanged (D67 revised).
+
+- **npm packages installed by Yarn 4's pnpm linker are read. No release is affected: reading
+  npm packages anywhere in an image (D180) is not released yet.** With `nodeLinker: pnpm` Yarn
+  keeps each package at
+  `node_modules/.store/<key>/package/` and links `node_modules/<name>` to it. No manifest of
+  that shape was read and no link outside the global npm roots is followed, so an
+  application installed this way had none of its dependencies scanned, and the report said
+  npm packages were read: lodash 4.17.4 gave no finding where the ordinary layout gives
+  nine. A manifest in Yarn's store is now a package, located at its store path (D180
+  revised).
+
+- **A Yarn Plug'n'Play loader named `.pnp.js` is reported. No release is affected: loaders
+  are named since D180, which is not released yet.** The scan cannot read a
+  Plug'n'Play install and says so, but knew the loader by the name `.pnp.cjs` alone. Yarn 1
+  with `--pnp` and early Yarn 2 write `.pnp.js`. Both are listed in the npm record's
+  `unreadable` and named in the note; no counter or exit code changes (D180 revised).
+
+- **A Go binary packed with UPX is no longer passed over in silence. Affects v0.16.0 and
+  later for a binary directly in a bin directory.** Its build info cannot
+  be read, and it was dropped as a file that is no Go binary, with the Go record `none` and
+  exit 0 under `--fail-on-incomplete`. It is listed in `unread[]` with the reason. An image
+  with no package database and nothing else to read is still refused with exit 2, as before,
+  and the error now names the executable; `assay scan file:<binary>` says it is packed where
+  it said "not a Go executable". See
+  "Changed" above for what that means for the exit code (D180 revised).
 
 - **An SBOM package placed under a distribution that uses another package format is reported
   not evaluated, where it had been judged clean or by the wrong records (D198). Affects v0.21.2

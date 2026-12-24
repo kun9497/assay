@@ -285,7 +285,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		case !l.Hard:
 		case presenceOnly(name):
 			// A hardlinked archive or loader is counted like any other.
-			if path.Base(name) == pnpLoader {
+			if isPnpLoader(name) {
 				plugAndPlay = append(plugAndPlay, name)
 			} else {
 				javaArchives++
@@ -615,7 +615,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				// stage 2): said, never passed over as "not a Go binary".
 				goFound = true
 				unreadGo++
-				noteUnreadGo(img, b.path, string(b.file.Data[len(goUnreadTag):]))
+				why := string(b.file.Data[len(goUnreadTag):])
+				noteUnreadGo(img, b.path, why)
+				if why == gobinary.ErrPacked.Error() {
+					noteRuntime(b.path, b.file.DiffID, "")
+				}
 				continue
 			}
 			vers, mod, _ := strings.Cut(string(b.file.Data[len(goInfoTag):]), "\x00")
@@ -643,6 +647,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// and a scan that read none of its modules was a clean one.
 			unreadGo++ // the Go record reads partial from this alone
 			noteUnreadGo(img, b.path, errors.Unwrap(err).Error())
+			if errors.Is(err, gobinary.ErrPacked) {
+				// Packed, it is not known to be a Go binary, and an
+				// interpreter D191 names is still one. The version it
+				// states is compressed with the rest.
+				noteRuntime(b.path, b.file.DiffID, "")
+			}
 			continue
 		}
 		if err != nil {
@@ -797,8 +807,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	return pkgs, stats, scope, runtimeRecords(runtimes), nil
 }
 
-// noteUnreadGo lists a Go binary whose build info could not be read. why is
-// the reader's own reason, without the path the entry already carries.
+// noteUnreadGo lists a Go binary whose build info could not be read, or an
+// executable packed so that nobody can tell whether it is one. why is the
+// reader's own reason, without the path the entry already carries.
 func noteUnreadGo(img *source.Image, p, why string) {
 	img.NoteUnresolved(p, "executable whose Go build info could not be read: "+why)
 }
@@ -928,10 +939,12 @@ func wideCandidate(name string, h *tar.Header) bool {
 	return false
 }
 
-// pnpLoader is the file a Yarn Plug'n'Play install has where others have
-// node_modules: its packages are zip files in .yarn/cache, and nothing
-// here reads them.
-const pnpLoader = ".pnp.cjs"
+// pnpLoaders are the names of the file a Yarn Plug'n'Play install has where
+// others have node_modules: its packages are zip files in a cache, and
+// nothing here reads them. Yarn 2 and later write .pnp.cjs; Yarn 1 writes
+// .pnp.js (PNP_FILENAME in its src/constants.js), and so did Yarn 2 before
+// it took the other name (Yarn's CHANGELOG).
+var pnpLoaders = map[string]bool{".pnp.cjs": true, ".pnp.js": true}
 
 // javaArchiveHere says whether the entry is taken as a Java archive: any
 // file with an archive's name, whatever its mode, its size or the directory
@@ -952,12 +965,12 @@ func javaArchiveHere(name string) bool {
 // Plug'n'Play loader, reported for being there, and a Java archive, by any
 // of the suffixes one goes by. Since D193 the archive is read, as a stream.
 func presenceOnly(name string) bool {
-	return path.Base(name) == pnpLoader || source.IsJavaArchiveName(name)
+	return isPnpLoader(name) || source.IsJavaArchiveName(name)
 }
 
 // isPnpLoader is the pass's name-only rule: the one thing still reported
 // for its presence and never read.
-func isPnpLoader(name string) bool { return path.Base(name) == pnpLoader }
+func isPnpLoader(name string) bool { return pnpLoaders[path.Base(name)] }
 
 // jarTag marks what probeDigest kept of a Java archive: the stream reader's
 // result, as JSON.
@@ -1109,7 +1122,7 @@ func goStreamRead(name string, r io.Reader) ([]byte, bool) {
 	switch {
 	case err == nil:
 		return []byte(goInfoTag + vers + "\x00" + mod), true
-	case errors.Is(err, gobinary.ErrNotStreamable):
+	case errors.Is(err, gobinary.ErrNotStreamable), errors.Is(err, gobinary.ErrPacked):
 		return []byte(goUnreadTag + err.Error()), true
 	}
 	if scan != nil {

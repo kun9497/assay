@@ -2450,10 +2450,13 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 		// while both peers scan them. The refusal stands when the probes
 		// find nothing either (below), so an empty inventory is still never
 		// a clean result.
+		// What was not resolved is added where the refusal is made, below:
+		// the probes have run by then, and an executable they could not read
+		// is the one thing such an image holds.
 		noOSDatabase = fmt.Errorf(
 			"no supported package database found in %s (looked for %v, %s, %s/, %s/*/desc "+
-				"and an rpm database under %v)%s",
-			ref, apkDBPaths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir, rpmDBDirs, unresolvedNote(img))
+				"and an rpm database under %v)",
+			ref, apkDBPaths, dpkgDBPath, dpkgStatusDir, pacmanLocalDir, rpmDBDirs)
 	}
 	// An installed-package record with no version is a component this scan
 	// cannot place in any range: counted once, as a skip (D36), the way an
@@ -2575,11 +2578,16 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			// for, and a reader told only of the database goes looking for
 			// one in an image that was never going to have it (a static
 			// binary on scratch): say the other half found nothing too.
+			//
+			// gomplate's -slim image is one executable packed with UPX on
+			// scratch. The probes list it unread, and the note is read here,
+			// after them, so that the refusal names it: read before them, it
+			// said only that nothing was found.
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf(
-				"%w; and none of the application packages an image scan reads "+
+				"%w%s; and none of the application packages an image scan reads "+
 					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), "+
 					"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image",
-				noOSDatabase)
+				noOSDatabase, unresolvedNote(img))
 		}
 		// "none" is only for an image with no sign of an OS at all. Any of
 		// these says packages exist that the scan could not list, and the

@@ -37,6 +37,9 @@ var Roots = []string{"usr/lib/node_modules", "usr/local/lib/node_modules", "opt/
 // or node_modules/@<scope>/<pkg>/package.json, at any depth. A package's own
 // nested files (esm/package.json saying {"type":"module"}, a test fixture, a
 // template) are not packages, and syft draws the line in the same place.
+//
+// And the package.json of a package in the store of Yarn 4's pnpm linker
+// (inYarnStore), whose directory is named for nothing but its place there.
 func IsInstalledPackageJSON(p string) bool {
 	if path.Base(p) != "package.json" {
 		return false
@@ -54,10 +57,31 @@ func IsInstalledPackageJSON(p string) bool {
 		return false
 	}
 	parent := path.Dir(pkgDir)
-	if path.Base(parent) == "node_modules" {
+	if path.Base(parent) == "node_modules" || inYarnStore(pkgDir) {
 		return true
 	}
 	return strings.HasPrefix(path.Base(parent), "@") && path.Base(path.Dir(parent)) == "node_modules"
+}
+
+// inYarnStore reports whether dir is where Yarn 4 with `nodeLinker: pnpm`
+// puts a package: node_modules/.store/<key>/package, exactly (plugin-pnpm's
+// getPackagePaths, under pnpmStoreFolder's default). The key is one
+// directory whatever the package, a scoped one's too
+// (@types-node-npm-20.1.0-<hash>), and says nothing this reads: the name and
+// the version are the manifest's.
+//
+// The package's other name, node_modules/<name>, is a symlink to this
+// directory, and so is every dependency at <key>/node_modules/<name>. A link
+// is followed under the global roots alone (D180), so a store entry is
+// where such a package is found, and there each install lost every
+// dependency without a word.
+//
+// Not every package.json beneath a .store: npm's linked strategy uses the
+// directory's name too and keeps <key>/node_modules/<name> in it, which is
+// an install by the rule above.
+func inYarnStore(dir string) bool {
+	store := path.Dir(path.Dir(dir))
+	return path.Base(dir) == "package" && path.Base(store) == ".store" && path.Base(path.Dir(store)) == "node_modules"
 }
 
 // OutsideNodeModules reports whether p (an image path) is a package.json

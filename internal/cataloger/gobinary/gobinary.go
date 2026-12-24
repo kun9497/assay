@@ -6,6 +6,7 @@ package gobinary
 import (
 	"bytes"
 	"debug/buildinfo"
+	"errors"
 	"fmt"
 	"os"
 
@@ -48,6 +49,13 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 	}
 	bi, err := buildinfo.ReadFile(path)
 	if err != nil {
+		// debug/buildinfo says "not a Go executable" of a Go program packed
+		// with UPX, which is false, and not what an image scan says of the
+		// same bytes. Only that answer is taken from the stream reader here:
+		// what this path reads is still debug/buildinfo's to decide.
+		if packedFile(path) {
+			return pkgmeta.Target{}, cyclonedx.Stats{}, nil, fmt.Errorf("read Go build info from %s: %w", path, ErrPacked)
+		}
 		// No %s for path here: buildinfo.ReadFile's own message already
 		// names it in every rejection shape this cataloger cares about (not
 		// a Go binary, a directory, a missing file - verified directly
@@ -59,6 +67,18 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 	}
 	t, s := inventory(bi, path, true)
 	return t, s, nil, nil
+}
+
+// packedFile reports whether the file at path is an executable packed with
+// UPX that shows no build info (ErrPacked).
+func packedFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	_, _, err = ReadStream(f)
+	return errors.Is(err, ErrPacked)
 }
 
 // ParseBytes is Parse for a binary already in memory -- an executable read
@@ -97,6 +117,7 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 // see. debug/buildinfo returns both without telling them apart, and calls a
 // binary whose build info it cannot locate "not a Go executable" too: what
 // the search ReadStream makes finds in the same bytes is then the answer.
+// ErrPacked is the third: UPX leaves nothing that would tell the two apart.
 func ParseBytes(data []byte, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi, err := readHeld(data)
 	if err != nil {

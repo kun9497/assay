@@ -160,7 +160,7 @@ it relied on:
   OS package installed them, present when zero. The PyPI and Go records no longer carry `roots`, and the Go record's
   state can be `partial`: a Go binary whose build info could not be read is listed in `unread[]`. The Maven record gains `archives`, the number of jar, war and ear files in the image;
   they are counted by name and not read (until schema 37, where D193 reads them). The npm record gains `unreadable`, the Yarn Plug'n'Play
-  loaders (`.pnp.cjs`) whose packages are not read, when there is one. On the npm record `roots`
+  loaders (`.pnp.cjs`, and `.pnp.js` since 2026-12-24) whose packages are not read, when there is one. On the npm record `roots`
   no longer means where packages are read: it is where symbolic links are followed. The PyPI
   and Go records no longer carry `roots`. A consumer that read `roots` as the limit of what was scanned
   must read `reach` first. Findings change with the scope: an image whose application packages

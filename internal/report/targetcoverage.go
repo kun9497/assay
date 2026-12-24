@@ -3,6 +3,7 @@ package report
 import (
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -176,7 +177,7 @@ func UnpackagedRuntimesLine(s *InventoryScopeRecord) string {
 // archives the image holds, on the Maven record, by any name one goes by:
 // the ones read, and with them the ones left to the OS inventory and the
 // ones listed unread (D193). Unreadable lists the Yarn Plug'n'Play
-// loaders (.pnp.cjs) in the image, on the npm record: the packages such an
+// loaders (.pnp.cjs, .pnp.js) in the image, on the npm record: the packages such an
 // install holds sit in zip files under no node_modules, and are not read.
 type ApplicationScopeRecord struct {
 	Ecosystem string   `json:"ecosystem"`
@@ -251,6 +252,21 @@ const (
 	ReachRoots = "roots"
 )
 
+// loaderNames is the file names the loaders at these paths go by, each once,
+// in order: the sentence names what was found, not the one usual name.
+func loaderNames(paths []string) string {
+	seen := map[string]bool{}
+	var names []string
+	for _, p := range paths {
+		if n := path.Base(p); !seen[n] {
+			seen[n] = true
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
 // ApplicationScopeSentence is the one wording the stderr note (D141) and the
 // SARIF inventory-scope result share for what the image probes read and did
 // not, built from the record so the two cannot drift: "npm packages under
@@ -323,7 +339,7 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				misses = append(misses, scopeProse(a.Ecosystem)+" elsewhere")
 			}
 			if n := len(a.Unreadable); n > 0 {
-				misses = append(misses, fmt.Sprintf("the npm packages of %d Yarn Plug'n'Play install(s) (.pnp.cjs)", n))
+				misses = append(misses, fmt.Sprintf("the npm packages of %d Yarn Plug'n'Play install(s) (%s)", n, loaderNames(a.Unreadable)))
 			}
 			if a.State == ScopePartial {
 				// QA 2026-11-10: a candidate there was a link that did not
