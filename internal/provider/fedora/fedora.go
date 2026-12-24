@@ -204,12 +204,20 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	// F5): with only the provider-wide minimum below, a week-old F43 made
 	// every F44 scan under --db-max-age 24h exit 2 on data it never read.
 	keyAsOf := map[string]time.Time{}
+	// Held until every release is read: the update that states a package's
+	// epoch may come after the one that lost it, or in another release
+	// (restoreEpochs).
+	var held []advisory.Advisory
+	hold := func(a advisory.Advisory) error {
+		held = append(held, a)
+		return nil
+	}
 
 	for _, r := range p.releases {
 		if err := ctx.Err(); err != nil {
 			return store.Provenance{}, err
 		}
-		kept, relAsOf, err := p.fetchRelease(ctx, r, emit, &st)
+		kept, relAsOf, err := p.fetchRelease(ctx, r, hold, &st)
 		if err != nil {
 			return store.Provenance{}, fmt.Errorf("fedora: %s: %w", r.Ecosystem, err)
 		}
@@ -245,6 +253,13 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		// rather than the other release's date: reporting a floor we cannot
 		// establish is the over-claim D12 exists to prevent.
 		asOf = time.Time{}
+	}
+
+	restoreEpochs(held, &st)
+	for _, a := range held {
+		if err := emit(a); err != nil {
+			return store.Provenance{}, err
+		}
 	}
 
 	fmt.Fprintln(p.progress, "fedora: "+st.String())
@@ -490,6 +505,11 @@ type stats struct {
 	RepeatedUpdates int
 	Retried         int
 	Rescued         int
+	// EpochsRestored counts fixes Bodhi gave epoch 0 that were stored at the
+	// epoch the package's other updates state; EpochsContradicted counts those
+	// left at 0 although the package has an epoch elsewhere (restoreEpochs).
+	EpochsRestored     int
+	EpochsContradicted int
 }
 
 func (s stats) String() string {
@@ -498,9 +518,10 @@ func (s stats) String() string {
 			"%d wrong id_prefix (EPEL guard), %d with no id, %d with no packages, "+
 			"%d unparseable NVRs, %d non-rpm builds; %d advisories carried no recognized "+
 			"severity word; %d updates carried no extractable CVE; %d row(s) repeated an update "+
-			"already read; %d page fetch(es) retried, %d rescued by retry",
+			"already read; %d page fetch(es) retried, %d rescued by retry; %d fix(es) at epoch 0 given the "+
+			"epoch the package's other updates state, %d left at 0 although another update states one",
 		s.Updates, s.Advisories, s.Packages,
 		s.SkippedNonSecurity, s.SkippedWrongPrefix, s.SkippedNoID, s.SkippedNoPackages,
 		s.SkippedBadNVR, s.SkippedNonRPMBuild, s.UnrecognizedSeverity, s.NoExtractableCVE,
-		s.RepeatedUpdates, s.Retried, s.Rescued)
+		s.RepeatedUpdates, s.Retried, s.Rescued, s.EpochsRestored, s.EpochsContradicted)
 }

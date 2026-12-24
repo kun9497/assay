@@ -82,6 +82,14 @@ All notable changes to this project are documented here. The format follows
     or where the directory is) is listed in `unread[]` and not guessed at.
   - The archive is read from the layer stream and not held, so its size is not charged to
     the scan's limits.
+- **Rocky Linux, Fedora and Arch fixes that had lost their epoch are read with it (D71, D75
+  and D97 revised). Findings appear with no flag changed; needs a database built by this
+  version.** A Rocky Linux `bind` or `dhcp` below its fix reported nothing, because the fix
+  was stored at epoch 2 where the build has 32 or 12; the same held for `qemu-kvm`, `libpcap`,
+  `tcpdump` and `aspell`, for eight Fedora 45 updates (nginx, gimp, ImageMagick, OpenImageIO
+  and kstars) and for five Arch fixes (go, rust and lib32-openssl). A pipeline that passed on
+  such a package can fail.
+
 - **Red Hat's and SUSE's own severity word now counts toward the rating (D189). A finding's
   band can rise, and a SUSE finding that was unrated can reach a band, with no flag changed.**
   Red Hat's word (Critical, Important, Moderate, Low) was dropped wherever the document also
@@ -292,6 +300,24 @@ All notable changes to this project are documented here. The format follows
   The finding says which template stood for which source. Other signed boot packages are
   not covered: Debian's signed grub, shim, fwupd and systemd-boot packages are still looked
   up under names that have no records (D8 revised).
+
+- **A Rocky Linux package whose epoch has two digits is judged (D71 revised). Affects every
+  release; needs a database built by this version.** OSV.dev's copy of Rocky's errata has lost
+  the first digit of every two-digit epoch, so the fix sorted below every installed build:
+  533 fixes in 109 errata were never reported. `db build` gives such a fix the epoch AlmaLinux
+  states for the same package, and the build log's `rocky epochs` line counts what was
+  repaired and what could not be checked. All 533 agree with Rocky's own Apollo service.
+
+- **Eight Fedora fixes are stored with their epoch (D75 revised). Affects every release; needs
+  a database built by this version.** Bodhi answers epoch 0 for some builds that have one. A
+  fix at epoch 0 now takes the epoch another update of the package states. Nineteen fixes
+  stay without theirs (the Rails gems, rubygem-rack, rubygem-sinatra, s390utils and one vlc
+  build), and their updates are still not reported.
+
+- **Five Arch Linux fixes are stored with their epoch (D97 revised). Affects every release;
+  needs a database built by this version.** A tracker group that leaves the epoch out of its
+  fix takes the one an earlier group of the package states: go in three groups, rust and
+  lib32-openssl. samba's AVG-2892 and gnome-keyring's AVG-932 stay without theirs.
 
 - **A patched Rocky Linux kernel is not reported against a cloud-kernel advisory. Affects
   every release.** Rocky's RXSA records state their fix as the SIG/Cloud rebuild
