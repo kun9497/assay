@@ -56,7 +56,7 @@ func ParseFiles(r io.Reader) (map[string]File, error) {
 	for sc.Scan() {
 		line := sc.Text()
 		if line == "" {
-			name, dir, file, sha256160 = "", "", "", false
+			name, dir, file = "", "", ""
 			continue
 		}
 		key, value, ok := strings.Cut(line, ":")

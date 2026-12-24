@@ -36,6 +36,7 @@ func TestParseFiles_Checksums(t *testing.T) {
 		{"long", "", "Q1" + b64(s256[:]), none},
 		{"a short SHA-256", "", "Q2" + b64(s1[:]), none},
 		{"not base64", "", "Q1" + strings.Repeat("!", 28), none},
+		{"a digest and then something else", "", "Q1" + b64(s1[:]) + "!", none},
 		{"another prefix", "", "Q3" + b64(s1[:]), none},
 		{"hex of another length", "", hex.EncodeToString(s1[:]), none},
 	} {
@@ -60,7 +61,7 @@ func TestParseFiles_AChecksumIsItsOwnFiles(t *testing.T) {
 	sum := func(b byte) string {
 		return "Q1" + base64.StdEncoding.EncodeToString([]byte(strings.Repeat(string(rune(b)), 20)))
 	}
-	db := "P:one\nZ:" + sum('x') + "\nf:S\nF:a\nZ:" + sum('x') + "\nR:first\nZ:" + sum('1') + "\nR:second\nR:third\nZ:" + sum('3') + "\n" +
+	db := "P:one\nZ:" + sum('x') + "\nf:S\nF:a\nZ:" + sum('x') + "\nR:first\nZ:" + sum('1') + "\nR:second\nR:\nZ:" + sum('x') + "\nR:third\nZ:" + sum('3') + "\n" +
 		"F:b\nZ:" + sum('x') + "\nR:fourth\n\nZ:" + sum('x') + "\nP:two\nF:c\nR:fifth\nZ:" + sum('5') + "\n" +
 		// Two records with no blank line between them.
 		"P:three\nZ:" + sum('x') + "\nf:S\nF:d\nR:sixth\nZ:" + sum('6') + "\nP:four\nF:e\nR:seventh\nZ:" + sum('7') + "\n"
