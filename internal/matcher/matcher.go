@@ -1147,17 +1147,29 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// Ubuntu FIPS build and skipped as a coverage limit, which
 		// `--fail-on-incomplete=target` does not gate: a vulnerable package
 		// and exit 0.
-		if lineage := ubuntuLineageOf(p.Version); lineage != "" && strings.HasPrefix(p.Ecosystem, "Ubuntu:") {
-			res.Skipped = append(res.Skipped, Skipped{
-				Package: p,
-				Reason: fmt.Sprintf(
-					"version %q is an Ubuntu %s build, and this database holds only "+
-						"mainline %s advisories; the %s lineage publishes its own fixed "+
-						"versions and they are always later than mainline's",
-					p.Version, lineage, p.Ecosystem, lineage),
-				Cause: SkipCoverage,
-			})
-			continue
+		//
+		// The source's version is asked where the binary's own carries no
+		// marker (the final review, 2026-12-25): it is the version a deb
+		// package is judged on below, and a binary numbered apart from an
+		// ESM source was a mainline build to this check. No such package
+		// was found in the archive, so this closes a shape, not a count.
+		if strings.HasPrefix(p.Ecosystem, "Ubuntu:") {
+			what, marked, lineage := "version", p.Version, ubuntuLineageOf(p.Version)
+			if lineage == "" && p.Source != nil {
+				what, marked, lineage = "source version", p.Source.Version, ubuntuLineageOf(p.Source.Version)
+			}
+			if lineage != "" {
+				res.Skipped = append(res.Skipped, Skipped{
+					Package: p,
+					Reason: fmt.Sprintf(
+						"%s %q is an Ubuntu %s build, and this database holds only "+
+							"mainline %s advisories; the %s lineage publishes its own fixed "+
+							"versions and they are always later than mainline's",
+						what, marked, lineage, p.Ecosystem, lineage),
+					Cause: SkipCoverage,
+				})
+				continue
+			}
 		}
 
 		// D79. The same rule for Oracle Linux's Ksplice and FIPS lineages,

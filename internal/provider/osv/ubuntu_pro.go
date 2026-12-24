@@ -135,7 +135,7 @@ func (t *ubuntuTracker) addProStanzas(cve string, stanzas []ubuntuStanza) {
 func addUbuntuProOnly(out *advisory.Advisory, raw []rawAffected, perEntry bool, cve string, tracker *ubuntuTracker, st *stats) bool {
 	// USN: a notice is folded into the findings of its CVEs (D172), and the
 	// CVEs' own records are what this reads.
-	if tracker == nil || cve == "" || !strings.HasPrefix(out.ID, "UBUNTU-CVE-") {
+	if tracker == nil || !strings.HasPrefix(out.ID, "UBUNTU-CVE-") {
 		return false
 	}
 	type pair struct{ key, name string }
@@ -161,6 +161,16 @@ func addUbuntuProOnly(out *advisory.Advisory, raw []rawAffected, perEntry bool, 
 	added := false
 	for _, p := range order {
 		if mainline[p] {
+			continue
+		}
+		if cve == "" {
+			// The record names no CVE in `upstream`, so its line in the
+			// tracker cannot be asked for (about 0.01% of Ubuntu records
+			// name none; whether any of them is Pro-only was not measured).
+			// Refused as before, and counted: returned before this loop,
+			// such a pair was in neither count of the build's line (the
+			// final review, 2026-12-25).
+			st.refuseUbuntuPro("no CVE named in upstream")
 			continue
 		}
 		release, _ := ubuntuReleaseFromEcosystem(p.key)

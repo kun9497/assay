@@ -365,6 +365,37 @@ func TestConvert_UbuntuProOnlyNeedsACVE(t *testing.T) {
 	}
 }
 
+// Such a pair is counted as refused, by that reason: the build's line accounts
+// for every Pro pair with no mainline entry, and this one was left out of
+// both of its counts (the final review, 2026-12-25). A pair that has a
+// mainline entry is not a Pro-only pair and is not counted.
+func TestConvert_UbuntuProOnlyCountsAPairWhoseRecordNamesNoCVE(t *testing.T) {
+	data, err := json.Marshal(map[string]any{"id": "UBUNTU-CVE-2026-9332", "upstream": []string{"USN-9332-1"},
+		"affected": []any{
+			proEntry("Ubuntu:Pro:22.04:LTS", "pkg", "1.0-1ubuntu0.1+esm1", "1.0-1"),
+			proEntry("Ubuntu:Pro:20.04:LTS", "pkg", "1.0-1ubuntu0.1+esm1", "1.0-1"),
+			proEntry("Ubuntu:Pro:20.04:LTS", "other", "1.0-1ubuntu0.1+esm1", "1.0-1"),
+			proEntry("Ubuntu:20.04:LTS", "other", "1.0-1ubuntu0.2", "1.0-1"),
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st stats
+	a, ok, err := convert(data, "Ubuntu", &st, newUbuntuTracker())
+	if err != nil || !ok {
+		t.Fatalf("convert: ok %v, err %v; want the record kept for its mainline entry", ok, err)
+	}
+	if g := entriesOf(a); len(g) != 1 || !strings.HasPrefix(g[0], "Ubuntu:20.04:LTS other ") {
+		t.Errorf("entries = %q, want the record's own mainline entry and nothing made", g)
+	}
+	if got, want := countSummary(st.UbuntuProRefused), "no CVE named in upstream 2"; got != want {
+		t.Errorf("refused = %q, want %q", got, want)
+	}
+	if len(st.UbuntuProMade) != 0 {
+		t.Errorf("made = %v, want none", st.UbuntuProMade)
+	}
+}
+
 // Without the tracker nothing can say whether the mainline line is affected
 // (12,131 pairs are not, 2026-12-24), so nothing is made.
 func TestConvert_UbuntuProOnlyNeedsTheTracker(t *testing.T) {
