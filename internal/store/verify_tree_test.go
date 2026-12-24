@@ -80,6 +80,13 @@ func TestVerify_DamagedTree(t *testing.T) {
 				p, i := mid(path)
 				storetest.Patch(t, path, p.Elems[i].KeyAt, 0)
 			}},
+			// Every seek still arrives; only a fetch of the second child's
+			// first key by name is sent to the first child, and comes back
+			// empty. Lookup and Advisory fetch by-id that way.
+			{"first branch key raised past the second", "a lookup does not find key", func(path string) {
+				p, _ := mid(path)
+				storetest.Patch(t, path, p.Elems[0].KeyAt, 0xff)
+			}},
 			// Only the seek reads a branch key, so only it meets one that
 			// lies outside the file.
 			{"branch key's offset past the file", "", func(path string) {
@@ -124,9 +131,10 @@ func TestVerify_DamagedTree(t *testing.T) {
 }
 
 // The changed key passes its leaf's first key and stops short of the second.
-// Every whole key is still found, the first by stepping over the end of the
-// leaf before, and only the prefix a lookup really asks for is lost: a check
-// that sought each stored key passed this.
+// Every whole key is still found by a seek, the first by stepping over the end
+// of the leaf before, and only the prefix a lookup really asks for is lost: a
+// check that sought each stored key passed this. A fetch of the first key by
+// name does not step, and is what Verify meets the damage with.
 func TestVerify_ABranchKeyBetweenItsLeafsFirstTwo(t *testing.T) {
 	path := treeDB(t)
 	leaves := map[uint64]storetest.Page{}
@@ -141,6 +149,7 @@ func TestVerify_ABranchKeyBetweenItsLeafsFirstTwo(t *testing.T) {
 				continue
 			}
 			cve, _, _ := strings.Cut(string(leaf.Elems[1].Key), keySep)
+			first, _, _ := strings.Cut(string(leaf.Elems[0].Key), keySep)
 			storetest.Patch(t, path, e.KeyAt+last, e.Key[last]+1)
 			b, err := Open(path)
 			if err != nil {
@@ -150,8 +159,8 @@ func TestVerify_ABranchKeyBetweenItsLeafsFirstTwo(t *testing.T) {
 			if rs, err := b.RatingsFor(cve); err != nil || len(rs) != 0 {
 				t.Fatalf("RatingsFor(%s) = %d ratings, %v; the damage was meant to hide its one", cve, len(rs), err)
 			}
-			if _, err := b.Verify(); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), cve) {
-				t.Errorf("Verify = %v, want ErrDamaged naming %s", err, cve)
+			if _, err := b.Verify(); !errors.Is(err, ErrDamaged) || !strings.Contains(err.Error(), first) {
+				t.Errorf("Verify = %v, want ErrDamaged naming %s, the leaf's first key", err, first)
 			}
 			return
 		}
@@ -159,8 +168,8 @@ func TestVerify_ABranchKeyBetweenItsLeafsFirstTwo(t *testing.T) {
 	t.Fatal("no branch key could be raised by one")
 }
 
-// Verify seeks twice for each leaf and answers for every lookup, so this holds
-// the one to the other: over changed branch keys at every position, no change
+// Verify looks up twice for each leaf and answers for every lookup, so this
+// holds the one to the other: over changed branch keys at every position, no change
 // that leaves some name's lookup short is let pass. The reverse does not hold,
 // and need not: a stored key can be lost to a lookup of itself while every
 // name's prefix still leads to it, and Verify calls that damage too.
