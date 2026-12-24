@@ -10947,6 +10947,65 @@ word and no word makes a damaged one what its build recorded. A database with no
 three with a warning. The 2026-11-17 artifact is one, so this is the path today's artifact takes
 until one built with digests is published.
 
+**Revised (2026-12-24), a lookup must reach what the walk reads.** The digests are computed
+by walking each bucket, and a walk goes from leaf to leaf. It never compares the keys a
+B+tree's branch pages copy from their children, and a lookup is routed by nothing else. With
+one byte of one branch key changed, every entry was still read in order and the digests
+matched: `db verify` and `--verify-db` passed, and the lookups of a leaf came back empty with
+no error. In a database of 4,000 advisories a scan of one package went from a critical
+finding to "No known vulnerabilities found", and a scan of all 4,000 lost 40 findings. That
+is the failure this entry was written for.
+
+After a bucket's digest matches, `Verify` now makes two lookups for each leaf, and one for
+the last (`lookupsReach`). A branch page holds one copy for each child, the child's first key, and a
+changed copy is either above the key it was or below it.
+
+- Raised, the copy no longer equals its leaf's first key, and a fetch of that first key by
+  name is sent to the child before, which does not hold it. So each leaf's first key is
+  fetched. The first copy of a page has no child before it and routes nothing by itself;
+  raised past the second copy it sends the second child's first key to the first child,
+  which the fetch of that key finds.
+- Lowered, the copy claims every key from its new value up to its child's first key, and
+  some of those may belong to the leaf before. If any do, that leaf's last key is among
+  them. So each leaf's last key is sought, except the last leaf's, which has no leaf after
+  it. Lowered past the copy before it, the copy takes that earlier child's first key as
+  well, which the fetch finds.
+
+The fetch is `Bucket.Get` and not a seek, on purpose. A seek steps over a leaf's end onto
+the next key, so a seek for a leaf's first key arrives even when it was sent to the leaf
+before, while the prefix a lookup really asks for is lost. The first form of this revision
+sought twice and did not fetch; it passed a `by-id` branch page whose first copied key had
+been raised above its second. The record that begins the second child was then looked for
+in the first child and not found, and a scan of its package stopped on a missing advisory
+with nothing saying the database was damaged.
+The independent check of that form found it. A bucket that is missing is damage as well,
+since an empty bucket and no bucket have the same digest.
+
+Two more obvious checks were measured and not taken. Seeking every stored key costs about
+70% more time and still passes a branch key that lies between its leaf's first two keys.
+bbolt's own `Tx.Check` finds the damage, but it reads in a goroutine of its own, where a
+branch key whose offset points past the file ends the process instead of returning an error.
+
+Where a leaf begins is read off the keys' addresses, because bbolt does not say: a leaf
+holds its entries end to end. It is the one use of `unsafe` outside tests. An address is
+compared and never followed. An entry wrongly taken for a leaf's first costs two lookups and
+no more, and a real first entry cannot be missed, because the next page's entries lie past
+that page's header.
+
+Held against a brute-force check of every seek and every fetch over 14,886 one-byte changes
+of branch pages, in five shapes of database and three buckets: no change that lost a seek or
+a fetch was let pass. 30 changes were refused that lose only a fetch by name in the index
+bucket, which nothing fetches from by name; they are damage all the same. On the published
+database (7.5 GB, 19.9 million entries) `db verify` takes about 8.1 s where it took 6.8 s,
+warm, and 8 MiB more memory.
+
+Still not checked: the metadata record and tampering, as above; the free list and pages
+nothing points at, which no lookup reads; and a branch page whose child pointer leads back
+to itself. bbolt's own walk does not survive that one: with such a pointer `db verify` takes
+memory until the process ends, exit 2, without the `vulnerability database is damaged`
+line. It was reproduced with two bytes changed by hand, and is the same before this
+revision.
+
 ### D174 — An AL2 build is judged by the repository that publishes its version line
 
 **Decision (2026-11-23, revises D78).** AL2 core and its extras topics ship different version lines
