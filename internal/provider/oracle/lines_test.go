@@ -435,6 +435,21 @@ func TestBuildLines_TheCountIsOfEntriesThatOpenAtTheirFloor(t *testing.T) {
 	}
 }
 
+// Two definitions that each fix a package on its upper line are two fixes of
+// one name.
+func TestBuildLines_TheCountIsPerDefinition(t *testing.T) {
+	starts, st := startsOf(t, "qemu-kvm",
+		lineFix{"2022-10-10", "30:6.1.1-4.el9", kvmUtils, "qemu-kvm"},
+		lineFix{"2022-10-20", "30:6.2.0-1.el9", kvmUtils, "qemu-kvm"},
+		lineFix{"2022-11-22", "17:7.0.0-13.el9", appstream, "qemu-kvm"})
+	if starts["30:6.1.1-4.el9"] != "18:0" || starts["30:6.2.0-1.el9"] != "18:0" {
+		t.Fatalf("starts %v, want both upper fixes opening at 18:0", starts)
+	}
+	if st.LineFixes != 2 || st.LineNames != 1 {
+		t.Errorf("LineFixes %d, LineNames %d, want 2 and 1", st.LineFixes, st.LineNames)
+	}
+}
+
 func TestChannelOf(t *testing.T) {
 	for cpe, want := range map[string]string{
 		"cpe:/a:oracle:linux:9::kvm_utils":                   "9 kvm_utils",
