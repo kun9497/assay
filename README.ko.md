@@ -248,7 +248,8 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
   스스로 적어 두는 기록에서 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다
   (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). 일반적인 위치 밖에서
   OS 패키지가 설치한 매니페스트나 바이너리는 OS 인벤토리에 맡깁니다. Java 아카이브는
-  `pom.properties`로 읽으며 중첩된 것도 읽습니다(D193). 그것이 없는 아카이브는 평가하지 않은 것으로 세고
+  `pom.properties`로 읽으며 중첩된 것도 읽고, 이미지에 풀려 있는 애플리케이션도 그렇게
+  읽습니다(D193). 그것이 없는 아카이브는 평가하지 않은 것으로 세고
   JSON의 `unidentifiedArchives[]`에 이름을 밝힙니다(D196). Rust crate와 심볼릭 링크로만 닿는
   패키지(링크는 `usr/lib/node_modules`, `usr/local/lib/node_modules`, `opt/app-root/src/node_modules`
   아래에서만 따라갑니다)는 읽지 않으며([미룸](docs/deferred-decisions.md)),
