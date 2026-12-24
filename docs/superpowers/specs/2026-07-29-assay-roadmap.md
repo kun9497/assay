@@ -6594,13 +6594,13 @@ an IRI, and a product's own page can end in anything. A digest whose algorithm i
 statement's own products. Whether a URL that ends in `@sha256:` and 64 hex digits should put
 its statement in no target instead is not decided here.
 
-Two kinds of `@id` that stand alone are in no target, with hashes or without: an image in a
-file or a layout (`docker-archive:`, `oci-dir:`, `oci:`), whose hash may be the file's, and
-an image purl whose scheme is in capitals, which is not read where it stands alone. (An image
-purl that is read and names neither a digest nor a repository, `pkg:oci/app`, is named by
-its hashes, as the section on hashes says.) The first form of the hash rule gave such a product the digest
-its hashes state, so `PKG:oci/app@sha256:<build B>` with the hash of build A waived on A; the
-review of the merged branches found it (2026-12-25).
+Two kinds of `@id` that stand alone are in no target, with hashes or without: an image in a file
+or a layout (`docker-archive:`, `oci-dir:`, `oci:`), whose hash may be the file's, and an image
+purl whose scheme is in capitals, which is not read where it stands alone. (An image purl that
+is read and names neither a digest nor a repository, `pkg:oci/app`, is named by its hashes, as
+the section on hashes says.) The first form of the hash rule gave such a product the digest its
+hashes state, so `PKG:oci/app@sha256:<build B>` with the hash of build A waived on A; the review
+of the merged branches found it (2026-12-25).
 
 ---
 
