@@ -213,6 +213,21 @@ func TestReadNDB_OwnersKeptAreBounded(t *testing.T) {
 	if res, err = ReadNDB(buildNDB(t, packages+1, agreeing), "SLES:15.SP6", "Packages.db"); err != nil || len(res.Owners("/d/x")) != 1 {
 		t.Errorf("agreeing packages: %d owners, %v; want 1 within the paths' own bound", len(res.Owners("/d/x")), err)
 	}
+	// An owner that is dropped is no longer charged: where every third
+	// package states no digest, no more than two are ever kept, one of them
+	// without a digest, and the database reads within the cost of those two.
+	var dropping []ndbEntry
+	for i := range packages {
+		blob := digestHeader(fmt.Sprint("p", i), []string{"x"}, []string{digest(i)}, typeStringArray, nil, 0)
+		if i%3 == 2 {
+			blob = digestHeader(fmt.Sprint("p", i), []string{"x"}, nil, 0, nil, 0)
+		}
+		dropping = append(dropping, ndbEntry{pkgidx: uint32(i + 1), blob: blob})
+	}
+	MaxFileListBytes = paths + 32 + (32 + 16)
+	if res, err = ReadNDB(buildNDB(t, packages+1, dropping), "SLES:15.SP6", "Packages.db"); err != nil || len(res.Owners("/d/x")) != 2 {
+		t.Errorf("owners dropped along the way: %d owners, %v; want the last and the one before it that states none", len(res.Owners("/d/x")), err)
+	}
 }
 
 // The real BerkeleyDB header: SHA-256, 64 hex digits, on the binary, and
