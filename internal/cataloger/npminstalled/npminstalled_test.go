@@ -20,6 +20,18 @@ func TestIsInstalledPackageJSON(t *testing.T) {
 		{"usr/lib/node_modules/@types/package.json", false},            // a scope directory is not a package
 		{"usr/lib/node_modules/.bin/package.json", false},              // npm's own dot directory (QA 2026-11-11)
 		{"usr/lib/node_modules/.pnpm/x@1.0.0/node_modules/x/package.json", true},
+		// Yarn 4's pnpm linker, a scoped package's key one directory too.
+		{"app/node_modules/.store/x-npm-1.0.0-0123456789/package/package.json", true},
+		{"node_modules/.store/@s-x-npm-1.0.0-0123456789/package/package.json", true},
+		{"app/node_modules/.store/x-npm-1.0.0-0123456789/node_modules/y/package.json", true},
+		{"app/node_modules/.store/x-npm-1.0.0-0123456789/package/lib/package.json", false},
+		{"app/node_modules/.store/x-npm-1.0.0-0123456789/package.json", false},
+		{"app/node_modules/.store/x-npm-1.0.0-0123456789/other/package.json", false},
+		{"app/node_modules/.store/@s/x/package/package.json", false},
+		{"app/node_modules/.store/package/package.json", false},
+		{"app/node_modules/.cache/x/package/package.json", false},
+		{"app/node_modules/x/.store/y/package/package.json", false},
+		{"app/.store/x/package/package.json", false},
 		{"app/node_modules/left-pad/package.json", true}, // the rule is about shape; roots are the probe's business
 	} {
 		if got := IsInstalledPackageJSON(tc.path); got != tc.want {

@@ -1,6 +1,7 @@
 package gobinary
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -25,6 +26,15 @@ var ErrNotGo = errors.New("not a Go binary")
 // carrying a module list past maxBuildInfo. The caller says the binary was
 // not read; it is never the same as "not a Go binary".
 var ErrNotStreamable = errors.New("Go build info cannot be read from a stream")
+
+// ErrPacked is the answer, ReadStream's and ParseBytes's, for an ELF
+// executable packed with UPX that shows no build info: its segments are
+// compressed, so a Go binary and a C program look alike, and which it is
+// cannot be told from the bytes. Neither ErrNotGo, which would drop a Go
+// tool shipped this way without a word (gomplate's -slim images), nor
+// ErrNotStreamable, which says the file is Go: a packed C program gets this
+// answer too, because nothing distinguishes it.
+var ErrPacked = errors.New("it is packed with UPX, and neither whether it is a Go binary nor which modules it holds can be told")
 
 // maxBuildInfo bounds what ReadStream holds for one binary: the module list
 // of the largest binary measured (grafana, 513 dependencies) is 48,794
@@ -70,13 +80,16 @@ const (
 // pointer-carrying data, which precedes the build info there, happens to
 // hold the 14 magic bytes at a 16-aligned address.
 func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
-	s := &streamReader{r: r}
-	segs, passedUnseen, ok := writableSegments(s)
+	s := newStreamReader(r)
+	segs, passedUnseen, packed, ok := writableSegments(s)
 	if !ok {
 		return "", "", ErrNotGo
 	}
 	blob, _, found := scanSegments(s, segs)
 	if !found {
+		if packed {
+			return "", "", ErrPacked
+		}
 		if passedUnseen {
 			return "", "", fmt.Errorf("%w: its program headers follow its data, so whether it is a Go binary cannot be told from a stream", ErrNotStreamable)
 		}
@@ -96,20 +109,23 @@ func ReadStream(r io.Reader) (goVersion, modinfo string, err error) {
 
 // heldBuildInfo is ReadStream's search over data, a whole file held in
 // memory. The error is ErrNotGo when it is no ELF carrying Go build info,
-// and otherwise says why its strings cannot be read, in words true of a
-// file that was read to its end.
+// ErrPacked when UPX hides whether it is one, and otherwise says why its
+// strings cannot be read, in words true of a file that was read to its end.
 //
 // The segments are scanned from the file's first byte again, so a program
 // header table behind the data hides nothing here, and a C program whose
 // table was moved there is not taken for a Go binary.
 func heldBuildInfo(data []byte) (goVersion, modinfo string, err error) {
-	segs, _, ok := writableSegments(&streamReader{r: bytes.NewReader(data)})
+	segs, _, packed, ok := writableSegments(newStreamReader(bytes.NewReader(data)))
 	if !ok {
 		return "", "", ErrNotGo
 	}
-	s := &streamReader{r: bytes.NewReader(data)}
+	s := newStreamReader(bytes.NewReader(data))
 	blob, left, found := scanSegments(s, segs)
 	if !found {
+		if packed {
+			return "", "", ErrPacked
+		}
 		return "", "", ErrNotGo
 	}
 	// The blob reaches to where the read stands, and its segment on past it
@@ -137,12 +153,13 @@ type segment struct{ off, vaddr, size uint64 }
 
 // writableSegments reads an ELF file's header and program headers and
 // returns its writable segments in file order. passedUnseen says the read
-// went past bytes of one of them to reach the table. ok is false for a file
-// that is no ELF this reader knows.
-func writableSegments(s *streamReader) (segs []segment, passedUnseen, ok bool) {
+// went past bytes of one of them to reach the table; packed, that UPX's
+// header follows the table (upxLayout). ok is false for a file that is no
+// ELF this reader knows.
+func writableSegments(s *streamReader) (segs []segment, passedUnseen, packed, ok bool) {
 	var ident [16]byte
 	if !s.full(ident[:]) || string(ident[:4]) != "\x7fELF" {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	var order binary.ByteOrder
 	switch ident[5] {
@@ -151,7 +168,7 @@ func writableSegments(s *streamReader) (segs []segment, passedUnseen, ok bool) {
 	case 2:
 		order = binary.BigEndian
 	default:
-		return nil, false, false
+		return nil, false, false, false
 	}
 	var phoff, ehsize uint64
 	var phentsize, phnum int
@@ -159,49 +176,57 @@ func writableSegments(s *streamReader) (segs []segment, passedUnseen, ok bool) {
 	case 1: // ELFCLASS32: the header is 52 bytes
 		var h [52 - 16]byte
 		if !s.full(h[:]) {
-			return nil, false, false
+			return nil, false, false, false
 		}
 		ehsize = 52
 		phoff = uint64(order.Uint32(h[0x1c-16:]))
 		phentsize = int(order.Uint16(h[0x2a-16:]))
 		phnum = int(order.Uint16(h[0x2c-16:]))
 		if phentsize < 32 {
-			return nil, false, false
+			return nil, false, false, false
 		}
 	case 2: // ELFCLASS64: 64 bytes
 		var h [64 - 16]byte
 		if !s.full(h[:]) {
-			return nil, false, false
+			return nil, false, false, false
 		}
 		ehsize = 64
 		phoff = order.Uint64(h[0x20-16:])
 		phentsize = int(order.Uint16(h[0x36-16:]))
 		phnum = int(order.Uint16(h[0x38-16:]))
 		if phentsize < 56 {
-			return nil, false, false
+			return nil, false, false, false
 		}
 	default:
-		return nil, false, false
+		return nil, false, false, false
 	}
 	// 0xffff means the real count is elsewhere (PN_XNUM); no Go linker
 	// writes that many segments.
 	if phnum == 0 || phnum == 0xffff || !s.skipTo(phoff) {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	ph := make([]byte, phentsize)
+	upx := upxLayout{end: phoff + uint64(phnum)*uint64(phentsize)}
+	upx.next = upx.end
 	for i := 0; i < phnum; i++ {
 		if !s.full(ph) {
-			return nil, false, false
+			return nil, false, false, false
 		}
 		const ptLoad, pfW = 1, 2
 		var seg segment
 		var flags uint32
+		var align uint64
 		if ident[4] == 1 {
 			seg = segment{off: uint64(order.Uint32(ph[4:])), vaddr: uint64(order.Uint32(ph[8:])), size: uint64(order.Uint32(ph[16:]))}
 			flags = order.Uint32(ph[24:])
+			align = uint64(order.Uint32(ph[28:]))
 		} else {
 			seg = segment{off: order.Uint64(ph[8:]), vaddr: order.Uint64(ph[16:]), size: order.Uint64(ph[32:])}
 			flags = order.Uint32(ph[4:])
+			align = order.Uint64(ph[48:])
+		}
+		if order.Uint32(ph[0:]) != ptLoad {
+			upx.body(seg.off, seg.size, align)
 		}
 		if order.Uint32(ph[0:]) == ptLoad && flags&pfW != 0 && seg.size > 0 {
 			segs = append(segs, seg)
@@ -221,8 +246,61 @@ func writableSegments(s *streamReader) (segs []segment, passedUnseen, ok bool) {
 			passedUnseen = true
 		}
 	}
-	return segs, passedUnseen, true
+	return segs, passedUnseen, upx.headerIn(s), true
 }
+
+// upxLayout works out where UPX's own header is in an executable UPX packed,
+// from the program headers UPX wrote: l_info {l_checksum, l_magic, ...}
+// right after the program header table, which is where its loader and its
+// unpacker have it. The magic is looked for at that one offset and nowhere
+// else; the four bytes elsewhere in a file say nothing about it.
+//
+// UPX 5 also copies the bodies of the segments it carries over besides the
+// loads (PT_NOTE, which every Go binary has, and two of MIPS's) in between:
+// in table order, each padded to its alignment or 8, whichever is less, and
+// the last to 4 (generateElfHdr in UPX's src/p_lx_elf.cpp). The bodies must sit
+// exactly there for the offset to be UPX's.
+//
+// Not told by this: a file whose l_info was altered to hide it, another
+// packer, and a shared library, whose l_info UPX puts at the start of its
+// code.
+type upxLayout struct {
+	end, next uint64 // the table's end, and where the next body may start
+	other     bool   // a body lies elsewhere: not UPX's layout
+}
+
+// body adds a segment that is no load, in table order.
+func (u *upxLayout) body(off, size, align uint64) {
+	if size == 0 {
+		return
+	}
+	if align = min(align, 8); align&(align-1) == 0 && align > 1 {
+		u.next = (u.next + align - 1) &^ (align - 1)
+	}
+	if off != u.next {
+		u.other = true
+		return
+	}
+	u.next += size
+}
+
+// headerIn reports whether the magic is where the layout puts it. s stands
+// at the table's end, and is not moved.
+func (u *upxLayout) headerIn(s *streamReader) bool {
+	if u.other {
+		return false
+	}
+	at := (u.next+3)&^3 + 4 - u.end // past l_checksum, from the table's end
+	if at > upxPeek-4 {
+		return false
+	}
+	b, _ := s.r.Peek(int(at) + 4)
+	return len(b) == int(at)+4 && string(b[at:]) == "UPX!"
+}
+
+// upxPeek is how far past the program header table UPX's header is looked
+// for: a page. What stands before it is a note or two, a few hundred bytes.
+const upxPeek = 4 << 10
 
 // scanSegments scans each segment for the build-info blob and returns the
 // first one found, as findBlob gives it, and how many bytes of its segment
@@ -305,11 +383,15 @@ func decodeString(b []byte) (string, []byte, bool) {
 
 // streamReader is a forward-only reader that knows its offset.
 type streamReader struct {
-	r   io.Reader
+	r   *bufio.Reader
 	pos uint64
 	// buf is findBlob's chunk, allocated once: a crafted header naming
 	// tens of thousands of segments cost a fresh 64 KiB for each.
 	buf []byte
+}
+
+func newStreamReader(r io.Reader) *streamReader {
+	return &streamReader{r: bufio.NewReaderSize(r, upxPeek)}
 }
 
 func (s *streamReader) full(b []byte) bool {

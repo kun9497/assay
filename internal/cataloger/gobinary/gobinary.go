@@ -97,6 +97,7 @@ func Parse(path string) (pkgmeta.Target, cyclonedx.Stats, []UnreadSlice, error) 
 // see. debug/buildinfo returns both without telling them apart, and calls a
 // binary whose build info it cannot locate "not a Go executable" too: what
 // the search ReadStream makes finds in the same bytes is then the answer.
+// ErrPacked is the third: UPX leaves nothing that would tell the two apart.
 func ParseBytes(data []byte, path string, ownMain bool) (pkgmeta.Target, cyclonedx.Stats, error) {
 	bi, err := readHeld(data)
 	if err != nil {
