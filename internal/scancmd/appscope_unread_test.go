@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -106,7 +107,8 @@ func TestRun_APlugAndPlayLoaderUnderEitherName(t *testing.T) {
 			[]string{"app/.pnp.cjs", "srv/.pnp.js"}, "the npm packages of 2 Yarn Plug'n'Play install(s) (.pnp.cjs, .pnp.js)"},
 		{"a hardlink entry", []probeLayerEntry{{name: "cache/x", body: []byte("x")}, {name: "app/.pnp.js", link: "cache/x", hard: true}},
 			[]string{"app/.pnp.js"}, "(.pnp.js)"},
-		{"other files of an install", []probeLayerEntry{{name: "app/.pnp.data.json", body: []byte("{}")}, {name: "app/pnp.js", body: []byte("x")}},
+		{"other files of an install", []probeLayerEntry{{name: "app/.pnp.data.json", body: []byte("{}")}, {name: "app/pnp.js", body: []byte("x")},
+			{name: "app/x.pnp.js", body: []byte("x")}, {name: "app/.pnp.js.map", body: []byte("x")}},
 			nil, ""},
 	} {
 		doc, stderr, code := scanAppScope(t, alpineLayer(), append(tc.files, probeLayerEntry{name: "app/package.json", body: pj("acme-app", "1.0.0")}))
@@ -190,8 +192,10 @@ func TestRun_YarnsPnpmLinkerStoreIsRead(t *testing.T) {
 		{"npm's linked strategy, the same directory name", [][]probeLayerEntry{{
 			{name: "app/node_modules/.store/minimatch@3.0.4-x/node_modules/minimatch/package.json", body: pj("minimatch", "3.0.4")},
 		}}, []string{"minimatch@3.0.4 @ app/node_modules/.store/minimatch@3.0.4-x/node_modules/minimatch/package.json"}, 1, 1},
-		// Not Yarn's shape: unread inside node_modules, and outside every
-		// node_modules an ordinary manifest, both as before.
+		// Not the shape Yarn 3.2 and later write: unread inside
+		// node_modules, and outside every node_modules an ordinary manifest,
+		// both as before. .store/<key>/package.json is where Yarn 3.1.0 and
+		// 3.1.1 put a package, the linker's first form, and is not read.
 		{"other manifests beneath a .store directory", [][]probeLayerEntry{{
 			{name: "app/node_modules/.store/package.json", body: pj("minimatch", "3.0.1")},
 			{name: "app/node_modules/.store/k/package.json", body: pj("minimatch", "3.0.1")},
@@ -393,5 +397,47 @@ func TestRun_APackedRuntimeIsStillNamed(t *testing.T) {
 		{name: "usr/local/bin/node", body: old, mode: 0o755}, {name: "opt/node/node", body: old, mode: 0o755}})
 	if len(doc.InventoryScope.UnpackagedRuntimes) != 0 || len(doc.Unread) != 2 {
 		t.Errorf("Go binaries: runtimes = %+v, unread = %+v; want none and both\n%s", doc.InventoryScope.UnpackagedRuntimes, doc.Unread, stderr)
+	}
+}
+
+// An image that is one packed executable on scratch has no package database
+// and nothing the probes can read, so the scan is refused, as it was. The
+// refusal said nothing was found; it now names the executable and why.
+// hairyhenderson/gomplate's -slim images are this.
+func TestRun_AnImageOfOnePackedExecutableNamesIt(t *testing.T) {
+	code, _, stderr := scanD183(t, Options{}, []probeLayerEntry{{name: "bin/app", body: upxELF(nil), mode: 0o755}})
+	if code != 2 || strings.Count(stderr, "error: ") != 1 {
+		t.Fatalf("exit = %d, want 2 with one error line\n%s", code, stderr)
+	}
+	const named = "; not resolved: bin/app (" + packedReason + "); and none of the application packages an image scan reads "
+	const rest = "so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image\n"
+	if !strings.Contains(stderr, "no supported package database found") || !strings.Contains(stderr, named) || !strings.HasSuffix(stderr, rest) {
+		t.Errorf("the refusal does not name the packed executable:\n%s", stderr)
+	}
+}
+
+// `assay scan file:<binary>` reads through debug/buildinfo, which calls a Go
+// program packed with UPX "not a Go executable".
+func TestRun_APackedBinaryScannedAsAFile(t *testing.T) {
+	for name, body := range map[string][]byte{"UPX 4": upxELF(nil), "UPX 5": upxELF([]byte("a note of odd size."))} {
+		path := filepath.Join(t.TempDir(), "tool")
+		if err := os.WriteFile(path, body, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		code := Run(context.Background(), probeDB(t), "file:"+path, Options{}, &out, &errOut)
+		if code != 2 || !strings.Contains(errOut.String(), "it is packed with UPX, and neither whether it is a Go binary") ||
+			strings.Contains(errOut.String(), "not a Go executable") {
+			t.Errorf("%s: exit = %d, want 2 saying it is packed\n%s", name, code, errOut.String())
+		}
+	}
+	// A file that is not packed keeps debug/buildinfo's own words.
+	path := filepath.Join(t.TempDir(), "c")
+	if err := os.WriteFile(path, bytes.Replace(upxELF(nil), []byte("UPX!"), []byte("none"), 1), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Run(context.Background(), probeDB(t), "file:"+path, Options{}, &out, &errOut); code != 2 || strings.Contains(errOut.String(), "packed") {
+		t.Errorf("not packed: exit = %d, want 2 without the word packed\n%s", code, errOut.String())
 	}
 }
