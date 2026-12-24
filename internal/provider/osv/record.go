@@ -53,8 +53,9 @@ type rawAffected struct {
 	// it typed would fail a whole Debian or Ubuntu record over a field this
 	// reader never wanted.
 	EcosystemSpecific json.RawMessage `json:"ecosystem_specific"`
-	// DatabaseSpecific is read for a USN's per-release CVE list only
-	// (noticeCVEs). Raw, for EcosystemSpecific's reason.
+	// DatabaseSpecific is read for a USN's per-release CVE list (noticeCVEs)
+	// and for GitHub's bound on a range with no patched version
+	// (boundKnownAffected). Raw, for EcosystemSpecific's reason.
 	DatabaseSpecific json.RawMessage `json:"database_specific"`
 }
 
@@ -545,6 +546,9 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 		// ubuntuTracker.lookup's own nil check; ubuntuReleaseFromEcosystem's
 		// own false return is what makes it a no-op for every non-Ubuntu
 		// entry convert() ever builds, Ubuntu fetch or not.
+		// D13 revised (2026-12-24): GitHub's "affected below X, no patched
+		// version" closes the range it left open (boundKnownAffected).
+		boundKnownAffected(&aff, ra.DatabaseSpecific, familyMatches(ra.Package.Ecosystem, wantEcosystem), st)
 		aff.NoticeCVEs, aff.NoticeScoped = noticeCVEs(r.ID, aff.Ecosystem, aff.Name, ra.DatabaseSpecific, r.Upstream, tracker)
 		if tracker != nil {
 			stampUbuntuFixState(&aff, ubuntuCVE, tracker, st)
@@ -776,6 +780,16 @@ type stats struct {
 	DebianTrackerNamed        int
 	DebianStampedUndetermined int
 
+	// GitHub's bound on a range with no patched version (boundKnownAffected):
+	// entries whose open range was closed at it, the listed versions at or
+	// above it that went with that, and entries whose open range was left
+	// open because the bound stated for it was not read. A build that stops
+	// seeing the first on a language fetch is one whose upstream shape
+	// changed, and its findings on those packages are open-ended again.
+	KnownAffectedBounded  int
+	KnownAffectedVersions int
+	KnownAffectedUnread   int
+
 	// EchoNotAffectedSentinel is D92's own count: Echo ranges whose sole
 	// Fixed event was the bare string "1" and were dropped at conversion
 	// (echoNotAffectedSentinel's own comment). A build that stops seeing
@@ -906,6 +920,13 @@ func (s stats) withdrawnSummary() string {
 		parts[i] = fmt.Sprintf("%s %d", k, s.Withdrawn[k])
 	}
 	return strings.Join(parts, ", ")
+}
+
+// knownAffectedLine is the build log's line for boundKnownAffected.
+func (s stats) knownAffectedLine() string {
+	return fmt.Sprintf("github bounds (D13): %d open range(s) closed at the bound the record states, "+
+		"%d listed version(s) at or above it dropped, %d stated bound(s) not read and the range left open",
+		s.KnownAffectedBounded, s.KnownAffectedVersions, s.KnownAffectedUnread)
 }
 
 func (s stats) String() string {

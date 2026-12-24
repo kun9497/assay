@@ -51,6 +51,22 @@ All notable changes to this project are documented here. The format follows
     these as `unknown` (`none` in the table) and `--fail-on` counts them.
   - In SARIF the result keeps its level; `--explain` marks the rating that says it.
 
+- **A GitHub advisory that states an upper bound and no patched version no longer matches
+  versions past the bound (D13 revised). Findings disappear or change with no flag changed;
+  needs a database built by this version.** nuxt 4.7.1, xlsx 0.20.3, Keycloak 26.7.3, Undertow
+  2.4.3.Final and Mautic 7.2.0 were reported with no fix against advisories that end below
+  them. 255 entries in the Go, Maven, npm, NuGet, Packagist, PyPI and crates.io data are read
+  differently.
+  - A version past the bound is no longer reported by that advisory. For a Go module it is
+    often still reported by the Go vulnerability database's own record, which states no end:
+    the finding then carries no GitHub rating. 14 such pairs of advisory and module have no
+    NVD rating in the published database either and become unrated: `--fail-on <band>` stops
+    tripping on them and `--fail-on-unknown` trips.
+  - A version on a later line that has a fix is told that fix (mautic/core 6.0.0: fixed in
+    6.0.9) where it had been told there was none.
+  - A version below the bound is reported as before, and with this version's scanner the
+    reason of a finding this advisory leads names the bound.
+
 - **An image that holds an executable packed with UPX is reported as not fully read.** A
   packed executable hides what it was built from, and was passed over as a file that is no Go
   binary. It is now listed in `unread[]`, the Go record of `inventoryScope` is `partial`, and
@@ -314,6 +330,17 @@ All notable changes to this project are documented here. The format follows
   `usr/lib/sysimage/rpm` beside the real one at `var/lib/rpm`; the empty one was read and the
   scan exited 2 with "none of [...] holds an rpm database". It now reads 186 of 186 packages
   (D170 revised).
+
+- **A version past the range a GitHub advisory states is not reported (D13 revised). Affects
+  every release; needs a database built by this version.** For "affected: below X, patched:
+  none" OSV exports a range with no end and keeps the bound in the entry's
+  `database_specific.last_known_affected_version_range`. The bound was not read, so the range
+  held every later version, and nothing a user upgraded to cleared the finding. `db build`
+  now closes such a range at the bound (as a `limit`, which is no fix) and drops the versions
+  OSV lists at or above it. The build log gains a `github bounds` line with the counts. A
+  bound beside a fixed version, a last affected version or a limit of the record's own
+  changes nothing, and one bound of the 256 is not read (zencart/zencart's `< 1.5.5e`, no
+  version in Composer's order).
 
 - **Three Go CVEs are reported on Rocky Linux 8's go-toolset. Affects every release; needs a
   database built by this version.** Rocky's rebranding rewrote the module title
