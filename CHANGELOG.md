@@ -9,6 +9,27 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed (read before upgrading)
 
+- **Kernel images on Debian and Ubuntu, modular RPM rebuilds and Debian or Ubuntu packages
+  named like another source are judged differently. Findings change with no flag changed;
+  affects every release.** Five corrections to what a package is compared with (D8, D30, D71
+  and D80 revised; each is described under Fixed):
+  - A Debian or Ubuntu kernel image (`linux-image-*`) is judged by the kernel source it was
+    signed from. It had been reported clean. A host SBOM, or an image that carries a kernel,
+    reports many more findings: a Debian 12 kernel at 6.1.76-1 goes from none to 10,580.
+  - A modular RPM that is an earlier rebuild of the release a fix was built on is below that
+    fix. It had been judged to be at it.
+  - A Debian or Ubuntu binary package is no longer judged by the records of another source
+    package that has its name. Patched `runc`, `containerd`, `docker.io` and `bind9-libs` on
+    Ubuntu 22.04 lose 64 findings that had no fix, and Ubuntu's kernel metapackages
+    (`linux-aws`, `linux-azure`) lose the kernel findings they had been given by name.
+  - A mainline Rocky Linux kernel at the build a cloud-kernel advisory (RXSA) was rebuilt from
+    is no longer reported against it.
+  - A version an advisory names as last affected, after the first close of the same range, is
+    reported. It had been judged not affected (36 versions in 16 PyPI records).
+
+  A pipeline that gates on `--fail-on` can start or stop failing on these packages. The JSON
+  schema does not change.
+
 - **A CVE Debian has not judged is reported as `undetermined` and no longer trips
   `--fail-on <band>` (D188). JSON `schemaVersion` 34, breaking for a consumer that switches
   on the four `fixState` words.** Debian's tracker marks a package and CVE `undetermined` when
@@ -228,6 +249,56 @@ All notable changes to this project are documented here. The format follows
   The README demo is regenerated with the new order, which v0.21.2 does not print.
 
 ### Fixed
+
+- **A modular RPM below a later rebuild of its own release is reported. Affects every
+  release.** A module build's release ends in platform, build number and context hash, and a
+  later rebuild of the same release adds a number after them:
+  `2.4.37-51.module+el8.7.0+18499+2e106f0b.5`. Within one stream everything after the module
+  marker was ignored, the rebuild with it, so the build before a rebuild was judged to be at
+  the rebuild's fix. Red Hat names that `.5` build as the only fix of CVE-2023-25690 on RHEL
+  8.7; a scan of `...+16050+02173b8e` reported nothing, and reports it now. 8,862 fixed builds
+  in the database carry a rebuild, in the 8 and 9 releases of Red Hat, AlmaLinux, Oracle Linux
+  and Rocky Linux. The advised fix follows: of two records fixing one release, the build with no
+  rebuild had been advised, and a scan at it was clean. A build a record itself names as
+  fixed is still at that record's fix, since AlmaLinux and Rocky name several rebuilds of one
+  release in one record, and a Rocky label written twice (`.rocky.0.2.rocky.0.2`) is read
+  once. Platform, build number and hash still order nothing (D80 revised).
+
+- **A Debian or Ubuntu package is not judged by another source package of its name. Affects
+  every release.** Records for these distributions name source packages, and a package was
+  looked up under its own name as well as its source's. Ubuntu 22.04 builds `runc` from the
+  source `runc-app` and has another source called `runc`, which builds one `-dev` package and
+  is never fixed; the patched `runc` carried that source's CVEs with no fix. A package that
+  states its source is now looked up under the source alone on Debian and Ubuntu keys. Over
+  Debian 12 and 13 and Ubuntu 22.04 and 24.04, 82 binaries of a release were affected, 60 of
+  them Ubuntu's kernel metapackages (`linux-aws`, `linux-azure`), which no longer carry the
+  findings of the kernel source of the same name. Other distributions keep both lookups (D8
+  revised).
+
+- **The kernel image of a Debian or Ubuntu host is judged. Affects every release.** A signed
+  kernel image states a signing template as its source (`linux-signed-amd64`, `linux-signed`,
+  `linux-signed-hwe-6.8`), and no advisory is written against a template: the package was
+  counted as evaluated and reported clean. The template is now read as the kernel source it
+  signs (`linux`, `linux-6.12`, `linux-hwe-6.8`) and the package's own version is compared.
+  The finding says which template stood for which source. Other signed boot packages are
+  not covered: Debian's signed grub, shim, fwupd and systemd-boot packages are still looked
+  up under names that have no records (D8 revised).
+
+- **A patched Rocky Linux kernel is not reported against a cloud-kernel advisory. Affects
+  every release.** Rocky's RXSA records state their fix as the SIG/Cloud rebuild
+  (`...el8_10.cloud.0.1`), which rpm orders just above the mainline build with the same fix,
+  so the mainline kernel at that build was reported: `kernel-headers`
+  4.18.0-553.180.1.el8_10 with RXSA-2026:92209, critical. A build that is not a cloud build is
+  now compared with the build the cloud one was rebuilt from. Kernels below it are reported
+  as before, and a cloud build is compared as written (D71 revised).
+
+- **A version an advisory names as last affected is reported. Affects every release.** A
+  record that names each affected release as a `last_affected` after one `introduced` closed
+  its window at the first of them, and the releases named after it were judged not affected,
+  with nothing counted: lunasvg 3.1.0 against PYSEC-2025-128, whose events are introduced 0,
+  last_affected 3.0.0, last_affected 3.1.0. A version such an event names is now affected, as
+  osv.dev answers; a version between two of them is not. 36 versions in 16 PyPI records were
+  judged wrongly, none of them a release PyPI serves today (D30 revised).
 
 - **An image with two rpm databases is read from the one that holds packages. Affects every
   release.** Docker Hub's current `oraclelinux:9` ships an empty `rpmdb.sqlite` at

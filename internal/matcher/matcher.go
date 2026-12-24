@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/pkgmeta"
@@ -664,6 +665,88 @@ func oracleLineageOf(version string) string {
 // spelling is lowercase.
 var oracleLineageMarker = regexp.MustCompile(`(?i)\.ksplice[0-9]+\.|_fips$`)
 
+// namesSourcesOnly reports whether every record under ecosystem names a
+// source package and never a binary one, so that a binary's own name is no
+// lookup key once its source is known (D8 revised).
+//
+// Debian and Ubuntu alone, by measurement and not by family resemblance:
+// OSV's Debian and Ubuntu records, Debian's security tracker and Canonical's
+// tracker all key by source. Alpine is NOT listed, though its advisories are
+// written against the origin too: 1,520 of its 33,589 OSV entries carry no
+// ?arch=source, and the rpm feeds name binary packages.
+func namesSourcesOnly(ecosystem string) bool {
+	return strings.HasPrefix(ecosystem, "Debian:") || strings.HasPrefix(ecosystem, "Ubuntu:")
+}
+
+// unsignedKernelSource reads a kernel signing template's name as the source
+// it signs (D8 revised, 2026-12-24).
+//
+// A Secure Boot kernel image is built twice: the unsigned image from the
+// kernel's own source, and the signed one from a template source that only
+// wraps it. Debian names the template linux-signed<line>-<arch>
+// (linux-signed-amd64, linux-signed-6.12-amd64) and Ubuntu
+// linux-signed<flavour> (linux-signed, linux-signed-hwe-6.8,
+// linux-signed-aws); the source it signs is linux<line> or linux<flavour>.
+// The installed image states the template, the advisories name the unsigned
+// source, and the template has no record of its own: over Debian 12 and 13
+// and Ubuntu 22.04 and 24.04 the published database held none under any of
+// 100 templates, and 12,000 to 20,000 under each release's linux. So the
+// installed kernel of an ordinary host was counted as evaluated and clean.
+//
+// Kernels only. Other signed packages do not share the rule: Ubuntu's
+// tracker lists grub2-signed and shim-signed under their own names, and
+// Debian's grub-efi-amd64-signed and shim-signed carry versions of their
+// own (1+2.06+13+deb12u1) that are not the unsigned source's.
+func unsignedKernelSource(ecosystem, source string) (string, bool) {
+	rest, ok := strings.CutPrefix(source, "linux-signed")
+	if !ok || (rest != "" && rest[0] != '-') {
+		return "", false
+	}
+	switch {
+	case strings.HasPrefix(ecosystem, "Ubuntu:"):
+		return "linux" + rest, true
+	case strings.HasPrefix(ecosystem, "Debian:"):
+		// The architecture is the last part, and Debian's template always
+		// has one.
+		if i := strings.LastIndexByte(rest, '-'); i >= 0 {
+			return "linux" + rest[:i], true
+		}
+	}
+	return "", false
+}
+
+// rockyCloudTail is what Rocky's SIG/Cloud kernel adds to the release of the
+// mainline build it is rebuilt from: 4.18.0-425.10.1.el8_7.cloud,
+// 5.14.0-427.24.1.el9_4.cloud.3.0. Every fixed version of the 28 RXSA
+// records in the OSV archive ends this way, and no other Rocky record's does
+// (measured 2026-12-24).
+var rockyCloudTail = regexp.MustCompile(`\.cloud(?:\.[0-9]+)*$`)
+
+// rockyCloudBuild reports whether v is a build of the cloud kernel.
+func rockyCloudBuild(v string) bool { return rockyCloudTail.MatchString(v) }
+
+// rockyMainlineComparer judges a build that is NOT the cloud kernel against
+// records that may be the cloud kernel's (D71 revised, 2026-12-24).
+//
+// An RXSA record states its fix as the cloud rebuild,
+// 0:4.18.0-553.180.1.el8_10.cloud.0.1, under the plain Rocky key and the
+// name kernel. rpm orders the mainline build that carries the same fix just
+// below it, so a kernel at 4.18.0-553.180.1.el8_10 -- the fix RLSA-2026:92209
+// names for the same four CVEs -- was reported as unfixed. A cloud build is
+// its mainline build plus the tail, so for a mainline package the tail is
+// cut from every version compared and the record is read at the build it
+// was rebuilt from. Nothing else changes: a version below that build is
+// below the cloud one too, and is reported as before, which matters for the
+// four RXSA records that have no RLSA of their own.
+//
+// A package that IS a cloud build is compared as written, with both kinds
+// of record.
+type rockyMainlineComparer struct{ inner version.Comparer }
+
+func (c rockyMainlineComparer) Compare(a, b string) (int, error) {
+	return c.inner.Compare(rockyCloudTail.ReplaceAllString(a, ""), rockyCloudTail.ReplaceAllString(b, ""))
+}
+
 // rpmModuleBuild reports whether v names a modular RPM build platform tag —
 // "module+el" (Red Hat, Rocky) or "module_el" (AlmaLinux), the same two
 // spellings csaf.go's isModule matches, for the same reason (D47's own
@@ -682,33 +765,161 @@ func rpmModuleBuild(v string) bool {
 	return strings.Contains(v, "module+el") || strings.Contains(v, "module_el")
 }
 
-// moduleTailTruncate cuts a version at its module marker — everything from
-// ".module+el"/".module_el" on is the platform build and MBS context hash,
-// which vary per architecture and per rebuild WITHIN one stream and one
-// advisory (D80; Rocky spells '+', Alma '_'). What precedes the marker is the
-// upstream version and packager release, the part a stream's successive
-// fixes actually order on. v is returned unchanged when it carries no marker,
-// so the wrapped comparer below is safe on mixed pairs.
-func moduleTailTruncate(v string) string {
-	if i := strings.Index(v, ".module+el"); i >= 0 {
-		return v[:i]
+// moduleTailSplit cuts a module build's version into the two parts that order
+// it within one stream (D80, revised 2026-12-24): what precedes the module
+// marker, and what follows the build's own identity.
+//
+//	2.4.37-51 .module+el8.7.0+18499+2e106f0b .5
+//	prefix     tail (not compared)            rebuild
+//
+// The prefix is the upstream version and packager release, the part a
+// stream's successive fixes order on first. The tail -- the marker
+// ".module+el" (Red Hat, Rocky, Oracle) or ".module_el" (AlmaLinux), the
+// platform the build was made for, the build number and the context hash --
+// varies per architecture and per build WITHIN one advisory, and orders
+// nothing. What follows the tail does order: a later rebuild of the same
+// release appends a number after the hash, and the fix of a later advisory
+// is that rebuild.
+//
+// Until this revision everything from the marker on was cut, the rebuild
+// with it, so every rebuild compared equal to the build it replaced: Red
+// Hat's CSAF names 2.4.37-51.module+el8.7.0+18499+2e106f0b.5 as the only fix
+// of CVE-2023-25690 on RHEL 8.7, and the build before it was judged to be at
+// that fix. Measured over the database of 2026-12-13: 8,862 of its 221,102
+// module builds carry a rebuild, and of the 6,207 pairs of fixes that one
+// release of one stream holds with different rebuilds, the order below
+// agrees with the advisories' dates in all but 14.
+//
+// The tail ends at the LAST '+<build number>+<eight hex digits>', not at a
+// platform of a fixed shape: Red Hat writes el8.0.0.z and Oracle
+// el8.3.0+el8, and every one of the 221,102 reads this way. A tail that
+// does not, or one followed by anything but a dot, is cut whole, as every
+// tail was before: what follows it is not known to be a rebuild. v is
+// returned unchanged, with no rebuild, when it carries no marker, so the
+// comparer below is safe on mixed pairs.
+func moduleTailSplit(v string) (prefix, rebuild string) {
+	i := strings.Index(v, ".module+el")
+	if i < 0 {
+		i = strings.Index(v, ".module_el")
 	}
-	if i := strings.Index(v, ".module_el"); i >= 0 {
-		return v[:i]
+	if i < 0 {
+		return v, ""
 	}
-	return v
+	tail := v[i+len(".module+"):]
+	if n := len(moduleBuildIdentity.FindString(tail)); n < len(tail) && tail[n] == '.' {
+		rebuild = writtenOnce(tail[n:])
+	}
+	return v[:i], rebuild
 }
 
-// moduleTailComparer orders module-build EVRs by their pre-tail prefix. Used
-// ONLY for a stream-matched pairing (D80): with both sides known to be the
-// same stream, the tails carry no ordering information — two builds of one
-// fix differ only there — and rpmvercmp on them would decide near-boundary
-// verdicts by MBS hash, which is D25's forbidden arrival-order tie-break
-// wearing version clothing.
+// moduleBuildIdentity matches, from the "el" of the marker, everything up to
+// the last build number and context hash.
+var moduleBuildIdentity = regexp.MustCompile(`^el.*\+[0-9]+\+[0-9a-f]{8}`)
+
+// writtenOnce reads a rebuild that is one vendor label written twice as that
+// label once. Rocky's rebranding ran twice over a few builds:
+// toolbox 0.0.99.5-2.module+el8.10.0+1815+5fe7415e.rocky.0.2.rocky.0.2 is the
+// OLDEST build of that release, and the builds after it end in .rocky.0.2.
+// Read as written it would sort above every one of them, and each later,
+// patched build would be reported against the first advisory (26 bounds of
+// this shape, measured 2026-12-24). Only a label is read this way: ".1.1" is
+// two numbers.
+func writtenOnce(rebuild string) string {
+	if n := len(rebuild); n%2 == 0 && rebuild[:n/2] == rebuild[n/2:] && strings.ContainsFunc(rebuild[:n/2], unicode.IsLetter) {
+		return rebuild[:n/2]
+	}
+	return rebuild
+}
+
+// moduleTailComparer orders module-build EVRs by what precedes the module
+// tail and then by what follows it. Used ONLY for a stream-matched pairing
+// (D80): with both sides known to be the same stream, the tail itself
+// carries no ordering information — two builds of one fix differ only there
+// — and rpmvercmp on it would decide near-boundary verdicts by MBS hash,
+// which is D25's forbidden arrival-order tie-break wearing version clothing.
 type moduleTailComparer struct{ inner version.Comparer }
 
 func (c moduleTailComparer) Compare(a, b string) (int, error) {
-	return c.inner.Compare(moduleTailTruncate(a), moduleTailTruncate(b))
+	ap, ar := moduleTailSplit(a)
+	bp, br := moduleTailSplit(b)
+	if n, err := c.inner.Compare(ap, bp); err != nil || n != 0 {
+		return n, err
+	}
+	// The prefixes are one release, so what follows the tail decides. It is
+	// ordered as the end of a release is -- ".14" above ".5", either above
+	// none -- by the same comparer, on a release that is otherwise the same
+	// on both sides.
+	return c.inner.Compare("0-0"+ar, "0-0"+br)
+}
+
+// moduleNamedBuild returns the fixed build among a record's entries for one
+// package and stream that IS the installed build, when the record names it
+// (D80, revised 2026-12-24).
+//
+// One record can state several builds of one release as fixed, with
+// different rebuilds: AlmaLinux builds each architecture on its own, and
+// ALSA-2022:1915 fixes httpd at ...+2872+fe0ff7aa.1.alma on x86_64 and at
+// ...+2935+fb177b09.2 on ppc64le, with no architecture on either entry (104
+// such groups, 25 of them AlmaLinux's and 79 Rocky's). Held to the highest,
+// the patched x86_64 package would be reported until its next update. A
+// build the record itself names as fixed is at that record's fix: the
+// record says so of the build, whatever it says of the others
+// (readAtNamedBuild). It is read where an entry is judged. Entries a record
+// does keep apart by architecture are not merged into one
+// (coalesceAffected), and one that is only held against the advice after
+// another entry matched is left as written.
+//
+// The comparison is the package's own, on the whole version: the tail is
+// what tells one architecture's build from another's.
+func moduleNamedBuild(cmp version.Comparer, entries []advisory.Affected, ecosystem, wantName, stream, installed, pkgArch, sysArch string) (string, bool) {
+	for _, aff := range entries {
+		if aff.Ecosystem != ecosystem || aff.ModuleStream != stream ||
+			pkgmeta.NormalizeName(aff.Ecosystem, aff.Name) != wantName || !archApplies(aff.Arches, pkgArch, sysArch) {
+			continue
+		}
+		for _, r := range aff.Ranges {
+			for _, e := range r.Events {
+				if e.Fixed == "" || !rpmModuleBuild(e.Fixed) {
+					continue
+				}
+				if n, err := cmp.Compare(installed, e.Fixed); err == nil && n == 0 {
+					return e.Fixed, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// readAtNamedBuild reads every fix aff states for the release of named -- the
+// build of this record the package is -- as named itself, so that another
+// architecture's rebuild of the same release does not hold the package below
+// it. A fix of another release is left as it is.
+func readAtNamedBuild(c moduleTailComparer, aff advisory.Affected, named string) advisory.Affected {
+	release, _ := moduleTailSplit(named)
+	out := aff
+	copied := false
+	for i, r := range aff.Ranges {
+		for j, e := range r.Events {
+			if e.Fixed == "" || e.Fixed == named {
+				continue
+			}
+			other, _ := moduleTailSplit(e.Fixed)
+			if n, err := c.inner.Compare(other, release); err != nil || n != 0 {
+				continue
+			}
+			if !copied {
+				out.Ranges = make([]advisory.Range, len(aff.Ranges))
+				for k, rr := range aff.Ranges {
+					out.Ranges[k] = rr
+					out.Ranges[k].Events = append([]advisory.Event(nil), rr.Events...)
+				}
+				copied = true
+			}
+			out.Ranges[i].Events[j].Fixed = named
+		}
+	}
+	return out
 }
 
 // moduleBuildBound returns the first module-tagged range bound in aff, if any.
@@ -1007,8 +1218,35 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// The version needs no adjustment: an Alpine binary package carries its
 		// source package's version, which is what makes indirect matching sound.
 		names := []string{p.Name}
+		// signedBy is the signing template the package states as its source,
+		// when the lookup name is the source that template stands for.
+		signedBy := ""
 		if p.Source != nil && p.Source.Name != "" && p.Source.Name != p.Name {
-			names = append(names, p.Source.Name)
+			// D8 revised (2026-12-24). Where every record names a source
+			// package, the binary's own name can only reach the record of
+			// ANOTHER source that happens to be called the same, and that
+			// record says nothing about this package: Ubuntu 22.04 builds
+			// the binary runc from the source runc-app and keeps a source
+			// named runc that builds one -dev package and is never fixed, so
+			// the patched runc was reported with no fix. A package that
+			// states its source is looked up under the source alone there.
+			// One that states none keeps its own name, the only one it has.
+			source := p.Source.Name
+			if namesSourcesOnly(p.Ecosystem) {
+				names = names[:0]
+				// A kernel image states its signing template as its source,
+				// and the template has no records: the records are the
+				// unsigned source's (unsignedKernelSource). The version
+				// compared under that name is the package's own, as for
+				// any name that is not the stated source's: the binary
+				// carries the unsigned source's version, and the template's
+				// is another string (Debian writes 6.1.76+1 for 6.1.76-1,
+				// which sorts above the next revision's fix).
+				if unsigned, ok := unsignedKernelSource(p.Ecosystem, source); ok {
+					signedBy, source = source, unsigned
+				}
+			}
+			names = append(names, source)
 		}
 		// D95: the apk provides bridge. BellSoft's Alpaquita advisories
 		// name Liberica JDK packages ("openjdk26-lite-jdk") that are
@@ -1130,6 +1368,13 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				// is written against the source (D41).
 				compareVersion = p.Source.Version
 			}
+			// D71 revised (2026-12-24): a build that is not Rocky's cloud
+			// kernel is held against a cloud record at the build the cloud
+			// one was rebuilt from (rockyMainlineComparer).
+			entryCmp := cmp
+			if strings.HasPrefix(p.Ecosystem, "Rocky Linux:") && !rockyCloudBuild(compareVersion) {
+				entryCmp = rockyMainlineComparer{inner: cmp}
+			}
 			candidates, err := m.store.Lookup(p.Ecosystem, lookupName)
 			if err != nil {
 				// A store error is not a clean result. Fail the whole scan
@@ -1151,6 +1396,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				entries, offPlatformEntries := a.Affected, []advisory.Affected(nil)
 				if p.Ecosystem == goEcosystem {
 					entries, offPlatformEntries = splitByGoPlatform(a.Affected, wantName, p.GoOS, p.GoArch)
+				}
+				// D80 revised: the build of this record the package is, when
+				// the record names it (moduleNamedBuild).
+				namedBuild, isNamed := "", false
+				if p.ModuleStream != "" {
+					namedBuild, isNamed = moduleNamedBuild(cmp, entries, p.Ecosystem, wantName, p.ModuleStream, compareVersion, pkgArch, sysArch)
 				}
 				// recordHit is set once an entry of this record has held the
 				// installed version: the record's finding is made from that
@@ -1203,7 +1454,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						if p.ModuleStream != "" && aff.ModuleStream == "" {
 							continue
 						}
-						c := cmp
+						c := entryCmp
 						if streamMatched {
 							c = moduleTailComparer{inner: cmp}
 						}
@@ -1251,7 +1502,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							continue
 						}
 					}
-					evalCmp := cmp
+					evalCmp := entryCmp
 					if streamMatched {
 						// Same stream on both sides: the fix bound is sound,
 						// but only up to the module tail — the release's
@@ -1265,6 +1516,9 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						// package actually carry (D10) — a report telling
 						// someone to upgrade must name the real fix build.
 						evalCmp = moduleTailComparer{inner: cmp}
+						if isNamed {
+							aff = readAtNamedBuild(moduleTailComparer{inner: cmp}, aff, namedBuild)
+						}
 					}
 					aff = readAtInstalledEpoch(ownMinorOnly(aff, compareVersion), compareVersion)
 					hit, ev, unreadable, err := version.AffectsVersion(evalCmp, compareVersion, aff)
@@ -1360,6 +1614,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							ev.Reason = fmt.Sprintf(
 								"%s (matched via apk provides %q, declared by installed package %q)",
 								ev.Reason, lookupName, p.Name)
+						} else if signedBy != "" {
+							// D10: the package line shows the template as
+							// the source, and the record is another name's.
+							ev.Reason = fmt.Sprintf(
+								"%s (the signing template %q this package states as its source stands for the source package %q, which the advisory names; the package's own version was compared)",
+								ev.Reason, signedBy, lookupName)
 						} else if compareVersion != p.Version {
 							// D41/D134: the version the Reason names is the
 							// SOURCE package's, which the package line never

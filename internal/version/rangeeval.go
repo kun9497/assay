@@ -322,6 +322,27 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// range whose provider recorded that operator; every other introduced
 	// keeps OSV's inclusive meaning.
 	strict := r.ExclusiveIntroduced()
+	// D30 revised (2026-12-24): a version a LATER last_affected names is
+	// affected. Some records name each affected release that way after one
+	// introduced -- PYSEC-2025-128 is introduced 0, last_affected 3.0.0,
+	// last_affected 3.1.0, with no list of versions. The window closes at
+	// the first of them, as OSV's evaluation is written, so 3.1.0 was judged
+	// not affected with nothing counted, while osv.dev returns the record
+	// for it. Only the version named: over the 21 ranges of this shape in
+	// the database of 2026-12-13, osv.dev returned each of the 99 versions
+	// such an event names and none of 12 releases lying between two of them
+	// (measured 2026-12-24). Held to the highest of them instead, 28 of
+	// 3,226 verdicts on those packages' releases would be wrong.
+	//
+	// closes counts the closes the walk has met, in the sorted order it runs
+	// in. The first close of a range is its window's own and is judged by
+	// the window, as before; so is every close of a window taken out above.
+	// It is not counted anew for a second window: that window's own close is
+	// at or above its open, so a version it names is inside the window, and
+	// the walk has it before this rule is asked. named is set when the hit
+	// is a version named this way. No window opens at that version after it:
+	// an open sorts before an inclusive close at its own version.
+	closes, named := 0, false
 
 	for _, e := range events {
 		switch {
@@ -369,17 +390,24 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 				// wrong remediation advice is worse than none.
 				ev.Fixed = e.Fixed
 			}
+			closes++
 
 		case e.LastAffected != "":
 			cmp, err := c.Compare(inclusiveOperand(c, v, e.LastAffected), e.LastAffected)
 			if err != nil {
 				return false, Evidence{}, unreadablePackageVersion(c, v, "last_affected", e.LastAffected, err)
 			}
-			if inside && cmp > 0 {
+			switch {
+			case inside && cmp > 0:
 				inside = false // inclusive upper bound: equal is still affected
-			} else if inside && ev.Fixed == "" && ev.LastAffected == "" {
+			case inside && ev.Fixed == "" && ev.LastAffected == "":
 				ev.LastAffected = e.LastAffected
+			case !inside && closes > 0 && cmp == 0:
+				// The version this later close names (above).
+				inside, named = true, true
+				ev.Introduced, ev.IntroducedExclusive, ev.Fixed, ev.LastAffected = "", false, "", e.LastAffected
 			}
+			closes++
 		}
 	}
 
@@ -434,6 +462,9 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 
 	if inside {
 		ev.Reason = describe(v, ev)
+		if named {
+			ev.Reason = fmt.Sprintf("%s is a version the advisory names as last affected", v)
+		}
 	}
 	return inside, ev, nil
 }
