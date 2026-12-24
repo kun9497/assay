@@ -80,6 +80,24 @@ func TestVerify_DamagedTree(t *testing.T) {
 				p, i := mid(path)
 				storetest.Patch(t, path, p.Elems[i].KeyAt, 0)
 			}},
+			// The keys from the changed copy up to the last of the leaf
+			// before are sent on to the next leaf, and no leaf's first key
+			// is among them: only the seek for that last key meets it.
+			{"branch key lowered onto the last key of the leaf before", "a lookup does not find key", func(path string) {
+				p, i := mid(path)
+				for _, leaf := range storetest.Tree(t, path, bucket) {
+					if leaf.ID != p.Elems[i-1].Child {
+						continue
+					}
+					last := leaf.Elems[len(leaf.Elems)-1].Key
+					if !leaf.Leaf || len(leaf.Elems) < 2 || len(last) != len(p.Elems[i].Key) {
+						t.Fatalf("the child before the middle one is no leaf of two keys as long as the branch key: %+v", leaf)
+					}
+					storetest.Patch(t, path, p.Elems[i].KeyAt, last...)
+					return
+				}
+				t.Fatal("the child before the middle one is not in the tree")
+			}},
 			// Every seek still arrives; only a fetch of the second child's
 			// first key by name is sent to the first child, and comes back
 			// empty. Lookup and Advisory fetch by-id that way.
