@@ -339,6 +339,8 @@ All notable changes to this project are documented here. The format follows
   was written.
   - A package product whose `@id` is an image reference pinned by `@sha256:`, an image purl
     or a transport reference: the statement applied to every image that held the package.
+    An `@id` written as a URL (`https://...@sha256:<hex>`) is still not read so, and beside
+    it the package is waived in every image, as before.
   - An image purl with `variant`: `?arch=arm&variant=v7` waived the arm/v6 image of the same
     index. The variant is compared as the scan records a platform, so `variant=7` is `v7`
     (two statements of it in one product must be spelled alike), and `platform=linux/arm/7`,

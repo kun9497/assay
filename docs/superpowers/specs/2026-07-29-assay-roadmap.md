@@ -6586,6 +6586,21 @@ holds a target to, so hashes that state it name no target. And a package
 as before this change (an image purl that does not parse still scopes its statement, to no
 target, D121).
 
+Three spellings of a pinned image beside a package purl are not read either, and beside them
+the package is waived in every image, as it was before this change. An `@id` written as a URL
+(`https://ghcr.io/org/app@sha256:<hex>`, BuildKit's `docker-image://`): an OpenVEX `@id` is
+an IRI, and a product's own page can end in anything. A digest whose algorithm is in capitals
+(`@SHA256:`), which no registry writes. And an `@id` on a subcomponent: the rule reads a
+statement's own products. Whether a URL that ends in `@sha256:` and 64 hex digits should put
+its statement in no target instead is not decided here.
+
+An `@id` that stands alone and names nothing a target can be held to is in no target, with
+its hashes or without: an image in a file or a layout (`docker-archive:`, `oci-dir:`, `oci:`),
+whose hash may be the file's, and an image purl whose scheme is in capitals, which is not
+read where it stands alone. The first form of the hash rule gave such a product the digest
+its hashes state, so `PKG:oci/app@sha256:<build B>` with the hash of build A waived on A; the
+review of the merged branches found it (2026-12-25).
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
@@ -11299,7 +11314,8 @@ rule that names such a notice and whose other fields the finding satisfies, and 
 statement that names one, is about the finding's package and has a status that waives; in
 both cases only where the finding is still reported, and only where the rule or statement
 matched no finding at all. Where another rule or statement waives the finding, nothing is
-said. Other statements about the same notice are not weighed: one that a later `affected`
+said: the ignore file's rules run before a document's statements, and a rule is told once
+both have run. Other statements about the same notice are not weighed: one that a later `affected`
 would have overridden is told the same.
 
 ### D173 — A database records what it holds, and can be checked against it
