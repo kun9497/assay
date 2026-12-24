@@ -11608,6 +11608,66 @@ version runs past the end of its data`). One existing test had asserted the defe
 and "it is read whole there" passed because the file was dropped. The fixture is now laid out
 as Go 1.17 wrote it; the assertion is unchanged.
 
+**Revised (2026-12-24), Yarn's pnpm-linker store, the loader's other name, and a packed
+executable.** Three things rule 2, rule 7 and stage 2 did not reach. Each was found on a
+crafted image by the review of 2026-12-23 and measured on main.
+
+- **Yarn 4 with `nodeLinker: pnpm`** keeps each package at
+  `node_modules/.store/<key>/package/` and links `node_modules/<name>` to it. Rule 2 admitted
+  a package root directly in `node_modules` only, and rule 4 follows no link outside the npm
+  roots, so every dependency of such an application was passed over at its header while the
+  npm scope said `read`: lodash 4.17.4 in the store gave no finding, where the same manifest
+  at `node_modules/lodash` gives nine. A manifest at exactly
+  `<anything>/node_modules/.store/<key>/package/package.json` is now a package root, one
+  package per store entry, located at that path. `<key>` is one directory of any name; Yarn
+  writes `<name>-<protocol>-<version>-<hash>`, and `@scope-name-...` for a scoped package.
+  Under the three npm roots a link into the store leads to an entry that is already
+  inventoried and adds nothing, and the package is located at its store path there as well,
+  as with pnpm's `.pnpm`. A store entry no link leads to, Yarn's second copy of a package
+  with other peer dependencies, is a package of its own by rule 1, under the roots as
+  elsewhere. The layout is read from Yarn's source (`PnpmLinker.ts`), not from a real Yarn 4
+  install. Not read: a store moved elsewhere inside `node_modules` (`pnpmStoreFolder`), and
+  the linker's first form in Yarn 3.1.0 and 3.1.1, which put a package straight into
+  `.store/<key>/`. Yarn 3.2 to 3.8 write `.store/<key>/node_modules/<name>`, which rule 2
+  already read.
+- **`.pnp.js`** is the loader's name in Yarn 1 with `--pnp` and in early Yarn 2. Rule 7
+  recognised `.pnp.cjs` alone, so such an install read as `read` with nothing said. Both
+  names are listed now (`unreadable`), and the note names the ones found. No counter and no
+  exit code changes, as before.
+- **An executable packed with UPX** carries no Go build info where the readers look, and was
+  dropped as a file that is no Go binary: nothing cataloged, nothing unread, the Go scope
+  `none`. gomplate's `-slim` images ship their one Go binary this way. It falls under the
+  rule the revision above states, that an executable whose build info could not be read is
+  said, and is now listed in `unread[]` (`executable whose Go build info could not be read:
+  it is packed with UPX, and neither whether it is a Go binary nor which modules it holds can
+  be told`), with the Go scope `partial`. UPX's own header, which carries the marker, is
+  looked for only at the one place UPX writes it: right after the program header table or,
+  with UPX 5, after the segment bodies it copies in behind the table (a note segment's, and
+  two of MIPS's). The file is never searched for it. Build info that is found always wins,
+  and a Go binary
+  that merely contains the four bytes is read as before. Measured: 27 of 27 of UPX's own
+  release binaries packed with themselves (3.96, 4.2.4 and 5.0.2 on nine architectures) and
+  5 of 5 go2rtc releases (Go; their own header says UPX 5.30) are listed.
+
+What the last one costs and leaves. A packed executable that is no Go program is listed too,
+because it cannot be told apart, so an image that holds one exits 2 under
+`--fail-on-incomplete` where it exited 0. Outside the bin directories, a packed executable
+that an OS package owns is left to the OS inventory, as any unreadable owned binary is;
+directly in a bin directory it is listed even when owned (D162). Not detected: a build whose
+marker was removed or altered, other packers, shared libraries, and files that are not ELF
+or carry no execute bit.
+
+Two code paths still gave the old answer for a packed file, and the independent check of
+this revision found both. An image that is one packed executable on scratch, which gomplate's `-slim`
+image is, has no package database and nothing the probes read, so the scan is refused
+(D183), and the refusal said only that nothing was found: the list of what could not be
+resolved was read before the probes had added to it. It is now read where the refusal is
+made, and the one error line names the executable and the reason. `assay scan
+file:<binary>` reads through `debug/buildinfo`, which calls a packed Go program "not a Go
+executable"; for a packed file only, that answer is now replaced by the stream reader's, in
+the same words as the image scan. The refused image scan and the `file:` scan both still
+exit 2.
+
 ### D181 — a Go record limited to a platform is held to that platform, and what is set aside is shown
 
 **Decision (2026-12-10).** The Go vulnerability database limits some records to the platforms
