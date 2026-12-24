@@ -20,6 +20,7 @@ import (
 	"github.com/kun9497/assay/internal/cataloger/rpmdb"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/severity"
+	"github.com/kun9497/assay/internal/source"
 	"github.com/kun9497/assay/internal/store"
 )
 
@@ -327,19 +328,91 @@ func TestRun_TheDigestDecidesForEveryKindOfFile(t *testing.T) {
 func TestRun_TheDigestIsComparedThroughALinkedDirectory(t *testing.T) {
 	vulnDB := ownerVulnDB(t)
 	jar := func(v string) []byte { return jarWith(t, "org.apache.logging.log4j", "log4j-core", v, nil) }
-	db := digestDBs()[3]
-	base := []probeLayerEntry{
+	// Each database asks for the content in a branch of its own.
+	for _, db := range []ownerDB{digestDBs()[0], digestDBs()[3]} {
+		base := []probeLayerEntry{
+			{name: osReleasePath, body: []byte(db.osRelease)},
+			{name: "lib", link: "usr/lib"},
+			{name: "usr/lib/java/log4j-core.jar", body: jar("2.14.0")},
+		}
+		rewrite := []probeLayerEntry{{name: db.path, body: db.write(t, "lib/java/log4j-core.jar", jar("2.14.0"), true)}}
+		if _, doc := scanOwner(t, vulnDB, base, rewrite); doc.osOwned() != 1 {
+			t.Errorf("%s, control: %d left to the OS, want 1", db.name, doc.osOwned())
+		}
+		_, doc := scanOwner(t, vulnDB, base, []probeLayerEntry{{name: "usr/lib/java/log4j-core.jar", body: jar("2.14.1")}}, rewrite)
+		if len(doc.Findings) != 1 || doc.osOwned() != 0 {
+			t.Errorf("%s: %d findings, %d left to the OS; want 1, 0", db.name, len(doc.Findings), doc.osOwned())
+		}
+	}
+}
+
+// Two packages can state digests of two files of one base name in two
+// algorithms, and a file read as a stream is hashed by its base name: in
+// both, or the record in the other algorithm has nothing to compare and the
+// replaced file is the package's again.
+func TestRun_AStreamedFileIsHashedInEveryAlgorithmItsNameIsStatedIn(t *testing.T) {
+	const md5At, shaAt = "usr/share/java/a/app.jar", "usr/share/java/b/app.jar"
+	vulnDB := ownerVulnDB(t)
+	packaged := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.0", nil)
+	author := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.1", nil)
+	db := func(other bool) []byte {
+		entries := []ndbFixtureEntry{
+			{pkgidx: 1, header: rpmHeaderWithDigests("in-md5", "1.0", "1", []string{"/" + path.Dir(md5At), "/" + md5At},
+				[]string{"", hexOf(crypto.MD5)(packaged)}, 0)},
+			{pkgidx: 2, header: rpmHeaderWithDigests("in-sha256", "1.0", "1", []string{"/" + path.Dir(shaAt), "/" + shaAt},
+				[]string{"", hexOf(crypto.SHA256)(packaged)}, 8)},
+		}
+		if other {
+			entries = append(entries, ndbFixtureEntry{pkgidx: 3, header: rpmHeaderWithDigests("jq", "1.7", "1", []string{"/usr/bin/jq"}, []string{strings.Repeat("0", 32)}, 0)})
+		}
+		return buildNDBFixture(t, uint32(len(entries)+1), entries)
+	}
+	const dbAt = "usr/lib/sysimage/rpm/Packages.db"
+	install := []probeLayerEntry{
+		{name: osReleasePath, body: []byte(osReleaseSLES15)},
+		{name: dbAt, body: db(false)},
+		{name: md5At, body: packaged}, {name: shaAt, body: packaged},
+	}
+	rewrite := []probeLayerEntry{{name: dbAt, body: db(true)}}
+	if _, doc := scanOwner(t, vulnDB, install, rewrite); doc.osOwned() != 2 || len(doc.Findings) != 0 {
+		t.Fatalf("control: %d left to the OS, %d findings; want 2, 0", doc.osOwned(), len(doc.Findings))
+	}
+	for _, at := range []string{md5At, shaAt} {
+		_, doc := scanOwner(t, vulnDB, install, []probeLayerEntry{{name: at, body: author}}, rewrite)
+		if pkg, owner := doc.at(at); len(doc.Findings) != 1 || pkg != "org.apache.logging.log4j:log4j-core 2.14.1" || owner != "" || doc.osOwned() != 1 {
+			t.Errorf("%s replaced: %d findings, %q owned by %q, %d left to the OS; want 1, the author's jar with no owner, 1",
+				at, len(doc.Findings), pkg, owner, doc.osOwned())
+		}
+	}
+}
+
+// A file past the per-file limit is not hashed, so the layer rule decides
+// for it alone, as before the digest was read: the replaced jar here is the
+// package's again. What it is for is the entry no test can afford to write,
+// 2^62 sparse bytes at a path a record names, which was read to the scan's
+// deadline for its digest.
+func TestRun_AFilePastThePerFileLimitIsNotHashed(t *testing.T) {
+	const jarAt = "usr/share/java/log4j-core.jar"
+	packaged := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.0", nil)
+	author := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.1", nil)
+	vulnDB := ownerVulnDB(t)
+	db := digestDBs()[0]
+	install := []probeLayerEntry{
 		{name: osReleasePath, body: []byte(db.osRelease)},
-		{name: "lib", link: "usr/lib"},
-		{name: "usr/lib/java/log4j-core.jar", body: jar("2.14.0")},
+		{name: db.path, body: db.write(t, jarAt, packaged, false)},
+		{name: jarAt, body: packaged},
 	}
-	rewrite := []probeLayerEntry{{name: db.path, body: db.write(t, "lib/java/log4j-core.jar", jar("2.14.0"), true)}}
-	if _, doc := scanOwner(t, vulnDB, base, rewrite); doc.osOwned() != 1 {
-		t.Errorf("control: %d left to the OS, want 1", doc.osOwned())
+	replace := []probeLayerEntry{{name: jarAt, body: author}}
+	rewrite := []probeLayerEntry{{name: db.path, body: db.write(t, jarAt, packaged, true)}}
+	if _, doc := scanOwner(t, vulnDB, install, replace, rewrite); doc.osOwned() != 0 || len(doc.Findings) != 1 {
+		t.Fatalf("within the limit: %d left to the OS, %d findings; want 0, 1", doc.osOwned(), len(doc.Findings))
 	}
-	_, doc := scanOwner(t, vulnDB, base, []probeLayerEntry{{name: "usr/lib/java/log4j-core.jar", body: jar("2.14.1")}}, rewrite)
-	if len(doc.Findings) != 1 || doc.osOwned() != 0 {
-		t.Errorf("%d findings, %d left to the OS; want 1, 0", len(doc.Findings), doc.osOwned())
+	old := source.MaxFileBytes
+	source.MaxFileBytes = int64(len(author)) - 1
+	defer func() { source.MaxFileBytes = old }()
+	_, doc := scanOwner(t, vulnDB, install, replace, rewrite)
+	if pkg, _ := doc.at(jarAt); doc.osOwned() != 1 || len(doc.Findings) != 0 || pkg != "" {
+		t.Errorf("past the limit: %d left to the OS, %d findings, %q; want 1, 0 and no package: the layer rule alone", doc.osOwned(), len(doc.Findings), pkg)
 	}
 }
 

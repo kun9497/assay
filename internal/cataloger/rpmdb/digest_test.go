@@ -3,7 +3,10 @@ package rpmdb
 import (
 	"crypto"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -103,44 +106,112 @@ func TestFileDigests_AListThatDoesNotFitStatesNothing(t *testing.T) {
 	}
 }
 
-// A path several packages list has them all, the last first, each with its
-// own digest; one package listing it twice is one owner.
+// A path several packages list has the owners a search for its owner can
+// reach, the last first, each with its own digest: on to the newest that
+// states none, and one for each digest. One package listing it twice is one
+// owner.
 func TestResult_Owners(t *testing.T) {
-	a, b := strings.Repeat("aa", 16), strings.Repeat("bb", 16)
-	one := digestHeader("one", []string{"x"}, []string{a}, typeStringArray, nil, 0)
-	two := digestHeader("two", []string{"x"}, nil, 0, nil, 0)
-	three := digestHeader("three", []string{"x", "x", "y"}, []string{a, b, a}, typeStringArray, nil, 0)
-	four := digestHeader("four", []string{"x"}, []string{""}, typeStringArray, nil, 0)
-	res, err := ReadNDB(buildNDB(t, 5, []ndbEntry{{pkgidx: 1, blob: one}, {pkgidx: 2, blob: two}, {pkgidx: 3, blob: three}, {pkgidx: 4, blob: four}}), "SLES:15.SP6", "Packages.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sumA, sumB := strings.Repeat("\xaa", 16), strings.Repeat("\xbb", 16)
-	want := []struct {
+	a, b, c := strings.Repeat("aa", 16), strings.Repeat("bb", 16), strings.Repeat("cc", 16)
+	sumA, sumB, sumC := strings.Repeat("\xaa", 16), strings.Repeat("\xbb", 16), strings.Repeat("\xcc", 16)
+	type owner struct {
 		pkg int
 		sum string
-	}{{3, ""}, {2, sumB}, {1, ""}, {0, sumA}}
-	got := res.Owners("/d/x")
-	if len(got) != len(want) {
-		t.Fatalf("Owners = %+v", got)
 	}
-	for i, w := range want {
-		if got[i].Package != w.pkg || got[i].Digest.Sum != w.sum {
-			t.Errorf("owner %d = %+v, want %+v", i, got[i], w)
+	header := func(name string, digests ...string) []byte {
+		bases := make([]string, len(digests))
+		for i := range bases {
+			bases[i] = "x"
+		}
+		if digests == nil {
+			return digestHeader(name, []string{"x"}, nil, 0, nil, 0)
+		}
+		return digestHeader(name, bases, digests, typeStringArray, nil, 0)
+	}
+	for _, tc := range []struct {
+		name    string
+		headers [][]byte
+		want    []owner
+		digests int // what EachDigest visits for the path
+	}{
+		{"each its own digest", [][]byte{header("0", a), header("1", b), header("2", c)},
+			[]owner{{2, sumC}, {1, sumB}, {0, sumA}}, 3},
+		{"listed twice by one package", [][]byte{header("0", a), header("1", a, b)},
+			[]owner{{1, sumB}, {0, sumA}}, 2},
+		// Nothing contradicts an owner that states none, so the search ends
+		// there and what lies behind it is not kept.
+		{"none stated by the last", [][]byte{header("0", a), header("1", b), header("2", "")},
+			[]owner{{2, ""}}, 0},
+		{"none stated by one in the middle", [][]byte{header("0", a), header("1"), header("2", b), header("3", c)},
+			[]owner{{3, sumC}, {2, sumB}, {1, ""}}, 2},
+		// The newer of two that state one digest answers for both.
+		{"a digest stated again", [][]byte{header("0", a), header("1", b), header("2", a)},
+			[]owner{{2, sumA}, {1, sumB}}, 2},
+		{"the same digest by every package", [][]byte{header("0", a), header("1", a), header("2", a)},
+			[]owner{{2, sumA}}, 1},
+		{"a digest stated again behind one that states none", [][]byte{header("0"), header("1", a), header("2", b), header("3", a)},
+			[]owner{{3, sumA}, {2, sumB}, {0, ""}}, 2},
+	} {
+		var entries []ndbEntry
+		for i, h := range tc.headers {
+			entries = append(entries, ndbEntry{pkgidx: uint32(i + 1), blob: h})
+		}
+		res, err := ReadNDB(buildNDB(t, uint32(len(entries)+1), entries), "SLES:15.SP6", "Packages.db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []owner
+		for _, o := range res.Owners("/d/x") {
+			got = append(got, owner{o.Package, o.Digest.Sum})
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: Owners = %+v, want %+v", tc.name, got, tc.want)
+		}
+		if res.Files["/d/x"] != len(tc.headers)-1 || res.Owners("/d/none") != nil {
+			t.Errorf("%s: Files = %v, an unlisted path has owners %v", tc.name, res.Files, res.Owners("/d/none"))
+		}
+		n := 0
+		res.EachDigest(func(p string, d filedigest.Digest) {
+			if !d.Stated() || p != "/d/x" {
+				t.Errorf("%s: EachDigest gave %s the digest %+v", tc.name, p, d)
+			}
+			n++
+		})
+		if n != tc.digests {
+			t.Errorf("%s: EachDigest visited %d digests, want %d", tc.name, n, tc.digests)
 		}
 	}
-	if res.Files["/d/x"] != 3 || res.Owners("/d/none") != nil {
-		t.Errorf("Files = %v, an unlisted path has owners %v", res.Files, res.Owners("/d/none"))
+}
+
+// The owners kept behind the first are bounded with the paths: a database
+// whose packages list one path under ever other digests fails at the bound,
+// and one whose packages agree keeps nothing and reads.
+func TestReadNDB_OwnersKeptAreBounded(t *testing.T) {
+	digest := func(i int) string { return fmt.Sprintf("%032x", i+1) }
+	var differing, agreeing []ndbEntry
+	const packages = 40
+	for i := range packages {
+		differing = append(differing, ndbEntry{pkgidx: uint32(i + 1), blob: digestHeader(fmt.Sprint("p", i), []string{"x"}, []string{digest(i)}, typeStringArray, nil, 0)})
+		agreeing = append(agreeing, ndbEntry{pkgidx: uint32(i + 1), blob: digestHeader(fmt.Sprint("p", i), []string{"x"}, []string{digest(0)}, typeStringArray, nil, 0)})
 	}
-	n := map[string]int{}
-	res.EachDigest(func(p string, d filedigest.Digest) {
-		if !d.Stated() {
-			t.Errorf("EachDigest gave %s an unstated digest", p)
-		}
-		n[p]++
-	})
-	if n["/d/x"] != 2 || n["/d/y"] != 1 || len(n) != 2 {
-		t.Errorf("EachDigest visited %v, want x twice and y once", n)
+	// The paths themselves, and one owner short of what forty differing
+	// packages keep behind the last.
+	paths := int64(packages * len("/d/x"))
+	lowerFileListBound(t, paths+int64(packages-2)*(32+16))
+	res, err := ReadNDB(buildNDB(t, packages+1, differing), "SLES:15.SP6", "Packages.db")
+	if !errors.Is(err, ErrNDB) || !strings.Contains(err.Error(), "more differing digests than") {
+		t.Errorf("differing digests past the bound: %v, want an ErrNDB naming it", err)
+	}
+	if len(res.Packages) != 0 || res.Files != nil {
+		t.Errorf("a refused database still gave %d packages and %d files", len(res.Packages), len(res.Files))
+	}
+	MaxFileListBytes = paths + int64(packages-1)*(32+16)
+	if res, err = ReadNDB(buildNDB(t, packages+1, differing), "SLES:15.SP6", "Packages.db"); err != nil || len(res.Owners("/d/x")) != packages {
+		t.Errorf("at the bound: %d owners, %v; want %d", len(res.Owners("/d/x")), err, packages)
+	}
+	// Agreeing packages keep no owner behind the last, whatever their number.
+	MaxFileListBytes = paths
+	if res, err = ReadNDB(buildNDB(t, packages+1, agreeing), "SLES:15.SP6", "Packages.db"); err != nil || len(res.Owners("/d/x")) != 1 {
+		t.Errorf("agreeing packages: %d owners, %v; want 1 within the paths' own bound", len(res.Owners("/d/x")), err)
 	}
 }
 

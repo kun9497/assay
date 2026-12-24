@@ -572,6 +572,12 @@ const sumsTag = "assay-sums\x00"
 // A hardlink entry never comes here: it has no bytes of its own in the
 // layer, and the pass reads none for it. An archive that is one is listed
 // unread, or left to the OS package that names it by the layer rule alone.
+//
+// Nor is a file past the per-file limit hashed. No reader takes that much
+// of one file (D112), while the digest is of all of it: a sparse entry of
+// 2^62 bytes at a path a record names, 846 bytes of image, was read on for
+// its digest until the scan's deadline, where its reader alone had given up
+// at once. The layer rule decides for such a file alone.
 func (o *fileOwners) digesting(read source.Digest) source.Digest {
 	return func(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 		f := read(name, h)
@@ -579,7 +585,7 @@ func (o *fileOwners) digesting(read source.Digest) source.Digest {
 			return nil
 		}
 		want := o.wanted(name)
-		if len(want) == 0 {
+		if len(want) == 0 || (h != nil && h.Size > source.MaxFileBytes) {
 			return f
 		}
 		return func(r io.Reader) ([]byte, bool) {
