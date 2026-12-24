@@ -6528,6 +6528,64 @@ purl with no `repository_url` adds nothing, and the purl stands as it did. An `@
 whose scheme is spelled in capitals is read for its tag and digest. The narrowing holds for
 `affected` statements too. Digest handling and platform qualifiers are unchanged.
 
+**Revised (2026-12-24), three more ways a statement names its image.** Three things a producer
+writes were not held to the image, and the statement applied more widely than it was written
+(review of 2026-12-24, fourth round).
+
+- **A package product whose `@id` is an image.** Where `identifiers.purl` is a package, the
+  `@id` beside it was not asked: `"@id": "<repository>@sha256:<build B>"` beside
+  `"identifiers": {"purl": "pkg:apk/alpine/libssl3"}` waived libssl3 in every image. The
+  `@id` is now read as the image the package is in when it cannot be anything else: an
+  image purl (`pkg:oci`, `pkg:docker`), a reference written with a transport (`docker://`,
+  `oci://`, `docker-daemon:`, `docker-archive:`, `oci-archive:`, `oci-dir:`), or a reference
+  pinned by `@sha256:`. The product still matches as the package it is, and scopes its
+  statement as an image product does. An `@id` that is a name with a tag and no digest is
+  left unread there, as before: an `@id` is free text, a product label has that shape
+  (`myproduct:release`), and read as an image it would scope a statement about a package to
+  an image nobody meant. For the same reason `@sha1:`, `@sha512:` and the short transport
+  `oci:` are not read there: a commit, a file's hash and a label (`OCI:product-line`) are
+  spelled so. An `@id` in one of the three forms that does not parse puts the product in no
+  target, with a warning (D124). A reference whose digest is written in capitals is such a
+  one; an image purl's digest is compared without regard to case, as before.
+
+  The cost, stated: `name@sha256:<hex>` is read as an image whatever its author meant, a
+  package or a file pinned by its hash included. It is how an image is pinned, and the two
+  mistakes are not equal: a statement held to an image nobody has is reported and counted
+  (`name an image that is not this target`), and one applied to every image hides a finding.
+- **The `variant` qualifier.** `pkg:oci/app@sha256:<index>?arch=arm&variant=v7` named every
+  arm image of the index and waived the arm/v6 one. `variant` is no purl-spec qualifier, and
+  producers that follow the OCI platform's three fields write it beside `arch`. It is read
+  with `arch` and `os`, and compared as the scan records a platform, through the scan's own
+  reading of `--platform` (D119): `arm` with `7` is `arm/v7`, `arm64` with `8` or `v8` is
+  `arm64`, `amd64` with `v1` is `amd64`. A variant named with no architecture is of the
+  scanned image's, and one beside an architecture the product's other identifier names is of
+  that one. Two statements of the variant in one product are held against each other as they
+  are written, case aside, before any of that: `variant=7` beside `platform=linux/arm/v7`
+  contradict, and the product matches no target. One consequence widens a statement:
+  `platform=linux/arm/7`, which matched no image, is arm/v7 now.
+- **An image product's `hashes`.** They were held to nothing when the statement was scoped
+  and to package digests when a subcomponent was matched. A tag with the SHA-256 of another
+  build waived whatever the tag held. The other way round, an image named by its digest and
+  its matching hash lent its subcomponents to nothing, so a statement that should have
+  applied did not. A product's hashes are the product's, and an image's SHA-256 is its
+  digest, so it is one more digest the scanned image must hold. A product can name three, in
+  its purl, in its `@id` and in its hashes, and each is asked: the manifest that was scanned
+  and the index it was listed in are both the image's. As with any digest (D121), a name
+  beside it adds nothing: a tag with the SHA-256 of build B is about B, under whatever name
+  B is scanned, and no longer about what the tag holds. Hashes in another algorithm alone, a
+  SHA-256 that is not 64 hex digits, or two spellings of SHA-256 with different values name a
+  build the scan cannot hold a target to: the product matches no target, with a warning,
+  whatever its identifiers say. An entry with an empty value is no entry.
+
+Not read: a qualifier of an image purl that is none of `arch`, `os`, `variant`, `platform`,
+`tag` and `repository_url` is ignored, as before, and a tag-shaped `@id` beside a package
+purl names no image. A hash is the hex alone: one written `sha256:<hex>` is not 64 hex
+digits. The image's config digest (the id `docker images` shows) is not a digest the scan
+holds a target to, so hashes that state it name no target. And a package
+`identifiers.purl` that does not parse drops its product, the image its `@id` names with it,
+as before this change (an image purl that does not parse still scopes its statement, to no
+target, D121).
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
@@ -11215,6 +11273,34 @@ also removing a map CVE the tracker calls not-affected, which would trust the tr
 notice on seven focal kernel pairs where they disagree. Without the tracker
 (`UBUNTU_TRACKER_ENABLE=0`) the list is the map alone. A database built before this reads as
 it did.
+
+**Revised (2026-12-24), a notice a finding only relates to is no name of it.** "Gives up"
+above says a notice's id is not made a name of the CVE findings. It was one all the same,
+through another field. Canonical's record for one CVE lists in `related` every USN that ever
+mentioned the CVE, for whatever package and release, and a waiver may name any identifier of a
+finding. An ignore rule or a VEX statement for USN-5573-1, the rsync notice, therefore
+suppressed zlib's critical UBUNTU-CVE-2022-37434, on a release that notice does not cover
+(review of 2026-12-24, fourth round). Of the 84 findings on jammy's libssl3 3.0.2-0ubuntu1, 50
+carried a USN that is not the notice for that package and release.
+
+A finding now knows which notices it only relates to (`Finding.RelatedNotice`): a USN, DSA or
+DLA that one of its records lists in `related`, and that none of its records is or names in
+its aliases or upstream. Neither an ignore rule nor a VEX statement matches the finding
+through such a notice. In the published database of 2026-12-13 only Ubuntu's per-CVE records
+list a notice there (260,778 listings, USNs all); the rule is written for the three shapes
+this decision folds. Three things are as they were. The id stays among the finding's
+identifiers, so the report and `--explain` show it. A notice that is the finding (a notice
+that was kept, D171) is waived by its own id. A related id that is neither a notice nor a
+bundled CVE names the finding as before.
+
+A rule or a statement that waived nothing for this reason says so on stderr and tells its
+author to name the CVE, because until this change it waived the finding. That is said of a
+rule that names such a notice and whose other fields the finding satisfies, and of a
+statement that names one, is about the finding's package and has a status that waives; in
+both cases only where the finding is still reported, and only where the rule or statement
+matched no finding at all. Where another rule or statement waives the finding, nothing is
+said. Other statements about the same notice are not weighed: one that a later `affected`
+would have overridden is told the same.
 
 ### D173 — A database records what it holds, and can be checked against it
 

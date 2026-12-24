@@ -94,6 +94,19 @@ func TestPlatformScopeMatches(t *testing.T) {
 		{map[string]string{"platform": "linux/amd64", "arch": "arm64"}, "linux/amd64", false}, // contradictory
 		{map[string]string{"platform": "linux/amd64", "arch": "x86_64"}, "linux/amd64", true},
 		{map[string]string{"platform": "linux/arm/v7", "arch": "armel"}, "linux/arm/v7", false},
+		// variant, which the OCI platform has and the purl spec does not.
+		{map[string]string{"arch": "arm", "variant": "v7"}, "linux/arm/v7", true},
+		{map[string]string{"arch": "arm", "variant": "v7"}, "linux/arm/v6", false},
+		{map[string]string{"variant": "v6"}, "linux/arm/v6", true},
+		{map[string]string{"variant": "v6"}, "linux/arm/v7", false},
+		{map[string]string{"variant": "v7"}, "linux/amd64", false},
+		{map[string]string{"variant": "v7"}, "", false},
+		{map[string]string{"arch": "arm", "variant": "V7"}, "linux/arm/v7", true},
+		{map[string]string{"arch": "armhf", "variant": "v6"}, "linux/arm/v6", false}, // armhf is v7
+		{map[string]string{"arch": "armhf", "variant": "v6"}, "linux/arm/v7", false},
+		{map[string]string{"arch": "arm64", "variant": "v8"}, "linux/arm64", true},
+		{map[string]string{"platform": "linux/arm64", "variant": "v8"}, "linux/arm64", true},
+		{map[string]string{"platform": "linux/arm/v7", "variant": "v6"}, "linux/arm/v7", false},
 	} {
 		if got := platformFromQualifiers(tc.quals).matches(tc.scanned); got != tc.want {
 			t.Errorf("%v against %q = %v, want %v", tc.quals, tc.scanned, got, tc.want)

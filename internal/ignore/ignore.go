@@ -216,6 +216,20 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 		live = append(live, liveRule{Rule: r, index: i})
 	}
 
+	// noticeOnly marks a rule that named, on a finding still reported that
+	// it would otherwise have matched, a notice that finding only relates
+	// to. Said below when the rule waived nothing at all: until 2026-12-24
+	// such a rule waived the finding, and its author is owed the reason it
+	// stopped. A finding another rule waives is not asked: the first rule
+	// to match was always the one that waived it.
+	noticeOnly := map[int]bool{}
+	stillReported := func(f matcher.Finding) {
+		for _, r := range live {
+			if r.Vulnerability != "" && f.RelatedNotice(r.Vulnerability) && r.matchesPackage(f) {
+				noticeOnly[r.index] = true
+			}
+		}
+	}
 	for _, f := range findings {
 		if r, ok := firstMatch(live, f); ok {
 			results[r.index].Matched++
@@ -250,7 +264,14 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 			suppressed = append(suppressed, matcher.Suppressed{Finding: f, Reason: f.WaivedReason(), Source: "ignore-file"})
 			continue
 		}
+		stillReported(f)
 		kept = append(kept, f)
+	}
+	for _, r := range live {
+		if noticeOnly[r.index] && results[r.index].Matched == 0 {
+			warn(fmt.Sprintf("ignore rule %d names a distributor's notice (%s), which a finding still reported only lists as related: "+
+				"a notice is no name of such a finding, and the rule waived nothing; name the CVE to waive it", r.index+1, r.Vulnerability))
+		}
 	}
 	return kept, suppressed, results
 }
@@ -316,8 +337,15 @@ func (r Rule) matchesPackage(f matcher.Finding) bool {
 // A CVE the finding only bundles is not one of its names (D171): an errata
 // is not any single CVE it fixes, and a rule naming one of them had waived
 // the whole update, siblings included. Apply waives such a CVE by itself.
+//
+// Nor is a notice the finding only relates to (D172, matcher.RelatedNotice):
+// Canonical's record for a CVE relates to every USN that mentioned it, and
+// a rule naming the rsync notice had waived zlib's finding.
 func identifierMatches(f matcher.Finding, want string) bool {
 	if _, bundled := f.BundledCVE(want); bundled {
+		return false
+	}
+	if f.RelatedNotice(want) {
 		return false
 	}
 	for _, id := range f.Identifiers {

@@ -168,6 +168,14 @@ type Finding struct {
 	// Never written after Match returns.
 	aliases []string
 	aliasOf map[string]string
+	// noticed is, while records join, the notices each joined record lists
+	// in `related` (relatedNoticesOf), and selfNoticed the notices a joined
+	// record is or names as its own. relatedNotices is the first less the
+	// second, set once the finding is whole and read by RelatedNotice. All
+	// three are empty outside Ubuntu's per-CVE records.
+	noticed        []string
+	selfNoticed    []string
+	relatedNotices []string
 	// pkg is the position in Target.Packages this finding is for.
 	pkg int
 	// Notices is the distributor notices (USN, DSA, DLA) that announced this
@@ -1691,6 +1699,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								Identifiers:        lookupIDs(a),
 								bundle:             bundleOf(a),
 								aliases:            noteAliases(nil, a),
+								noticed:            relatedNoticesOf(nil, a),
+								selfNoticed:        ownNoticesOf(nil, a),
 								pkg:                pkgIndex,
 							})
 						} else {
@@ -1699,6 +1709,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
 							f.bundle = append(f.bundle[:len(f.bundle):len(f.bundle)], bundleOf(a)...)
 							f.aliases = noteAliases(f.aliases, a)
+							f.noticed = relatedNoticesOf(f.noticed, a)
+							f.selfNoticed = ownNoticesOf(f.selfNoticed, a)
 							if beats(r, winnerOf(*f)) {
 								f.Advisory, f.Evidence = a, ev
 								f.MatchedName = lookupName
@@ -1809,6 +1821,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 			res.Findings[i].aliasOf = aliasMap(res.Findings[i].aliases)
 		}
 		res.Findings[i].bundle, res.Findings[i].aliases = nil, nil
+		res.Findings[i].relatedNotices = onlyRelated(res.Findings[i].noticed, res.Findings[i].selfNoticed)
+		res.Findings[i].noticed, res.Findings[i].selfNoticed = nil, nil
 		if err := m.annotate(&res.Findings[i], sevMemo); err != nil {
 			return Result{}, err
 		}
@@ -2034,6 +2048,8 @@ func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
 	d.bundle = append(d.bundle[:len(d.bundle):len(d.bundle)], s.bundle...)
 	d.aliases = append(d.aliases[:len(d.aliases):len(d.aliases)], s.aliases...)
+	d.noticed = append(d.noticed[:len(d.noticed):len(d.noticed)], s.noticed...)
+	d.selfNoticed = append(d.selfNoticed[:len(d.selfNoticed):len(d.selfNoticed)], s.selfNoticed...)
 	if beats(winnerOf(*s), winnerOf(*d)) {
 		// Every field that describes the displayed record moves with it, as
 		// in Match's own beats() swap: without the join and mirror fields the
