@@ -3904,7 +3904,11 @@ after a new line's first ELSA, that line's fixes still open at 0, so the first E
 three need the record to state a line, or a bound from above that names no fix, and the matcher
 to tell a build of no stated line "not compared" where it now says nothing; a repository list
 for each architecture, which Oracle's yum metadata has and the OVAL does not, would settle the
-last of the three. **Revisit when** an Oracle Linux scan is found clean on a KVM-stack or
+last of the three. One corner more keeps what D144 gave up before lines were read: a package
+with no history of its own takes its floor from a package built beside it, and where that
+floor lies at or under the package's own lower epoch the upper fix opens at its train start,
+so an unfixed upper-line build below that train is not reported (no such group in the
+archive of 2026-12-24). **Revisit when** an Oracle Linux scan is found clean on a KVM-stack or
 `developer_EPEL` build that is plainly old, or Oracle 10's KVM stack gets its first ELSA.
 
 **On Photon 5 the feed cannot say which build line a fix is for, and four shapes stay wrong.**
@@ -3923,8 +3927,12 @@ the feed's word where kernel.org fixed 6.1 later and no patch was found in Photo
 first three need the line as a field of the record that the matcher holds against the
 installed release (a release that starts `0.` is the sub-release 90 shape), or Photon's spec
 changelogs as a build-time source; the fourth is the vendor's statement against upstream's.
-**Revisit when** a Photon scan's findings change on an upgrade that fixed nothing, or Broadcom
-adds the release to the feed.
+One shape more has no instance today: an unfixed pre-release of a series is in no range when
+the series below it has a fix too (under fixes `3.5.7-2` and `3.6.1-1`, `3.6~rc0-1` sorts
+below `3.6`, where the second range opens), and Photon 5's repository lists no version
+written with a tilde (2,143 packages, 2026-12-24); opening a series at `3.6~` would close it.
+**Revisit when** a Photon scan's findings change on an upgrade that fixed nothing, Broadcom
+adds the release to the feed, or Photon publishes a version written with a tilde.
 
 **`db update`, `db push` and `cmd/dbstatus` print what the docker library prints about a
 credential.** A scan resolves registry credentials through its own chain, which asks the
