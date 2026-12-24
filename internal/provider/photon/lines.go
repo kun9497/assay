@@ -110,14 +110,27 @@ func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
 		var rs []advisory.Range
 		rs, start = seriesRanges(fixes[:n], start)
 		for _, r := range rs {
-			// A start has to sort below the fix it opens for, and rpm puts
-			// a pre-release below its release: "3.6~rc1-1" is below "3.6",
-			// where the series above 3.5 opens. Stored so, the range closed
-			// under its start and never again, every build from 3.6 on was
-			// reported with no fix, and an unfixed 3.6~rc0 was in no range
-			// (the final review, 2026-12-25). No line is read from such a
-			// key: every range opens at 0, as it did before lines were read.
-			if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) >= 0 {
+			// A start must not sort above the fix it opens for, and rpm
+			// puts a pre-release below its release: "3.6~rc1-1" is below
+			// "3.6", where the series above 3.5 opens. Stored so, the range
+			// closed under its start and never again, and every build from
+			// 3.6 on was reported with no fix (the final review,
+			// 2026-12-25). No line is read from such a key: every range
+			// opens at 0, as it did before lines were read.
+			//
+			// Above, not at: a start equal to its fix is an empty window,
+			// which the range evaluation judges empty (D154), and an
+			// untagged main fix one release above a branch is written so
+			// ("1.22.7-2" after "1.22.7-1.1.ph5"). Taken for an inverted
+			// range, it sent the key back to 0 and the branch build at its
+			// own fix was reported (the review of the corrections).
+			//
+			// What this does not close: an unfixed pre-release of the next
+			// series ("3.6~rc0" under fixes 3.5.7-2 and 3.6.1-1) is in no
+			// range, where every range from 0 held it. Photon 5's repository
+			// lists no version written with a tilde (2,143 packages,
+			// 2026-12-24); D96 records it.
+			if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) > 0 {
 				return fromZero(versions), false, len(versions) == 1
 			}
 			lines = lines || r.Events[0].Introduced != "0"

@@ -4736,11 +4736,13 @@ fixes at `2.90-4.2`. So every fix keeps its range and opens it where its own lin
   from.
 
 A key with a version no line can be read from keeps `[0, fix)`. So does a key one of whose
-ranges would not open below its own fix: rpm puts a pre-release under its release, so
+ranges would open above its own fix: rpm puts a pre-release under its release, so
 `3.6~rc1-1` is below `3.6`, where the series above 3.5 opens, and stored so the range closed
 under its start and every build from 3.6 on was reported (the review of the merged branches,
 2026-12-25). No fix of the feed is written so: of 259,355 ranges built from it, none is
-inverted. Ingestion now orders fixes with the RPM comparer, as Oracle's provider does.
+inverted. A start equal to its fix is left as it is, an empty window (D154): an untagged
+main fix one release above a branch is written so, and the branch build at its own fix
+stays clean. Ingestion now orders fixes with the RPM comparer, as Oracle's provider does.
 
 10,536 of the 46,723 keys are held to lines; the other 36,187 are fixes of one line and stay
 as they were. On the published images `photon:5.0-20260214` goes from 308 findings to 269 (all
@@ -4772,10 +4774,15 @@ contradicts.
 - About 16 of the 1,394 kernel keys held to lines clear a 6.1 build on the feed's word where
   kernel.org fixed 6.1 later and no patch was found in Photon's tree (CVE-2026-45899 on
   `6.1.177-1`). The feed is the vendor's statement and is followed.
+- An unfixed pre-release of a series is in no range when the series below it has a fix too:
+  under fixes `3.5.7-2` and `3.6.1-1` the second range opens at `3.6`, and `3.6~rc0-1` sorts
+  below that and above `3.5.7-2`. Every range from 0 held it. Photon 5's repository lists no
+  version written with a tilde (2,143 packages, 2026-12-24), so this is a shape and no count;
+  opening a series at `3.6~` would close it.
 
-Closing the first three needs the line as a field of the record, which the matcher would hold
-against the installed release, or Photon's changelogs as a build-time source. Neither is
-built.
+Closing the first three of these needs the line as a field of the record, which the matcher
+would hold against the installed release, or Photon's changelogs as a build-time source. Neither
+is built.
 
 ---
 
@@ -8023,6 +8030,15 @@ epoch in between gives two): the higher fix then opened at its floor, under the 
 and held builds that have the lower fix, which D144's train start had left clean. The review
 of the merged branches found it (2026-12-25). The archive of 2026-12-24 holds no such group,
 and its 116,411 entries are stored as before the correction.
+
+One corner of that rule is D144's own give-up and no more. A package with no history of its
+own takes its floor from a package built beside it, and that floor can lie at or under the
+package's own lower epoch (a floor of 10 beside a package whose AppStream builds are at 17).
+The lower line's train is then at or above the floor and is taken for the upper line's own:
+the upper fix opens at its train start, as it did before lines were read, and an unfixed
+upper-line build below that train is not reported. The first form opened at the floor there
+and held lower-line builds that have their fix. Opening above the train before it would be
+right in both; that is a second rule, and not built.
 
 ---
 

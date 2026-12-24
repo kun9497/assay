@@ -186,6 +186,14 @@ func TestRangesFor(t *testing.T) {
 		// have one, opens at 0 too.
 		{"a pre-release of the next series, above a series with a line", []string{"3.4.1-1.ph5", "3.5.7-2.ph5", "3.6~rc1-1.ph5"},
 			"0 3.4.1-1.ph5; 0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5", false, false},
+		// A start EQUAL to its fix is an empty window, which the range
+		// evaluation takes out and judges empty (D154): the branch build at
+		// its own fix stays clean. The first form of the guard took it for
+		// an inverted range and opened the whole key at 0, which reported
+		// that build (the review of the corrections, 2026-12-25). The feed
+		// writes a few fixes with no dist tag, and only those can be equal.
+		{"an untagged main fix one release above a branch", []string{"1.22.7-1.1.ph5", "1.22.7-2"},
+			"0 1.22.7-1.1.ph5; 1.22.7-2 1.22.7-2", true, true},
 		// A pre-release inside a version is above its series' start.
 		{"a pre-release written after the third number", []string{"3.5.7-2.ph5", "3.6.0~rc1-1.ph5"},
 			"0 3.5.7-2.ph5; 3.6 3.6.0~rc1-1.ph5", true, true},
@@ -198,9 +206,9 @@ func TestRangesFor(t *testing.T) {
 					t.Fatalf("range %+v", r)
 				}
 				got = append(got, r.Events[0].Introduced+" "+r.Events[1].Fixed)
-				// Whatever the lines are, no range closes at or below its start.
-				if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) >= 0 {
-					t.Errorf("range [%s, %s) does not open below its fix", in, r.Events[1].Fixed)
+				// Whatever the lines are, no range closes below its start.
+				if in := r.Events[0].Introduced; in != "0" && rpmCompare(in, r.Events[1].Fixed) > 0 {
+					t.Errorf("range [%s, %s) opens above its fix", in, r.Events[1].Fixed)
 				}
 			}
 			if s := strings.Join(got, "; "); s != tc.want || lines != tc.lines || read != tc.read {
