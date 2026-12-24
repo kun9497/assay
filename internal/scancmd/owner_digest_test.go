@@ -568,8 +568,8 @@ func TestRun_AManifestCannotStateItsOwnDigest(t *testing.T) {
 		{name: apkDBPath, body: []byte(apkFileRecord(at, apkSHA1(packaged), ""))},
 		{name: at, body: forged},
 	})
-	if doc.osOwned() != 0 {
-		t.Errorf("%d left to the OS, want 0: the file is not the package's", doc.osOwned())
+	if pkg, _ := doc.at(at); doc.osOwned() != 0 || pkg != "" {
+		t.Errorf("%d left to the OS and %q cataloged; want neither: the file is not the package's, and is no JSON", doc.osOwned(), pkg)
 	}
 }
 
