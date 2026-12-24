@@ -678,12 +678,57 @@ func sortEvents(c Comparer, in []advisory.Event) ([]advisory.Event, error) {
 				fmt.Errorf("the advisory's range bound %q could not be read: %w", ver, err))
 		}
 	}
+	if err := boundsOrder(c, out); err != nil {
+		return nil, err
+	}
 	sort.SliceStable(out, func(i, j int) bool { return eventLess(c, out[i], out[j]) })
 	return out, nil
 }
 
+// boundsOrder refuses a range two of whose bounds the comparer reads one at
+// a time and will not order against each other. Bitnami's does that since
+// D99's revision of 2026-12-24: two builds of one release whose tails differ
+// in count (21.0.13-11-0 and 21.0.13-36). Validated one at a time, such a
+// pair reached the sort, eventLess dropped the error and called the two
+// equal, and its tie rule put the close first: [21.0.13-11-0, 21.0.13-36)
+// opened and never closed, and every later release was reported with no fix,
+// where the comparer before the revision read it clean (the final review,
+// 2026-12-25). The installed version says nothing here: one of another
+// release orders against both bounds.
+//
+// Every pair is asked, not only those the sort would compare: the sort
+// compares the pairs it needs, so its own errors would refuse one order of a
+// range's events and walk another. Bitnami alone, where ranges are a few
+// events long: no other comparer refuses two versions it reads, but for
+// Composer's dev- branch, whose bound the walk refuses as before
+// (unreadablePackageVersion), and a quadratic pass over every range of every
+// ecosystem is a cost this defect does not justify.
+func boundsOrder(c Comparer, events []advisory.Event) error {
+	if _, ok := c.(Bitnami); !ok {
+		return nil
+	}
+	for i, a := range events {
+		va := eventVersion(a)
+		if va == "" || va == introducedSentinel {
+			continue
+		}
+		for _, b := range events[i+1:] {
+			vb := eventVersion(b)
+			if vb == "" || vb == introducedSentinel {
+				continue
+			}
+			if _, err := c.Compare(va, vb); err != nil {
+				return withCause(CauseAdvisoryData,
+					fmt.Errorf("the advisory's range bounds %q and %q do not order against each other: %w", va, vb, err))
+			}
+		}
+	}
+	return nil
+}
+
 // eventLess is sortEvents' order. Every non-empty, non-sentinel bound must
-// already have been validated: it cannot report a comparison error.
+// already have been validated, alone and for Bitnami against every other
+// (boundsOrder): it cannot report a comparison error.
 func eventLess(c Comparer, a, b advisory.Event) bool {
 	vi, vj := eventVersion(a), eventVersion(b)
 	// Events carrying no bound at all — a bare `limit`, or a malformed

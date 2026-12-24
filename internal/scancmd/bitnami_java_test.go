@@ -344,3 +344,36 @@ func TestRun_ABitnamiJavaVersionListIsReadInTheComponentsOwnNumbering(t *testing
 		}
 	}
 }
+
+// Two bounds of one range can each be read and still not order against each
+// other: Bitnami's comparer refuses two builds of one release whose tails
+// differ in count. Asked of each bound alone, such a range reached the sort,
+// which dropped the error, called the two equal and put the close first:
+// [21.0.13-11-0, 21.0.13-36) opened and never closed, and every later
+// release was reported, where main read it clean (the final review,
+// 2026-12-25). No range in the feed of 2026-12-24 mixes the two spellings.
+// The range is refused whatever is installed, and counted as not compared.
+func TestRun_ABitnamiRangeWhoseBoundsDoNotOrderIsNotCompared(t *testing.T) {
+	db := bitnamiDB(t,
+		bitnamiWindows("BIT-jre-2031-0001", "jre", [2]string{"21.0.13-11-0", "21.0.13-36"}),
+		bitnamiWindows("BIT-jre-2031-0002", "jre", [2]string{"21.0.13-1", "21.0.13-35-0"}),
+		// Controls: the same windows written in one spelling.
+		bitnamiWindows("BIT-jre-2031-0003", "jre", [2]string{"21.0.13-11-0", "21.0.13-36-0"}),
+		bitnamiWindows("BIT-jre-2031-0004", "jre", [2]string{"21.0.13-1", "21.0.13-35"}),
+	)
+	const mixed = "BIT-jre-2031-0001 BIT-jre-2031-0002"
+	for _, tc := range []struct{ version, findings, notCompared string }{
+		{"21.0.14-10-0", "", mixed}, // a later release: it was reported for both
+		{"22.0.0-1-0", "", mixed},
+		{"21.0.12-3-0", "", mixed}, // an earlier one: clean of the two controls
+		// Inside the windows the controls report, each in its own spelling;
+		// against the other's the installed build does not order either.
+		{"21.0.13-20-0", "BIT-jre-2031-0003", mixed + " BIT-jre-2031-0004"},
+		{"21.0.13-20", "BIT-jre-2031-0004", mixed + " BIT-jre-2031-0003"},
+	} {
+		ids, notCompared, _ := bitnamiFindings(t, db, "jre", tc.version)
+		if ids != tc.findings || notCompared != tc.notCompared {
+			t.Errorf("jre %s: findings [%s], not compared [%s]; want [%s] and [%s]", tc.version, ids, notCompared, tc.findings, tc.notCompared)
+		}
+	}
+}
