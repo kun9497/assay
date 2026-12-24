@@ -81,6 +81,9 @@ func TestPackedWithUPX(t *testing.T) {
 		// The layouts of go2rtc's Linux releases, packed with UPX 5.30.
 		{"go2rtc on amd64", packedELF(2, le, 100, carried{note, 288, 100, 4}, gnuStack), true},
 		{"go2rtc on mipsel", packedELF(1, le, 128, carried{0x70000003, 216, 24, 8}, carried{note, 240, 100, 4}, gnuStack), true},
+		{"two bodies, the second padded", packedELF(2, le, 120, carried{note, 288, 99, 4}, carried{note, 388, 20, 4}), true},
+		{"a segment whose bytes are elsewhere moves nothing", packedELF(2, le, 0, carried{note, 4096, 100, 4}, gnuStack), true},
+		{"a load right behind the table is no carried body", packedELF(2, le, 0, carried{1, 232, 100, 4}), true},
 		{"a body aligned past 8 is padded to 8", packedELF(1, le, 36, carried{note, 152, 32, 64}), true},
 		{"a body of no alignment", packedELF(2, le, 4, carried{note, 232, 4, 0}), true},
 
@@ -105,6 +108,16 @@ func TestPackedWithUPX(t *testing.T) {
 	}
 	if errors.Is(ErrPacked, ErrNotGo) || errors.Is(ErrPacked, ErrNotStreamable) || !strings.Contains(ErrPacked.Error(), "UPX") {
 		t.Errorf("ErrPacked = %v, want an answer of its own that names UPX", ErrPacked)
+	}
+}
+
+// A crafted size that wraps the offset round to before the table is no
+// place to look, and no panic.
+func TestPackedWithUPX_ASizeThatWraps(t *testing.T) {
+	data := packedELF(2, binary.LittleEndian, 0, carried{4, 232, 1, 4})
+	binary.LittleEndian.PutUint64(data[64+2*56+32:], ^uint64(0)-7)
+	if _, _, err := ReadStream(bytes.NewReader(data)); !errors.Is(err, ErrNotGo) {
+		t.Errorf("err = %v, want ErrNotGo", err)
 	}
 }
 

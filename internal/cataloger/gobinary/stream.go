@@ -258,40 +258,36 @@ func writableSegments(s *streamReader) (segs []segment, passedUnseen, packed, ok
 // UPX 5 also copies the bodies of the segments it carries over besides the
 // loads (PT_NOTE, which every Go binary has, and two of MIPS's) in between:
 // in table order, each padded to its alignment or 8, whichever is less, and
-// the last to 4 (generateElfHdr in UPX's src/p_lx_elf.cpp). The bodies must sit
-// exactly there for the offset to be UPX's. Right after the table alone, a
-// Go binary packed by UPX 5 would be missed (go2rtc's releases are).
+// the last to 4 (generateElfHdr in UPX's src/p_lx_elf.cpp). A body anywhere
+// else is not one UPX put there, and moves nothing. Looked for right behind
+// the table alone, the header of a Go binary UPX 5 packed is missed: there
+// are 100 bytes of notes before it in go2rtc's releases.
 //
 // Not told by this: a file whose l_info was altered to hide it, another
 // packer, and a shared library, whose l_info UPX puts at the start of its
 // code.
 type upxLayout struct {
 	end, next uint64 // the table's end, and where the next body may start
-	other     bool   // a body lies elsewhere: not UPX's layout
 }
 
-// body adds a segment that is no load, in table order.
+// body adds a segment that is no load, in table order. (One with no bytes,
+// a PT_GNU_STACK, is at offset 0 and so is never at the place looked for.)
 func (u *upxLayout) body(off, size, align uint64) {
-	if size == 0 {
-		return
-	}
+	at := u.next
 	if align = min(align, 8); align&(align-1) == 0 && align > 1 {
-		u.next = (u.next + align - 1) &^ (align - 1)
+		at = (at + align - 1) &^ (align - 1)
 	}
-	if off != u.next {
-		u.other = true
-		return
+	if off == at {
+		u.next = at + size
 	}
-	u.next += size
 }
 
 // headerIn reports whether the magic is where the layout puts it. s stands
 // at the table's end, and is not moved.
 func (u *upxLayout) headerIn(s *streamReader) bool {
-	if u.other {
-		return false
-	}
 	at := (u.next+3)&^3 + 4 - u.end // past l_checksum, from the table's end
+	// A size that wraps puts next before end, and at past any page, where
+	// int(at) is negative. (Between a page and that, Peek itself refuses.)
 	if at > upxPeek-4 {
 		return false
 	}
