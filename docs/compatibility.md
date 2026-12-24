@@ -83,7 +83,9 @@ it relied on:
   BASENAMES/DIRNAMES, apk's `F:`/`R:` lines, dpkg's `info/*.list`, pacman's `files`.
   Exact-file ownership, and only when the file's layer is not later than the record's (a file
   the image author replaced over the package's is unowned); absent when no OS package lists
-  the file or outside an image.
+  the file or outside an image. Since 2026-12-24 it is also absent where an apk or rpm
+  record states a digest of the file and the file's content is another (D162 revised; no
+  schema change).
 - Schema 20 (additive): `findings[].advisory.related` — the record's own `related` identifiers,
   where the CVE a finding fixes is named when `aliases` and `upstream` are empty: Amazon ALAS,
   Fedora Bodhi, Oracle OVAL, and the distro-authored OSV records (Rocky RLSA, AlmaLinux
