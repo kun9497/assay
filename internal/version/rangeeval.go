@@ -297,6 +297,11 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// when it is below some limit ("*" is no bound). Parked at the end of
 	// the sort and never acted on, a limit of 2.0.0 had left 2.0.0 and 2.0.1
 	// affected. A limit is no fix, so it never becomes Evidence.Fixed.
+	// Asked of the range as written, before a limit can answer and before
+	// splitDegenerate takes anything out of it (boundsOrder says why).
+	if err := boundsOrder(c, r.Events); err != nil {
+		return false, Evidence{}, err
+	}
 	below, err := beforeLimits(c, v, r.Events)
 	if err != nil {
 		return false, Evidence{}, err
@@ -678,9 +683,6 @@ func sortEvents(c Comparer, in []advisory.Event) ([]advisory.Event, error) {
 				fmt.Errorf("the advisory's range bound %q could not be read: %w", ver, err))
 		}
 	}
-	if err := boundsOrder(c, out); err != nil {
-		return nil, err
-	}
 	sort.SliceStable(out, func(i, j int) bool { return eventLess(c, out[i], out[j]) })
 	return out, nil
 }
@@ -698,23 +700,42 @@ func sortEvents(c Comparer, in []advisory.Event) ([]advisory.Event, error) {
 //
 // Every pair is asked, not only those the sort would compare: the sort
 // compares the pairs it needs, so its own errors would refuse one order of a
-// range's events and walk another. Bitnami alone, where ranges are a few
-// events long: no other comparer refuses two versions it reads, but for
-// Composer's dev- branch, whose bound the walk refuses as before
-// (unreadablePackageVersion), and a quadratic pass over every range of every
-// ecosystem is a cost this defect does not justify.
+// range's events and walk another. And of the range as it is written, by
+// InRange before anything else reads it: asked of the events splitDegenerate
+// left, a bare bound of the pair's release (which equals every build of it)
+// let that pass take the pair's open out with it in some orders, and the same
+// four events were refused in one order and judged in another (the review of
+// the corrections, 2026-12-25).
+//
+// The whole range is refused, whatever is installed: a build of an earlier
+// release, whose answer the pair could not change, is counted as not
+// compared too. Telling which answers a pair can change is a rule about the
+// walk that this does not try to state.
+//
+// Bitnami alone, where ranges are a few events long: no other comparer
+// refuses two versions it reads, but for Composer's dev- branch, whose bound
+// the walk refuses as before (unreadablePackageVersion), and a quadratic pass
+// over every range of every ecosystem is a cost this defect does not justify.
+// A bound that cannot be read at all is left to sortEvents, which says so.
 func boundsOrder(c Comparer, events []advisory.Event) error {
 	if _, ok := c.(Bitnami); !ok {
 		return nil
 	}
+	readable := func(v string) bool {
+		if v == "" || v == introducedSentinel {
+			return false
+		}
+		_, err := c.Compare(v, v)
+		return err == nil
+	}
 	for i, a := range events {
 		va := eventVersion(a)
-		if va == "" || va == introducedSentinel {
+		if !readable(va) {
 			continue
 		}
 		for _, b := range events[i+1:] {
 			vb := eventVersion(b)
-			if vb == "" || vb == introducedSentinel {
+			if !readable(vb) {
 				continue
 			}
 			if _, err := c.Compare(va, vb); err != nil {
@@ -727,8 +748,8 @@ func boundsOrder(c Comparer, events []advisory.Event) error {
 }
 
 // eventLess is sortEvents' order. Every non-empty, non-sentinel bound must
-// already have been validated, alone and for Bitnami against every other
-// (boundsOrder): it cannot report a comparison error.
+// already have been validated, alone (sortEvents) and for Bitnami against
+// every other (boundsOrder, in InRange): it cannot report a comparison error.
 func eventLess(c Comparer, a, b advisory.Event) bool {
 	vi, vj := eventVersion(a), eventVersion(b)
 	// Events carrying no bound at all — a bare `limit`, or a malformed

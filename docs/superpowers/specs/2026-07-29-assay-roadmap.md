@@ -4903,8 +4903,11 @@ number):
   closes at `21.0.13-36` has bounds that do not order, and it is refused whatever is
   installed, with the same count and cause: asked of each bound alone, such a range reached
   the event sort, which called the two equal and put the close first, and every later
-  release was reported with no fix (the review of the merged branches, 2026-12-25). Of the
-  11,313 ranges in the feed of 2026-12-24 none is written so.
+  release was reported with no fix (the review of the merged branches, 2026-12-25). The pair
+  is asked of the range as it is written, so the answer is the same in every order of its
+  events. The whole range is refused: a build of an earlier release, whose answer the pair
+  could not change, is counted as not compared too, where it had been reported. Of the 11,313
+  ranges in the feed of 2026-12-24 none is written so.
 
 Text order is the feed's, and it has a cost where the builds of one release cross a digit
 count: `1.8.513-10-0` sorts before `1.8.513-9-0` and would be told a fix it is past, and
