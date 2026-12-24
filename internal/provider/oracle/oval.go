@@ -218,7 +218,7 @@ type stats struct {
 	WindowedGroups        int // non-kernel groups with 2+ fixed EVRs kept as per-train windows instead (D144)
 	ConflictingWindows    int // entries whose CVE groups gave different windows, kept at their own fix (D144)
 	SupersededFixes       int // entries whose every fix has a lower fix of the same train in another definition (D144)
-	LineFixes             int // entries judging from their own build line's first epoch instead of 0 (lines.go)
+	LineFixes             int // fixes (definition, major, package, module stream) judging from their own build line's first epoch instead of 0 (lines.go)
 	LineNames             int // distinct (major, package) among LineFixes
 	Advisories            int // advisory.Advisory records emitted
 	Affected              int // Affected entries emitted across all of them
@@ -1102,14 +1102,14 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 
 	floors := lineFloors(defs)
 	lineNames := map[lineKey]bool{}
-	// One per entry normalize will emit: the architectures of one stream
-	// whose events are the same become one entry there (mergeArch).
-	type lineEntry struct {
+	// A fix is a definition's, of one package in one module stream: its
+	// architecture branches are one fix, as they are one entry where their
+	// events agree (mergeArch).
+	type lineFix struct {
 		def, major  int
 		pkg, stream string
-		events      string
 	}
-	lineEntries := map[lineEntry]bool{}
+	lineFixes := map[lineFix]bool{}
 	events := map[dropKey][]advisory.Event{}
 	for di, d := range defs {
 		for major, pkgs := range d.perMajor {
@@ -1142,14 +1142,14 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 						continue
 					}
 					events[dk] = got
-					// Counted where the entry does judge from its line's floor,
-					// and once: an entry of the line that opens at its own
-					// train was counted, and one entry naming two
-					// architectures twice (the final review, 2026-12-25).
+					// Counted where the fix does judge from its line's floor,
+					// and once: a fix of the line that opens at its own train
+					// was counted, and one fix under two architecture
+					// branches twice (the final review, 2026-12-25).
 					if opensAtFloor(got, floor) {
 						ms, _ := splitScope(stream)
-						if e := (lineEntry{di, major, pkg, ms, fmt.Sprint(got)}); !lineEntries[e] {
-							lineEntries[e] = true
+						if f := (lineFix{di, major, pkg, ms}); !lineFixes[f] {
+							lineFixes[f] = true
 							st.LineFixes++
 						}
 						lineNames[lineKey{major: major, pkg: pkg}] = true

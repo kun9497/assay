@@ -182,6 +182,10 @@ func TestRangesFor(t *testing.T) {
 			"0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5", false, false},
 		{"a pre-release of the next series, three fixes", []string{"3.5.7-2.ph5", "3.6~rc1-1.ph5", "4.1.0-1.ph5"},
 			"0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5; 0 4.1.0-1.ph5", false, false},
+		// The whole key: a range that had a line, below the one that cannot
+		// have one, opens at 0 too.
+		{"a pre-release of the next series, above a series with a line", []string{"3.4.1-1.ph5", "3.5.7-2.ph5", "3.6~rc1-1.ph5"},
+			"0 3.4.1-1.ph5; 0 3.5.7-2.ph5; 0 3.6~rc1-1.ph5", false, false},
 		// A pre-release inside a version is above its series' start.
 		{"a pre-release written after the third number", []string{"3.5.7-2.ph5", "3.6.0~rc1-1.ph5"},
 			"0 3.5.7-2.ph5; 3.6 3.6.0~rc1-1.ph5", true, true},
