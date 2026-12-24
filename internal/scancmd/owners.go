@@ -56,10 +56,10 @@ import (
 // a Python distribution, a manifest, a gem, a Go binary outside the bin
 // directories or a Java archive an OS package owns is left to the OS
 // inventory and judged there, so an owner named wrongly is a finding lost.
-// An owner not found is a package reported twice at worst: nothing here
-// fails a scan or counts a skip --
-// an unreadable list, a list for a package the inventory does not hold, a
-// header whose file tags disagree, all own nothing.
+// An owner not found is a package reported twice at worst. So nothing here
+// fails a scan or counts a skip -- an unreadable list, a list for a package
+// the inventory does not hold, a header whose file tags disagree, all own
+// nothing.
 
 // fileOwners resolves a probed location to the OS package whose file list
 // names it. The rpm and apk sources are kept as the databases gave them and
