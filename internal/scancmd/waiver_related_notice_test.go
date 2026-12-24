@@ -212,6 +212,61 @@ func TestRun_AnIgnoreRuleNamingANoticeIsToldNothingWhereAStatementWaivesTheFindi
 	}
 }
 
+// The word is for the rule, once, however many findings relate to its notice,
+// and an expired rule is told that it expired and nothing more: it waives
+// nothing for that reason, whatever it names.
+func TestRun_AnIgnoreRuleNamingANoticeIsToldOnceAndNotWhenExpired(t *testing.T) {
+	const eco = "Ubuntu:22.04:LTS"
+	path := filepath.Join(t.TempDir(), "vulnerability.db")
+	w, err := store.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zlib := []advisory.Affected{{Ecosystem: eco, Name: "zlib", Ranges: []advisory.Range{{Type: "ECOSYSTEM",
+		Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:1.2.11.dfsg-2ubuntu9.2"}}}}}}
+	for _, id := range []string{"7271", "7272"} {
+		if err := w.Put(advisory.Advisory{ID: "UBUNTU-CVE-2031-" + id, Database: "UBUNTU", Kind: advisory.KindVulnerability,
+			Upstream: []string{"CVE-2031-" + id}, Related: []string{"USN-7270-1"}, Affected: zlib}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.SetMeta(store.Meta{Providers: map[string]store.Provenance{"osv": {Ecosystems: []string{eco}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sbom := writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"zlib1g",`+
+		`"version":"1:1.2.11.dfsg-2ubuntu9.1","purl":"pkg:deb/ubuntu/zlib1g@1:1.2.11.dfsg-2ubuntu9.1?arch=amd64&distro=ubuntu-22.04&upstream=zlib"}]}`)
+	for _, tc := range []struct {
+		name, expires     string
+		told, saidExpired int
+	}{
+		{"a live rule, two findings that relate to its notice", "2999-12-31", 1, 0},
+		{"the same rule, expired", "2001-01-01", 0, 1},
+	} {
+		rules := filepath.Join(t.TempDir(), ".assay.yaml")
+		if err := os.WriteFile(rules, []byte("ignore:\n  - vulnerability: USN-7270-1\n    reason: reviewed\n    expires: "+tc.expires+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out, errOut bytes.Buffer
+		Run(context.Background(), path, sbom, Options{Output: "json", IgnoreFile: rules, FailOnUnknown: true}, &out, &errOut)
+		var doc report.Document
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%s: decode: %v\n%s", tc.name, err, errOut.String())
+		}
+		if len(doc.Findings) != 2 || len(doc.Suppressed) != 0 {
+			t.Fatalf("%s: %d reported, %d suppressed; want both findings reported\n%s", tc.name, len(doc.Findings), len(doc.Suppressed), errOut.String())
+		}
+		if got := strings.Count(errOut.String(), "names a distributor's notice (USN-7270-1)"); got != tc.told {
+			t.Errorf("%s: told its notice waived nothing %d time(s), want %d\n%s", tc.name, got, tc.told, errOut.String())
+		}
+		if got := strings.Count(errOut.String(), "ignore rule 1 expired 2001-01-01"); got != tc.saidExpired {
+			t.Errorf("%s: told it expired %d time(s), want %d\n%s", tc.name, got, tc.saidExpired, errOut.String())
+		}
+	}
+}
+
 // A finding that IS a notice is waived by the notice's id, whatever another
 // record joined to it relates to. No feed joins a notice to the record of one
 // of its CVEs today (OSV links them by `upstream`, which is not identity);
