@@ -3135,6 +3135,41 @@ entry name is reported, or a VEX path statement is written against a nested jar.
 **Resolved 2026-12-15 by D201 revised:** `locations[].entryPath` (schema 42); no waiver names
 a location path, so the "VEX path scoping" above was inaccurate.
 
+**Two builds of one module release with the same rebuild are not ordered.** Since D80's
+revision of 2026-12-24 a module build is compared on its release and then on the rebuild
+after its hash; platform, build number and hash are not compared, because they differ
+between the architectures of one advisory. Three measured cases fall in what is left. Oracle
+rebuilds a module without changing either part, so only the build number tells its
+successive fixes apart: httpd `2.4.37-65.0.1.module+el8.10.0+90909+2fc0e3ca.8` and the same
+release and rebuild at build numbers 90969, 91023 and 91092 are four errata (ELSA-2026-25090
+to ELSA-2026-92616), and a package at an earlier one is judged to be at the later fix. For the package a module is named after, 27 Oracle errata (21 on Oracle Linux 8, 6 on 9)
+state CVEs an earlier erratum of the same release and rebuild does not; modules whose
+vulnerable package has another name are not in that count. The build number rises with the
+date in 13,204 of 13,256 such Oracle pairs and Oracle's entries carry their architecture, so
+ordering by it looks sound there; AlmaLinux's and Rocky's records list many build numbers
+with no architecture, and it does not there. Second, a Rocky record can list every build of a
+release as fixed (RLSA-2026:42828 names httpd -65 with no rebuild and with `.1` to `.8`), and a
+build a record names is at that record's fix, so each of those builds is clean against it.
+Third, AlmaLinux's squid 4.15-3 has a fix with `.1` dated 2021 and a later one with no rebuild
+dated 2022, so the 2022 build is reported against the 2021 record. **Revisit when** an Oracle
+module package at an earlier build number is reported clean against a later erratum; the
+change is a tie-break on the build number under Oracle keys alone.
+
+**A signed boot package other than the kernel is looked up under its template's name.** D8's
+revision of 2026-12-24 reads a kernel signing template as the source it signs. The other
+packages built the same way are not read: Debian's `grub-efi-amd64-signed` (source of the
+same name; grub2 has 76 records in Debian 12 and the template none), `shim-signed` and
+`shim-helpers-amd64-signed` (shim: 8), `fwupd-amd64-signed` and, in Debian 13,
+`systemd-boot-efi-amd64-signed` (systemd: 58). Each is counted as evaluated and reported
+clean. Their versions are written in a scheme of their own, `1+2.06+13+deb12u1` for grub2
+2.06-13+deb12u1, so the kernel's rule of comparing the package's own version does not carry
+over, except for systemd-boot, whose version is the unsigned source's. Ubuntu's
+`grub2-signed` and `shim-signed` have records under their own names and are judged by
+them; its `fwupd-signed` has none. Also untouched: Ubuntu's signed out-of-tree module
+packages (`linux-main-signed-hwe-7.0`, `linux-nvidia-tegra-modules-signed`), which are not the
+kernel. **Revisit when** a host SBOM's bootloader is reported clean against a published grub2
+or shim advisory, or a second family of templates needs a rule.
+
 **A kernel name's lookup still reads a gigabyte of JSON.** Since D67's revision of 2026-12-16
 a lookup decodes only its own key's entries, which took one Ubuntu kernel package from
 4.5 GiB to 0.37 GiB. It still scans every record that names the key, whole: 1,085 MiB for

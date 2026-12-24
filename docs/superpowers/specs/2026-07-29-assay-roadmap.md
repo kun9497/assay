@@ -161,6 +161,65 @@ being deferrable to later distro work.
 Population is per-cataloger: dpkg exposes `Source:` in `/var/lib/dpkg/status`, apk exposes
 `o:` (origin) in `/lib/apk/db/installed`.
 
+**Revised (2026-12-24), where every record names a source, the binary's name is no key.**
+Both names were looked up everywhere, on the ground that they coincide for most packages. On
+Debian and Ubuntu a record never names a binary package. Every purl of every family the
+database holds for those keys carries `arch=source` (DEBIAN-CVE, DSA, DLA, UBUNTU-CVE, USN;
+Ubuntu lists the binaries apart, in `ecosystem_specific`), and both trackers key by source
+(D85, D188). A binary's own name therefore reaches a record only when ANOTHER source package
+is called the same, and that record says nothing about the binary. Ubuntu 22.04 builds `runc`
+from the source `runc-app` and keeps a source `runc` that builds one `-dev` package and is
+never fixed, so the patched binary was reported with no fix. An SBOM of four patched packages
+of that release (`runc`, `containerd`, `docker.io`, `bind9-libs`) gave 67 findings, 64 of them
+reached through the binary's name alone.
+
+A package under a Debian or Ubuntu key that states a source of another name is now looked up
+under the source alone (`namesSourcesOnly`). One that states no source keeps its own name,
+the only one it has, and one that is its own source is unchanged. Measured on the package
+indices of Debian 12 and 13 and Ubuntu 22.04 and 24.04 (amd64; main, and universe on Ubuntu;
+with updates and security) against the database of 2026-12-13:
+
+- 82 (release, binary) pairs state another source and have records under their own name. In
+  all 82 a source package of that name is in the same release's index.
+- No name the database holds for those four keys is a binary's name without being a source's.
+  The rule therefore cannot lose a record that is about the binary itself.
+- 22 of the 82 are of the `runc` kind. The other 60 are Ubuntu's kernel metapackages, such as
+  `linux-aws`, built from the source `linux-meta-aws`: they were matched against the kernel
+  source of the same name, at a metapackage's version, which is not a kernel version, and for
+  some against another kernel line than the one they install. They now match nothing, and the
+  kernel is judged through the packages built from it.
+
+Not for other families. 1,520 of Alpine's 33,589 OSV entries name no source, the rpm feeds name
+binary packages, and Echo's records carry no source marker: of its 554 names, 184 are in no
+Debian or Ubuntu index, so what they name could not be shown.
+
+**Revised (2026-12-24), a kernel image states a signing template as its source.** A Secure
+Boot kernel image is built from a template source that wraps the unsigned image. Debian's
+`linux-image-6.1.0-18-amd64` states `linux-signed-amd64 (6.1.76+1)`, and Ubuntu's
+`linux-image-5.15.0-91-generic` states `linux-signed`. The records are the unsigned source's:
+the database held none under any of the 100 templates of those four releases, and 12,341 to
+20,537 under each release's `linux`. The kernel a host installs was therefore looked up under
+names that reach nothing, counted as evaluated, and reported clean: a Debian 12 kernel at
+6.1.76-1 had no finding, where the same build stated under `linux` has 10,580.
+
+The template is read as the source it signs (`unsignedKernelSource`). Under a Debian key
+`linux-signed<line>-<arch>` is `linux<line>`, so `linux-signed-6.12-amd64` is `linux-6.12`,
+which has 4,026 records of its own in Debian 12. Under an Ubuntu key `linux-signed<flavour>`
+is `linux<flavour>`. The version compared is the package's own. Of 2,640 kernel binaries
+measured, 2,625 carry a version of the source the rule names and 15 carry that version with
+the `+N` of a re-signed image, which still sorts where that kernel does. The template's own
+version is another string: Debian writes `6.1.76+1`, which sorts above `6.1.76-2`. The mapped
+source exists for all 100 templates; for six of them the database holds no record, and those
+kernels are clean as before. The finding's reason names the template and the source it stands
+for (D10).
+
+Kernels only. Ubuntu's `grub2-signed` and `shim-signed` have records of their own. Debian's
+`grub-efi-amd64-signed`, `shim-signed`, `shim-helpers-amd64-signed`, `fwupd-amd64-signed` and
+`systemd-boot-efi-amd64-signed` have none, and all but the last carry a version in a scheme of
+their own (`1+2.06+13+deb12u1` for grub2 2.06-13+deb12u1). They are looked up under the
+template's name and found clean; `docs/deferred-decisions.md` records it. Only the amd64
+templates were measured; `arm64` and `i386` follow the same spelling and were not.
+
 ### D9 — Version comparison stays per-ecosystem
 
 Debian epochs, RPM release ordering, semver pre-release precedence, and Maven ordering
@@ -1160,6 +1219,36 @@ for a silent one is the one thing this package exists to prevent.
 **Reaffirmed (2026-11-23).** An entry whose range bound cannot be read is a reported skip even when
 its `versions[]` names the installed version. The list is enumerated from the same bound. Falling
 through to it was measured on PyPI (QA 2026-11-20): five more hits, about 300 false positives.
+
+**Revised (2026-12-24), a version `last_affected` names is affected.** Some records name each
+affected release as a `last_affected` after one `introduced`: PYSEC-2025-128 is introduced 0,
+last_affected 3.0.0, last_affected 3.1.0. The walk closes the window at the first close in
+sorted order, as OSV's evaluation is written, and this entry counted on the enumerated list
+to name the rest. Most such records have no list that does: of the 21 PyPI ranges of this
+shape in the database of 2026-12-13, the list holds every named version in three. 36 versions
+those ranges name were judged not affected with nothing counted (in 16 records: wasmtime and
+wasmtime-bin, lunasvg, plone, gstreamer-plugins and others).
+
+osv.dev was asked what it does (2026-12-24). It returned the record for each of the 99
+versions a `last_affected` event names, for 12 of 14 releases below the lowest close, for none
+of 12 releases lying between two closes, and for none of 18 above the highest. So the window
+still ends at the lowest close, and each later `last_affected` adds the one version it names.
+`InRange` now answers the same: a version that compares equal to a `last_affected` bound
+that comes after the first close of its range is affected, with a reason that says the
+advisory names it. A window's own close is judged by the window as before, so a close below
+its open, or at a strict lower bound (QA A6), still holds nothing.
+The round-3 suggestion, to let the highest close end the window, would have reported plone
+3.2.1 to 3.3.x, instack 6.0.0 and others that osv.dev does not: 28 of 3,226 verdicts over the
+releases PyPI lists for these packages.
+
+Three limits of the rule. Equality is the comparer's, so 3.1 is 3.1.0. A `fixed` event names
+the first version that is NOT affected, and names nothing here: osv.dev returned none of the
+versions a second `fixed` names unless the list of versions held it. And a locally labelled build (`3.1.0+cu118`) is held as the
+walk holds one against a `last_affected` bound, without its label (the revision of 2026-12-23);
+osv.dev did not return the record for `3.1.0+local`, and the two differ there on purpose.
+The shape is PyPI's alone today: the 461 Alpine ranges with several closes hold `fixed`
+events only. None of the 36 versions is a release PyPI serves at present, so this reaches a
+private index or an SBOM that names an upstream version.
 
 ### D31 — An apk letter may carry a numeric patch level, and it follows apk-tools 2.x
 
@@ -3257,6 +3346,28 @@ feed with both now stores both for Red Hat and SUSE as it has for Oracle since D
 is that vendor's rating beside its vector, per product where the vendor rates per product
 (D189).
 
+**Revised (2026-12-24), a cloud kernel record is read at the build it was rebuilt from.** OSV's
+Rocky archive carries 28 RXSA records, the advisories of the SIG/Cloud rebuild of the kernel.
+Each names `kernel` under the plain Rocky key and states its fix as the cloud build, the
+mainline release with `.cloud` or `.cloud.N.N` after it
+(`0:4.18.0-553.180.1.el8_10.cloud.0.1`); no other record of the 5,476 in the archive has
+such a bound. rpm orders the mainline build that carries the same fix just below its cloud
+rebuild, so a patched mainline kernel was reported: `kernel-headers`
+4.18.0-553.180.1.el8_10, the build RLSA-2026:92209 names as the fix of the same four CVEs,
+carried RXSA-2026:92209 as a critical finding. 21 of the 28 have such an RLSA at the same
+version.
+
+A package that is not a cloud build is now held against such a record at the build the cloud
+one was rebuilt from: the tail is cut from every version compared (`rockyMainlineComparer`,
+Rocky keys only). Nothing else moves. A version below that build is below the cloud build
+too and is reported as before, which keeps the CVEs of the four RXSA records that have no
+RLSA of their number. A package that is a cloud build is compared as written, with both kinds
+of record.
+
+One thing stays as it was. An RXSA record and its RLSA twin are two findings on a mainline
+kernel below both, because their CVEs are in `upstream` and upstream is not identity (D171
+revised), and the RXSA one still names the cloud build as its fix.
+
 ---
 
 ### D72 — AlmaLinux, spending the two D71 decisions it could not ship without
@@ -3675,6 +3786,48 @@ CVE-2021-35065's advisory carries three separate entries — nodejs:14, :16, :18
 its own fixed EVR — and the scan matched exactly the installed stream's, `0 not evaluated`,
 no leakage from the other two. D81 attaches Oracle's streams (OVAL module criteria,
 structural), D82 Rocky/Alma's (summary-prose tokens, 98.7%/98.8% convention).
+
+**Revised (2026-12-24), a rebuild orders, and the tail around it still does not.** Rule 3 said
+that everything after the module marker carries no order. That holds for the platform, the
+build number and the context hash. It does not hold for what follows them. A later rebuild of
+one release appends a number after the hash, `2.4.37-51.module+el8.7.0+18499+2e106f0b.5`, and
+that rebuild is the fix of a later advisory: Red Hat's CSAF names it as the only fixed build
+of CVE-2023-25690 on RHEL 8.7. With the whole tail cut, the build before it compared equal to
+it and was reported clean. Of the 221,102 module builds the database of 2026-12-13 states as
+fixed, 8,862 carry a rebuild (Red Hat 5,900, AlmaLinux 1,543, Oracle 871, Rocky 548).
+
+A stream-matched pair is now compared on what precedes the marker, and then on what follows
+the hash (`moduleTailSplit`, `moduleTailComparer`). The tail is taken to end at the last
+`+<build number>+<eight hex digits>`: all 221,102 read that way, Red Hat's `el8.0.0.z` and
+Oracle's `el8.3.0+el8` platforms among them, and a tail that does not is cut whole as before.
+Of the 6,207 pairs of fixes that one release of one stream holds with different rebuilds, the
+order agrees with the advisories' dates in 6,158; 32 share a date, 12 tie and 5 go against
+the date. Those five are all squid: four where a Rocky record published later lists older
+builds, and one where AlmaLinux's later fix carries no rebuild. The
+advised fix (D197) follows, because it is settled with the same comparison: of two records
+fixing one release, the one with no rebuild had been advised, and a scan at that build was
+clean.
+
+Two shapes in the data each needed a rule of their own.
+
+- **One record, two rebuilds.** AlmaLinux builds each architecture on its own, and a record
+  can name two rebuilds of one release as fixed with no architecture on either:
+  ALSA-2022:1915 fixes httpd at `...+2872+fe0ff7aa.1.alma` on x86_64 and at
+  `...+2935+fb177b09.2` on ppc64le. Held to the higher, the patched x86_64 package would be
+  reported until its next update. A build the record itself names as fixed is therefore at
+  that record's fix for its release (`moduleNamedBuild`), and any other build is held to the
+  highest. 104 groups have the shape, 25 of them AlmaLinux's and 79 Rocky's; Red Hat and
+  Oracle have none.
+- **A label written twice.** Rocky's rebranding ran twice over 26 fixed builds:
+  `...+1815+5fe7415e.rocky.0.2.rocky.0.2` is the OLDEST toolbox build of its release, and the
+  later ones end in `.rocky.0.2`. A label written twice is read once (`writtenOnce`); as
+  written it would sort above every later build, and each of those would be reported against
+  the first advisory.
+
+What is still not ordered is two builds of one release with the same rebuild.
+`docs/deferred-decisions.md` records the three cases measured: Oracle's successive errata
+that differ in the build number alone, a Rocky record that lists every build of a release as
+fixed, and one AlmaLinux pair whose later fix carries no rebuild.
 
 ---
 
