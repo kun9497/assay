@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -64,10 +65,57 @@ type Result struct {
 	// with the leading slash) to the index in Packages of the package that
 	// owns it (D162). Built from BASENAMES/DIRNAMES/DIRINDEXES by every
 	// backend; a header whose three tags do not agree contributes nothing.
-	// Nil when no package listed a file.
+	// Nil when no package listed a file. A path several packages list is the
+	// last one's here; Owners gives them all.
 	Files map[string]int
-	// fileBytes is the total length of the paths own has built.
+	// digests is what the package Files names states of the path's content,
+	// where it states anything; earlier is the other packages that list the
+	// path and that a search for its owner can reach (behind), in the
+	// database's order.
+	digests map[string]filedigest.Digest
+	earlier map[string][]FileOwner
+	// fileBytes is the total length of the paths own has built, and what the
+	// owners kept in earlier cost beside them (ownerCost).
 	fileBytes int64
+}
+
+// FileOwner is one package that lists a path: its index in Packages, and the
+// digest its header states of the file's content, if it states one.
+type FileOwner struct {
+	Package int
+	Digest  filedigest.Digest
+}
+
+// Owners returns the packages a search for path's owner has to ask, the one
+// Files names first and the others from the newest back. A file can have
+// several: the two architectures of one package share a path, and which of
+// their files is there is what the digests say. Not every package that lists
+// the path: see behind for the ones left out, which no such search reaches.
+func (r *Result) Owners(path string) []FileOwner {
+	i, ok := r.Files[path]
+	if !ok {
+		return nil
+	}
+	out := []FileOwner{{Package: i, Digest: r.digests[path]}}
+	for e := len(r.earlier[path]) - 1; e >= 0; e-- {
+		out = append(out, r.earlier[path][e])
+	}
+	return out
+}
+
+// EachDigest calls f for every path a header states a digest for, once per
+// package that states one, in no order.
+func (r *Result) EachDigest(f func(path string, d filedigest.Digest)) {
+	for p, d := range r.digests {
+		f(p, d)
+	}
+	for p, owners := range r.earlier {
+		for _, o := range owners {
+			if o.Digest.Stated() {
+				f(p, o.Digest)
+			}
+		}
+	}
 }
 
 // own records h's file list as owned by the package at idx. An error is the
@@ -81,13 +129,74 @@ func (r *Result) own(h header, idx int) error {
 		return fmt.Errorf("its packages' file lists spell more than %d bytes of paths, the most this reader builds from one database", MaxFileListBytes)
 	}
 	r.fileBytes += n
-	for _, f := range l.paths() {
+	// Last listing first: a header that lists one path twice has said of it
+	// what it says last, and behind is to hear that and nothing before it.
+	paths := l.paths()
+	for i := len(paths) - 1; i >= 0; i-- {
+		f := paths[i]
 		if r.Files == nil {
 			r.Files = map[string]int{}
+			r.digests = map[string]filedigest.Digest{}
+			r.earlier = map[string][]FileOwner{}
+		}
+		var now filedigest.Digest
+		if l.digests != nil {
+			now = l.digests[i]
+		}
+		prev, listed := r.Files[f]
+		if listed && prev == idx {
+			continue
+		}
+		if listed {
+			r.behind(f, FileOwner{Package: prev, Digest: r.digests[f]}, now)
+			if r.fileBytes > MaxFileListBytes {
+				return fmt.Errorf("its packages list their paths under more differing digests than %d bytes hold, the most this reader builds from one database", MaxFileListBytes)
+			}
 		}
 		r.Files[f] = idx
+		if now.Stated() {
+			r.digests[f] = now
+		} else {
+			delete(r.digests, f)
+		}
 	}
 	return nil
+}
+
+// ownerCost is what one owner kept in earlier is charged against
+// MaxFileListBytes: the entry and the bytes of its digest.
+func ownerCost(o FileOwner) int64 { return 32 + int64(len(o.Digest.Sum)) }
+
+// behind puts prev, the owner of path until now, behind a package that states
+// now of it, and keeps only what a search for the path's owner can reach.
+// The search takes the first owner the file's content does not contradict
+// (Owners, newest first). An owner that states no digest is contradicted by
+// nothing, so nothing is kept behind one; and of two that state the same
+// digest the newer has answered for the older.
+//
+// Every owner was kept at first, one entry for each further package that
+// lists a path. Forty headers listing the same million paths, a database of
+// 360 MB, then cost four times the memory the reader took before it kept any
+// (review of 2026-12-24). A directory, which hundreds of packages list and
+// none states a digest for, now keeps none.
+func (r *Result) behind(path string, prev FileOwner, now filedigest.Digest) {
+	kept := r.earlier[path][:0]
+	for _, o := range r.earlier[path] {
+		if !now.Stated() || o.Digest == now {
+			r.fileBytes -= ownerCost(o)
+			continue
+		}
+		kept = append(kept, o)
+	}
+	if now.Stated() && prev.Digest != now {
+		kept = append(kept, prev)
+		r.fileBytes += ownerCost(prev)
+	}
+	if len(kept) == 0 {
+		delete(r.earlier, path)
+		return
+	}
+	r.earlier[path] = kept
 }
 
 // ReadSQLite reads an rpmdb.sqlite and returns the packages it holds.

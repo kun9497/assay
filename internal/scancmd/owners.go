@@ -1,7 +1,11 @@
 package scancmd
 
 import (
+	"archive/tar"
 	"bytes"
+	"crypto"
+	"hash"
+	"io"
 	"path"
 	"sort"
 	"strings"
@@ -10,6 +14,7 @@ import (
 	"github.com/kun9497/assay/internal/cataloger/dpkgdb"
 	"github.com/kun9497/assay/internal/cataloger/pacmandb"
 	"github.com/kun9497/assay/internal/cataloger/rpmdb"
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -27,19 +32,34 @@ import (
 // the dpkg and pacman files ride the probes' own layer pass (one more root
 // each, no extra pass).
 //
-// Two rules make a match an ownership claim rather than a path coincidence.
+// Three rules make a match an ownership claim rather than a path coincidence.
 // Exact file: a package that owns a directory says nothing about the files
 // under it, which is how an image author's globally installed module under
 // the RPM-owned usr/lib/node_modules stays unowned. Layer order: a package
 // manager writes a file and its database (or list) in the same layer, so a
 // file in a LATER layer than the record that names it was put there by
 // something else -- `npm install -g npm@latest` over the npm RPM's tree --
-// and is unowned, whatever its path says.
+// and is unowned, whatever its path says. Content, for the two databases
+// that state it: rpm and apk keep ONE file, which every later transaction
+// rewrites, so there the layer rule compares a file with the last
+// transaction and not with the one that installed it. A jar the image's
+// author put over a package's was the package's again as soon as a later
+// layer ran `apk add`, and Log4Shell went with it (review of 2026-12-23).
+// Both record a digest of every regular file they install, and a file that
+// does not have it is not the package's. The digest only ever takes an
+// owner away: a file the layer rule calls unowned stays so whatever its
+// bytes are, and where there is no digest to compare (dpkg's and pacman's
+// lists, a record that states none, a file the scan did not read) the layer
+// rule decides alone.
 //
-// Ownership is additive information: a location without an owner is still
-// located and still judged. So nothing here fails a scan or counts a skip --
-// an unreadable list, a list for a package the inventory does not hold, a
-// header whose file tags disagree, all own nothing.
+// What an owner costs is not only a label. Since D178, D180, D187 and D193
+// a Python distribution, a manifest, a gem, a Go binary outside the bin
+// directories or a Java archive an OS package owns is left to the OS
+// inventory and judged there, so an owner named wrongly is a finding lost.
+// An owner not found is a package reported twice at worst. So nothing here
+// fails a scan or counts a skip -- an unreadable list, a list for a package
+// the inventory does not hold, a header whose file tags disagree, all own
+// nothing.
 
 // fileOwners resolves a probed location to the OS package whose file list
 // names it. The rpm and apk sources are kept as the databases gave them and
@@ -53,7 +73,7 @@ type fileOwners struct {
 	rpm      *rpmdb.Result
 	rpmLayer int
 
-	apkFiles  map[string]string // path -> package name, as apk spells both
+	apkFiles  map[string]apkdb.File // path -> its record, as apk spells it
 	apkByName map[string]pkgmeta.Package
 	apkLayer  int
 
@@ -85,10 +105,28 @@ type fileOwners struct {
 	// twins (PR #267 review).
 	links map[string]topLink
 
+	// content is what the probe pass read of each file, by path: what a
+	// record's digest is held against (contradicted). A path that is not in
+	// it was not read, and no digest is compared for it.
+	content map[string]*fileContent
+
+	// statedBy is, per base name, the algorithms some record states a digest
+	// of a file of that name in, built on the first call of wanted after a
+	// database is read.
+	statedBy map[string][]crypto.Hash
+
 	// Built once, on the first list: the inventory by the names a list's
 	// filename or location spells.
 	debByName  map[string]pkgmeta.Package // "name" and "name:arch"
 	alpmByDesc map[string]pkgmeta.Package // desc path -> package
+}
+
+// fileContent is a file's bytes, held, or the digests taken of them while
+// they passed, or both: sums also keeps what was computed from data, so a
+// path looked up twice is hashed once.
+type fileContent struct {
+	data []byte
+	sums map[crypto.Hash]string
 }
 
 type listOwner struct {
@@ -112,7 +150,7 @@ type spelling struct {
 }
 
 func newFileOwners(img *source.Image) *fileOwners {
-	o := &fileOwners{layerIndex: map[string]int{}, lists: map[string]listOwner{}}
+	o := &fileOwners{layerIndex: map[string]int{}, lists: map[string]listOwner{}, content: map[string]*fileContent{}}
 	if img != nil {
 		for i, l := range img.Layers {
 			o.layerIndex[l.DiffID] = i
@@ -139,6 +177,7 @@ func (o *fileOwners) knowsFiles() bool {
 func (o *fileOwners) fromRPM(res rpmdb.Result, diffID string) {
 	r := res
 	o.rpm, o.rpmLayer = &r, o.layerOf(diffID)
+	o.statedBy = nil
 }
 
 // fromAPK reads the F:/R: lines of the installed database the packages came
@@ -150,6 +189,7 @@ func (o *fileOwners) fromAPK(installed []byte, pkgs []pkgmeta.Package, diffID st
 		return err
 	}
 	o.apkFiles, o.apkLayer = files, o.layerOf(diffID)
+	o.statedBy = nil
 	o.apkByName = make(map[string]pkgmeta.Package, len(pkgs))
 	for _, p := range pkgs {
 		o.apkByName[p.Name] = p
@@ -383,8 +423,10 @@ func spellings(p string, links map[string]topLink) []spelling {
 
 // lookup resolves one location: the owner whose record names the path (or
 // its merged-/usr twin) and whose record is in the file's layer or a later
-// one. A file in a layer after the record was put there by something other
-// than the package manager that wrote the record. A twin spelling counts
+// one, and whose digest of the file, if it states one, is the file's. A file
+// in a layer after the record was put there by something other than the
+// package manager that wrote the record, and so was one whose bytes are not
+// the ones the record states. A twin spelling counts
 // only for a record no older than the link that makes it a twin: a record
 // from before the link was written through the directory the link replaced.
 func (o *fileOwners) lookup(p string, diffID string) (pkgmeta.Owner, bool) {
@@ -392,14 +434,17 @@ func (o *fileOwners) lookup(p string, diffID string) (pkgmeta.Owner, bool) {
 	for _, sp := range spellings(p, o.links) {
 		s := sp.path
 		if o.rpm != nil && o.rpmLayer >= fileLayer && o.rpmLayer >= sp.via {
-			if i, ok := o.rpm.Files["/"+s]; ok {
-				pkg := o.rpm.Packages[i]
+			for _, by := range o.rpm.Owners("/" + s) {
+				if o.contradicted(p, by.Digest) {
+					continue
+				}
+				pkg := o.rpm.Packages[by.Package]
 				return pkgmeta.Owner{Name: pkg.Name, Version: pkg.Version}, true
 			}
 		}
 		if o.apkFiles != nil && o.apkLayer >= fileLayer && o.apkLayer >= sp.via {
-			if name, ok := o.apkFiles[s]; ok {
-				if pkg, ok := o.apkByName[name]; ok {
+			if f, ok := o.apkFiles[s]; ok && !o.contradicted(p, f.Digest) {
+				if pkg, ok := o.apkByName[f.Package]; ok {
 					return pkgmeta.Owner{Name: pkg.Name, Version: pkg.Version}, true
 				}
 			}
@@ -421,4 +466,170 @@ func (o *fileOwners) stamp(pkgs []pkgmeta.Package) {
 			}
 		}
 	}
+}
+
+// contradicted reports whether the file at p is known not to be the one a
+// record describes: the record states a digest, the file's content was read,
+// and they differ. A record that states none and a file that was not read
+// contradict nothing.
+func (o *fileOwners) contradicted(p string, stated filedigest.Digest) bool {
+	c := o.content[strings.TrimPrefix(p, "/")]
+	if c == nil || !stated.Stated() {
+		return false
+	}
+	sum, ok := c.sums[stated.Hash]
+	if !ok {
+		if c.data == nil {
+			return false
+		}
+		h := stated.Hash.New()
+		h.Write(c.data)
+		sum = string(h.Sum(nil))
+		if c.sums == nil {
+			c.sums = map[crypto.Hash]string{}
+		}
+		// Kept for the next lookup of the path: a binary is asked about up
+		// to three times. It changes no answer, so a mutation dropping it
+		// survives.
+		c.sums[stated.Hash] = sum
+	}
+	return !stated.Is(sum)
+}
+
+// holds records the content of the regular file at p, to be hashed if a
+// record that names p states a digest. It is for the bytes the image has AT
+// p: a path that is itself a symbolic link has a link there and not the
+// bytes read through it, and apk's record of such a path is a digest of the
+// link's target.
+func (o *fileOwners) holds(p string, data []byte) {
+	if data == nil {
+		data = []byte{}
+	}
+	o.content[p] = &fileContent{data: data}
+}
+
+// wanted is the algorithms a file at p has to be hashed in, if it is not
+// going to be held: those of the records lookup could compare it with. It is
+// asked during the probe pass, when the package database has been read and
+// the image's top-level links have not (owned.links comes out of the same
+// pass), so for a path such a link could respell -- one beneath usr/ or one
+// of the merged directories -- it goes by the base name, which every
+// spelling of a path shares: more files than needed are hashed, never fewer.
+// Any other path has one spelling, and is asked for by it.
+func (o *fileOwners) wanted(p string) []crypto.Hash {
+	if !underAny(p, []string{"usr"}) && !underAny(p, mergedUsrDirs) {
+		var out []crypto.Hash
+		if f, ok := o.apkFiles[p]; ok && f.Digest.Stated() {
+			out = append(out, f.Digest.Hash)
+		}
+		if o.rpm != nil {
+			for _, by := range o.rpm.Owners("/" + p) {
+				if by.Digest.Stated() {
+					out = addHash(out, by.Digest.Hash)
+				}
+			}
+		}
+		return out
+	}
+	if o.statedBy == nil {
+		o.statedBy = map[string][]crypto.Hash{}
+		add := func(p string, d filedigest.Digest) {
+			o.statedBy[path.Base(p)] = addHash(o.statedBy[path.Base(p)], d.Hash)
+		}
+		for p, f := range o.apkFiles {
+			if f.Digest.Stated() {
+				add(p, f.Digest)
+			}
+		}
+		if o.rpm != nil {
+			o.rpm.EachDigest(add)
+		}
+	}
+	return o.statedBy[path.Base(p)]
+}
+
+func addHash(to []crypto.Hash, h crypto.Hash) []crypto.Hash {
+	for _, have := range to {
+		if have == h {
+			return to
+		}
+	}
+	return append(to, h)
+}
+
+// sumsTag marks a kept entry that begins with the digests of the file it was
+// made from: the tag, how many there are, and for each the crypto.Hash and
+// its bytes. Then what the reader kept.
+const sumsTag = "assay-sums\x00"
+
+// digesting is read, the probe pass's stream reader, with the file hashed as
+// it passes. A Java archive and a Go binary read as a stream are not held,
+// so after the pass there is nothing left to compare with a record; and one
+// that is not the record's must not be left to the OS inventory. Only a file
+// some record could name is hashed (wanted), and one the reader keeps
+// nothing of is not read further for it.
+//
+// A hardlink entry never comes here: it has no bytes of its own in the
+// layer, and the pass reads none for it. An archive that is one is listed
+// unread, or left to the OS package that names it by the layer rule alone.
+//
+// Nor is a file past the per-file limit hashed. No reader takes that much
+// of one file (D112), while the digest is of all of it: a sparse entry of
+// 2^62 bytes at a path a record names, 846 bytes of image, was read on for
+// its digest until the scan's deadline, where its reader alone had given up
+// at once. The layer rule decides for such a file alone.
+func (o *fileOwners) digesting(read source.Digest) source.Digest {
+	return func(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+		f := read(name, h)
+		if f == nil {
+			return nil
+		}
+		want := o.wanted(name)
+		if len(want) == 0 || (h != nil && h.Size > source.MaxFileBytes) {
+			return f
+		}
+		return func(r io.Reader) ([]byte, bool) {
+			sums := make([]io.Writer, len(want))
+			for i, alg := range want {
+				sums[i] = alg.New()
+			}
+			all := io.MultiWriter(sums...)
+			kept, keep := f(io.TeeReader(r, all))
+			if !keep {
+				return nil, false
+			}
+			// The reader stops where it has what it came for; the digest is
+			// of the whole file. A read that fails here fails the layer pass
+			// at the next entry, so nothing is concluded from it.
+			if _, err := io.Copy(all, r); err != nil {
+				return kept, true
+			}
+			out := append([]byte(sumsTag), byte(len(want)))
+			for i, alg := range want {
+				out = sums[i].(hash.Hash).Sum(append(out, byte(alg)))
+			}
+			return append(out, kept...), true
+		}
+	}
+}
+
+// takeSums is what the stream reader kept of the file at p, the digests in
+// front of it (digesting) taken off and recorded. It is not for a manifest,
+// whose bytes are the image's own and could be made to begin with the tag;
+// anything else the pass kept is an ELF read whole or begins with one of the
+// readers' tags, this one or theirs.
+func (o *fileOwners) takeSums(p string, kept []byte) []byte {
+	rest, ok := bytes.CutPrefix(kept, []byte(sumsTag))
+	if !ok || len(rest) == 0 {
+		return kept
+	}
+	n, rest := int(rest[0]), rest[1:]
+	sums := map[crypto.Hash]string{}
+	for ; n > 0; n-- {
+		alg := crypto.Hash(rest[0])
+		sums[alg] = string(rest[1 : 1+alg.Size()])
+		rest = rest[1+alg.Size():]
+	}
+	o.content[p] = &fileContent{sums: sums}
+	return rest
 }

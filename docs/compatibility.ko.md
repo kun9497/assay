@@ -77,7 +77,8 @@
   그 파일을 설치했을 때 붙습니다: rpm의 BASENAMES/DIRNAMES, apk의 `F:`/`R:` 줄, dpkg의 `info/*.list`,
   pacman의 `files`. 파일 단위의 정확한 소유이고 파일의 레이어가 레코드의 레이어보다 나중이 아닐 때만
   붙습니다(이미지 작성자가 패키지의 파일 위에 덮어쓴 것은 소유자 없음); 어느 OS 패키지도 그 파일을
-  올리지 않았거나 이미지 밖이면 없습니다.
+  올리지 않았거나 이미지 밖이면 없습니다. 2026-12-24부터는 apk나 rpm 레코드가 그 파일의 다이제스트를
+  명시하는데 파일의 내용이 그와 다를 때도 없습니다(D162 개정; 스키마 변경 없음).
 - 스키마 20(추가형): `findings[].advisory.related` — 레코드 자체의 `related` 식별자. `aliases`와
   `upstream`이 비어 있을 때 finding이 고치는 CVE가 이름 붙는 곳입니다: Amazon ALAS, Fedora Bodhi, Oracle
   OVAL, 그리고 배포판 작성 OSV 레코드(Rocky RLSA, AlmaLinux ALSA/ALBA/ALEA, Chainguard CGA). 표와

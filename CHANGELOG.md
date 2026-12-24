@@ -368,6 +368,20 @@ All notable changes to this project are documented here. The format follows
   - A release of the same format from another vendor still decides the key where D202's
     relation lists the pair: a Rocky purl under a RHEL declaration is judged as RHEL.
 
+- **A file put over an OS package's file is still scanned after a later package install.
+  Affects v0.20.0 and later for Python distributions; the other kinds are left to the OS
+  inventory only by code that is not released yet.** Where an image's
+  author replaced a file an apk or rpm package owns (a jar, a Python distribution, a gem, a
+  manifest, a Go binary) and a later layer ran `apk add` or `dnf install`, the rewritten
+  package database made every record as new as that layer, the replaced file was taken for
+  the package's own, and it was left out of the inventory: on the code that is not released
+  yet, the real log4j-core 2.14.1 over an apk-owned path went from 8 findings and exit 1 to
+  none and exit 0. The record's own digest
+  of the file now decides. A file whose bytes are not the ones the record states has no
+  owner, is cataloged and judged, and carries no `ownedBy`. On 16 real images nothing changed,
+  and none of the 4,150 digests compared on twelve of them differed. The JSON schema does not
+  change (D162 revised).
+
 - **An SBOM package whose own `distro` qualifier names another distribution than the document's
   operating-system declaration is reported not evaluated, where it had been judged by the
   declared distribution's records (D202). Affects v0.21.2 and earlier.** A Wolfi `zlib` with 5

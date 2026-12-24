@@ -133,7 +133,10 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// D180: the same pass looks at the rest of the image too. What it
 	// returns for the roots and the exact names is what the rooted pass
 	// returned; wideCandidate adds the manifests outside them.
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, probeDigest)
+	if owned == nil {
+		owned = newFileOwners(img)
+	}
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, owned.digesting(probeDigest))
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -175,9 +178,6 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
 
-	if owned == nil {
-		owned = newFileOwners(img)
-	}
 	// D162, revised by the 2026-11-10 QA: a path is spelled through this
 	// image's own top-level directory links (bin -> usr/bin on a merged-/usr
 	// Debian, sbin -> usr/bin on Fedora and Arch, lib64 -> usr/lib), never
@@ -225,6 +225,14 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	var plugAndPlay []string
 	for _, p := range source.SortedNames(files) {
 		f := files[p]
+		if !readUnseen(p) {
+			f.Data = owned.takeSums(p, f.Data)
+		}
+		// What was read whole is there to hold a package's record against;
+		// what a stream reader kept is not the file's bytes.
+		if probeSniff(p, f.Data[:min(len(f.Data), sniffLen)]) {
+			owned.holds(p, f.Data)
+		}
 		switch {
 		case isPnpLoader(p) || bytes.HasPrefix(f.Data, []byte(jarTag)):
 			if isPnpLoader(p) {
@@ -354,6 +362,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			// The link's own layer: that is when the image got a manifest
 			// at this name.
 			layerOf[name] = f.DiffID
+			owned.holds(name, f.Data)
 		}
 	}
 	// Rule 2, before anything is cataloged: outside the roots a manifest an
@@ -428,6 +437,19 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		delete(wideNpm, p)
 	}
 	unresolvedNpm += unreadRoots
+	// The manifests at the names the link rules gave them. Not at one that
+	// is a link itself: see holds.
+	holdsNpm := func(name string, data []byte) {
+		if l, ok := links[name]; !ok || l.Hard {
+			owned.holds(name, data)
+		}
+	}
+	for p, data := range npmFiles {
+		holdsNpm(p, data)
+		for _, a := range aliases[p] {
+			holdsNpm(a, data)
+		}
+	}
 	npmPkgs, npmStats := npminstalled.Catalog(npmFiles)
 	for i := range npmPkgs {
 		for j := range npmPkgs[i].Locations {
@@ -1111,10 +1133,16 @@ func wideManifestName(name string) bool {
 // probeSniff accepts every package.json unread and an executable only when
 // its first four bytes are the ELF magic.
 func probeSniff(name string, head []byte) bool {
-	if isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != "" {
-		return true
-	}
-	return isELF(head)
+	return readUnseen(name) || isELF(head)
+}
+
+// sniffLen is how many bytes probeSniff's head has: the ELF magic's four.
+const sniffLen = 4
+
+// readUnseen names the files the pass reads whole by their name, whatever
+// they begin with: the ownership lists and every kind of manifest.
+func readUnseen(name string) bool {
+	return isOwnershipList(name) || path.Base(name) == "package.json" || pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != ""
 }
 
 // isPackageDir reports whether name is a package's own directory inside a

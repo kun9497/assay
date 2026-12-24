@@ -1156,7 +1156,9 @@ exited 0 while 24 findings went unmentioned.
       the probes' own layer pass; exact-file ownership; schema 19 (additive). dpkg's
       `diversions` apply (QA 2026-12-03 I5): a locally diverted path is owned by no package, a
       path diverted by a package by that package alone, the diverted-to path by the package whose
-      list names the original; an unreadable diversions file leaves every dpkg list owning nothing
+      list names the original; an unreadable diversions file leaves every dpkg list owning nothing.
+      Since 2026-12-24 an apk or rpm record that states a digest of the file owns it only while
+      the file's content is that one (D162 revised)
 - [x] An npm package installed through a link is read at its logical path (D160 revised) — a
       linked `package.json` or package directory, one `package.json` each, its target not walked;
       an unresolved candidate is unread and npm `partial`; schema 22; QA 2026-11-10

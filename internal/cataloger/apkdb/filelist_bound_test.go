@@ -20,7 +20,7 @@ func TestParseFiles_IsBoundedAcrossTheDatabase(t *testing.T) {
 	t.Cleanup(func() { MaxFileListBytes = prev })
 
 	MaxFileListBytes = total
-	if got, err := ParseFiles(strings.NewReader(db)); err != nil || len(got) != 6 || got[dir+"/b2"] != "two" {
+	if got, err := ParseFiles(strings.NewReader(db)); err != nil || len(got) != 6 || got[dir+"/b2"].Package != "two" {
 		t.Errorf("at the bound: %d files, %v; want 6", len(got), err)
 	}
 	MaxFileListBytes = total - 1

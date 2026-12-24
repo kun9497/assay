@@ -10758,6 +10758,70 @@ is owned by no package; a path diverted by a package is owned by that package al
 path is owned by the single non-diverting package whose list names the original; an unreadable
 diversions file leaves no dpkg list owning anything.
 
+**Revised (2026-12-24), where a record states a digest, the digest decides.** The Known limit
+above called the wrong label "JSON only; no verdict reads it". That stopped being true with
+D178, D180, D187 and D193, which leave an owned Python distribution, manifest, gem, Go binary
+or Java archive to the OS inventory. A jar the image's author put over a package's file was
+the package's again as soon as a later layer ran `apk add`, was left out of the inventory,
+and its findings went with it: the real `log4j-core-2.14.1.jar` over an apk-owned path gave 8
+findings and exit 1, and none and exit 0 once a further layer had rewritten the database.
+
+An apk or rpm record normally states a digest of each regular file it installs: `Z:` in apk's
+`installed`, and `FILEDIGESTS` with `FILEDIGESTALGO` in an rpm header. Ownership by such a
+record now needs the layer rule and, where the record states a digest and the scan has the
+file's content, that the two are equal (`contradicted`, inside `lookup`, where every owner is
+decided). A file whose bytes are not the record's has no owner: it is cataloged and judged,
+and its location carries no `ownedBy`. The digest only ever takes an owner away. A file the
+layer rule calls unowned stays so whatever its bytes are, and where nothing can be compared
+the layer rule decides alone, as before: dpkg's and pacman's lists, a record that states no
+digest for the path, a digest that does not read, a file the scan did not read.
+
+- **Forms read.** apk: `Q1` and 20 bytes is SHA-1, or the first 20 bytes of a SHA-256 where
+  the record's `f:` line carries `S` (apk-tools 3); `Q2` and 32 bytes is SHA-256; 32 hex
+  digits is MD5 (apk-tools 2). rpm: MD5 where the algorithm tag is absent, and SHA-1, SHA-256,
+  SHA-384, SHA-512 or SHA-224 by its value. A digest that does not read is none stated,
+  never a match.
+- **Where the content comes from.** A manifest the pass holds is hashed from the bytes in
+  hand, when a record names its path. A Java archive or a Go binary read as a stream is
+  hashed while it passes, in the algorithms the records state, and only when some record
+  could name it: by its exact path outside `usr/` and the merged directories, and by its base
+  name beneath them, because the image's top-level links are known only after the pass. No
+  layer pass is added.
+- **Several packages, one path.** An rpm path that several packages list is offered to them
+  from the last listed back. It goes to the first whose digest is the file's or that states
+  no digest, since nothing contradicts that one, and to none if every package states another
+  digest. Where the scan did not read the file's content nothing is contradicted, and the
+  last listed package owns it, as before. For each path only the packages this order can reach are kept: none listed before
+  one that states no digest, and only the last listed of those that state the same digest.
+  Kept without that rule, forty headers listing the same million paths cost four times the
+  memory the reader took before. What is kept counts against the bound the paths already
+  have (`MaxFileListBytes`).
+- **The same layer.** A file replaced in the layer that installed the package is unowned too,
+  which the layer rule alone never saw.
+
+Measured on 16 images pulled from their registries (ubi8/nodejs-18, ubi9/python-311,
+ubi8/ruby-31, ubi8/openjdk-17, cp-kafka 7.6.0, fluentd, Chainguard's python, rockylinux:9,
+almalinux:8, amazonlinux:2023, fedora:40, opensuse/leap:15.6 and four Alpine images): the
+packages, their owners, the unread entries and the counts are identical to main's on all 16,
+and of 4,150 digests compared on twelve of them none differed. Scan time did not move.
+
+Still on the layer rule alone, beside the cases named above: a Java archive that is a
+hardlink entry in its layer, whose bytes are not read at that name; an npm manifest that is
+itself a symbolic link, of which apk records the link's target; and a file past the per-file
+limit of 512 MiB (D112), which is not hashed. Holding the hashing to that limit was added
+after the independent check of this revision built an 846-byte image holding a sparse entry
+of 2^62 bytes, and the scan read the entry until its deadline in order to hash it. apk-tools 3's truncated form and
+rpm's MD5 were tested from the tools' sources and from generated databases; neither was met
+on a real image.
+
+A second measurement, by the independent check and with its own script, compared every
+regular file of nine images with its record: 9,478 apk files and 34,076 rpm paths agree, and
+the 19 that differ are account and configuration files and one cache (`etc/passwd`,
+`etc/group`, `etc/shadow`, `gconv-modules.cache`), none of them a file this rule decides
+for. A tool that rewrites packaged binaries after install, as prelink did on RHEL 5 and 6,
+would make a packaged runtime appear in `unpackagedRuntimes[]` (D191); no such image was
+found to test.
+
 ---
 
 ### D168 — Contradictory or ambiguous OS evidence in an SBOM is reported, not resolved (extends D166)
