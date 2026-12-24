@@ -238,10 +238,11 @@ actually kept, and the toolchain — matched as the package `stdlib`, which the 
 vulnerability database holds 159 advisories against.
 
 A **directory** scan reads every lockfile it finds — `go.mod`, `package-lock.json`,
-`npm-shrinkwrap.json`, `yarn.lock` (v1), `poetry.lock`, `Pipfile.lock`, `uv.lock`, `Cargo.lock`,
-`Gemfile.lock` (or `gems.locked`), `composer.lock` and `packages.lock.json` (or
-`packages.<project>.lock.json`), plus `requirements.txt` — with the standard library and no
-`go`, `npm`, `pip`, `uv` or `cargo` invocation, so it works offline and needs no toolchain.
+`npm-shrinkwrap.json`, `yarn.lock` (v1 and berry), `pnpm-lock.yaml`, `poetry.lock`,
+`Pipfile.lock`, `uv.lock`, `Cargo.lock`, `Gemfile.lock` (or `gems.locked`), `composer.lock`
+and `packages.lock.json` (or `packages.<project>.lock.json`), plus `requirements.txt` — with
+the standard library, and `gopkg.in/yaml.v3` for the two YAML formats (D103), and no `go`,
+`npm`, `pip`, `uv` or `cargo` invocation, so it works offline and needs no toolchain.
 
 Every `*.jar`/`*.war` found in the tree is read too — identity from its `pom.properties`
 entries, including nested and shaded archives; a jar carrying none is counted and named,

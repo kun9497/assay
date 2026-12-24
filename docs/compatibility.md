@@ -27,12 +27,13 @@ A consumer can tell "the format I know" from "something I have not seen" by the 
 A bump is one of two kinds, and the changelog says which:
 
 - **Additive**: fields are added, and every existing field keeps its name, type and meaning.
-  Every bump so far has been of this kind, with the exceptions noted below (schemas 12, 18,
-  22, 29, 34 and 37).
+  Every bump so far has been of this kind, with the exceptions noted below (schemas 12, 17,
+  18, 22, 29, 31, 34 and 37).
 - **Breaking**: a field is removed or renamed, changes type, or changes meaning. So far:
-  schemas 12 and 37 changed what a field means, schemas 18, 22 and 34 added a value to a field
-  a consumer may switch on, and schema 29 removed `roots` from two records of
-  `inventoryScope.applicationScope[]`. No field has been renamed.
+  schemas 12, 17 and 37 changed what a field means, schemas 18, 22, 31 and 34 added one or two
+  values to a field a consumer may switch on, and schema 29 removed `roots` from two records of
+  `inventoryScope.applicationScope[]` and changed what `roots` means on the npm record. No
+  field has been renamed.
 
 To read it safely:
 
@@ -62,7 +63,8 @@ it relied on:
   not only a manifest or directory, and `summary.unreadManifests` counts it. Its `reason`
   says which. The table's count reads "path(s) not read", and SARIF `assay/not-read`
   describes a path rather than a manifest.
-- Schema 17 (additive, no new field): `coverage[].dataAsOf` is when the provider's data for
+- Schema 17 (no new field; **breaking** for a consumer that read `coverage[].dataAsOf` as the
+  provider's own date): `coverage[].dataAsOf` is when the provider's data for
   THAT KEY was current — the key's own archive date where the provider recorded one
   (`Provenance.KeyAsOf`, D113 revised 2026-11-09), the provider's `DataAsOf` otherwise, and
   on a whole-key frozen key its freeze date. Before, it was the provider's `DataAsOf` for every
@@ -173,7 +175,8 @@ it relied on:
   empty when there is none. Nothing in it gates or is counted in `summary.findings`. Findings
   change with it once the database is one built after this release: such a match was a finding
   before.
-- Schema 31 (additive): the Go record of `inventoryScope.applicationScope[]` gains `unversioned`,
+- Schema 31 (**breaking** for a consumer switching on `inventoryScope.osPackages`; additive
+  otherwise): the Go record of `inventoryScope.applicationScope[]` gains `unversioned`,
   the Go binaries no OS package owns whose main module states no version, each as
   `path (module)`; absent when there is none. Each is also one `notEvaluated` and one
   `targetIncomplete` in the summary. `inventoryScope.osPackages`, which was always `read` on an

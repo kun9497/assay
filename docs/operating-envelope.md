@@ -67,7 +67,11 @@ size ends on time. An archive already held in memory is parsed to the end of its
 first (D112): measured, a nested jar that inflates to the 2 GiB budget ended at 27.9 s under
 a 500 ms deadline. And without the flag a crafted image can keep a scan working for minutes:
 a chain of links, each within the limits above, that builds a long path costs time that grows
-with the square of the path's length.
+with the square of the path's length. Three kinds of work are not ended by the flag either,
+because the deadline is not asked inside them: resolving the links under the npm roots, reading
+an rpm database in the ndb format, and building a catalog after the last pass (measured on
+crafted inputs, 21 s under a 3 s deadline to 4 min 41 s under 5 s; `docs/deferred-decisions.md`,
+Known hazards).
 
 **Layer passes multiply time, not memory.** Every lookup is a full pass over every layer,
 newest first (`resolvePass` in `internal/source/walk.go`), and every pass reads each layer to

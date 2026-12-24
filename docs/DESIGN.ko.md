@@ -223,9 +223,10 @@ assay scan ./app.jar                  # Java 아카이브(신원은 pom.properti
 권고가 있습니다.
 
 **디렉터리** 스캔은 찾은 락파일을 모두 읽습니다 — `go.mod`, `package-lock.json`,
-`npm-shrinkwrap.json`, `yarn.lock`(v1), `poetry.lock`, `Pipfile.lock`, `uv.lock`, `Cargo.lock`,
-`Gemfile.lock`(또는 `gems.locked`), `composer.lock`, `packages.lock.json`(또는
-`packages.<project>.lock.json`), 그리고 `requirements.txt`입니다. 표준 라이브러리만 쓰고
+`npm-shrinkwrap.json`, `yarn.lock`(v1과 berry), `pnpm-lock.yaml`, `poetry.lock`, `Pipfile.lock`,
+`uv.lock`, `Cargo.lock`, `Gemfile.lock`(또는 `gems.locked`), `composer.lock`, `packages.lock.json`(또는
+`packages.<project>.lock.json`), 그리고 `requirements.txt`입니다. 표준 라이브러리와, 두 YAML 형식에는
+`gopkg.in/yaml.v3`를 쓰고(D103)
 `go`·`npm`·`pip`·`uv`·`cargo`를 호출하지 않으므로 오프라인에서 툴체인 없이 동작합니다.
 
 트리에서 찾은 모든 `*.jar`/`*.war`도 함께 읽습니다 — 신원은 `pom.properties` 항목에서 가져오며,
