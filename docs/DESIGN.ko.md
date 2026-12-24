@@ -1308,7 +1308,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Bitnami (D99) — 남의 배포판 위에 올라탄 애플리케이션 레이어: purl-type
       라우팅, 리비전을 벗겨내는 SemVer wrapper, 그리고 D84의 SPDX 리더를
       재사용하는 마커 cataloger; 첫날 차등 497/497에 agree 485, 이중 인벤토리를
-      증명함
+      증명함; Java 컴포넌트의 뒤에 붙는 숫자 둘과 Java 8의 두 번호 체계는
+      2026-12-24의 개정부터 읽음
 - [x] AL2023 NVIDIA와 livepatch advisory (D100) — provider가 이미 파싱하는 체인
       위의 고정 저장소 둘(보류의 DNF-module 전제가 틀렸음); advisory +592건,
       다른 모든 피드와 완전히 서로소인 순증 CVE +58건
