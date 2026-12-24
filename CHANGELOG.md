@@ -465,6 +465,18 @@ All notable changes to this project are documented here. The format follows
   states for the release, plus any CVE the tracker still calls affected there. Measured by
   simulation: jammy 497 findings to 458, with no per-CVE finding removed and every notice that
   names no CVE kept. A `.assay.yaml` rule naming a USN that now folds matches nothing.
+- **A Chainguard or Wolfi record with no counterpart for the other architecture is read for it
+  (D184 revised). Affects v0.20.0 to v0.21.2 with a database published since 2026-12-11.** The
+  feed writes its records per package and architecture, and for some of them the other
+  architecture has none (6,141 aarch64 records and 6,076 x86_64 records in the Wolfi data of
+  2026-12-24, 3.3%). Held to its own architecture, such a record was never asked about the
+  other: conftest, k9s, delve and runc lost 21 CVEs on x86_64. A record that states where its
+  vulnerability ends is now read for both, and the finding's reason says which architecture the
+  record is written for. Where both architectures have a record, each still keeps its own. A
+  record that states no end (no fix and no last affected version) stays with its architecture,
+  so an unfixed vulnerability recorded for one architecture alone is still not reported on the
+  other.
+
 - **A Chainguard or Wolfi package is judged by its own architecture's record (D184).** The feed
   publishes one record per architecture, and an amd64 image was judged by the aarch64 record
   as well: 30 rows for 12 (package, CVE) pairs on one image, with the other architecture's fix

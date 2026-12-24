@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/pkgmeta"
 )
 
@@ -160,4 +161,136 @@ func archApplies(arches []string, a, sys string) bool {
 		return slices.ContainsFunc(arches, func(s string) bool { return x86_32(s) || s == "x86_64" })
 	}
 	return true
+}
+
+// perArchFeed reports whether records under key come from a feed that writes
+// its records per package and architecture, each made from what a scanner saw
+// in that architecture's build: Chainguard's, under its two keys (D184). No
+// other key is read this way. Oracle states each architecture's fix as a
+// test of its own, and an architecture it does not name is one the fix is
+// not for.
+func perArchFeed(key string) bool {
+	return key == "Chainguard" || key == "Wolfi"
+}
+
+// vulnerabilityNames is the names a record gives its vulnerability that
+// another record can share: its aliases and its upstream (D3). Not its own
+// id, which no other record has, and not `related`, which names other
+// vulnerabilities.
+func vulnerabilityNames(a advisory.Advisory) []string {
+	out := make([]string, 0, len(a.Aliases)+len(a.Upstream))
+	for _, id := range append(append(out, a.Aliases...), a.Upstream...) {
+		if id = strings.ToUpper(strings.TrimSpace(id)); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// archCovered adds to covered the vulnerabilities a record among cands
+// states for this package where the package is: through an entry written
+// for its architecture, or for none.
+func archCovered(covered map[string]bool, cands []advisory.Advisory, key, wantName, pkgArch, sysArch string) {
+	for _, a := range cands {
+		for _, aff := range a.Affected {
+			if aff.Ecosystem != key || pkgmeta.NormalizeName(aff.Ecosystem, aff.Name) != wantName ||
+				!archApplies(aff.Arches, pkgArch, sysArch) {
+				continue
+			}
+			for _, id := range vulnerabilityNames(a) {
+				covered[id] = true
+			}
+		}
+	}
+}
+
+// loneArchRecord reports whether a record written for another architecture
+// than the package's is the only statement there is about its vulnerability
+// (D184, revised 2026-12-24). covered is archCovered's set, nil outside a
+// per-architecture feed.
+//
+// D184 held every Chainguard record to the architecture in its purl, which
+// is right where both architectures have one: 13,942 groups state different
+// fixes, and an amd64 package judged by the aarch64 record as well was the
+// doubled rows D184 removed. But some records have no counterpart (3.3% of
+// Wolfi's archive, 5.4% of Chainguard's): in the Wolfi archive of
+// 2026-12-24, 6,141 written for aarch64 alone and 6,076 for x86_64 alone,
+// over 919 and 980 packages. Held to their architecture,
+// the other one was never asked, and nothing was counted: conftest, k9s,
+// delve and runc lost 21 CVEs on x86_64 whose x86_64 binaries carry the
+// vulnerable modules (review of 2026-12-24, fourth round). The records are
+// made from a scan of each architecture's build, both built from one source
+// at one version, so a record for one of them with none for the other is
+// most often a gap in the feed and no statement about the other.
+// Chainguard's own security.json states its fixes for the package with no
+// architecture.
+//
+// A record that names no vulnerability cannot be shown to have no
+// counterpart and stays with its architecture. A counterpart that was
+// withdrawn is not seen, because withdrawn records are not stored (D16):
+// 32 records of the two archives have one, on four packages. That is why
+// the caller reads only a record that states where its vulnerability ends
+// (statesAnEnd).
+func loneArchRecord(a advisory.Advisory, covered map[string]bool) bool {
+	if covered == nil {
+		return false
+	}
+	names := vulnerabilityNames(a)
+	for _, id := range names {
+		if covered[id] {
+			return false
+		}
+	}
+	return len(names) > 0
+}
+
+// archWords is an entry's architectures as a reader is told them.
+func archWords(arches []string) string {
+	out := make([]string, 0, len(arches))
+	for _, a := range arches {
+		if a = canonArch(strings.ToLower(a)); !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// systemArchOf is the architecture archApplies judged a package under, as a
+// reader is told it: the inventory's where it names one, and the package's
+// own word otherwise (two architectures in one inventory name no single
+// system, and a 32-bit x86 package alone is judged by its own word). A
+// package whose own word names a system has the inventory's, or none.
+func systemArchOf(pkgArch, sysArch string) string {
+	if sysArch != "" {
+		return sysArch
+	}
+	return pkgArch
+}
+
+// statesAnEnd reports whether an entry says where its vulnerability ends: a
+// fix, a last affected version, or a limit. A record written for another
+// architecture is read for the package only then (D184 revised).
+//
+// A record with no end, wrongly read, is a finding no upgrade clears. And
+// the wrong reading is there: where the vendor withdrew one architecture's
+// record and left the other's standing with no fix, nothing stored says so,
+// and kubectl-1.27-default and kubectl-1.28-default would gain 20 findings
+// on aarch64 at their newest builds, which the withdrawn records had called
+// fixed (found by the branch's verification, 2026-12-25). A record that
+// states a fix and is wrongly read ends at that fix.
+//
+// What this leaves: an unfixed vulnerability recorded for one architecture
+// alone is still not reported on the other (34 records with no end in
+// Wolfi's archive, 20 of them those two packages' and rightly unread; 948 in
+// Chainguard's among packages that have records for both, 849 of them
+// kernel records).
+func statesAnEnd(aff advisory.Affected) bool {
+	for _, r := range aff.Ranges {
+		for _, e := range r.Events {
+			if e.Fixed != "" || e.LastAffected != "" || (e.Limit != "" && e.Limit != "*") {
+				return true
+			}
+		}
+	}
+	return false
 }

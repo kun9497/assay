@@ -12252,6 +12252,87 @@ x86_64; an amd64 scan no longer sees the aarch64-only ones, which is the vendor'
 read as written. An inventory naming more than one architecture has no single system
 architecture, and its noarch packages keep both architectures' records.
 
+**Revised (2026-12-24), a record written for one architecture alone is read for the other.**
+"Gives up" above read a missing counterpart as the vendor's statement. It is not one. The
+feed's records are made from a scan of each architecture's build (each names the component
+the scanner found, in `ecosystem_specific.components`), and both builds come from one source
+at one version, so a record for one of them with none for the other is a gap in the feed. In
+the Wolfi archive of 2026-12-24, 6,141 of 184,055 live aarch64 records have no live x86_64
+record of the same package that shares an identifier with them, over 919 packages, and 6,076
+of 183,534 x86_64 records have no aarch64 one, over 980 packages. Held to their architecture,
+the other was never asked and nothing was counted. On the review's document of four Wolfi
+packages (conftest, k9s, delve and runc-1.4, each in the live x86_64 index) an x86_64 scan
+reported 60 findings and an aarch64 scan 80, and a scan of the x86_64 conftest binary itself
+found, from its own build info, the seven CVEs the package's x86_64 records lacked (review of
+2026-12-24, fourth round). Chainguard's own `security.json` states its fixes for the package
+with no architecture.
+
+A record written for another architecture is now read for a package when it states where
+its vulnerability ends (a fix, a last affected version or a limit) and no record written for
+the package's own architecture, or for no architecture, names the same vulnerability for it:
+an alias or an upstream identifier in common, under any name the package is looked up by
+(`loneArchRecord`, `statesAnEnd`). Where both architectures have a record each keeps its own,
+different fixes included, which is this decision as it stood. The finding's reason names the
+architecture the record is written for. Only under the feed's two keys: Oracle states each
+architecture's fix as a test of its own (QA L4), and an architecture it does not name is one
+the fix is not for.
+
+On that document, with the public database of 2026-12-13, x86_64 goes from 60 findings to 82,
+which is 22 more for 21 CVEs (one is in two records), and aarch64 from 80 to 87, and nothing is
+lost. k9s, delve and runc-1.4 then report the same vulnerabilities on both architectures.
+conftest still shows five more rows on aarch64: for each of five CVEs the feed holds two aarch64
+records and one x86_64 record.
+
+The branch's independent verification scanned Wolfi's whole live index of 2026-12-24, one
+document for each architecture (14,887 package names for x86_64, 14,883 for aarch64). At the
+newest builds x86_64 goes from 58,554 findings to 58,941 and aarch64 from 58,286 to 58,829, with
+none lost and no new skip, and the scan takes as long as before (10.6 s). It downloaded 42 of
+the packages that gain findings and scanned their Go binaries: of the 143 findings those
+packages gain, 123 are also reported from the binary's own build info, 2 are for Windows only,
+and 18 are not reported from the binary, most of them standard-library CVEs. On fifteen
+Chainguard images (the weekly differential's pinned wolfi-base, and the current wolfi-base,
+static, busybox, nginx, python, node, go, jdk, curl, git, redis, postgres, kubectl and helm),
+scanned for amd64 and for arm64, nothing changes: 304 findings on each architecture before and
+after. All 198 saved Oracle Linux documents report as before.
+
+Chainguard's own archive, which holds the packages Wolfi does not, has 18,447 such records
+written for aarch64 alone and 62,567 for x86_64 alone (counted by record on 2026-12-24; the
+figures under "Gives up" above counted pairs of package and CVE on 2026-12-11). 29,970 of the
+x86_64 ones are of packages with no aarch64 record of any kind. If such a package is built for
+x86_64 alone, as that suggests, the rule never meets it on aarch64; if an aarch64 build of it is
+scanned, every record of that package that states an end is read for it. 13,611 of the rest are
+kernel records: the feed holds 36,507 kernel records written for x86_64 and 5,961 for aarch64.
+`linux-aws-6.12` has 2,822 and 90, so on aarch64 that package was asked about a thirtieth of
+what it was asked on x86_64.
+
+**Gives up, stated.** A record that states no end is not read for the other architecture.
+Wrongly read, it is a finding no upgrade clears, and there is a place where it is wrong: a
+counterpart the vendor withdrew is not stored (D16), so its record looks like one that never had
+any. 32 lone records of the two archives have a withdrawn counterpart, on four packages. For
+`kubectl-1.27-default` and `kubectl-1.28-default` the withdrawn aarch64 records had called the
+newest builds fixed while the live x86_64 ones state no fix, and a first form of this rule,
+which read those too, added 20 findings on aarch64 at the newest builds (found by the
+verification). So a record with no fix that exists for one architecture alone is not read
+for the other, and an unfixed vulnerability it truly records is still not reported there: 34
+such records in Wolfi's archive, of which 20 are those two packages' and rightly unread, and
+948 in Chainguard's among packages with records for both architectures, 849 of them on five
+kernel packages. Closing that needs `db build` to keep, for these two keys, which architecture a
+withdrawn record was written for.
+
+A lone record that states a fix is read even where its counterpart was withdrawn, as for
+`jupyter-docker-stacks`: it ends at its fix. The fix shown is that record's, which
+can be lower than the one `security.json` states: `ffmpeg-7.1` and its subpackages on x86_64 are
+told 7.1.3-r1 by the aarch64 record where `security.json` says 7.1.5-r2. A vulnerability in code
+built for one architecture only cannot be told from a gap: a kernel CVE in x86 code, recorded
+for x86_64 alone with a fix, is read for an aarch64 kernel package below that fix (of 30 such
+additions the verification sampled on old kernel builds, none was in x86 code alone and four may
+be). A package of an architecture the feed writes no record for, such as riscv64, is read by
+the records of both architectures that state an end, which is two rows where a vulnerability
+has a record for each (a package of unknown architecture is read by every record, as before);
+Wolfi and Chainguard build for x86_64 and aarch64. A record
+that names no alias and no upstream identifier stays with its architecture, since it cannot be
+shown to have no counterpart; no live record of the archive is such.
+
 ---
 
 ### D185 — a finding advises the fix that clears every record grouped into it

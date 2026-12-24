@@ -1316,6 +1316,28 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// its findings are known (below the lookups).
 		var offPlatform []NotApplicable
 
+		// D184 revised (2026-12-24): the vulnerabilities this package's own
+		// architecture has a record for, under every name it is looked up
+		// by. A Chainguard record written for another architecture is read
+		// for the package when it names none of them (loneArchRecord).
+		// Looked up once: the loop below reads the same candidates. (An
+		// error passed over here would change nothing, since the loop asks
+		// again for a name it was not handed and returns the error; a
+		// mutation doing so survives.)
+		var archCoveredIDs map[string]bool
+		var lookedUp map[string][]advisory.Advisory
+		if perArchFeed(p.Ecosystem) {
+			archCoveredIDs, lookedUp = map[string]bool{}, map[string][]advisory.Advisory{}
+			for _, lookupName := range names {
+				candidates, err := m.store.Lookup(p.Ecosystem, lookupName)
+				if err != nil {
+					return Result{}, fmt.Errorf("lookup %s/%s: %w", p.Ecosystem, lookupName, err)
+				}
+				lookedUp[lookupName] = candidates
+				archCovered(archCoveredIDs, candidates, p.Ecosystem, pkgmeta.NormalizeName(p.Ecosystem, lookupName), pkgArch, sysArch)
+			}
+		}
+
 		for _, lookupName := range names {
 			wantName := pkgmeta.NormalizeName(p.Ecosystem, lookupName)
 			// D41: compare the version that belongs to the NAME which reached
@@ -1375,12 +1397,16 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 			if strings.HasPrefix(p.Ecosystem, "Rocky Linux:") && !rockyCloudBuild(compareVersion) {
 				entryCmp = rockyMainlineComparer{inner: cmp}
 			}
-			candidates, err := m.store.Lookup(p.Ecosystem, lookupName)
-			if err != nil {
-				// A store error is not a clean result. Fail the whole scan
-				// rather than reporting a subset that reads as "fewer
-				// vulnerabilities".
-				return Result{}, fmt.Errorf("lookup %s/%s: %w", p.Ecosystem, lookupName, err)
+			candidates, held := lookedUp[lookupName]
+			if !held {
+				var err error
+				candidates, err = m.store.Lookup(p.Ecosystem, lookupName)
+				if err != nil {
+					// A store error is not a clean result. Fail the whole scan
+					// rather than reporting a subset that reads as "fewer
+					// vulnerabilities".
+					return Result{}, fmt.Errorf("lookup %s/%s: %w", p.Ecosystem, lookupName, err)
+				}
 			}
 
 			for _, a := range candidates {
@@ -1438,8 +1464,17 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 					// QA 2026-12-03 L4: an entry the vendor states for other
 					// system architectures says nothing about this one, and is
 					// skipped as silently as another stream's (archApplies).
+					//
+					// D184 revised: unless it is the one record there is
+					// for the vulnerability, in a feed whose records are
+					// made per architecture, and states where the
+					// vulnerability ends (loneArchRecord, statesAnEnd).
+					writtenFor := ""
 					if !archApplies(aff.Arches, pkgArch, sysArch) {
-						continue
+						if !loneArchRecord(a, archCoveredIDs) || !statesAnEnd(aff) {
+							continue
+						}
+						writtenFor = archWords(aff.Arches)
 					}
 					streamMatched := aff.ModuleStream != "" && aff.ModuleStream == p.ModuleStream
 					if recordHit {
@@ -1632,6 +1667,13 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							ev.Reason = fmt.Sprintf(
 								"%s (compared the source package %s's version %q recorded by the package database, not the installed binary's %q)",
 								ev.Reason, lookupName, compareVersion, p.Version)
+						}
+						if writtenFor != "" {
+							// D10: the package line shows one architecture
+							// and the record's purl another.
+							ev.Reason = fmt.Sprintf(
+								"%s (the record is written for %s, and no record written for %s names this vulnerability for the package: it is read for this package as well)",
+								ev.Reason, writtenFor, systemArchOf(pkgArch, sysArch))
 						}
 						seen[a.ID] = true
 						// D172 revised: a notice that states its CVEs per
