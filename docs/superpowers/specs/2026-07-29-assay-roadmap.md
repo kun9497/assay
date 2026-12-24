@@ -13210,6 +13210,57 @@ A hardlinked archive is still not read at that name: it is listed unread and the
 fails, as D193 says, now under an npm root too. Not changed: a hardlink at a runtime's name
 is not listed by D191's runtime record when the regular file has another name.
 
+**Revised (2026-12-24), an application unpacked in the image is read by its own
+`pom.properties`.** An application server unpacks a WAR, and a buildpack lays an application
+out as directories. The `META-INF/maven/<groupId>/<artifactId>/pom.properties` that names the
+application is then a plain file, and it was read only inside an archive. On disk it was
+neither a package, nor a counted skip, nor listed unread, while the library jars beside it
+were read: `docker.osgeo.org/geoserver:2.24.0` had no `org.geoserver.web:gs-web-app`, and so
+no GHSA-mc43-4fqr-c965 (CVE-2024-34711, critical), which the same application packed as a WAR
+reports (review of 2026-12-24, fourth round).
+
+A regular file or a hardlink at
+`[<any directories>/]META-INF/maven/<one directory>/<one directory>/pom.properties` is now one
+Maven package, located at that file with the file's layer and read by the jar reader's parser
+and its rules for an identity (`jar.IsUnpackedPom`, `jar.ReadUnpacked`). The names are matched
+as written, case included, anywhere in the image and whatever the file mode. The content
+decides the identity, as inside an archive; the two directories are not held against it. A
+file that gives no identity is one counted skip: in `summary.notEvaluated` and
+`targetIncomplete`, in the Maven record's `unidentified`, and named in
+`unidentifiedArchives[]` by its path with the reason a `pom.properties` in an archive would
+have. One over the per-file limit is `pom-properties-unreadable`, decided from the size in
+its tar header with no byte read, and so is a hardlink to one. A file an OS package owns is
+left to the OS inventory and counted in `osOwned` (D180's fifth rule with D162's digest
+rule). A symbolic link is not followed.
+
+The report's fields keep their names and change what they can mean, so the JSON schema is 44
+(breaking for a consumer that takes these paths for archives): a Maven package can be located
+at a plain `pom.properties`, `unidentifiedArchives[].path` can be such a file, with no
+`entry`, and the Maven record can say `read` with `archives` 0, since `archives` still counts
+archives only. Such a package carries no file digest, so a VEX statement held to a file hash
+does not reach it. The scope sentence on stderr and in SARIF, the help text and the refusal
+of an image with nothing to read name the unpacked application too.
+
+Measured on nine public images before and after, against the public database of 2026-12-13:
+11 packages and 15 findings are added and nothing is removed. geoserver 2.24.0 gains
+`gs-web-app` and 15 findings on it (4 critical, 6 high, 5 medium); CVE-2024-34711 is the one
+CVE new to the report, and the other 14 were already reported on a library jar. Spring Cloud
+Skipper and Data Flow, JSPWiki, XWiki (six files under one root) and GeoNetwork gain the
+application's own identity and no finding. A census of twelve images found 11 such files,
+each a complete identity at exactly this path. The branch's independent verification scanned
+169 saved docker archives with both binaries and found the reports identical but for the
+reworded sentence.
+
+**Gives up, stated.** An unpacked application that keeps no `pom.properties`, a Gradle build
+for one, is still not named, and nothing counts it; a `pom.xml` alone is not read. A directory
+scan does not read a plain `pom.properties`. One install appears twice where a WAR also packs
+its own classes as a library jar (GeoNetwork: once at the file, once at the jar). An archive
+still hides an identity it keeps below its root: `ehcache-2.10.9.2.jar` holds 52
+`pom.properties` under `rest-management-private-classpath/META-INF/maven/`, which the
+archive reader passes over and the same tree unpacked would now give. And a `pom.properties`
+below the per-file limit is parsed whole: 200 MiB of one costs about 4 GB of memory, inside an
+archive as on disk.
+
 ### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
 
 **Decision (2026-12-11).** `assay scan --output json --list-all-pkgs` adds a top-level

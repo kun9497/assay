@@ -34,9 +34,10 @@ and an application's own `package.json` become npm packages, metadata in any
 Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
 Composer packages and NuGet packages are read from each ecosystem's own record of installation
 (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Since D193 Java archives are read
-by their `pom.properties`, from the layer stream. Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
+by their `pom.properties`, from the layer stream, and in an image scan so is an application unpacked there. Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
 container images" in [`docs/deferred-decisions.md`](deferred-decisions.md) — holds the rest).
-The same files are read whole when the target is a directory, a jar or a binary. The cost that
+The same files, but for an unpacked application's `pom.properties`, are read whole when the
+target is a directory, a jar or a binary. The cost that
 motivated D160 was measured on the 2026-09-27 weekly run: all 22 tuples grype reported on
 `ubi8/nodejs-18` and assay did not were npm packages under `/usr/lib/node_modules`, and all 33 on
 SLE BCI 15.6 the Go standard library compiled into one binary; on 2026-11-09 those were 41 and
@@ -84,8 +85,8 @@ affect (the first three below); the rest hold for every scan and are stated only
 - **Application packages inside an image** (D70, revised by D160 and D180). An image scan checks
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
   distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
-  NuGet packages its records of installation name (D187), and the Maven packages a Java archive's
-  `pom.properties` names (D193). A Java archive with no `pom.properties` is read, counted not
+  NuGet packages its records of installation name (D187), and the Maven packages the
+  `pom.properties` of a Java archive or of an unpacked application names (D193). A Java archive with no `pom.properties` is read, counted not
   evaluated and named in `unidentifiedArchives[]` (D196). Rust crates are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
@@ -1224,7 +1225,9 @@ exited 0 while 24 findings went unmentioned.
       opt-in, JSON only, schema 38
 - [x] The image scan reads Maven packages inside Java archives (D193) — forward from the
       layer stream by `pom.properties`, nested archives included, never held; an archive with
-      no identity counted not evaluated, one unreadable listed unread; schema 37
+      no identity counted not evaluated, one unreadable listed unread; schema 37; the plain
+      `pom.properties` of an application unpacked in the image is read too (revised
+      2026-12-24, schema 44)
 - [x] A rating says whose score it shows (D192) — a record's own severity labels kept
       (`Severity.Source`), `vendorWord` where a word set the band, "scorer not recorded" on an
       unattributed NVD rating; no band moves; schema 36

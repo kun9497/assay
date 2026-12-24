@@ -12128,6 +12128,49 @@ exit 0으로 끝나는 조용한 누락이었습니다.
 게이트는 실패하며, 이제 npm 루트 아래에서도 그렇습니다. 바뀌지 않은 것: 런타임 이름의 하드링크는 일반 파일이
 다른 이름이면 D191의 런타임 레코드에 나열되지 않습니다.
 
+**개정 (2026-12-24), 이미지에 풀려 있는 애플리케이션은 그 자신의 `pom.properties`로 읽는다.** 애플리케이션
+서버는 WAR를 풀어 놓고, buildpack은 애플리케이션을 디렉터리들로 펼쳐 놓습니다. 그러면 애플리케이션의 이름을
+대는 `META-INF/maven/<groupId>/<artifactId>/pom.properties`는 일반 파일이 되는데, 이 파일은 아카이브 안에서만
+읽었습니다. 디스크 위에 있으면 패키지도, 센 건너뜀도 아니었고 읽지 않은 것으로 나열되지도 않았으며, 그 옆의
+라이브러리 jar는 읽었습니다. `docker.osgeo.org/geoserver:2.24.0`에는 `org.geoserver.web:gs-web-app`이 없었고,
+그래서 GHSA-mc43-4fqr-c965(CVE-2024-34711, critical)도 없었습니다. 같은 애플리케이션을 WAR로 묶으면 보고하는
+것입니다(2026-12-24 리뷰, 네 번째 라운드).
+
+이제 `[<any directories>/]META-INF/maven/<one directory>/<one directory>/pom.properties`에 있는 일반 파일이나
+하드링크는 Maven 패키지 하나입니다. 위치는 그 파일이고 레이어는 그 파일의 레이어이며, jar 리더의 파서와 그 신원
+규칙으로 읽습니다(`jar.IsUnpackedPom`, `jar.ReadUnpacked`). 이름은 대소문자까지 적힌 그대로 맞추며, 이미지
+어디에 있든 파일 모드가 무엇이든 그렇습니다. 신원은 아카이브 안에서처럼 내용이 정하며, 두 디렉터리를 내용과
+대조하지 않습니다. 신원을 주지 않는 파일은 센 건너뜀 하나입니다. `summary.notEvaluated`와
+`targetIncomplete`에, 그리고 Maven 레코드의 `unidentified`에 들어가고, `unidentifiedArchives[]`에 그 경로로,
+아카이브 안의 `pom.properties`가 가졌을 이유와 함께 이름을 밝힙니다. 파일당 한도를 넘는 것은
+`pom-properties-unreadable`이며, 한 바이트도 읽지 않고 tar 헤더의 크기로 정합니다. 그런 파일로 가는 하드링크도
+그렇습니다. OS 패키지가 소유한 파일은 OS 인벤토리에 맡기고 `osOwned`에 셉니다(D180의 다섯 번째 규칙과 D162의
+다이제스트 규칙). 심볼릭 링크는 따라가지 않습니다.
+
+보고서의 필드는 이름을 유지하고 뜻할 수 있는 것이 바뀌므로, JSON 스키마는 44입니다(이 경로들을 아카이브로 여기는
+소비자에게는 깨지는 변경). Maven 패키지의 위치가 일반 파일 `pom.properties`일 수 있고,
+`unidentifiedArchives[].path`가 `entry` 없이 그런 파일일 수 있으며, `archives`는 여전히 아카이브만 세므로 Maven
+레코드가 `archives` 0인 채 `read`라고 말할 수 있습니다. 그런 패키지는 파일 다이제스트를 지니지 않으므로, 파일
+해시로 범위를 정한 VEX 문장은 그 패키지에 닿지 않습니다. stderr와 SARIF의 범위 문장, 도움말, 그리고 읽을 것이
+없는 이미지에 대한 거부도 풀려 있는 애플리케이션을 이름 댑니다.
+
+공개 이미지 아홉 개에서 2026-12-13의 공개 데이터베이스로 전후를 측정했습니다. 패키지 11개와 finding 15개가
+늘고 없어진 것은 없습니다. geoserver 2.24.0은 `gs-web-app`과 그에 대한 finding 15개(critical 4개, high 6개,
+medium 5개)를 얻습니다. 보고서에 새로 나타난 CVE는 CVE-2024-34711 하나이고, 나머지 14개는 이미 라이브러리 jar에
+대해 보고되어 있었습니다. Spring Cloud Skipper와 Data Flow, JSPWiki, XWiki(한 루트 아래 파일 여섯 개),
+GeoNetwork는 애플리케이션 자신의 신원을 얻고 finding은 늘지 않습니다. 이미지 열두 개를 조사하니 그런 파일이
+11개 있었고, 각각 정확히 이 경로에 있는 완전한 신원이었습니다. 이 브랜치의 독립 검증은 저장된 docker 아카이브
+169개를 두 바이너리로 스캔했고, 문구를 고친 문장을 빼면 보고서가 똑같았습니다.
+
+**포기하는 것, 밝힙니다.** `pom.properties`를 남기지 않은 풀려 있는 애플리케이션, 예컨대 Gradle 빌드는 여전히
+이름을 대지 못하고, 그것을 세는 것도 없습니다. `pom.xml`만 있으면 읽지 않습니다. 디렉터리 스캔은 일반 파일
+`pom.properties`를 읽지 않습니다. WAR가 자기 클래스를 라이브러리 jar로도 묶는 곳에서는 설치 하나가 두 번
+나타납니다(GeoNetwork: 그 파일에서 한 번, jar에서 한 번). 아카이브는 루트보다 아래에 둔 신원을 여전히
+숨깁니다. `ehcache-2.10.9.2.jar`는 `rest-management-private-classpath/META-INF/maven/` 아래에
+`pom.properties` 52개를 담고 있는데, 아카이브 리더는 이를 지나치고, 같은 트리가 풀려 있으면 이제 신원을
+줍니다. 그리고 파일당 한도 아래의 `pom.properties`는 통째로 파싱합니다. 200 MiB짜리 하나에 메모리가 약 4 GB
+들며, 아카이브 안에서든 디스크 위에서든 같습니다.
+
 ### D194 — `--list-all-pkgs`: JSON 보고서는 스캔이 카탈로그한 패키지를 나열할 수 있다
 
 **결정 (2026-12-11).** `assay scan --output json --list-all-pkgs`는 보고서에 최상위 `packages[]`를

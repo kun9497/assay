@@ -9,7 +9,7 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 43 |
+| `report` | `assay scan --output json` | `schemaVersion` | 44 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
 | `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
@@ -27,9 +27,9 @@
 증가는 두 종류이며, 변경 이력이 어느 쪽인지 밝힙니다.
 
 - **추가(Additive)**: 필드가 더해지고, 기존 필드는 이름, 타입, 의미를 모두 유지합니다. 지금까지의
-  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37, 43)를 빼면 모두 이 종류였습니다.
+  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37, 43, 44)를 빼면 모두 이 종류였습니다.
 - **깨짐(Breaking)**: 필드가 제거되거나, 이름이 바뀌거나, 타입이나 의미가 바뀝니다. 지금까지는 이렇습니다.
-  스키마 12, 17, 37은 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34, 43은 소비자가 분기할 수 있는 필드에
+  스키마 12, 17, 37, 44는 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34, 43은 소비자가 분기할 수 있는 필드에
   값을 하나나 둘 더했으며, 스키마 29는 `inventoryScope.applicationScope[]`의 두 레코드에서 `roots`를 빼고 npm
   레코드에서 `roots`의 의미를 바꿨습니다.
   이름이 바뀐 필드는 없습니다.
@@ -225,6 +225,14 @@
   제시한 자격 증명이 `DOCKER_AUTH_CONFIG` 변수에서 왔을 때 이 필드가 새 값
   `docker-auth-config-variable`(D118 개정)을 가집니다. 지금까지는 `docker-config`로 적혔습니다.
   `environment`, `docker-config`, `podman-auth-file`, `none`의 의미는 그대로입니다.
+- 스키마 44 (Maven 위치를 아카이브로 여기는 소비자에게는 **깨짐**, 새 필드는 없음): 이미지 스캔이 이미지에
+  풀려 있는 애플리케이션의 `pom.properties`, 곧
+  `META-INF/maven/<groupId>/<artifactId>/pom.properties`에 있는 일반 파일을 읽습니다(D193 개정). 그래서
+  Maven 패키지의 위치가 그 파일일 수 있으며, `layerDigest`는 있고 `entryPath`는 없습니다. 지금까지 Maven
+  위치는 모두 아카이브이거나 아카이브 안의 엔트리였습니다. `unidentifiedArchives[]`에서는 레코드의 `path`가
+  그런 파일일 수 있고, `entry`가 없으며, 이유는 `pom-properties-`로 시작하는 셋 중 하나입니다.
+  `inventoryScope.applicationScope[]`의 Maven 레코드에서 `unidentified`는 그런 파일도 세며, `archives`는
+  여전히 아카이브만 세므로 `archives`가 0인 채 `state`가 `read`일 수 있습니다.
 
 ## provenance sidecar, status.json, `db status`
 

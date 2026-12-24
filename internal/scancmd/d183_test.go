@@ -104,7 +104,7 @@ func TestRun_D183_AnImageWithNothingToReadIsStillRefused(t *testing.T) {
 		// the other half found nothing either, and what to scan instead,
 		// in one error line.
 		const rest = "; and none of the application packages an image scan reads " +
-			"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), " +
+			"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives and the pom.properties of an unpacked application, Bitnami markers), " +
 			"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image\n"
 		if !strings.HasSuffix(stderr, rest) || strings.Count(stderr, "error: ") != 1 {
 			t.Errorf("%s: the refusal does not say what else was looked for:\n%s", name, stderr)
