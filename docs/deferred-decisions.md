@@ -3824,23 +3824,30 @@ for is read by both architectures' records, two rows where a vulnerability has o
 of a package and not the other, or the feed starts to state its records without an
 architecture.
 
-**What a VEX statement's image scope does not read.** A statement is held to the image it
-names (D121, D124, revised 2026-12-24), and these spellings fall outside what is read. Beside a
+**What a VEX statement's image scope does not read.** A statement is held to the image it names
+(D121, D124, revised 2026-12-24), and these spellings fall outside what is read. Beside a
 package purl, an `@id` that is a name with a tag (`registry/app:1.0`) names no image, since a
-product label has that shape, so such a statement applies to the package in every image; and
-an `@id` written `name@sha256:<hex>` is read as an image whatever its author meant, a package
-or file pinned by its hash included, so it applies to no image but that one. A reference whose
-digest is written in capitals does not parse and puts its product in no target, with a
-warning, while an image purl's digest is compared without regard to case. A hash is the hex
-alone, so `sha256:<hex>` as a value, and the image's config digest (the id `docker images`
-shows), name no target. Two statements of one variant in one product must be spelled alike
-(`variant=7` beside `platform=linux/arm/v7` contradict). A qualifier of an image purl other
-than `arch`, `os`, `variant`, `platform`, `tag` and `repository_url` is ignored. And a package
-`identifiers.purl` that does not parse drops its product, the image its `@id` names with it,
-so a bare product beside it applies to every image. Each of these either keeps a finding with
-a count or a warning, or applies a statement as widely as it was applied before 2026-12-24;
-none of them hides a finding that a scan before that date reported. **Revisit when** a
-producer's documents are found to use one of these spellings for an image.
+product label has that shape, so such a statement applies to the package in every image; and an
+`@id` written `name@sha256:<hex>` is read as an image whatever its author meant, a package or
+file pinned by its hash included, so it applies to no image but that one. A reference whose
+digest is written in capitals does not parse and puts its product in no target, with a warning,
+while an image purl's digest is compared without regard to case. A hash is the hex alone, so
+`sha256:<hex>` as a value, and the image's config digest (the id `docker images` shows), name no
+target. Two statements of one variant in one product must be spelled alike (`variant=7` beside
+`platform=linux/arm/v7` contradict). A qualifier of an image purl other than `arch`, `os`,
+`variant`, `platform`, `tag` and `repository_url` is ignored. And a package `identifiers.purl`
+that does not parse drops its product, the image its `@id` names with it, so a bare product
+beside it applies to every image. Three spellings of a pinned image beside a package purl are
+not read either, and beside them the package is waived in every image: an `@id` written as a URL
+(`https://ghcr.io/org/app@sha256:<hex>`, BuildKit's `docker-image://`), because an OpenVEX `@id`
+is an IRI and a product's own page can end in anything; a digest whose algorithm is in capitals
+(`@SHA256:`); and an `@id` on a subcomponent, since the rule reads a statement's own products.
+The review of the merged branches (2026-12-25) asked whether a URL that ends in `@sha256:` and
+64 hex digits should put its statement in no target instead; that would stop statements applied
+today, and is not decided. Each of these either keeps a finding with a count or a warning, or
+applies a statement as widely as it was applied before 2026-12-24; none of them hides a finding
+that a scan before that date reported. **Revisit when** a producer's documents are found to use
+one of these spellings for an image.
 
 **Nineteen Fedora fixes are stored without their epoch, and their updates are not reported.**
 Bodhi answers an explicit epoch 0 for some builds that have one, and a fix stored without its
@@ -3929,7 +3936,12 @@ credential helper that fails has its output printed, which can be the credential
 on `db update` with a helper that exits 1 after printing its answer; `db push` and
 `cmd/dbstatus` make the same call and were not run). A scan, for its part, prints back the
 target as it was typed, so a credential written into it is shown, and passes on a registry's
-refusal body and whatever a credential helper writes to its own stderr. The fix for the three
+refusal body and whatever a credential helper writes to its own stderr. It also prints the
+address a registry or a token server redirected a manifest or token request to, when that
+request then fails: the registry library withholds a layer's and not these, and a signed
+address carries its signature in the query (shown on loopback registries, 2026-12-25; main
+does the same). Cutting the query from such an error before it is printed or stored in the
+sidecar would close it. The fix for the three
 commands is to resolve through the scan's chain in `internal/source`. **Revisit when** a
 service runs `db update` with a credential helper configured, or the database commands are
 next changed.
