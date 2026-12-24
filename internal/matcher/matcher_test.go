@@ -1099,15 +1099,20 @@ func TestMatch_SameNameLookupComparesTheSourceVersion(t *testing.T) {
 // source is named differently, keeps the binary version. An advisory keyed
 // on the binary name with a bound the binary meets must not be re-judged on
 // a source version that does not.
+//
+// On an rpm key, where the feeds name binary packages. The fixture was a
+// Debian one until 2026-12-24: there every record names a source, and a
+// package that states another source is no longer looked up under its own
+// name at all (D8 revised; TestMatch_SourceKeyedFeedsAreLookedUpBySourceAlone).
 func TestMatch_BinaryNameLookupKeepsTheBinaryVersion(t *testing.T) {
-	adv := advWithRange("DEBIAN-CVE-2026-3", "Debian:12", "bsdutils",
-		"0", "1:2.38.1-5+deb12u3", advisory.RangeEcosystem)
+	adv := advWithRange("RLSA-2026:0003", "Rocky Linux:9", "libblkid",
+		"0", "0:2.37.4-18.el9", advisory.RangeEcosystem)
 	s := fakeStore{byKey: map[string][]advisory.Advisory{
-		"Debian:12\x00bsdutils": {adv},
+		"Rocky Linux:9\x00libblkid": {adv},
 	}}
 
-	p := pkg("bsdutils", "1:2.38.1-5+deb12u3", "Debian:12") // == the fix
-	p.Source = &pkgmeta.SourcePackage{Name: "util-linux", Version: "2.38.1-5+deb12u2"}
+	p := pkg("libblkid", "2.37.4-18.el9", "Rocky Linux:9") // == the fix
+	p.Source = &pkgmeta.SourcePackage{Name: "util-linux", Version: "2.37.4-17.el9"}
 
 	res, err := New(s).Match(pkgmeta.Target{Packages: []pkgmeta.Package{p}})
 	if err != nil {
@@ -1122,7 +1127,7 @@ func TestMatch_BinaryNameLookupKeepsTheBinaryVersion(t *testing.T) {
 	// And a binary-version comparison carries no source-version note: the
 	// disclosure is for the compared version differing from the installed
 	// one, not for the existence of a source package.
-	p.Version = "1:2.38.1-5+deb12u2" // below the fix now
+	p.Version = "2.37.4-17.el9" // below the fix now
 	res, err = New(s).Match(pkgmeta.Target{Packages: []pkgmeta.Package{p}})
 	if err != nil {
 		t.Fatalf("Match: %v", err)
@@ -1132,6 +1137,48 @@ func TestMatch_BinaryNameLookupKeepsTheBinaryVersion(t *testing.T) {
 	}
 	if strings.Contains(res.Findings[0].Evidence.Reason, "compared the source package") {
 		t.Errorf("Evidence.Reason = %q: a binary-version comparison must not claim the source version was compared", res.Findings[0].Evidence.Reason)
+	}
+}
+
+// D8 revised (2026-12-24). On Debian and Ubuntu every record names a source
+// package, so a record under the binary's own name is another source's, and
+// a package that states its source is looked up under the source alone. The
+// same package on a key whose feed names binaries is still found under both.
+func TestMatch_SourceKeyedFeedsAreLookedUpBySourceAlone(t *testing.T) {
+	for _, tc := range []struct {
+		eco, source string
+		want        []string
+	}{
+		{"Debian:12", "gadget-app", []string{"BY-SOURCE"}},
+		{"Ubuntu:22.04:LTS", "gadget-app", []string{"BY-SOURCE"}},
+		// No source, or the package's own name: its name is the key.
+		{"Debian:12", "", []string{"BY-BINARY-NAME"}},
+		{"Ubuntu:22.04:LTS", "gadget", []string{"BY-BINARY-NAME"}},
+		// Feeds that name binary packages keep both lookups.
+		{"Alpine:v3.19", "gadget-app", []string{"BY-BINARY-NAME", "BY-SOURCE"}},
+		{"Rocky Linux:9", "gadget-app", []string{"BY-BINARY-NAME", "BY-SOURCE"}},
+		{"Red Hat:9", "gadget-app", []string{"BY-BINARY-NAME", "BY-SOURCE"}},
+	} {
+		s := fakeStore{byKey: map[string][]advisory.Advisory{
+			tc.eco + "\x00gadget":     {advWithRange("BY-BINARY-NAME", tc.eco, "gadget", "0", "9", advisory.RangeEcosystem)},
+			tc.eco + "\x00gadget-app": {advWithRange("BY-SOURCE", tc.eco, "gadget-app", "0", "9", advisory.RangeEcosystem)},
+		}}
+		p := pkg("gadget", "1", tc.eco)
+		if tc.source != "" {
+			p.Source = &pkgmeta.SourcePackage{Name: tc.source}
+		}
+		res, err := New(s).Match(pkgmeta.Target{Packages: []pkgmeta.Package{p}})
+		if err != nil {
+			t.Fatalf("%s: Match: %v", tc.eco, err)
+		}
+		var got []string
+		for _, f := range res.Findings {
+			got = append(got, f.Advisory.ID)
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+			t.Errorf("%s, source %q: findings %v (skipped %+v), want %v", tc.eco, tc.source, got, res.Skipped, tc.want)
+		}
 	}
 }
 

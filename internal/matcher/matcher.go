@@ -664,6 +664,19 @@ func oracleLineageOf(version string) string {
 // spelling is lowercase.
 var oracleLineageMarker = regexp.MustCompile(`(?i)\.ksplice[0-9]+\.|_fips$`)
 
+// namesSourcesOnly reports whether every record under ecosystem names a
+// source package and never a binary one, so that a binary's own name is no
+// lookup key once its source is known (D8 revised).
+//
+// Debian and Ubuntu alone, by measurement and not by family resemblance:
+// OSV's Debian and Ubuntu records, Debian's security tracker and Canonical's
+// tracker all key by source. Alpine is NOT listed, though its advisories are
+// written against the origin too: 1,520 of its 33,589 OSV entries carry no
+// ?arch=source, and the rpm feeds name binary packages.
+func namesSourcesOnly(ecosystem string) bool {
+	return strings.HasPrefix(ecosystem, "Debian:") || strings.HasPrefix(ecosystem, "Ubuntu:")
+}
+
 // rpmModuleBuild reports whether v names a modular RPM build platform tag —
 // "module+el" (Red Hat, Rocky) or "module_el" (AlmaLinux), the same two
 // spellings csaf.go's isModule matches, for the same reason (D47's own
@@ -1008,6 +1021,18 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// source package's version, which is what makes indirect matching sound.
 		names := []string{p.Name}
 		if p.Source != nil && p.Source.Name != "" && p.Source.Name != p.Name {
+			// D8 revised (2026-12-24). Where every record names a source
+			// package, the binary's own name can only reach the record of
+			// ANOTHER source that happens to be called the same, and that
+			// record says nothing about this package: Ubuntu 22.04 builds
+			// the binary runc from the source runc-app and keeps a source
+			// named runc that builds one -dev package and is never fixed, so
+			// the patched runc was reported with no fix. A package that
+			// states its source is looked up under the source alone there.
+			// One that states none keeps its own name, the only one it has.
+			if namesSourcesOnly(p.Ecosystem) {
+				names = names[:0]
+			}
 			names = append(names, p.Source.Name)
 		}
 		// D95: the apk provides bridge. BellSoft's Alpaquita advisories
