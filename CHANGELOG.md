@@ -235,6 +235,30 @@ All notable changes to this project are documented here. The format follows
   scan exited 2 with "none of [...] holds an rpm database". It now reads 186 of 186 packages
   (D170 revised).
 
+- **Three Go CVEs are reported on Rocky Linux 8's go-toolset. Affects every release; needs a
+  database built by this version.** Rocky's rebranding rewrote the module title
+  `go-toolset:rhel8` to `go-toolset:Rocky Linux8` in RLSA-2023:3083 and RLSA-2023:3319, and
+  the two records were stored under the stream `go-toolset:Rocky`, which no package has: a
+  golang package of the `go-toolset:rhel8` stream missed CVE-2022-41724, CVE-2022-41725 and
+  CVE-2023-24540, with nothing counted. The rebranded title is read as the stream the
+  packages carry. A title's stream is trusted only where what follows it cannot be the rest
+  of its name, and otherwise the record's module packages are reported as not evaluated.
+  ALSA-2022:5468, whose title begins with its own id, is read as `php:8.0` (D82 revised).
+
+- **SLES 11 statements written with a space before LTSS are read. Affects every release;
+  needs a database built by this version.** SUSE writes `SUSE Linux Enterprise Server 11 SP4
+  LTSS` as well as `...SP4-LTSS`, and the spaced name was refused: 3,572 statements of a
+  package affected with no fix, which nothing else in the database carried, were lost, 3,568
+  of them on SLES 11 SP4, and a host there was clean of CVE-2025-14524 for curl. They are
+  stored now. A further 128 pairs are not: where the same document gives a fixed build under
+  the hyphenated name (67), or calls the package not affected there (61), that statement
+  stands (D91 revised).
+
+- **Rocky's cloud kernel errata keep their severity word. Needs a database built by this
+  version.** Nine RXSA records carry no CVSS vector and were stored unrated, where the RLSA
+  of the same number was rated by the word in its title. They are rated the same way now (6
+  Important, 3 Moderate), and reach `--fail-on` (D82 revised).
+
 - **A second rpm database in an image is reported not read. Affects every release.** Where
   an image held two rpm databases with packages in both, one was read and the other was never
   mentioned: no line on stderr, nothing in `unread[]`, exit 0 under `--fail-on-incomplete`. It

@@ -200,7 +200,7 @@ var (
 	//
 	// SUSE also writes a space for the hyphen, on SLES 11 alone: "SUSE Linux
 	// Enterprise Server 11 SP4 LTSS". Refused until 2026-12-24, that name was
-	// the only thing 3,629 (document, package) pairs of the archive said about
+	// all that 3,568 (document, package) pairs of the archive had to store on
 	// SLES 11 SP4, and every one read as clean. The $ keeps "11 SP4 LTSS
 	// EXTREME CORE" out, as it does the Teradata names.
 	ltssSP = regexp.MustCompile(`^SUSE Linux Enterprise Server (\d+)(?: SP(\d+))?[- ]LTSS$`)

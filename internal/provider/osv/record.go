@@ -610,7 +610,8 @@ var rockyRebrandedStreamRe = regexp.MustCompile(`:Rocky Linux(\d)`)
 // of being wrong are not alike: a word missing here leaves a record without
 // a stream, which is reported as not evaluated, and a word too many brings
 // the silence back. The six are all that follow a token in the titles of the
-// 1,646 Rocky Linux and AlmaLinux records with a module build (2026-12-24).
+// 1,646 records with a module build in the two archives, AlmaLinux's bug-fix
+// and enhancement advisories, which are not stored, among them (2026-12-24).
 var moduleStreamEndRe = regexp.MustCompile(`^(?:\s*$|[,/]|\s+(?:and|bug|enhancement|metadata|security|update)\b)`)
 
 // streamCutShort reports whether any token in title is followed by something

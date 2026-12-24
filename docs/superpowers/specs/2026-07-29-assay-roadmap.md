@@ -3742,6 +3742,50 @@ none and several is identical before and after (AlmaLinux 687 / 7 / 45 of 739, R
 712 / 8 / 51 of 771), and `389-ds:1.4` is the only token that begins with a digit. The
 one-token rule is unchanged.
 
+**Revised (2026-12-24), a title Rocky rebranded, and a token that may be cut short.** Rocky's
+rebranding rewrote `go-toolset:rhel8` to `go-toolset:Rocky Linux8` in the titles of
+RLSA-2023:3083 and RLSA-2023:3319. The token pattern stops at the space, so the one token of
+each title read `go-toolset:Rocky`, the one-token rule took it as certain, and the three
+module entries of each record were stored under a stream no package has. A golang package
+labelled `go-toolset:rhel8` was passed over, and CVE-2022-41724, CVE-2022-41725 and
+CVE-2023-24540 were not reported on Rocky Linux 8, with nothing counted. The revision above
+measured the same two feeds a day or two earlier and did not see the two records, and the sentence
+under "The trilogy closes", that every stream the feeds cannot express is counted and loud,
+was false for them.
+
+Three changes.
+
+- On a Rocky record `:Rocky Linux<digit>` is read as `:rhel<digit>`, the stream the packages
+  carry. AlmaLinux's twin of the first record says `go-toolset:rhel8`.
+- A single token is attached only when what follows it cannot be the rest of its stream's
+  name: the end of the title, a comma or a slash, or one of the six words that follow a
+  token in the titles of the 1,646 records with a module build in the two archives, counting
+  the AlmaLinux bug-fix and enhancement advisories, which are not stored (and, bug,
+  enhancement, metadata, security, update). Anything else leaves the record's
+  module entries without a stream, which the matcher reports as not evaluated, and is
+  counted in the build's log line. The list is closed on purpose: a word missing from it
+  costs a visible skip, and a word too many brings the silence back.
+- A title's leading `<own id>:` is not part of it. ALSA-2022:5468 is titled
+  `ALSA-2022:5468: php:8.0 security update (Important)`, read two tokens and stayed
+  stream-less.
+
+On the archives of 2026-12-24 three stored records change: the two Rocky records, now
+`go-toolset:rhel8`, and ALSA-2022:5468, now `php:8.0` on its ten module entries. No title is
+refused as cut short. The split into one token, none and several is Rocky Linux 712 / 8 / 51
+of 771 and AlmaLinux 693 / 7 / 44 of 744, and 14,086 Rocky Linux and 16,161 AlmaLinux
+entries carry a stream. Only this one rebranding is undone. A title rebranded in another way
+is read as the stream it shows when its token looks whole, and is left without a stream when
+it does not; neither archive has such a title.
+
+**Revised (2026-12-24), RXSA records keep Rocky's severity word.** RXSA, the namespace of
+Rocky's cloud kernel errata, was missing from the list of records a distribution authors
+(`distroAuthored`). The nine RXSA records without a CVSS vector were therefore stored
+unrated, although their titles state a word as an RLSA's does: RLSA-2024:5101 stored
+Important and its twin RXSA-2024:5101 nothing. RXSA is on the list, and the nine are rated by
+their word (6 Important, 3 Moderate). The same list decides whether a record's `related` is
+read; none of the 28 RXSA records states one. D71's revision of 2026-12-24 states which
+kernels an RXSA record is compared with.
+
 ---
 
 ### D83 — rpm and deb purls reach the matcher, and the SBOM path stops lying
@@ -4268,6 +4312,46 @@ authoring quirk writes `pkg:rpm/suse/libglib@2_0-0` for libglib-2_0-0, so the ma
 entry never occupied its own key and the old result was a stale source-bridge no-fix —
 the correctly-authored LTSS leaf now supersedes it with the real fixed version. The
 misleading-remediation finding from the 2026-08-24 differential is closed.
+
+**Revised (2026-12-24), SUSE writes the plain LTSS name with a space as well.** `ltssSP`
+accepted `...SPn-LTSS`. For SLES 11 SUSE also writes `SUSE Linux Enterprise Server 11 SP4
+LTSS`, and the same for SP1, SP2 and SP3. Those four names were refused with the platforms
+the fold does not cover, and what they stated was dropped: in the archive of 2026-12-23
+(81,880 documents), 5,365 `known_affected` pairs of document and package under `11 SP4
+LTSS`, 3,629 of them with no other entry on SLES:11.SP4. A SLES 11 SP4 host with curl
+7.37.0-70.66.1 was clean of CVE-2025-14524, which SUSE states as affected with no fix.
+
+The name is now accepted with a hyphen or a space. Everything this entry refuses stays
+refused: LTSS EXTREME CORE, the Teradata names, Extended Security, HPC, Desktop, Liberty
+Linux and OpenStack Cloud. 3,572 entries are new, all with no fix (SLES:11.SP4 3,568,
+SLES:11.SP1 2, SLES:11.SP3 2; 13 of them will-not-fix), and 92 documents that had no record
+gain one. None of the four spaced names carries a fixed build.
+
+Two shapes are not stored, because the two spellings are one product and the document
+contradicts itself between them. Each is counted in the build's log line.
+
+- 67 pairs on SLES 11 SP4 are `known_affected` under the spaced name while the same document
+  gives a build under the hyphenated one (curl 7.37.0-70.66.1 for CVE-2021-22898); SUSE's own
+  page shows both rows. Stored together, the released build would be reported as affected at
+  every version. The fix stands alone, as it did while the spaced name was not read.
+- 61 pairs are `known_affected` under the spaced name while the document calls the package
+  `known_not_affected` under the hyphenated one, and under the release's own name as well
+  (openssl for CVE-2013-4353, a defect of a branch SLES 11 never shipped). Stored, each would
+  be a package affected at every version with no fix, which nothing reported before. The
+  first form of this revision stored them; the independent check of it found them.
+
+Where only the release's own name says not affected, this rule leaves the spaced name's
+statement alone: the release and its support channel are two products. The archive has
+three such pairs, and each also gives a fixed build under the release's own name (SUSE lists
+a release that already carries the fix as not affected), which shadows the LTSS statement as
+this entry has it. So nothing is stored for those three either; they are counted with the
+shadowed entries, as before, and are no third shape. No existing entry changes, and nothing
+changes on a Leap key.
+
+One limit comes with it. For 221 of the new entries the only released build is listed under
+`11 SP4 LTSS EXTREME CORE`, which stays refused, so a host that runs that build is reported
+as affected with no fix (kernel-default and kernel-source for CVE-2021-46904). That is what
+SUSE states for the plain LTSS product.
 
 ---
 
