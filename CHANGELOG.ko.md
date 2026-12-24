@@ -262,8 +262,9 @@
   docker의 불평, 경로 대신 JSON을 담은 `REGISTRY_AUTH_FILE`이나 `DOCKER_CONFIG`의 열기 오류, podman 항목의 키,
   그리고 토큰을 주지 않는 토큰 서버의 응답 전체(refresh token 포함)입니다. 이제 오류는 출처와 실패의 종류를
   밝힙니다. 그런 실패의 CI 로그를 보관하고 있다면 그 안의 자격 증명을 교체하세요. 여전히 출력되는 것은 credential
-  helper가 자기 stderr에 쓰는 것, 레지스트리의 거부 응답 본문, 그리고 입력한 그대로의 대상이며, 대상에 써
-  넣은 자격 증명도 여기에 포함됩니다. `db update`와 `db push`는 전과 같이 docker
+  helper가 자기 stderr에 쓰는 것, 레지스트리의 거부 응답 본문, 실패한 매니페스트·토큰 요청을 레지스트리가
+  리다이렉트한 주소(서명된 주소는 서명째로), 그리고 입력한 그대로의 대상이며, 대상에 써 넣은 자격 증명도
+  여기에 포함됩니다. `db update`와 `db push`는 전과 같이 docker
   라이브러리로 자격 증명을 찾으며, 거기서는 변수에 대한 docker의 불평과 실패한 helper의 출력이 여전히
   출력됩니다(D118 개정, `docs/operating-envelope.md` 4절).
 

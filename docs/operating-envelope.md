@@ -236,6 +236,11 @@ credential:
   the code, message and detail of each entry in a JSON body's `errors` list, and any other
   body as sent. It is the diagnosis of a 401.
 - The character at which a token server's answer stops being JSON.
+- The address a registry or a token server redirected a request to, when that request then
+  fails: it is printed whole, its query included, and a signed address carries its signature
+  there (`...?X-Amz-Signature=...`). The registry library withholds it for a layer and not
+  for a manifest or a token request. It is an address the registry issued for the request,
+  good for a short time, and not the credential the scan offered.
 - The target as it was typed. It is printed back in errors and recorded in the report, so a
   credential written into it (`https://user:password@host/image`, which is no reference) is
   shown.
