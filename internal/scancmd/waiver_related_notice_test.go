@@ -155,6 +155,63 @@ func TestRun_AStatementThatMatchedIsNotWarnedAboutItsNoticeAlias(t *testing.T) {
 	}
 }
 
+// The ignore file's rules run before a VEX document's statements, and the
+// line that tells a rule its notice waived nothing was decided between the
+// two: it said a finding was "still reported" that a statement then waived,
+// and told the author to waive what was waived (the final review,
+// 2026-12-25). It is asked of what the scan reports in the end.
+func TestRun_AnIgnoreRuleNamingANoticeIsToldNothingWhereAStatementWaivesTheFinding(t *testing.T) {
+	const eco = "Ubuntu:22.04:LTS"
+	path := filepath.Join(t.TempDir(), "vulnerability.db")
+	w, err := store.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Put(advisory.Advisory{ID: "UBUNTU-CVE-2031-7260", Database: "UBUNTU", Kind: advisory.KindVulnerability,
+		Upstream: []string{"CVE-2031-7260"}, Related: []string{"USN-7260-1"},
+		Affected: []advisory.Affected{{Ecosystem: eco, Name: "zlib", Ranges: []advisory.Range{{Type: "ECOSYSTEM",
+			Events: []advisory.Event{{Introduced: "0"}, {Fixed: "1:1.2.11.dfsg-2ubuntu9.2"}}}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.SetMeta(store.Meta{Providers: map[string]store.Provenance{"osv": {Ecosystems: []string{eco}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sbom := writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"zlib1g",`+
+		`"version":"1:1.2.11.dfsg-2ubuntu9.1","purl":"pkg:deb/ubuntu/zlib1g@1:1.2.11.dfsg-2ubuntu9.1?arch=amd64&distro=ubuntu-22.04&upstream=zlib"}]}`)
+	rules := ignoreRules(t, "USN-7260-1")
+	for _, tc := range []struct {
+		name, vexFor         string
+		reported, suppressed int
+		warnings             int
+	}{
+		{"a statement waives the finding", "CVE-2031-7260", 0, 1, 0},
+		// Controls: with no statement, and with one about another CVE, the
+		// finding is reported and the rule is told why it waived nothing.
+		{"no statement", "", 1, 0, 1},
+		{"a statement about another CVE", "CVE-2031-7999", 1, 0, 1},
+	} {
+		opts := Options{Output: "json", IgnoreFile: rules, FailOnUnknown: true}
+		if tc.vexFor != "" {
+			opts.VEXFiles = []string{writeVEX(t, stmt(tc.vexFor, product("pkg:deb/ubuntu/zlib1g")))}
+		}
+		var out, errOut bytes.Buffer
+		Run(context.Background(), path, sbom, opts, &out, &errOut)
+		var doc report.Document
+		if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
+			t.Fatalf("%s: decode: %v\n%s", tc.name, err, errOut.String())
+		}
+		if len(doc.Findings) != tc.reported || len(doc.Suppressed) != tc.suppressed {
+			t.Errorf("%s: %d reported, %d suppressed; want %d and %d\n%s", tc.name, len(doc.Findings), len(doc.Suppressed), tc.reported, tc.suppressed, errOut.String())
+		}
+		if got := strings.Count(errOut.String(), "ignore rule 1 names a distributor's notice (USN-7260-1)"); got != tc.warnings {
+			t.Errorf("%s: the rule is told its notice waived nothing %d time(s), want %d\n%s", tc.name, got, tc.warnings, errOut.String())
+		}
+	}
+}
+
 // A finding that IS a notice is waived by the notice's id, whatever another
 // record joined to it relates to. No feed joins a notice to the record of one
 // of its CVEs today (OSV links them by `upstream`, which is not identity);

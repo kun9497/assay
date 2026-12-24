@@ -95,6 +95,65 @@ func TestAnImageProductThatCannotBeHeldIsNotBroughtBack(t *testing.T) {
 	}
 }
 
+// An @id standing alone that is an image and names nothing a target can be
+// held to (a file transport; an image purl in capitals, which that path does
+// not read) was the zero value, and the hashes read next gave it a digest:
+// "PKG:oci/app@<another build>?arch=arm64" with the scanned image's hash
+// waived it, the purl's own digest and architecture never asked (the final
+// review, 2026-12-25). Without hashes each of these is in no target, as on
+// main; that is the control.
+func TestAnIDThatNamesNothingIsNotBroughtBackByAHash(t *testing.T) {
+	f := []matcher.Finding{finding("CVE-2031-7001", "pkg:apk/alpine/libssl3@3.1.4-r5")}
+	hashTwo := map[string]string{"sha256": strings.TrimPrefix(digestTwo, "sha256:")}
+	target := Target{Image: true, Digests: []string{digestTwo}, Platform: "linux/amd64"}
+	for _, id := range []string{
+		"PKG:oci/app@" + digestTwo + "?arch=arm64",
+		"PKG:oci/app@" + digestOne,
+		"PKG:oci/app?arch=a&arch=b",
+		"docker-archive:/srv/app.tar",
+		"oci-dir:./layout",
+		"oci:/srv/layout",
+	} {
+		for name, hashes := range map[string]map[string]string{"with the target's hash": hashTwo, "without hashes": nil} {
+			p := Product{ID: id, Hashes: hashes, Subcomponents: []Product{productFor("pkg:apk/alpine/libssl3")}}
+			_, suppressed, stats := doc1(p).Apply(f, target, func(string) {})
+			if len(suppressed) != 0 || stats.OutOfScope != 1 {
+				t.Errorf("%q %s: %d waived, %d out of scope; want none waived and the statement out of scope", id, name, len(suppressed), stats.OutOfScope)
+			}
+		}
+	}
+	// What a hash does name: the same hash under a reference that is read.
+	p := Product{ID: "ghcr.io/other/app:1.0", Hashes: hashTwo, Subcomponents: []Product{productFor("pkg:apk/alpine/libssl3")}}
+	if _, suppressed, _ := doc1(p).Apply(f, target, func(string) {}); len(suppressed) != 1 {
+		t.Errorf("a tag with the target's hash: %d waived, want 1 (the control)", len(suppressed))
+	}
+}
+
+// A package product whose hashes contradict themselves in two algorithms is
+// told once for each, in one order: written inside the loop over the map, the
+// two lines changed places between identical runs.
+func TestTwoContradictoryHashAlgorithmsAreToldInOneOrder(t *testing.T) {
+	p := Product{ID: "pkg:apk/alpine/libssl3", Hashes: normHashes(map[string]string{
+		"sha-256": strings.Repeat("a", 64), "sha256": strings.Repeat("b", 64),
+		"sha-512": strings.Repeat("c", 128), "sha512": strings.Repeat("d", 128)})}
+	var first string
+	for i := 0; i < 200; i++ {
+		var c collector
+		if _, ok := buildLiveProduct(p, c.warn); !ok {
+			t.Fatal("the product was dropped")
+		}
+		got := strings.Join(c.msgs, "\n")
+		if len(c.msgs) != 2 || !strings.Contains(c.msgs[0], "sha256 hash") || !strings.Contains(c.msgs[1], "sha512 hash") {
+			t.Fatalf("run %d: warnings %q, want one for sha256 and then one for sha512", i, c.msgs)
+		}
+		if i == 0 {
+			first = got
+		} else if got != first {
+			t.Fatalf("run %d: %q, the first run said %q", i, got, first)
+		}
+	}
+}
+
 // combineImageRefs only adds the @id's reading to the purl's. Written as an
 // assignment of the whole value, the case where the purl names no digest
 // dropped whatever else the purl's side held.

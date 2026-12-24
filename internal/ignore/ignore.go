@@ -216,20 +216,6 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 		live = append(live, liveRule{Rule: r, index: i})
 	}
 
-	// noticeOnly marks a rule that named, on a finding still reported that
-	// it would otherwise have matched, a notice that finding only relates
-	// to. Said below when the rule waived nothing at all: until 2026-12-24
-	// such a rule waived the finding, and its author is owed the reason it
-	// stopped. A finding another rule waives is not asked: the first rule
-	// to match was always the one that waived it.
-	noticeOnly := map[int]bool{}
-	stillReported := func(f matcher.Finding) {
-		for _, r := range live {
-			if r.Vulnerability != "" && f.RelatedNotice(r.Vulnerability) && r.matchesPackage(f) {
-				noticeOnly[r.index] = true
-			}
-		}
-	}
 	for _, f := range findings {
 		if r, ok := firstMatch(live, f); ok {
 			results[r.index].Matched++
@@ -264,16 +250,37 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 			suppressed = append(suppressed, matcher.Suppressed{Finding: f, Reason: f.WaivedReason(), Source: "ignore-file"})
 			continue
 		}
-		stillReported(f)
 		kept = append(kept, f)
 	}
-	for _, r := range live {
-		if noticeOnly[r.index] && results[r.index].Matched == 0 {
-			warn(fmt.Sprintf("ignore rule %d names a distributor's notice (%s), which a finding still reported only lists as related: "+
-				"a notice is no name of such a finding, and the rule waived nothing; name the CVE to waive it", r.index+1, r.Vulnerability))
+	return kept, suppressed, results
+}
+
+// NoticeWarnings returns one line for each live rule that waived nothing and
+// names a distributor's notice which a finding in reported only lists as
+// related, and which the rule would otherwise have matched (D172 revised
+// 2026-12-24). Until then such a rule waived the finding, and its author is
+// owed the reason it stopped. A finding another rule waives is not asked:
+// the first rule to match was always the one that waived it.
+//
+// reported is what the scan reports once every waiver has been applied, a
+// VEX document's included, and results is Apply's. Decided inside Apply, the
+// line said a finding was "still reported" that a statement then waived, and
+// told its author to waive what was waived (the final review, 2026-12-25).
+func (c *Config) NoticeWarnings(reported []matcher.Finding, results []RuleResult) []string {
+	var lines []string
+	for i, r := range c.Ignore {
+		if r.Vulnerability == "" || i >= len(results) || results[i].Expired || results[i].Matched > 0 {
+			continue
+		}
+		for _, f := range reported {
+			if f.RelatedNotice(r.Vulnerability) && r.matchesPackage(f) {
+				lines = append(lines, fmt.Sprintf("ignore rule %d names a distributor's notice (%s), which a finding still reported only lists as related: "+
+					"a notice is no name of such a finding, and the rule waived nothing; name the CVE to waive it", i+1, r.Vulnerability))
+				break
+			}
 		}
 	}
-	return kept, suppressed, results
+	return lines
 }
 
 // liveRule is an unexpired rule and its position in the file, so a match can

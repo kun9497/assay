@@ -262,6 +262,18 @@ func TestRun_VEXAnImageProductsHashIsHeldToTheImage(t *testing.T) {
 		{"an @id that does not parse, alone, beside a hash that matches",
 			`{"@id":"` + repo + `@sha256:truncated","hashes":{"sha-256":"` + hexOf(digestA) + `"}},{"@id":"pkg:apk/alpine/libssl3"}`,
 			false, false, "could not be parsed"},
+		// The final review, 2026-12-25. An @id that is an image and names
+		// nothing the scan can compare (an image purl in capitals, which is not
+		// read where it stands alone; an image in a file, whose hash may be the
+		// file's) is in no target, and a hash that is the target's digest does
+		// not bring it back: each of these waived on A.
+		{"an image purl in capitals, alone, beside A's hash",
+			`{"@id":"PKG:oci/hashed@` + strings.Replace(digestB, ":", "%3A", 1) + `?repository_url=` + repo +
+				`","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
+		{"an image purl in capitals that does not parse, alone, beside A's hash",
+			`{"@id":"PKG:oci/hashed?arch=a&arch=b","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
+		{"an image in a file beside A's hash",
+			`{"@id":"docker-archive:/srv/hashed.tar","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
 		// One of the two used to win by chance.
 		{"two spellings of sha-256 that name A and B",
 			`{"@id":"` + repo + `:a","hashes":{"sha-256":"` + hexOf(digestA) + `","sha256":"` + hexOf(digestB) + `"}},{"@id":"pkg:apk/alpine/libssl3"}`,

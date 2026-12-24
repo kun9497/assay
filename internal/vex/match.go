@@ -2,6 +2,7 @@ package vex
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -269,7 +270,9 @@ type liveProduct struct {
 	image *imageRef
 	// inImage is set for a PACKAGE product that names, in its @id, the image
 	// it is in (imageBesidePackage). The product matches as the package it
-	// is, and scopes its statement as an image product does.
+	// is, and scopes its statement as an image product does. Read for a
+	// statement's own products alone: a subcomponent's is set and not asked,
+	// so an image named there scopes nothing (as before; in the decision).
 	inImage       *imageRef
 	subcomponents []liveProduct
 	// hashes are a package product's (QA 2026-12-03 L3): when set, the
@@ -310,7 +313,7 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 				// it: they could only ever apply inside that image.
 				warn(fmt.Sprintf("vex product purl %q names an image but could not be parsed; its statement applies to no target: %v",
 					docPurlStr, err))
-				return liveProduct{image: &imageRef{}}, true
+				return liveProduct{image: &imageRef{never: true}}, true
 			}
 			// Row 33: an unparseable DOC purl must not become a wildcard —
 			// this product contributes no match, ever, rather than falling
@@ -347,6 +350,16 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 				// the reference would have named, or another.
 				img.never = true
 			}
+			if img == (imageRef{}) {
+				// An image the reference names nothing of: one in a file or a
+				// layout, or an image purl in a case this path does not read.
+				// It was in no target because it was the zero value, and the
+				// hashes read next gave it a digest: "PKG:oci/app@<build B>"
+				// with the hash of build A waived on A, and the hash beside
+				// "docker-archive:app.tar" may be the file's (the final
+				// review, 2026-12-25). In no target, said so.
+				img.never = true
+			}
 			img = imageWithHashes(img, p.Hashes, p.ID, warn)
 			lp.image = &img
 		}
@@ -358,10 +371,17 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 	}
 	if lp.image == nil {
 		lp.hashes = p.Hashes
+		// Sorted: told inside the loop over the map, two such algorithms
+		// changed places on stderr between identical runs.
+		var contradicted []string
 		for algo, v := range p.Hashes {
 			if v == contradictoryHash {
-				warn(fmt.Sprintf("vex product %q states two different values for its %s hash; the product matches nothing", productText(p), algo))
+				contradicted = append(contradicted, algo)
 			}
+		}
+		sort.Strings(contradicted)
+		for _, algo := range contradicted {
+			warn(fmt.Sprintf("vex product %q states two different values for its %s hash; the product matches nothing", productText(p), algo))
 		}
 	}
 	return lp, true
@@ -430,7 +450,7 @@ func imageBesidePackage(id string, warn func(string)) (imageRef, bool) {
 	}
 	if err != nil {
 		warn(fmt.Sprintf("vex product %q names the image its package is in but could not be parsed; its statement applies to no target: %v", id, err))
-		return imageRef{}, true
+		return imageRef{never: true}, true
 	}
 	return img, true
 }
@@ -451,6 +471,13 @@ func imageBesidePackage(id string, warn func(string)) (imageRef, bool) {
 // image whatever its author meant: it is how an image is pinned, and a
 // statement held to an image nobody has is reported and counted, where one
 // applied to every image hides a finding.
+//
+// Two spellings of a pinned image are NOT read, as they were not before, and
+// the decision says so: an @id written as a URL ("https://ghcr.io/org/app@
+// sha256:<hex>", BuildKit's "docker-image://..."), because an OpenVEX @id is
+// an IRI and a product's own page can end in anything, and a digest whose
+// algorithm is in capitals ("@SHA256:"), which no registry writes. Beside
+// such an @id the package is still waived on every image.
 func unmistakablyAnImage(id string) bool {
 	lower := strings.ToLower(id)
 	for _, tr := range referenceTransports {
@@ -466,7 +493,7 @@ func unmistakablyAnImage(id string) bool {
 	if isImagePURLType(id) {
 		return true
 	}
-	if strings.HasPrefix(lower, "pkg:") {
+	if strings.HasPrefix(lower, "pkg:") || strings.Contains(id, "://") {
 		return false
 	}
 	i := strings.LastIndexByte(id, '@')

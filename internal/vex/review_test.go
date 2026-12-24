@@ -133,8 +133,12 @@ func TestImageFromReference_TransportPrefix(t *testing.T) {
 	}{
 		{"docker://dhi/python:3.13", imageRef{repository: "index.docker.io/dhi/python", tag: "3.13"}},
 		{"oci://ghcr.io/org/app@" + testDigest, imageRef{repository: "ghcr.io/org/app", digest: testDigest}},
-		{"docker-archive:/srv/app.tar", imageRef{}},
-		{"oci-dir:./layout", imageRef{}},
+		// An image in a file or a layout identifies nothing a target can be
+		// held to. That was the zero value until the final review of
+		// 2026-12-25; it is the field now, because the product's hashes,
+		// read next, gave the zero value a digest.
+		{"docker-archive:/srv/app.tar", imageRef{never: true}},
+		{"oci-dir:./layout", imageRef{never: true}},
 	} {
 		lp, ok := buildLiveProduct(Product{ID: tt.id}, func(m string) { t.Errorf("%s: warned %s", tt.id, m) })
 		if !ok || lp.image == nil {
