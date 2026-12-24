@@ -197,7 +197,13 @@ var (
 	// project's SLES key promises to describe. See collectPlatforms and
 	// convert's mainline-wins pass for what happens when a document
 	// carries BOTH a bare/module entry and this one for the same package.
-	ltssSP = regexp.MustCompile(`^SUSE Linux Enterprise Server (\d+)(?: SP(\d+))?-LTSS$`)
+	//
+	// SUSE also writes a space for the hyphen, on SLES 11 alone: "SUSE Linux
+	// Enterprise Server 11 SP4 LTSS". Refused until 2026-12-24, that name was
+	// the only thing 3,629 (document, package) pairs of the archive said about
+	// SLES 11 SP4, and every one read as clean. The $ keeps "11 SP4 LTSS
+	// EXTREME CORE" out, as it does the Teradata names.
+	ltssSP = regexp.MustCompile(`^SUSE Linux Enterprise Server (\d+)(?: SP(\d+))?[- ]LTSS$`)
 )
 
 // purlNamespace is the namespace every product_version leaf's rpm purl
@@ -741,6 +747,10 @@ type stats struct {
 	// product, usually) that the replacement dropped, as D128 counts its
 	// own.
 	LTSSFixReplacedWithReason int
+	// LTSSAffectedBesideHyphenFix counts known_affected ids under the LTSS
+	// name written with a space, for a package the same document gives a fix
+	// under the name written with a hyphen. Not stored: see convert.
+	LTSSAffectedBesideHyphenFix int
 
 	// MirroredToLeap and SkippedLeapNativeWins are D108's mirror pass firing.
 	// MirroredToLeap counts affected entries emitted onto an openSUSE Leap key
@@ -980,6 +990,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		key     productKey
 		version string
 		isFixed bool
+		// spaced marks a known_affected id under "SP4 LTSS" where "SP4-LTSS"
+		// is the usual name (ltssSP).
+		spaced bool
 	}
 
 	var sev []advisory.Severity
@@ -993,6 +1006,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		// for the SAME key turns up anywhere else in this vulnerability's
 		// arrays -- knowable only once both loops below finish.
 		var pendingLTSS []ltssEntry
+		// hyphenFixed marks the keys the hyphenated LTSS name gives a build
+		// for in this vulnerability.
+		hyphenFixed := map[productKey]bool{}
 		for _, id := range v.ProductStatus.Recommended {
 			plat, comp, _ := strings.Cut(id, ":")
 			k, version, why := resolveProduct(id, false, folded, declared, packages, st)
@@ -1014,7 +1030,10 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				splitBuild[k][version] = true
 			}
 			if isLTSSOrigin(plat) {
-				pendingLTSS = append(pendingLTSS, ltssEntry{k, version, true})
+				pendingLTSS = append(pendingLTSS, ltssEntry{key: k, version: version, isFixed: true})
+				if !strings.HasSuffix(plat, " LTSS") {
+					hyphenFixed[k] = true
+				}
 				continue
 			}
 			store(k, version, true)
@@ -1030,7 +1049,7 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				continue
 			}
 			if isLTSSOrigin(plat) {
-				pendingLTSS = append(pendingLTSS, ltssEntry{k, version, false})
+				pendingLTSS = append(pendingLTSS, ltssEntry{key: k, version: version, spaced: strings.HasSuffix(plat, " LTSS")})
 				continue
 			}
 			store(k, version, false)
@@ -1058,6 +1077,17 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 					continue
 				}
 				st.SkippedLTSSShadowedByMainline++
+				continue
+			}
+			// One product under two names, and the document says "affected"
+			// under one and "fixed" under the other: curl on SLES 11 SP4 for
+			// CVE-2021-22898, and 66 pairs like it. Stored together they would
+			// report the released build as affected at every version, so the
+			// fix stands, as it did while the spaced name was not read. An
+			// LTSS product listed as affected beside its own fix under ONE
+			// name still keeps both (5 entries on SLES 12 SP5).
+			if p.spaced && hyphenFixed[p.key] {
+				st.LTSSAffectedBesideHyphenFix++
 				continue
 			}
 			store(p.key, p.version, p.isFixed)

@@ -364,7 +364,8 @@ func (s stats) String() string {
 			"cover, %d naming a package with no readable purl (%d leaves with no purl), %d documents with no CVE id, "+
 			"%d unreadable documents, %d LTSS entries shadowed by a mainline entry for the same "+
 			"release and package (D91), %d mainline no-fix entries given their LTSS twin's fix (D149, "+
-			"%d of them with a stated fix-state reason dropped); %d mirrored onto an openSUSE Leap key from its SLE "+
+			"%d of them with a stated fix-state reason dropped), %d LTSS no-fix entries not stored because the "+
+			"product's other spelling carries the fix; %d mirrored onto an openSUSE Leap key from its SLE "+
 			"codestream, %d not mirrored because a native Leap entry already covers the package "+
 			"(D108), %d not mirrored because a native Leap known_not_affected entry already judges "+
 			"the package (D125), %d native Leap no-fix entries given their SLE twin's fix (D128, "+
@@ -383,7 +384,7 @@ func (s stats) String() string {
 		s.SkippedNoColon, s.SkippedEmptyComponent, s.SkippedTumbleweedRef,
 		s.SkippedUnknownPlatform, s.SkippedUnfoldablePlatform, s.SkippedUnknownPackage, s.SkippedNoPurl,
 		s.SkippedNoCVE, s.SkippedBadDoc, s.SkippedLTSSShadowedByMainline,
-		s.LTSSFixReplacedMainlineNoFix, s.LTSSFixReplacedWithReason,
+		s.LTSSFixReplacedMainlineNoFix, s.LTSSFixReplacedWithReason, s.LTSSAffectedBesideHyphenFix,
 		s.MirroredToLeap, s.SkippedLeapNativeWins, s.SkippedLeapNotAffected, s.LeapNoFixReplacedBySLEFix,
 		s.LeapNoFixReplacedWithReason, s.BareNamedByProductID, s.BareNamedWithoutLeaf, s.RecommendedNamedByNEVRSplit,
 		s.RecommendedEmptyVersionKept, s.SkippedLeapMirrorSplitBuild, s.RecommendedWithEpoch,
