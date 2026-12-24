@@ -2541,6 +2541,14 @@ matcher and in the provider's copy of it, after D142's census was repeated for i
 million version occurrences in the archive it matches that one version, under a Pro key, and
 none of the 70.4 million mainline ones.
 
+The marker is read from the source's version too, where the package's own carries none: that
+is the version a deb package is judged on, and a binary numbered apart from an ESM source
+was a mainline build to the check, which the entries with no fix turn into a finding for a
+CVE its build may hold the fix for (the review of the merged branches, 2026-12-25). No such
+package was found in the archive. The same review found a pair that was in neither count of
+the build's line: one whose record names no CVE in `upstream` cannot be looked up in the
+tracker, is refused as before, and is now counted under that reason.
+
 **Gives up, stated.** 82,113 pairs stay as they were, clean and counted as evaluated. Their
 ESM fix carries no marker (81,266 are kernels; the rest are mostly openjdk on 16.04 to 20.04,
 then nvidia drivers, grub2 and intel-microcode), and an open range would report a Pro system
