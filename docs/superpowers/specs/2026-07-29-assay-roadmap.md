@@ -4899,6 +4899,13 @@ number):
   `7.2.2-2-0`): `rails 7.2.2-0` and `7.2.2-1` had been judged clean of it, and are counted as
   not compared.
 
+  The same holds between two bounds of one range. A range that opens at `21.0.13-11-0` and
+  closes at `21.0.13-36` has bounds that do not order, and it is refused whatever is
+  installed, with the same count and cause: asked of each bound alone, such a range reached
+  the event sort, which called the two equal and put the close first, and every later
+  release was reported with no fix (the review of the merged branches, 2026-12-25). Of the
+  11,313 ranges in the feed of 2026-12-24 none is written so.
+
 Text order is the feed's, and it has a cost where the builds of one release cross a digit
 count: `1.8.513-10-0` sorts before `1.8.513-9-0` and would be told a fix it is past, and
 `21.0.13-9-0` sorts after `21.0.13-35-0` and would not be found in a window that holds it.
