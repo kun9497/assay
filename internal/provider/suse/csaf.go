@@ -751,6 +751,9 @@ type stats struct {
 	// name written with a space, for a package the same document gives a fix
 	// under the name written with a hyphen. Not stored: see convert.
 	LTSSAffectedBesideHyphenFix int
+	// LTSSAffectedBesideHyphenNotAffected counts the same ids for a package
+	// the hyphenated name calls known_not_affected. Not stored either.
+	LTSSAffectedBesideHyphenNotAffected int
 
 	// MirroredToLeap and SkippedLeapNativeWins are D108's mirror pass firing.
 	// MirroredToLeap counts affected entries emitted onto an openSUSE Leap key
@@ -1009,6 +1012,26 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 		// hyphenFixed marks the keys the hyphenated LTSS name gives a build
 		// for in this vulnerability.
 		hyphenFixed := map[productKey]bool{}
+		// hyphenNotAffected marks the keys the hyphenated LTSS name calls
+		// known_not_affected in this vulnerability.
+		hyphenNotAffected := map[productKey]bool{}
+		for _, id := range v.ProductStatus.KnownNotAffected {
+			// Not counted on refusal, for the remediation loop's reason
+			// below: nothing from this bucket is ever stored, so an id that
+			// does not resolve is not a discard. Two readers: the mirror
+			// pass looks a Leap key up (D125), and the LTSS pass below looks
+			// up what the hyphenated LTSS name says. An SLE not-affected
+			// entry under any other name has no consumer here.
+			plat, _, _ := strings.Cut(id, ":")
+			k, _, why := resolveProduct(id, true, folded, declared, packages, st)
+			switch {
+			case why != skipNone:
+			case strings.HasPrefix(k.eco, "openSUSE Leap:"):
+				leapNotAffected[k] = true
+			case isLTSSOrigin(plat) && !strings.HasSuffix(plat, " LTSS"):
+				hyphenNotAffected[k] = true
+			}
+		}
 		for _, id := range v.ProductStatus.Recommended {
 			plat, comp, _ := strings.Cut(id, ":")
 			k, version, why := resolveProduct(id, false, folded, declared, packages, st)
@@ -1090,23 +1113,17 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				st.LTSSAffectedBesideHyphenFix++
 				continue
 			}
-			store(p.key, p.version, p.isFixed)
-		}
-
-		for _, id := range v.ProductStatus.KnownNotAffected {
-			// Not counted on refusal, for the remediation loop's reason
-			// below: nothing from this bucket is ever stored, so an id that
-			// does not resolve is not a discard. Only a Leap key matters --
-			// an SLE not-affected entry has no consumer here, and a Leap one
-			// is read only by the mirror pass. The Leap guard is intent, not
-			// behaviour: dropping it is an equivalent mutation (verified
-			// 2026-10-21), because the mirror pass looks up Leap keys only
-			// and an SLE key in this map is never read.
-			k, _, why := resolveProduct(id, true, folded, declared, packages, st)
-			if why != skipNone || !strings.HasPrefix(k.eco, "openSUSE Leap:") {
+			// The same two names, and "not affected" under the hyphenated
+			// one: openssl on SLES 11 SP4 for CVE-2013-4353, where the
+			// release itself is called not affected as well, and 60 pairs
+			// like it. Stored, each would report the package as affected at
+			// every version with no fix, which no release before the spaced
+			// name was read ever said.
+			if p.spaced && hyphenNotAffected[p.key] {
+				st.LTSSAffectedBesideHyphenNotAffected++
 				continue
 			}
-			leapNotAffected[k] = true
+			store(p.key, p.version, p.isFixed)
 		}
 
 		for _, r := range v.Remediations {
