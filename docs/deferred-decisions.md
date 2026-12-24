@@ -2918,7 +2918,11 @@ copy), and what is behind the link is not collected, although a single file such
 is resolved through links. What the scan then says differs. A pacman image ends with `no
 supported package database found`, exit 2. A `status.d` behind a link is neither read nor
 reported; Bitnami's packages are not found and the scope says `none`; a journal behind a link
-is not applied. Those three say nothing. A link inside the collected directory, as when one
+is not applied. Those three say nothing. dpkg's file lists (`var/lib/dpkg/info`) are
+collected by name too: with `/var/lib/dpkg` a link, no dpkg package owns any file, and a
+Python distribution a Debian package installed is reported as a PyPI package as well
+(measured 2026-12-23: `python3-requests` and PyPI `requests`, four findings more). A link
+inside the collected directory, as when one
 package's directory of pacman's database is replaced by a link, still leaves the lower
 layer's files of that name read. No image measured has these shapes (distroless images carry
 a real directory), and a link at or above a directory has no end of forms. Revisit: if a
@@ -2937,9 +2941,10 @@ resolve links. Revisit: if a published image has the shape.
 **A chain of links can build a path that takes minutes to resolve.** A link target is held
 to 4,095 bytes and a chain to 40 links (D112), but each hop splices its target into the path
 being resolved, and the cost of a pass grows with the square of that path's length: measured
-without `--timeout`, 8 such hops took 6 s and 20 took 65 s. With `--timeout` the scan ends on
-time. Linux resolves such a chain without trouble, so refusing it by length would refuse a
-legal path. Revisit: make the resolver's per-entry work linear in the path, if a scan
+without `--timeout`, 8 such hops took 6 s and 20 took 65 s. With `--timeout` a layer pass
+ends on time; the links under the npm roots are resolved between passes and are not ended by
+it (the entry on the deadline below). Linux resolves such a chain without trouble, so
+refusing it by length would refuse a legal path. Revisit: make the resolver's per-entry work linear in the path, if a scan
 without `--timeout` is ever to be bounded in time.
 
 **Two lockfile names of one format in one directory are both read.** `Gemfile.lock` beside
@@ -3189,6 +3194,120 @@ writes a Go purl, with the rest of the module's path in the subpath, a statement
 is `github.com/containerd/containerd` may therefore take a `.../containerd/v2` component for
 that product. Read from the code and not run; no document of that form has been collected.
 **Revisit when** product scoping is next changed, or such a document turns up.
+
+**Three kinds of work do not ask the deadline, and a crafted input can hold each for minutes.**
+`--timeout` is asked while layers are read (D112). It is not asked in three places, each
+measured on main on 2026-12-23. Resolving the links under the npm roots, between two passes:
+16 links, each target near 4,095 bytes and beginning with the next link, ended at 21 s under
+a 3 s deadline, and 39 ended at 4 min 41 s under 5 s (exit 2, at the next read). Reading an
+rpm `Packages.db` in the ndb format: a blob can sit inside the data of another valid blob
+with every checksum right, each level is checksummed and copied whole, and a 100 MB file
+with 600 levels ended at 26 s under a 5 s deadline (the BerkeleyDB and SQLite readers refuse
+the shape; the ndb reader does not). Building a catalog after the last pass: a `.deps.json`
+that lists one package id at n versions costs n² comparisons, 13 s at 10,000 versions (a
+349 KB file) and 51 s at 20,000, and the scan then exits 0, because a deadline that passes
+after the walk does not fail a scan (D112, "What stays out"). Each needs a crafted input; no
+published image or manifest of these shapes is known. The fixes are a bound on the path a
+chain builds and a context check in the link resolver, a refusal of overlapping blobs in the
+ndb reader, and a keyed set in the NuGet reader. **Revisit when** a scan of untrusted images
+runs under a time budget the caller relies on, or one of the three shapes is reported.
+
+**A JSON manifest's keys are matched without regard to case.** Go's `encoding/json`, which
+every JSON manifest reader here uses, matches an object's keys to a struct's fields without
+regard to case, and the last match wins. A `package.json` holding `"version": "4.17.4"` and
+`"Version": "9.9.9"` is cataloged at 9.9.9 (measured 2026-12-23: lodash, no finding, where
+4.17.4 has nine), though npm and Node read `version` alone. Only a manifest written to do so
+holds two spellings of one key. The fix is to decode into a map and take the exact key, in
+every reader and not in one. **Revisit when** such a manifest is reported, or the JSON readers
+are next changed.
+
+**Red Hat's CVSS vectors are stored for the whole document.** Each entry of a CSAF document's
+`scores` names the products it rates. The provider does not read that list and stores every
+vector on the record, so a product Red Hat scores 5.3, in a document that scores another
+7.5, carries 7.5 as its `REDHAT` rating (D189 separated the severity word per product, not
+the vectors). Over the archive of 2026-12-20 (82,994 documents), by the reviewer's count:
+1,072 documents carry more than one vector, 111 give some entry a score that belongs to
+another product (1,455 entries), and in 33 the band is wrong (486 entries), always too high
+(medium to high 473, low to high 10, low to medium 3). A finding's own band is the highest
+across sources (D25), so it moves only where NVD's rating is lower or absent. **Revisit when**
+the vendor's rating is shown or gated on by itself, or the Red Hat record's shape is next
+changed.
+
+**Chainguard and Wolfi say why a package has no fix, and it is not read.** Their OSV entries
+carry `ecosystem_specific.components[].latest_event_status`. Among the entries with no fixed
+version in a sample of 120,000 records (the reviewer's count, 2026-12-23): `fix_not_planned`
+9,409, `pending_upstream_fix` 8,701, `detection` 1,858, `true_positive_determination` 169.
+The converter does not read the field, so each such range has fix state `unknown`, and
+`--fail-on-unfixable=wont-fix` passes over a package the vendor says it will not fix. The
+finding itself is reported. Red Hat, SUSE, Ubuntu and Debian have this mapping (D52, D85,
+D188). Not built here because one of the words needs a decision: `detection` reads as a match
+nobody has judged yet, which is nearer to Debian's undetermined (D188) than to either fix
+state. **Revisit when** that word is decided, or a Chainguard user gates on `wont-fix`.
+
+**Ubuntu tracker lines in another spacing are not read.** The tracker reader takes a status
+line with one space after the colon and nothing after the closing parenthesis. 102 lines for
+releases assay keys are written otherwise (two spaces, or a trailing space), among them
+`resolute_mapcache:  ignored (will not be fixed upstream)`. Such a line is taken for prose,
+is in no counter, and its range keeps fix state `unknown` where the tracker says `ignored`.
+The finding is reported either way. **Revisit when** the tracker reader is next changed.
+
+**An ALAS update that fixes two architectures at different builds keeps the first listed.**
+`buildAffected` keeps the first build of each name and drops the architecture. One of 7,699
+live updates differs by architecture (ALAS2NITRO-ENCLAVES-2022-018: `aws-nitro-enclaves-acm`
+1.1.2-2.amzn2 for aarch64, listed first, and 1.1.2-1.amzn2 for x86_64), so the x86_64 package
+at its own fix is reported against the other's. **Revisit when** a second such update is
+published; the shape to write is one entry per architecture (`Affected.Arches`), as the
+Oracle provider does.
+
+**A ratings-only backfill of an old NVD window dates the ratings as current.** The NVD
+provider records the response's time as `DataAsOf` even for a window closed months ago, and
+the merge of rating coverage keeps this run's value. After a backfill made while the nightly
+is behind, `db status` shows NVD's data as of today beside a covered range that ends days
+earlier, and `--db-max-rating-age` passes on ratings that are that many days old (measured
+2026-12-23: a seed ten days old exits 2 under `--db-max-rating-age=72h`, and after a backfill
+of an old window the same scan exits 0). The next nightly repairs it, because a resumed
+build reads the covered range and not the date. For the length of that gap the date
+contradicts D12. Not changed here: `db push` publishes its data-as-of date from the same
+field, and a change belongs with every reader of it. **Revisit when** a backfill is run while
+the nightly has not published, or the rating-age gate is relied on.
+
+**`db status` and the report give a ratings-only build's time as the build time.**
+`Meta.AdvisoriesBuiltAt` records when a ratings-only build's carried advisories were built,
+and the scan's age warning (D139) reads it. `db status`, in both forms, and the report's
+`provenance.database.builtAt` print `BuiltAt` alone, so the status says the database was
+built today while the scan warns it was built ten days ago. The provider rows' data-as-of
+column does show the older date. **Revisit when** the status document next changes: an
+`advisoriesBuiltAt` field is additive.
+
+**Bitnami's `1.24.0-0` as a lower bound is read as 1.24.0.** BIT-golang-2024-45340 and
+BIT-golang-2025-22865 state `introduced: 1.24.0-0`, `fixed: 1.24.0-rc.2`: from the lowest
+pre-release of 1.24.0 to its second release candidate. The Bitnami comparer strips `-0` as a
+packaging revision, so the window opens at 1.24.0, above its own close, and never ends:
+every Bitnami golang from 1.24 on is reported for both, as high and with no fix (osv.dev
+returns neither for 1.25.7 or 1.27.3). Two records in the published database have the shape.
+**Revisit when** a third appears, or the Bitnami comparer is next changed: a window whose
+open sorts above its own close, and that plain SemVer orders correctly, can be judged by
+SemVer.
+
+**`db push` takes an unknown flag for the reference.** `resolvePushRef` knows `--force` and
+takes every other token as the reference, so `db push --help` and `db push --dry-run --force`
+each try to reach a repository of that name on Docker Hub (measured 2026-12-23 with the
+process's network sent to a closed local port: each made a request for `index.docker.io`,
+and exited 2 when it could not connect). D147's "every `db`
+subcommand refuses an argument it does not take" does not hold for `push`. A real push to
+such a name would most likely fail on authorisation. The fix is to refuse a token that
+begins with `-`. **Revisit when** `db push` is next changed, and before it is run by hand
+with a flag from memory.
+
+**Trivy's SPDX operating-system package is counted as a package that was not evaluated.**
+Trivy writes the distribution as an SPDX package with `primaryPackagePurpose`
+`OPERATING-SYSTEM` and no purl. The document's `DESCRIBES` names the image and not this
+package, so it is counted as one skip of the target: every Trivy SPDX document of an image
+has `targetIncomplete` 1 and exits 2 under `--fail-on-incomplete=target`, where the CycloneDX
+document of the same image exits by its findings (measured on debian:12.4-slim,
+oraclelinux:8, ubi8/php-74 and CBL-Mariner). The failure is loud. **Revisit when** a Trivy
+SPDX document is gated with that flag; the rule to write is the one CycloneDX has, that an
+operating-system entry is no package.
 
 ---
 

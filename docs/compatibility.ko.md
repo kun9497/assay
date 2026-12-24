@@ -27,10 +27,11 @@
 증가는 두 종류이며, 변경 이력이 어느 쪽인지 밝힙니다.
 
 - **추가(Additive)**: 필드가 더해지고, 기존 필드는 이름, 타입, 의미를 모두 유지합니다. 지금까지의
-  증가는 아래에 적은 예외(스키마 12, 18, 22, 29, 34, 37)를 빼면 모두 이 종류였습니다.
+  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37)를 빼면 모두 이 종류였습니다.
 - **깨짐(Breaking)**: 필드가 제거되거나, 이름이 바뀌거나, 타입이나 의미가 바뀝니다. 지금까지는 이렇습니다.
-  스키마 12와 37은 필드의 의미를 바꿨고, 스키마 18, 22, 34는 소비자가 분기할 수 있는 필드에 값을
-  하나 더했으며, 스키마 29는 `inventoryScope.applicationScope[]`의 두 레코드에서 `roots`를 뺐습니다.
+  스키마 12, 17, 37은 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34는 소비자가 분기할 수 있는 필드에
+  값을 하나나 둘 더했으며, 스키마 29는 `inventoryScope.applicationScope[]`의 두 레코드에서 `roots`를 빼고 npm
+  레코드에서 `roots`의 의미를 바꿨습니다.
   이름이 바뀐 필드는 없습니다.
 
 안전하게 읽으려면:
@@ -59,7 +60,8 @@
   풀지 못한 이미지 안의 경로(Linux 한도 40을 넘는 심볼릭 링크 사슬, 또는 순환)도 적을 수 있고,
   `summary.unreadManifests` 가 그것도 셉니다. `reason` 이 어느 쪽인지 말합니다. 표의 개수는
   "path(s) not read" 로 읽히고, SARIF `assay/not-read` 는 manifest 가 아니라 경로를 설명합니다.
-- 스키마 17(추가형, 새 필드 없음): `coverage[].dataAsOf` 는 provider 의 **그 키** 데이터가 최신이었던
+- 스키마 17(새 필드 없음; `coverage[].dataAsOf`를 provider 자신의 날짜로 읽던 소비자에게는
+  **breaking**): `coverage[].dataAsOf` 는 provider 의 **그 키** 데이터가 최신이었던
   때입니다 — provider 가 기록했으면 키 자신의 아카이브 날짜(`Provenance.KeyAsOf`, D113 revised
   2026-11-09), 아니면 provider 의 `DataAsOf`, 통째로 동결된 키는 동결 날짜. 전에는 모든 키에 provider 의
   `DataAsOf` 였으므로 항상 `db status` 의 `providers[].dataAsOf` 와 같았지만, 이제 그보다 뒤일 수
@@ -155,7 +157,8 @@
   배열은 항목이 없어도 존재하며 비어 있습니다. 이 안의 어떤 것도 게이트에 관여하지 않고
   `summary.findings`에 세어지지 않습니다. 이 릴리스 이후에 빌드한 데이터베이스를 쓰면 이로 인해
   finding이 달라집니다. 그런 매칭은 이전에는 finding이었습니다.
-- 스키마 31 (추가): `inventoryScope.applicationScope[]`의 Go 레코드에 `unversioned`가 생깁니다.
+- 스키마 31 (`inventoryScope.osPackages`로 분기하는 소비자에게는 **breaking**, 그 외는 추가):
+  `inventoryScope.applicationScope[]`의 Go 레코드에 `unversioned`가 생깁니다.
   OS 패키지가 소유하지 않으면서 main 모듈이 버전을 밝히지 않는 Go 바이너리이며, 각각
   `path (module)` 형태입니다. 없으면 생략됩니다. 각 항목은 요약에서 `notEvaluated` 하나와
   `targetIncomplete` 하나로도 셉니다. 이미지 스캔에서 항상 `read`였던 `inventoryScope.osPackages`는
