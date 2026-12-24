@@ -297,8 +297,9 @@ All notable changes to this project are documented here. The format follows
   podman entry; and the whole answer, a refresh token included, of a token server that gives no
   token. An error now names the source and the kind of failure. If a CI log of such a failure
   is kept, rotate the credential in it. Still printed: what a credential helper writes to its
-  own stderr, the body of a registry's refusal, and the target as it was typed, a credential
-  written into it included. `db update` and `db push` resolve through
+  own stderr, the body of a registry's refusal, the address a registry redirected a failed
+  manifest or token request to (a signed one with its signature), and the target as it was
+  typed, a credential written into it included. `db update` and `db push` resolve through
   the docker library as before, and there docker's complaint about the variable and the output
   of a helper that fails are still printed (D118 revised; `docs/operating-envelope.md`
   section 4).

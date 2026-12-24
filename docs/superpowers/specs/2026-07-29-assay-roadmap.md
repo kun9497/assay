@@ -6250,7 +6250,10 @@ and stated in the operating envelope: what a credential helper writes to its own
 connected to the terminal, and a device login prompts there); the body of a registry's or a
 token server's refusal, which is the diagnosis of a 401, as the registry library prints it
 (the code, message and detail of each entry in a JSON body's `errors` list, any other body as
-sent); the character at which a token server's answer stops being JSON; the target itself,
+sent); the character at which a token server's answer stops being JSON; the address a
+registry or a token server redirected a manifest or token request to, when that request then
+fails, which the registry library prints with its query, a signature in it included (found by
+the review of the merged branches, 2026-12-25; main prints the same); the target itself,
 which is printed back and recorded as it was typed, so a credential written into it
 (`https://user:password@host/image`, which is no reference) is shown; and `db update`,
 `db push` and `cmd/dbstatus`, which still resolve through the library alone, where docker's
