@@ -65,6 +65,20 @@
     `unknown`으로 보고하고, 표에서는 `none`이며, `--fail-on`이 셉니다.
   - SARIF에서 결과는 수준을 유지하며, `--explain`은 그 상태를 말하는 등급에 표시를 붙입니다.
 
+- **상한은 밝히고 패치된 버전은 밝히지 않은 GitHub advisory가 더 이상 그 경계를 지난 버전과 매칭되지
+  않습니다(D13 개정). 바뀐 플래그 없이 finding이 사라지거나 바뀌며, 이 버전으로 빌드한 데이터베이스가
+  필요합니다.** nuxt 4.7.1, xlsx 0.20.3, Keycloak 26.7.3, Undertow 2.4.3.Final, Mautic 7.2.0이 그보다
+  아래에서 끝나는 advisory에 대해 수정 없음으로 보고되었습니다. Go, Maven, npm, NuGet, Packagist, PyPI,
+  crates.io 데이터의 항목 255개를 다르게 읽습니다.
+  - 경계를 지난 버전은 더 이상 그 advisory로 보고하지 않습니다. Go 모듈이라면 끝을 밝히지 않는 Go 취약점
+    데이터베이스 자신의 레코드가 여전히 보고하는 경우가 많으며, 그때 finding에는 GitHub의 등급이 없습니다.
+    그런 advisory와 모듈의 쌍 가운데 14개는 발행된 데이터베이스에 NVD 등급도 없어 등급 없음이 됩니다.
+    `--fail-on <band>`는 더 이상 거기에 걸리지 않고 `--fail-on-unknown`이 걸립니다.
+  - 수정이 있는 이후 라인의 버전에는 그 수정을 알려 줍니다(mautic/core 6.0.0: 6.0.9에서 수정). 전에는
+    수정이 없다고 했습니다.
+  - 경계보다 아래인 버전은 전과 같이 보고하며, 이 버전의 스캐너에서는 이 advisory가 대표하는 finding의
+    이유가 경계를 이름 댑니다.
+
 - **UPX로 패킹된 실행 파일을 담은 이미지는 다 읽지 못한 것으로 보고합니다.** 패킹된 실행 파일은 무엇으로
   빌드했는지를 감추며, Go 바이너리가 아닌 파일로 여겨 지나쳤습니다. 이제 `unread[]`에 나열되고
   `inventoryScope`의 Go 레코드는 `partial`이며, `--fail-on-incomplete`는 그런 이미지에서 exit 0이던 것이
@@ -348,6 +362,15 @@
   현재 `oraclelinux:9`는 `usr/lib/sysimage/rpm`에 빈 `rpmdb.sqlite`를, `var/lib/rpm`에 실제 데이터베이스를 함께
   담고 있습니다. 빈 쪽을 읽어 스캔이 "none of [...] holds an rpm database"와 함께 exit 2로 끝났습니다. 이제
   186개 중 186개 패키지를 읽습니다(D170 개정).
+
+- **GitHub advisory가 밝힌 범위를 지난 버전을 보고하지 않습니다(D13 개정). 모든 릴리스에 해당하며, 이
+  버전으로 빌드한 데이터베이스가 필요합니다.** "affected: below X, patched: none"에 대해 OSV는 끝이 없는
+  범위를 내보내고, 경계는 항목의 `database_specific.last_known_affected_version_range`에 둡니다. 그 경계를
+  읽지 않아 범위가 이후의 모든 버전을 담았고, 사용자가 무엇으로 업그레이드해도 finding이 해소되지
+  않았습니다. 이제 `db build`는 그런 범위를 경계에서 닫고(수정이 아닌 `limit`으로), OSV가 나열한 버전
+  가운데 경계와 같거나 위인 것을 버립니다. 빌드 로그에는 개수를 담은 `github bounds` 줄이 생깁니다. 수정
+  버전, 마지막 영향 버전, 또는 레코드 자신의 limit 옆에 있는 경계는 아무것도 바꾸지 않으며, 256개 가운데
+  경계 하나는 읽지 않습니다(zencart/zencart의 `< 1.5.5e`로, Composer의 순서에서 버전이 아닙니다).
 
 - **Rocky Linux 8의 go-toolset에서 Go CVE 셋을 보고합니다. 모든 릴리스에 해당하며, 이 버전으로 빌드한
   데이터베이스가 필요합니다.** Rocky의 리브랜딩이 RLSA-2023:3083과 RLSA-2023:3319에서 모듈 제목

@@ -303,8 +303,9 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// exclusively, as OSV's evaluation reads it -- a version is inside only
 	// when it is below some limit ("*" is no bound). Parked at the end of
 	// the sort and never acted on, a limit of 2.0.0 had left 2.0.0 and 2.0.1
-	// affected. A limit is no fix, so it never becomes Evidence.Fixed.
-	below, err := beforeLimits(c, v, r.Events)
+	// affected. A limit is no fix, so it never becomes Evidence.Fixed; the
+	// sentence of a hit that nothing else closes names it (describe).
+	below, limit, err := beforeLimits(c, v, r.Events)
 	if err != nil {
 		return false, Evidence{}, err
 	}
@@ -468,7 +469,7 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	}
 
 	if inside {
-		ev.Reason = describe(v, ev)
+		ev.Reason = describe(v, ev, limit)
 		if named {
 			ev.Reason = fmt.Sprintf("%s is a version the advisory names as last affected", v)
 		}
@@ -867,7 +868,12 @@ func opensAt(c Comparer, v, bound string, strict bool) (bool, error) {
 	return cmp > 0, nil
 }
 
-func describe(v string, ev Evidence) string {
+// describe is the sentence of a hit. limit is the finite limit the version
+// was found below, "" when the range has none: it is named only where no fix
+// and no last affected version closes the window, because there it is the
+// one upper bound that was compared, and a reader told "no fixed version
+// recorded" beside a range that ends has been told half of it (D10).
+func describe(v string, ev Evidence, limit string) string {
 	lower := ev.Introduced
 	if lower == introducedSentinel {
 		lower = "any earlier version"
@@ -881,6 +887,8 @@ func describe(v string, ev Evidence) string {
 		return fmt.Sprintf("%s is %s %s and below the fix %s", v, at, lower, ev.Fixed)
 	case ev.LastAffected != "":
 		return fmt.Sprintf("%s is %s %s and at or below %s", v, at, lower, ev.LastAffected)
+	case limit != "":
+		return fmt.Sprintf("%s is %s %s and below %s, where the range the advisory states as affected ends, with no fixed version recorded", v, at, lower, limit)
 	default:
 		return fmt.Sprintf("%s is %s %s, with no fixed version recorded", v, at, lower)
 	}
@@ -890,30 +898,32 @@ func describe(v string, ev Evidence) string {
 // range carries no finite limit, or when v is below at least one of them
 // (OSV evaluation: limit events, "*" meaning unbounded). An unreadable limit
 // is the advisory's data at fault, as unreadablePackageVersion tells it.
-func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, error) {
+// The second result is the finite limit v was found below, "" when none was
+// compared.
+func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, string, error) {
 	var limits []string
 	for _, e := range events {
 		if e.Limit == "" {
 			continue
 		}
 		if e.Limit == "*" {
-			return true, nil
+			return true, "", nil
 		}
 		limits = append(limits, e.Limit)
 	}
 	if len(limits) == 0 {
-		return true, nil
+		return true, "", nil
 	}
 	for _, l := range limits {
 		cmp, err := c.Compare(v, l)
 		if err != nil {
-			return false, unreadablePackageVersion(c, v, "limit", l, err)
+			return false, "", unreadablePackageVersion(c, v, "limit", l, err)
 		}
 		if cmp < 0 {
-			return true, nil
+			return true, l, nil
 		}
 	}
-	return false, nil
+	return false, "", nil
 }
 
 // rangeComparer is the order a range is evaluated in: the ecosystem's own,
@@ -926,6 +936,13 @@ func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, error) {
 // verdict. Bitnami (whose SEMVER ranges carry a revision rule of their own)
 // and the distribution comparers keep their order.
 func rangeComparer(c Comparer, t advisory.RangeType) Comparer {
+	return RangeComparer(c, t)
+}
+
+// RangeComparer is rangeComparer for a caller outside this package: the OSV
+// provider checks a bound it is about to write in the order the scan will
+// read it in.
+func RangeComparer(c Comparer, t advisory.RangeType) Comparer {
 	if t != advisory.RangeSemver {
 		return c
 	}

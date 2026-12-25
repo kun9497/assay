@@ -274,6 +274,67 @@ Severity bands, for instance, are derived from stored CVSS vectors rather than b
 build time. This removes most future "we did not store the field we now need, rebuild the
 database" situations. Storage size is not a constraint at this scale.
 
+**Revised (2026-12-24), GitHub's bound on a range with no patched version is read, at
+ingestion.** GitHub states an advisory's affected versions as a range and a first patched
+version. Where the range has an upper bound and no patched version exists (`>= 3.0.0, <
+4.0.0`, patched: none), OSV has no event for the bound, since a `fixed` would name a fix nobody
+stated. The export is a range with `introduced` alone, and the bound is kept in the entry's
+`database_specific.last_known_affected_version_range`. Stored as exported, the range held
+every later version: nuxt 4.7.1, xlsx 0.20.3, Keycloak 26.7.3, Undertow 2.4.3.Final and Mautic
+7.2.0 were reported with no fix, each past the bound its record states, and no upgrade cleared
+them (review of 2026-12-24, fourth round). On 2026-12-23 the eight language archives held 256
+such entries (Maven 100, Go 99, npm 22, NuGet 13, Packagist 12, PyPI 6, crates.io 4, RubyGems
+none), every one a single range with one `introduced` and a bound written `< X`.
+
+The provider writes the bound as the range's `limit` event (`boundKnownAffected`). That is
+OSV's own exclusive end that is no fix, and the range walk already reads it, so a version
+below it is still reported with no fix and one at or above it is not held by that range. The
+sentence of such a finding names the bound.
+
+This derives at ingestion, which this decision otherwise forbids, for the reason D16 and D35
+give for doing so: no reader of the range (the match, the advised fix of D197, the Go release
+line) can then forget the entry's bound. One more thing is changed with it. OSV's `versions`
+list for such an entry is enumerated from the open range and runs past the bound (Undertow's
+names 2.4.3.Final under `< 2.4.0.Beta1`), and the list is consulted when no range holds a
+version, so a listed version at or above the bound is dropped; a listed version the comparer
+cannot place is kept. The entry is otherwise stored as published.
+
+Read only for the shape measured. A bound beside a `fixed` event (252 entries written `<`,
+11,598 written `<=`), a `last_affected` or a `limit` of the record's own changes nothing: the
+record closes its own window. Beside a `fixed` event, a version between the bound and the fix is
+still reported, with that fix. An open range whose entry states a bound is left open, and
+counted on the build log's `github bounds` line, when the bound is not `< X`, when X or the
+version the range opens at is no version in the order the range is read in, or when X is not
+above the version the range opens at. One of the 256 is of the second kind and stays open:
+zencart/zencart's `< 1.5.5e` (GHSA-c9r9-3h38-r7vj), which Composer's order does not read. The
+other 255 are closed. An entry of an ecosystem assay does not key is passed over.
+
+Two things follow that are not the bound itself. A version on a later line of the same record
+that has a fix is now told that fix, where the open range beside it had made the finding one
+with no fix: mautic/core 6.0.0 is "fixed in 6.0.9". And for a Go module the finding often
+stays: the Go vulnerability database's own record for the same vulnerability (GO-...) states
+no end, so a module past GitHub's bound is still reported by that record, with no fix, and
+without GitHub's rating, which belongs to the record that no longer holds the version. That
+is 51 pairs of advisory and module in 36 of the 48 Go advisories that are closed; 14 of the
+pairs have no NVD rating in the published database either and become unrated (D17). The two
+databases disagree there, and each record is judged on its own (D25).
+
+Checked by the branch's independent verification on two databases built from the eight
+archives of 2026-12-24, one by main's code and one by this change. 52,518 records on each
+side; 132 differ, in the 255 entries and in nothing else, each by one added `limit` and a
+shorter list (1,796 listed versions dropped, none wrongly by Maven's own comparer, Python's
+`packaging` and the verifier's NuGet and Composer orders). The review's SBOM of packages past
+their bounds goes from 15 findings to 1 (a PYSEC record of another shape), and its control,
+the same packages below their bounds, keeps all 82. An SBOM of every listed version of the
+256 entries and the versions around each bound, 6,106 components, goes from 81,492 findings
+to 79,720: none gained, and none lost inside a stated window. GitHub's own API was asked for
+57 of the advisories: every bound is the end of its `vulnerable_version_range`, and none
+names a patched version. Trivy 0.74.0 reports none of the 14 on the review's SBOM either.
+
+The verdict changes with the database: it needs one built by this version, and a scanner
+from v0.20.0 on reading that database already honours the limit (an older one does not read
+`limit`). The sentence that names the bound comes with this version's scanner.
+
 ### D14 — A scan never fetches vulnerability data
 
 `assay db update` is the only command that fetches advisories. A missing or
