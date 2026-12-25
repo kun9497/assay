@@ -7,6 +7,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/source"
 )
 
 // Target is what the scan scanned, as far as a statement's scope can see it
@@ -80,23 +81,44 @@ type imageRef struct {
 	// alsoDigest is a second digest the same product named through its other
 	// identifier (combineImageRefs): the target must hold both.
 	alsoDigest string
+	// hashDigest is the sha-256 the product's hashes state (imageWithHashes).
+	// It has a field of its own because a product can name three digests, one
+	// in each identifier and one in its hashes, and the target must hold every
+	// one of them: kept in alsoDigest, the hash was replaced by the @id's
+	// digest, and a statement whose hash named another build waived this one
+	// (the branch's verification, 2026-12-25).
+	hashDigest string
 	// alsoTag is the same for two different tags where neither identifier
 	// carries a digest. A target is typed with one tag, so none holds both.
 	alsoTag string
 	// platform is what the product's arch, os and platform qualifiers say
 	// about the image's platform; the zero value says nothing.
 	platform platformScope
+	// never is set for a product that names its image in a way the scan
+	// cannot hold a target to: an identifier that is image-shaped and does
+	// not parse, or hashes with no sha-256. It matches no target, whatever
+	// else the product says (D124: when in doubt, skipped, never applied).
+	// A field, because "names nothing" was once the zero value, and the next
+	// identifier folded in gave the product a digest again.
+	never bool
 }
 
 func (r imageRef) matches(t Target) bool {
-	if !t.Image {
+	if !t.Image || r.never {
 		return false
 	}
 	if !r.platform.matches(t.Platform) {
 		return false
 	}
-	if r.digest != "" {
-		return holdsDigest(t, r.digest) && (r.alsoDigest == "" || holdsDigest(t, r.alsoDigest))
+	if r.digest != "" || r.hashDigest != "" {
+		// A digest is the image's content: every one the product named must
+		// be the target's, and a name beside them adds nothing.
+		for _, d := range []string{r.digest, r.alsoDigest, r.hashDigest} {
+			if d != "" && !holdsDigest(t, d) {
+				return false
+			}
+		}
+		return true
 	}
 	if r.repository == "" || t.Repository == "" || r.repository != t.Repository {
 		return false
@@ -146,9 +168,34 @@ func (p platformScope) matches(scanned string) bool {
 		return false
 	}
 	got := parsePlatformScope(scanned)
-	return (p.os == "" || p.os == got.os) &&
-		(p.arch == "" || p.arch == got.arch) &&
-		(p.variant == "" || p.variant == got.variant)
+	if p.os != "" && p.os != got.os || p.arch != "" && p.arch != got.arch {
+		return false
+	}
+	if p.variant == "" {
+		return true
+	}
+	// A variant named with no architecture is of the scanned one.
+	arch := p.arch
+	if arch == "" {
+		arch = got.arch
+	}
+	return canonVariant(arch, p.variant) == got.variant
+}
+
+// canonVariant spells a variant of arch the way the scan records one, by the
+// scan's own reading of --platform (source.ParsePlatform, D119), so that the
+// two cannot drift: arm's "7" is "v7", and the variant an architecture has
+// when none is written (arm64's v8, amd64's v1) is none. Compared as written,
+// "arch=arm&variant=7" was no arm/v7 image, and "variant=v8" beside an @id
+// that named arm64 was no arm64 image (the branch's verification,
+// 2026-12-25). A variant that reading refuses is returned as written, and
+// then equals nothing recorded.
+func canonVariant(arch, variant string) string {
+	p, err := source.ParsePlatform("linux/" + arch + "/" + variant)
+	if err != nil {
+		return variant
+	}
+	return p.Variant
 }
 
 // with folds a second statement about the same image into p: a field both
@@ -170,10 +217,15 @@ func (p platformScope) with(q platformScope) platformScope {
 	return p
 }
 
-// platformFromQualifiers reads an image purl's arch, os and platform
+// platformFromQualifiers reads an image purl's arch, os, variant and platform
 // qualifiers. platform is "os/arch[/variant]", the way docker and the OCI
 // index spell it; arch is the purl-spec qualifier, which producers write in
 // either the OCI spelling (amd64, arm64) or the kernel's (x86_64, aarch64).
+//
+// variant is no purl-spec qualifier and is written all the same, beside arch,
+// by producers that follow the OCI platform's three fields. Unread, it left
+// "pkg:oci/app@<index digest>?arch=arm&variant=v7" naming every arm image of
+// the index, and the statement waived the arm/v6 one (review of 2026-12-24).
 func platformFromQualifiers(q map[string]string) platformScope {
 	var p platformScope
 	if v := q["platform"]; v != "" {
@@ -185,6 +237,12 @@ func platformFromQualifiers(q map[string]string) platformScope {
 	if v := q["arch"]; v != "" {
 		arch, variant := normalizeArch(v)
 		p = p.with(platformScope{arch: arch, variant: variant})
+	}
+	if v := q["variant"]; v != "" {
+		// Kept as written: what it means depends on the architecture, which
+		// may be named by the product's other identifier or not at all
+		// (matches, canonVariant).
+		p = p.with(platformScope{variant: strings.ToLower(v)})
 	}
 	return p
 }
@@ -269,7 +327,9 @@ func combineImageRefs(fromPURL, fromID imageRef) imageRef {
 		// (verified 2026-12-23) -- but the value would say something it does
 		// not mean.
 	case out.digest == "":
-		out = fromID
+		// Field by field: what else the purl's side holds (never,
+		// hashDigest) is not the @id's to take away.
+		out.repository, out.tag, out.digest = fromID.repository, fromID.tag, fromID.digest
 	case !strings.EqualFold(out.digest, fromID.digest):
 		// Each side read one identifier, so neither carries an alsoDigest
 		// of its own yet.

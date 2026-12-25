@@ -30,6 +30,23 @@ All notable changes to this project are documented here. The format follows
   A pipeline that gates on `--fail-on` can start or stop failing on these packages. The JSON
   schema does not change.
 
+- **A waiver that names a distributor's notice no longer suppresses CVE findings that only
+  relate to it, and a VEX statement is held to an image it names in three more ways. Findings
+  can reappear with no flag changed.** Each is described under Fixed (D172 and D121 revised).
+  - An ignore rule or a VEX statement naming a distributor's notice suppressed every finding
+    whose record lists that notice in `related`, on any package. In the published data those
+    are USNs on Ubuntu's records. It now suppresses only a finding whose own record is that
+    notice or names it as its own. A rule or statement that would have waived a finding that
+    is still reported, and that waives nothing else, says so on stderr. Name the CVE to waive
+    its finding.
+  - A VEX statement about a package whose `@id` is an image, one that states `variant`, and
+    one whose image product carries `hashes`, now apply to that image alone. Beside a package
+    purl, an `@id` is read as an image when it is an image purl, is written with a transport,
+    or is pinned by `@sha256:`. A name with a tag is still not read as one there, and
+    `name@sha256:<hex>` is, whatever its author meant by it.
+
+  A pipeline that passed because of such a waiver reports the finding again.
+
 - **A CVE Debian has not judged is reported as `undetermined` and no longer trips
   `--fail-on <band>` (D188). JSON `schemaVersion` 34, breaking for a consumer that switches
   on the four `fixState` words.** Debian's tracker marks a package and CVE `undetermined` when
@@ -308,6 +325,34 @@ All notable changes to this project are documented here. The format follows
   last_affected 3.0.0, last_affected 3.1.0. A version such an event names is now affected, as
   osv.dev answers; a version between two of them is not. 36 versions in 16 PyPI records were
   judged wrongly, none of them a release PyPI serves today (D30 revised).
+
+- **A waiver for one notice does not waive another package's CVE (D172 revised). Affects
+  v0.2.0 and later (VEX statements from v0.3.0).** Canonical's record for a CVE lists in
+  `related` every USN that mentioned
+  it, for any package and release, and a waiver could name any of them: a rule for the rsync
+  notice USN-5573-1 suppressed zlib's critical UBUNTU-CVE-2022-37434. A notice a finding only
+  relates to is no longer a name an ignore rule or a VEX statement can use for it. The notice
+  is still shown among the finding's identifiers.
+
+- **A VEX statement is held to the image it names in three more spellings (D121 revised).
+  Affects v0.10.0 and later.** Each of the three applied the statement more widely than it
+  was written.
+  - A package product whose `@id` is an image reference pinned by `@sha256:`, an image purl
+    or a transport reference: the statement applied to every image that held the package.
+    An `@id` written as a URL (`https://...@sha256:<hex>`) is still not read so, and beside
+    it the package is waived in every image, as before.
+  - An image purl with `variant`: `?arch=arm&variant=v7` waived the arm/v6 image of the same
+    index. The variant is compared as the scan records a platform, so `variant=7` is `v7`
+    (two statements of it in one product must be spelled alike), and `platform=linux/arm/7`,
+    which matched no image, now names arm/v7.
+  - An image product with `hashes`: a tag beside the SHA-256 of another build waived whatever
+    the tag held. Since v0.20.0 a digest beside its matching hash also kept the product's
+    subcomponents from applying at all, which is fixed with it. The SHA-256 is one more
+    digest the scanned image must hold, beside the purl's and the `@id`'s, and like any
+    digest it names the image under whatever name it is scanned: a tag with the SHA-256 of
+    another build now applies to that build. Hashes that state
+    something and hold no SHA-256 of 64 hex digits, or two SHA-256 values that differ, put
+    the product in no target, with a warning.
 
 - **An image with two rpm databases is read from the one that holds packages. Affects every
   release.** Docker Hub's current `oraclelinux:9` ships an empty `rpmdb.sqlite` at

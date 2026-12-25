@@ -327,6 +327,12 @@ func parseVersion(raw json.RawMessage) (int, bool) {
 // algorithm lowercased with its dashes and underscores removed ("sha-256"
 // is "sha256"), value lowercased and trimmed. Entries with an empty value
 // are dropped; nil when none is left.
+//
+// Two spellings of one algorithm with different values ("sha-256" and
+// "sha256") become contradictoryHash, which equals no digest. One of the two
+// used to win by the order the map happened to be walked in, and one
+// document gave two verdicts over repeated scans (the branch's verification,
+// 2026-12-25).
 func normHashes(in map[string]string) map[string]string {
 	var out map[string]string
 	for k, v := range in {
@@ -338,7 +344,14 @@ func normHashes(in map[string]string) map[string]string {
 		if out == nil {
 			out = map[string]string{}
 		}
+		if prev, seen := out[algo]; seen && prev != v {
+			v = contradictoryHash
+		}
 		out[algo] = v
 	}
 	return out
 }
+
+// contradictoryHash stands for an algorithm a product gave two values for.
+// No digest is spelled so.
+const contradictoryHash = "(two values)"
