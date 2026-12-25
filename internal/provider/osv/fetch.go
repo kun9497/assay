@@ -326,7 +326,17 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		return emit(a)
 	}
 
-	for _, eco := range p.ecosystems {
+	// Held only until Rocky's archive is converted: nothing after it asks.
+	// That, and asking which archive is being read before each call below,
+	// saves memory and work and changes no result: observe keeps nothing of a
+	// record that names no AlmaLinux package, repair touches no bound but
+	// Rocky's.
+	var rocky *rockyEpochs
+	if slices.Contains(p.ecosystems, rockyFamily) {
+		rocky = &rockyEpochs{}
+	}
+
+	for _, eco := range almaBeforeRocky(p.ecosystems) {
 		u := fmt.Sprintf("%s/%s/all.zip", p.baseURL, url.PathEscape(eco))
 		// D190: what the Alpine archive holds is noted as it is read, so
 		// secdb can add only what it lacks.
@@ -338,9 +348,13 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 				fmt.Fprintln(p.progress, alpineSecDBDisabledDisclosure)
 			}
 		}
-		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker, debian, alpine)
+		n, asOf, covered, err := p.fetchOne(ctx, u, eco, emitNewest, &st, tracker, debian, alpine, rocky)
 		if err != nil {
 			return store.Provenance{}, fmt.Errorf("fetch %s: %w", eco, err)
+		}
+		if eco == rockyFamily {
+			fmt.Fprintln(p.progress, "osv: "+rocky.String())
+			rocky = nil
 		}
 		if alpine != nil && n > 0 {
 			s, err := p.supplementAlpine(ctx, alpine, covered, emitNewest, &st)
@@ -485,7 +499,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 // keys this archive actually covered. The third is not the same as `ecosystem`:
 // the Alpine archive is fetched as "Alpine" and covers Alpine:v3.2 through
 // Alpine:v3.24 (D20).
-func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker, debian *debianTracker, alpine *alpineCoverage) (int, time.Time, map[string]struct{}, error) {
+func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(advisory.Advisory) error, st *stats, tracker *ubuntuTracker, debian *debianTracker, alpine *alpineCoverage, rocky *rockyEpochs) (int, time.Time, map[string]struct{}, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return 0, time.Time{}, nil, err
@@ -548,6 +562,11 @@ func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(
 			return kept, asOf, covered, fmt.Errorf("read %s: %w", f.Name, err)
 		}
 		alpine.observe(data)
+		if rocky != nil && ecosystem == almaFamily {
+			if err := rocky.observe(data); err != nil {
+				return kept, asOf, covered, fmt.Errorf("read %s: %w", f.Name, err)
+			}
+		}
 		a, ok, err := convert(data, ecosystem, st, tracker)
 		if err != nil {
 			return kept, asOf, covered, fmt.Errorf("convert %s: %w", f.Name, err)
@@ -558,6 +577,9 @@ func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(
 		// D188, on the converted record and before it is emitted: nil for
 		// every build that is not fetching Debian with the tracker on.
 		stampDebianUndetermined(&a, debian, st)
+		if rocky != nil && ecosystem == rockyFamily {
+			rocky.repair(&a)
+		}
 		if err := emit(a); err != nil {
 			return kept, asOf, covered, err
 		}

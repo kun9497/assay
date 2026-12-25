@@ -777,7 +777,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       탐색; 합성 Spring Boot jar 안에서 log4shell을 끝에서 끝까지 찾아냄; 파일명 추측은
       거부
 - [x] Rocky Linux를 OSV에서 (D71) — Rocky Linux:8/9/10로 키를 잡고, 네이티브 CVSS 84%,
-      module 빌드는 버려서 셈; RPM계 다섯 결정을 기록
+      module 빌드는 버려서 셈; RPM계 다섯 결정을 기록; OSV.dev 사본에서 두 자리 epoch의 한
+      자리를 잃은 수정은 AlmaLinux가 밝히는 epoch를 받음(2026-12-24 개정)
 - [x] AlmaLinux를 OSV에서 (D72) — AlmaLinux:8/9/10으로 키를 잡고, CVSS는 어디에도 0%라서
       요약문의 심각도 단어("Important: openssh security update")를 무손실로 저장하고
       밴드화합니다; CVE는 오직 `related`에만 있어 배포판이 직접 쓴 레코드로 범위를 좁혀
@@ -791,7 +792,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       ksplice/FIPS 계보는 D79부터 필터링됨
 - [x] Fedora 현재 릴리스를 Bodhi에서 (D75) — 산문에서 뽑아내지 못한 CVE는 세어서 표시(상한
       81.7%), EOL 동결을 공개, unspecified 심각도는 Unknown으로 남음; 빌드 가능한 RPM 계열이
-      닫힘
+      닫힘; Bodhi가 epoch 0을 주는 수정은 그 패키지의 다른 업데이트가 밝히는 epoch를
+      받음(2026-12-24 개정)
 - [x] ndb rpmdb 백엔드(D76) — openSUSE와 SLES 자신만의 패키지 데이터베이스 컨테이너 포맷으로,
       BerkeleyDB와 SQLite(D44)에 이은 세 번째; 카탈로징만 하며 SUSE advisory 피드는 아직 없음,
       실제 SLES/BCI 이미지로 검증(패키지 138개, skip 0건)
@@ -1302,7 +1304,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       측정하고 셈; 첫 차등이 완벽한 동등성(22/22, 7/7)
 - [x] Arch Linux (D97) — 릴리스 없는 `Arch:rolling` 키, `%BASE%`를 D8의 source로
       쓰는 새 pacman cataloger, 그리고 rpm에 절대 alias되지 못하도록 테스트가
-      막는 `Pacman{}` comparer(측정된 tensorflow `2.4.0rc4` 미탐)
+      막는 `Pacman{}` comparer(측정된 tensorflow `2.4.0rc4` 미탐); epoch 없는 tracker
+      수정은 앞선 그룹이 밝히는 epoch를 받음(2026-12-24 개정)
 - [x] Hummingbird (D98) — Red Hat의 강화 라인이고, assay가 이미 받아오는 CSAF
       피드에서 추출함: CPE 범위, purl로 읽음(stream label이 갈라짐), 맨 rolling
       키; 첫날 차등이 grype 전용 튜플 전부를 grype 자신의 낡은 스냅샷으로 추적함.

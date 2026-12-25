@@ -820,7 +820,9 @@ exited 0 while 24 findings went unmentioned.
       depth 3; log4shell found inside a synthetic Spring Boot jar end to end; filename
       guessing refused
 - [x] Rocky Linux from OSV (D71) — keys Rocky Linux:8/9/10, 84% native CVSS, module builds
-      dropped-and-counted; the five RPM-family decisions recorded
+      dropped-and-counted; the five RPM-family decisions recorded; a fix whose two-digit
+      epoch lost a digit in OSV.dev's copy takes the one AlmaLinux states (revised
+      2026-12-24)
 - [x] AlmaLinux from OSV (D72) — keys AlmaLinux:8/9/10; 0% CVSS anywhere, so the summary's
       severity word ("Important: openssh security update") is stored losslessly and banded;
       the CVE lives only in `related`, read scoped to distro-authored records; ALBA/ALEA
@@ -833,7 +835,8 @@ exited 0 while 24 findings went unmentioned.
       join; ksplice/FIPS lineages filtered since D79
 - [x] Fedora current releases from Bodhi (D75) — prose-CVE misses counted (81.7%
       ceiling), EOL freeze disclosed, unspecified severity stays Unknown; the buildable
-      RPM family closes
+      RPM family closes; a fix Bodhi gives epoch 0 takes the epoch the package's other
+      updates state (revised 2026-12-24)
 - [x] ndb rpmdb backend (D76) — openSUSE's and SLES's own package-database container
       format, the third alongside BerkeleyDB and SQLite (D44); cataloging only, no SUSE
       advisory feed yet, verified against a real SLES/BCI image (138 packages, 0 skipped)
@@ -1381,7 +1384,8 @@ exited 0 while 24 findings went unmentioned.
       policies measured and counted; first differential at perfect parity (22/22, 7/7)
 - [x] Arch Linux (D97) — a release-less `Arch:rolling` key, a new pacman cataloger with
       `%BASE%` as the D8 source, and a `Pacman{}` comparer that a test forbids from ever
-      being aliased onto rpm (the tensorflow `2.4.0rc4` false negative, measured)
+      being aliased onto rpm (the tensorflow `2.4.0rc4` false negative, measured); a tracker
+      fix without its epoch takes the one an earlier group states (revised 2026-12-24)
 - [x] Hummingbird (D98) — Red Hat's hardened line, extracted from the CSAF feed assay
       already fetches: CPE-scoped, purl-read (stream labels fan out), bare rolling key;
       day-one differential traced every grype-only tuple to grype's own stale snapshot.

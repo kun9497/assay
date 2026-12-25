@@ -141,6 +141,13 @@
   - 중앙 디렉터리와 항목이 서로 어긋나는 아카이브(이름, 크기, 체크섬, 또는 디렉터리의 위치)는 `unread[]`에
     오르며, 추측으로 읽지 않습니다.
   - 아카이브는 레이어 스트림에서 읽고 붙들지 않으므로, 그 크기는 스캔의 한도에 물리지 않습니다.
+- **epoch를 잃었던 Rocky Linux, Fedora, Arch의 수정을 epoch와 함께 읽습니다(D71, D75, D97 개정). 바뀐
+  플래그 없이 finding이 나타나며, 이 버전으로 빌드한 데이터베이스가 필요합니다.** 수정보다 아래인 Rocky
+  Linux의 `bind`나 `dhcp`는 아무것도 보고하지 않았습니다. 빌드의 epoch는 32나 12인데 수정이 epoch 2로
+  저장되었기 때문입니다. `qemu-kvm`, `libpcap`, `tcpdump`, `aspell`도, Fedora 45 업데이트 여덟 개(nginx,
+  gimp, ImageMagick, OpenImageIO, kstars)도, Arch 수정 다섯 개(go, rust, lib32-openssl)도 같았습니다. 그런
+  패키지에서 통과하던 파이프라인이 실패할 수 있습니다.
+
 - **Red Hat과 SUSE 자신의 심각도 단어가 이제 등급에 반영됩니다(D189). finding의 등급이 오를 수 있고,
   등급이 없던 SUSE finding이 등급에 이를 수 있으며, 바뀐 플래그는 없습니다.** Red Hat의 단어(Critical,
   Important, Moderate, Low)는 문서에 CVSS 벡터도 있는 곳에서 버려졌고, SUSE의 단어는 읽은 적이
@@ -356,6 +363,23 @@
   비교합니다. finding은 어느 템플릿이 어느 소스를 대신했는지 말합니다. 서명된 다른 부트 패키지는 다루지
   않습니다. Debian의 서명된 grub, shim, fwupd, systemd-boot 패키지는 여전히 레코드가 없는 이름으로
   조회합니다(D8 개정).
+
+- **epoch가 두 자리인 Rocky Linux 패키지를 판정합니다(D71 개정). 모든 릴리스에 해당하며, 이 버전으로
+  빌드한 데이터베이스가 필요합니다.** OSV.dev가 가진 Rocky errata 사본은 두 자리 epoch마다 첫 자리를
+  잃었습니다. 그래서 수정이 설치된 모든 빌드보다 아래로 정렬되었고, errata 109개의 수정 533개가 한 번도
+  보고되지 않았습니다. `db build`는 그런 수정에 AlmaLinux가 같은 패키지에 대해 밝히는 epoch를 주고, 빌드
+  로그의 `rocky epochs` 줄이 고친 것과 확인할 수 없었던 것을 셉니다. 533개 모두 Rocky 자신의 Apollo
+  서비스와 일치합니다.
+
+- **Fedora 수정 여덟 개를 epoch와 함께 저장합니다(D75 개정). 모든 릴리스에 해당하며, 이 버전으로 빌드한
+  데이터베이스가 필요합니다.** Bodhi는 epoch가 있는 일부 빌드에 epoch 0으로 답합니다. 이제 epoch 0인 수정은
+  그 패키지의 다른 업데이트가 밝히는 epoch를 받습니다. 수정 열아홉 개는 여전히 자기 epoch가 없고(Rails gem들,
+  rubygem-rack, rubygem-sinatra, s390utils, vlc 빌드 하나), 그 업데이트들은 여전히 보고되지 않습니다.
+
+- **Arch Linux 수정 다섯 개를 epoch와 함께 저장합니다(D97 개정). 모든 릴리스에 해당하며, 이 버전으로 빌드한
+  데이터베이스가 필요합니다.** 수정에서 epoch를 빠뜨린 tracker 그룹은 그 패키지의 앞선 그룹이 밝히는 epoch를
+  받습니다. 그룹 셋의 go, 그리고 rust와 lib32-openssl입니다. samba의 AVG-2892와 gnome-keyring의 AVG-932는
+  여전히 자기 epoch가 없습니다.
 
 - **패치된 Rocky Linux 커널을 클라우드 커널 advisory로 보고하지 않습니다. 모든 릴리스에 해당합니다.**
   Rocky의 RXSA 레코드는 자기 수정을 SIG/Cloud 재빌드(`...el8_10.cloud.0.1`)로 적습니다. rpm은 이것을 같은

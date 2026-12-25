@@ -3429,6 +3429,41 @@ One thing stays as it was. An RXSA record and its RLSA twin are two findings on 
 kernel below both, because their CVEs are in `upstream` and upstream is not identity (D171
 revised), and the RXSA one still names the cloud build as its fix.
 
+**Revised (2026-12-24), a Rocky fix whose epoch lost a digit takes the epoch AlmaLinux
+states.** OSV.dev's copy of Rocky's errata has lost the first digit of every two-digit epoch:
+bind's 32 is 2, dhcp's 12 is 2, qemu-kvm's 15, 17 and 18 are 5, 7 and 8, libpcap's and
+tcpdump's 14 is 4. Rocky's own Apollo service states them whole. An installed
+`32:9.16.23-...` sorts above a fix written `2:9.16.23-...`, so every such package was clean of
+every such erratum, with nothing counted but for the 23 modular entries named below: the
+review's Rocky 9 documents for bind and for dhcp reported no finding at all (review of
+2026-12-24, fourth round). On 2026-12-24 that was 533 of
+53,908 stored bounds, in 109 records.
+
+The provider repairs the bound from data the build already fetches. AlmaLinux rebuilds the
+same sources at the same epochs, so a Rocky bound with a one-digit epoch d takes AlmaLinux's
+when AlmaLinux states exactly one two-digit epoch ending in d for the package, and never d
+itself (`rockyEpochs`). The package is looked for in three places, in this order: under its
+own name on the same major; among AlmaLinux packages named `<name>-*` at the same upstream
+version, in a record whose title names `<name>` (Rocky names the source `dhcp` where AlmaLinux
+names only its binaries); and among the packages of the same build in the same Rocky record,
+which is how debuginfo packages follow. The AlmaLinux archive is read before Rocky's, whatever
+order the two are listed in. Anything else is left as published.
+
+Checked against Apollo by the branch's independent verification: all 533 repaired bounds carry
+the epoch Apollo states (325 found by name, 4 by family, 204 by the same build), and no bound
+left alone that Apollo lists is wrong. About 240 bounds have no build in Apollo to compare
+with. The build log's `rocky epochs` line counts the bounds repaired and those left as
+published: at the epoch AlmaLinux states, at another, and not named by AlmaLinux. A build
+without the AlmaLinux archive says that no bound could be checked. When OSV.dev repairs its
+copy the bounds arrive whole and the rule does nothing.
+
+The verdict changes with the database. With one built by this change the review's bind
+document goes from 0 findings to 34 and its dhcp document from 0 to 25, by the same binary.
+Not reached: 23 of the 533 are el8 modular qemu-kvm entries whose record names no module
+stream, and those are skipped with a count as before (D82), so qemu-kvm gains findings on el9
+and el10 alone. A lost digit on a package AlmaLinux names in none of the three ways would
+stay; none is known.
+
 ---
 
 ### D72 — AlmaLinux, spending the two D71 decisions it could not ship without
@@ -3596,6 +3631,30 @@ empty or reshaped page ended the release early with the release declared covered
 from security=true bugs[] titles. Each release key is dated by its own updates (KeyAsOf). An update
 whose release.name or release.version contradicts the queried release fails the release. Bodhi's
 total is compared against distinct update aliases, not rows.
+
+**Revised (2026-12-24), a fix Bodhi gives epoch 0 takes the epoch the package's other
+updates state.** For some builds of side-tag updates Bodhi answers an explicit epoch 0 where
+the build has one: `nginx-1.30.4-1.fc45` is `2:1.30.4-1.fc45` in Koji. Stored without it, the
+fix sorts below every installed nginx and the update was never reported (review of
+2026-12-24, fourth round). Inside that one update a wrong 0 cannot be told from a true one. Of
+7,990 stored fixes on 2026-12-24, 27 were wrong by Koji.
+
+A fix at epoch 0 now takes the highest epoch another stored update states for the same source
+package, when that build reached stable no later, in the same or an older release (an epoch
+never goes down), or when it has the same version-release once the `.fcNN` tag is taken off
+(`restoreEpochs`). A lower version alone is not evidence, because lowering a version is the
+usual reason a package gains an epoch. An undated update is evidence only by the same
+version-release, and an epoch this rule restored is no evidence at all. The provider holds its
+records until every release is read, and emits them then.
+
+Eight fixes are restored, each to the epoch Koji states (gimp, two of ImageMagick, two of
+OpenImageIO, two of nginx and kstars, all fc45), and no right fix is changed. Nineteen stay
+wrong: the five Rails gems in F43 to F45, rubygem-rack and rubygem-sinatra in F43, s390utils
+in F43 and one vlc build in F45. No update in the feed states an epoch that settles them. The
+build log counts the fixes restored and those left at 0 although another update states an
+epoch (3, one of them rightly at 0); the other 17 wrong ones cannot be told from a package
+that has no epoch and are in no counter. Koji's `getBuild` answers every one of them, and
+reading it would be a new build-time source, which is not taken here.
 
 ---
 
@@ -4807,6 +4866,27 @@ syft's `pkg:alpm` purls (upstream = BASE, unconditional) route through the same 
 qualifier machinery as apk/deb/rpm. Differential seeded at agree 9 of assay's 11 tuples
 against grype's own arch namespace (20 targets now); the archlinux tag is digest-pinned but
 the tracker is rolling, so maxFindings carries 4× headroom where other targets carry 2×.
+
+**Revised (2026-12-24), a tracker fix without its epoch takes the one an earlier group
+states.** Some AVG groups leave the epoch out of `fixed`: AVG-2896 gives go's fix as `1.24.4-1`
+where the build is `2:1.24.4-1`, so go `2:1.24.3-1` sorted above it and was clean (review of
+2026-12-24, fourth round). Of 2,213 stored fixes on 2026-12-24, 2,123 carry no epoch; by the
+package archive seven of those are wrong and twelve cannot be decided.
+
+A fix that states no epoch now takes the highest epoch stated in the `affected` field of a
+lower-numbered group on the same package, when that affected version is at or below the fix
+in pacman's order (`packageEpochs.restore`). Group numbers follow the order the groups were
+opened in. The `fixed` field of another group is not evidence: it is filled in long after a
+group is opened, and for avahi it states an epoch two years after the build of the group in
+question, which had none.
+
+Five fixes are restored: go in AVG-606, AVG-1215 and AVG-2896, rust in AVG-2263 and
+lib32-openssl in AVG-1142. Four of the five builds are in the archive at exactly that epoch;
+the fifth, go 1.9.4, is not archived, and every archived go build has epoch 2. Every other
+stored fix is as the tracker publishes it. Still wrong: samba's AVG-2892 (`4.22.2-1`, really
+`2:`), whose sixteen groups state no epoch anywhere, and gnome-keyring's AVG-932. The build
+log counts the fixes restored and those left without an epoch although some group states one
+for the package (four: libvirt twice, libytnef and avahi); samba is in neither count.
 
 ---
 
