@@ -1213,7 +1213,8 @@ exited 0 while 24 findings went unmentioned.
       affected; a jammy row no longer carries or is rated by another release's CVEs, and folds
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
-      honoured as written (it would drop 100,161 pairs)
+      honoured as written (it would drop 100,161 pairs); a record that states a fix and has
+      no counterpart for the other architecture is read for both (revised 2026-12-24)
 - [x] A package is not judged under a distribution that uses another package format (D198) —
       a deb under an Alpine declaration had been keyed to Alpine and counted evaluated; it is
       reported not evaluated, and the strict gates exit 2
