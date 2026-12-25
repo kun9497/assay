@@ -224,7 +224,21 @@ name is no known distribution and that carries no `syft:distro:id` declares noth
 a version (cdxgen's `os-image` kernel component had switched every package's `distro`
 qualifier off), `distro=redhat-N` is read as RHEL, an epoch written in both a purl's version
 and its qualifier is one epoch, and cdxgen's `cdx:deb:source` / `cdx:rpm:sourceRpm` properties
-give the source; cdxgen up to 13.4.0 is not read. Findings
+give the source; cdxgen up to 13.4.0 is not read. Since the fourth review
+(2026-12-24): a waiver naming a notice a finding only relates to does not waive it, and a VEX
+statement is held to its image through an `@id` beside a package purl, through `variant` and
+through `hashes` (D172 and D121 revised, `Finding.RelatedNotice`); Bitnami's Java components
+compare with every trailing number taken off, and Java 8 is read in both numberings (D99
+revised); GitHub's bound on a range with no patched version is stored as a `limit` (D13
+revised, `boundKnownAffected`); a Chainguard or Wolfi record written for one architecture
+alone is read for the other when it states an end (D184 revised); `DOCKER_AUTH_CONFIG` is the
+second link of the credential chain and a scan quotes no credential it resolved (D118 revised,
+schema 43); the image scan reads the plain `pom.properties` of an unpacked Java application
+(D193 revised, schema 44); and `db build` repairs Rocky, Fedora and Arch fixes that lost their
+epoch (D71, D75 and D97 revised), opens an Oracle KVM-stack fix and a Photon multi-fix key at
+their own build line (D144 and D96 revised), and gives the mainline Ubuntu key an entry for a
+CVE Canonical records only for Ubuntu Pro (D53 revised). What each of these leaves is under
+Known hazards in `docs/deferred-decisions.md`. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

@@ -290,7 +290,8 @@ code and the report's sha256, even when the scan ends in exit 2 before any repor
   have accepted (mandatory reason, optional expiry), and `--vex` applies a producer's
   OpenVEX document the same way — including to an image's OS packages, and a statement that
   names an image applies only to that image. Suppressed findings never trip the gate but are counted
-  and shown in every output format, each labelled with where its waiver came from. In SARIF a
+  (SARIF's run summary leaves the count out) and shown in every output format, each labelled
+  with where its waiver came from. In SARIF a
   waived finding stays a result, at its severity's level, with a `suppressions` entry
   (`kind: external`) carrying the reason; whether GitHub code scanning then closes the alert
   is GitHub's decision, not assay's, and is not guaranteed. Usage in

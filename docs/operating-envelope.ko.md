@@ -13,7 +13,7 @@ externally supplied targets" 항목이 같은 경계의 설계 측 기록이고,
 읽기입니다.
 
 짧게 말하면: assay는 **무엇을 읽는가**(파일당 바이트, 스캔당 바이트, 링크 홉 수, config 크기)를
-한정하고, 요청받으면 **이미지 스캔이 얼마나 오래 걸려도 되는가**를 한정합니다. **어디에
+한정하고, 요청받으면 **이미지 스캔이 레이어를 가져오고 읽는 데 얼마나 오래 써도 되는가**를 한정합니다. **어디에
 연결하는가**, **어떤 자격 증명을 찾아 쓰는가**, **프로세스가 메모리와 CPU를 얼마나 쓰는가**,
 **강제 종료되면 무슨 일이 일어나는가**는 한정하지 않습니다. 이 넷은 배포 측의 몫입니다.
 
@@ -42,7 +42,7 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 | 링크 홉 | 원하는 경로당 **40** 링크(`maxSymlinks`, `internal/source/walk.go`) — Linux의 `MAXSYMLINKS`; 순환은 첫 반복에서 끝남 | 이미지 안에서 `/etc/os-release`와 패키지 데이터베이스를 찾아가며 만나는 심볼릭 링크와 하드링크 | 그 자체로 exit 2는 아님: 그 경로를 stderr 에 `not read: <path> (still a link after 40 symbolic links ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고하고 `--fail-on-incomplete`(두 범위 모두)를 트립함. 잃은 경로가 패키지 데이터베이스였으면 OS 패키지도 읽지 못한 것으로 나열되고(`unread[]`의 `(OS package database)`), 이미지에서 다른 것을 하나도 읽지 못했을 때만 그 자체로 exit 2가 됨(D183) | D109, D130, D183, 2026-10-22 감사 |
 | 중첩 jar | **3** 단계 (`maxNestedDepth`, `internal/cataloger/jar/jar.go`) | jar 나 war 안의 아카이브 | 세 번째 단계를 넘는 아카이브는 집계되는 skip 이지 조용한 절단이 아님 | D70 |
 | 디렉터리 깊이 | 루트 아래 **6** 단계 (`maxDepth`, `internal/cataloger/dirscan/walk.go`) | `dir:` 타깃 | 더 깊은 디렉터리는 읽지 않음. 한도 아래에서 발견된 lockfile 은 stderr 에 `not read: <path> (past the directory walk's depth limit ...)`로, JSON `unread[]`와 SARIF `assay/not-read`로 보고되고 `--fail-on-incomplete`(두 범위 모두)를 트립함. lockfile 이 없는 더 깊은 트리는 아무 말도 하지 않음. 한도 아래를 살피는 것은 이름만 읽으며 그 자체도 32 단계와 100,000 항목으로 한정됨 | D26, QA 2026-12-07 |
-| 시간 | **`--timeout <duration>`**, 기본은 꺼짐 | 레지스트리 fetch(`internal/source/image.go`의 `remote.WithContext`), 로컬 OCI 메타데이터 읽기(`internal/source/layoutmetadata.go`)와 레이어 walk — tar 엔트리마다 그 전에, 그리고 digest drain 의 32 KiB 청크 사이마다 컨텍스트를 확인(`readLayer`, `internal/source/layerdigest.go`의 `drainLayer`) | exit 2: `error: scan did not finish within <duration> (--timeout): <walk 가 있던 곳>` | D112 |
+| 시간 | **`--timeout <duration>`**, 기본은 꺼짐 | 레지스트리 fetch(`internal/source/image.go`의 `remote.WithContext`. 다만 이를 위해 실행되는 docker credential helper는 제외), 로컬 OCI 메타데이터 읽기(`internal/source/layoutmetadata.go`)와 레이어 walk — tar 엔트리마다 그 전에, 그리고 digest drain 의 32 KiB 청크 사이마다 컨텍스트를 확인(`readLayer`, `internal/source/layerdigest.go`의 `drainLayer`) | exit 2: `error: scan did not finish within <duration> (--timeout): <walk 가 있던 곳>` | D112 |
 
 표가 함의하지만 래퍼가 평서문으로 읽어야 할 세 가지:
 
@@ -67,7 +67,9 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 늘어나는 시간을 씁니다. 플래그가 있어도 끊지 못하는 작업이 세 가지 더 있습니다. 그 안에서는 데드라인을
 확인하지 않기 때문입니다. npm 루트 아래의 링크 해석, ndb 형식의 rpm 데이터베이스 읽기, 마지막 패스 뒤의
 카탈로그 만들기입니다(조작된 입력으로 측정해 3초 데드라인에서 21초부터 5초 데드라인에서 4분 41초까지;
-`docs/deferred-decisions.ko.md`, 알려진 함정).
+`docs/deferred-decisions.ko.md`, 알려진 함정). 매칭과 렌더링도 끊지 못하는데, 그 길이는 이미지
+자신의 패키지 목록이 정합니다(2초 데드라인에서 37초, exit 0). docker credential helper도 끊지
+못합니다(3초 데드라인에서 12.2초).
 
 **레이어 패스는 메모리가 아니라 시간을 곱합니다.** 모든 조회는 모든 레이어를 최신 것부터
 한 바퀴 도는 full pass 이고(`internal/source/walk.go`의 `resolvePass`), 모든 패스는 diff id 를
@@ -78,8 +80,8 @@ apk·dpkg·rpm 데이터베이스가 하나도 없을 때만 돌며, Bitnami 두
 `FilesMatching`, 이어 레거시 경로에 `Files`)는 모든 이미지에서 돕니다
 (`internal/scancmd/scancmd.go`의 `catalogFromImage`와 `catalogBitnami`). 애플리케이션 probe
 패스(D160, `catalogApplicationProbes`)도 그렇습니다. 따라서 최소 Alpine 이미지도 full pass 가 다섯 번
-이상 들고, 그래서 `--timeout`이 존재합니다: 크기 한도는 보관하는 양을
-한정하지, 레이어를 몇 번 압축 해제하는지는 한정하지 않습니다.
+이상 들고, 그래서 `--timeout`이 존재합니다: 크기 한도는 보관하는 파일
+내용을 한정하지, 레이어를 몇 번 압축 해제하는지는 한정하지 않습니다.
 
 ## 2. 레지스트리 라이브러리가 한정하는 것
 
@@ -127,7 +129,9 @@ update`와 `db build --seed`에만 있고(D140), 스캔의 레이어 읽기에�
 상한이 아닙니다. 플랫폼 선택 중 여러 후보의 매니페스트와 config를 보관할 수 있고, 디코딩한
 객체와 라이브러리 복사본도 메모리를 사용합니다. 2 GiB 파일 예산은 그 객체들을 포함하지 않습니다.
 각 레이어의 나머지는
-32 KiB 버퍼로 drain 되어 버려집니다(`drainLayer`); 시간이 들지 메모리는 들지 않습니다. SBOM 은
+32 KiB 버퍼로 drain 되어 버려집니다(`drainLayer`); 시간이 들지 메모리는 들지 않습니다. 다만
+애플리케이션 probe 패스는 모든 엔트리의 이름과 그 위의 디렉터리 각각을 한도 없이 보관합니다
+(조작된 30 KB 아카이브에서 571 MiB). SBOM 은
 같은 512 MiB 읽기 한도 아래서 디코더로 스트리밍되며, 디코드된 구조체는 디코더의 것이고 문서
 크기에 비례합니다. jar 는 엔트리당 최대 512 MiB, 아카이브당 2 GiB 를 풉니다. Go 바이너리는
 `debug/buildinfo.ReadFile`(`internal/cataloger/gobinary/gobinary.go`)로 읽히는데, 파일 전체가

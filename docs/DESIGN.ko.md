@@ -209,7 +209,7 @@ assay scan ./app.jar                  # Java 아카이브(신원은 pom.properti
 오류이지 조용한 추측이 아닙니다. 애초에 경로가 아니면 레지스트리
 참조입니다.
 
-`file:`, `dir:`, `sbom:` 접두사가 감지를 재정의합니다 — 기존 `docker-archive:`, `oci-dir:`와
+`file:`, `dir:`, `sbom:`, `jar:` 접두사가 감지를 재정의합니다 — 기존 `docker-archive:`, `oci-dir:`와
 나란히 씁니다. 모든 스캔은 타깃을 무엇으로 분류했는지 stderr에 찍으므로, 잘못된 추측은 헷갈리는
 파싱 오류에서 유추하는 것이 아니라 출력에 그대로 보입니다.
 
@@ -612,8 +612,8 @@ Ubuntu tracker clone·fetch는 일시적 네트워크 오류를 최대 네 번 �
 | 코드 | 의미 |
 |-----:|---------|
 | `0` | 스캔 완료, 게이트에 걸린 것 없음 |
-| `1` | 스캔 완료, `--fail-on` 이상의 finding 또는 `--fail-on-unknown` 사용 시 미평가 finding |
-| `2` | 스캔을 완료할 수 없었거나, 결과를 신뢰할 수 없음 — `--fail-on-incomplete` 포함 |
+| `1` | 스캔 완료, `--fail-on` 이상의 finding, `--fail-on-unknown` 사용 시 미평가 finding, 또는 `--fail-on-unfixable`, `--fail-on-kev`, `--fail-on-epss`, `--fail-on-eol`에 걸림 |
+| `2` | 스캔을 완료할 수 없었거나, 결과를 신뢰할 수 없음 — `--fail-on-incomplete`, `--db-max-age`, `--db-max-rating-age` 포함 |
 
 둘 이상이 해당되면 **높은 쪽이 이깁니다**: `2` > `1` > `0`. 신뢰할 수 없는 결과가 결과의 내용보다
 우선합니다.
@@ -790,10 +790,10 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Oracle Linux 5-10을 ELSA OVAL에서 (D74) — 첫 OVAL criteria-tree 파서; UEK의
       definition을 가로지르는 모호성은 버려서 셈; v2뿐인 definition은 NVD 조인으로 떨어짐;
       ksplice/FIPS 계보는 D79부터 필터링됨
-- [x] Fedora 현재 릴리스를 Bodhi에서 (D75) — 산문에서 뽑아내지 못한 CVE는 세어서 표시(상한
-      81.7%), EOL 동결을 공개, unspecified 심각도는 Unknown으로 남음; 빌드 가능한 RPM 계열이
-      닫힘; Bodhi가 epoch 0을 주는 수정은 그 패키지의 다른 업데이트가 밝히는 epoch를
-      받음(2026-12-24 개정)
+- [x] Fedora 현재 릴리스를 Bodhi에서 (D75) — 산문에서 뽑아내지 못한 CVE는 세어서 표시(2026-08-19
+      측정 당시 커버리지 81.7%), EOL 동결을 공개, unspecified 심각도는 Unknown으로 남음;
+      빌드 가능한 RPM 계열이 닫힘; Bodhi가 epoch 0을 주는 수정은 그 패키지의 다른 업데이트가
+      밝히는 epoch를 받음(2026-12-24 개정)
 - [x] ndb rpmdb 백엔드(D76) — openSUSE와 SLES 자신만의 패키지 데이터베이스 컨테이너 포맷으로,
       BerkeleyDB와 SQLite(D44)에 이은 세 번째; 카탈로징만 하며 SUSE advisory 피드는 아직 없음,
       실제 SLES/BCI 이미지로 검증(패키지 138개, skip 0건)
@@ -1613,8 +1613,9 @@ AlmaLinux 심각도는 점수가 아니라 벤더 자신의 단어(Critical/Impo
 발견되게 두는 대신 빌드 시점에 찍어 보여줍니다.
 
 Fedora의 판정은 공개된 한계 두 가지를 물려받습니다: Bodhi 업데이트 산문에서 CVE를 뽑아내는
-것은 측정된 상한 81.7%에서 멈추고, EOL된 릴리스의 advisory는 스캔을 막는 대신 그 자리에서
-얼어붙습니다 — `db build`가 나중에 발견되게 두는 대신 둘 다 빌드 시점에 찍어 보여줍니다.
+것은 2026-08-19 측정 당시 업데이트의 81.7%에, 2026-12-24에는 표본 600건의 약 65%에 닿았고,
+EOL된 릴리스의 advisory는 스캔을 막는 대신 그 자리에서 얼어붙습니다 —
+`db build`가 나중에 발견되게 두는 대신 둘 다 빌드 시점에 찍어 보여줍니다.
 
 SUSE에서는 `--fail-on-unfixable`이 동작하지만 `=wont-fix`는 SUSE가 분류해 둔 것만 잡습니다
 — fix 없는 항목의 99.96%가 이유를 밝히지 않으며(측정값), 이는 Red Hat과는 정반대입니다.

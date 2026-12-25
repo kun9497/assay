@@ -274,8 +274,9 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
 - **보이는 채로 남는 면제** — 수용하기로 한 finding은 `.assay.yaml` ignore 파일로
   억제합니다(사유는 필수, 만료일은 선택), 그리고 `--vex`는 생산자의 OpenVEX 문서를
   같은 방식으로 적용합니다. 이미지의 OS 패키지에도 적용되며, 이미지를 명시한 statement는 그
-  이미지에만 적용됩니다. 억제된 finding은 게이트를 건드리지 않지만 모든 출력
-  형식에서 개수와 함께 표시되며, 각각 자신의 waiver가 어디서 왔는지 라벨이 붙습니다.
+  이미지에만 적용됩니다. 억제된 finding은 게이트를 건드리지 않지만 개수로
+  세고(SARIF의 실행 요약은 그 개수를 빠뜨립니다) 모든 출력 형식에
+  표시되며, 각각 자신의 waiver가 어디서 왔는지 라벨이 붙습니다.
   SARIF에서 면제된 finding은 심각도에 맞는 level의 결과로 남고, 사유를 담은
   `suppressions` 항목(`kind: external`)이 붙습니다. GitHub code scanning이 그 경고를
   닫을지는 assay가 아니라 GitHub가 정하며 보장되지 않습니다. 사용법은
