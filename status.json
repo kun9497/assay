@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T13:19:27.928496433Z",
+  "generatedAt": "2026-12-25T13:03:23.335110264Z",
   "lastRun": {
     "workflow": "db-publish",
     "result": "failure",
-    "finishedAt": "2026-12-24T13:19:27.928496433Z",
-    "url": "https://github.com/kun9497/assay/actions/runs/51584819616"
+    "finishedAt": "2026-12-25T13:03:23.335110264Z",
+    "url": "https://github.com/kun9497/assay/actions/runs/51783142039"
   },
   "lastSuccess": {
     "workflow": "db-publish",
@@ -22,6 +22,6 @@
     "dataAsOfSource": "Amazon Linux ALAS",
     "signed": true,
     "signedBy": "9b71ca8e11cf3bcf",
-    "observedAt": "2026-12-24T13:19:27.928496433Z"
+    "observedAt": "2026-12-25T13:03:23.335110264Z"
   }
 }
