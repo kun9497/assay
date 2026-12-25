@@ -9,6 +9,15 @@
 
 ### Changed (read before upgrading)
 
+- **이미지 스캔이 이미지에 풀려 있는 애플리케이션을 그 `pom.properties`로 읽습니다(D193 개정). 바뀐 플래그
+  없이 Java 이미지의 finding이 늘 수 있습니다. JSON `schemaVersion` 44이며, Maven 위치를 모두 아카이브로
+  여기는 소비자에게는 깨지는 변경입니다.** 애플리케이션 서버는 WAR를 풀어 놓으며, 그러면 애플리케이션의 이름을
+  대는 파일은 일반 파일인 `META-INF/maven/<groupId>/<artifactId>/pom.properties`가 됩니다. 지금까지 이 파일은
+  아카이브 안에서만 읽었습니다. `docker.osgeo.org/geoserver:2.24.0`에서는 `org.geoserver.web:gs-web-app`과
+  finding 15개가 늘고, 그중 넷이 critical입니다. 이제 Maven 패키지의 위치가 그 일반 파일일 수 있고,
+  `unidentifiedArchives[].path`도 그런 파일일 수 있습니다. 쓸 수 있는 신원이 없는 파일은 평가하지 않은 것으로
+  세므로, `--fail-on-incomplete`가 전에는 그러지 않던 곳에서 exit 2가 될 수 있습니다.
+
 - **`DOCKER_AUTH_CONFIG`가 레지스트리 자격 증명 체인의 한 단계가 됩니다. JSON `schemaVersion` 43이며,
   `provenance.target.registryCredentials`로 분기하는 소비자에게는 깨지는 변경입니다.** 체인은 네
   단계입니다. `ASSAY_REGISTRY_AUTH_*`, 그다음 `DOCKER_AUTH_CONFIG`, 그다음 docker config, 그다음 podman의
@@ -299,6 +308,12 @@
   않습니다.
 
 ### Fixed
+
+- **이미지에 풀려 있는 Java 애플리케이션을 보고합니다(D193 개정). 해당하는 릴리스는 없습니다. 이미지 안의
+  Java를 읽는 것은 v0.21.2 이후에 새로 생겼습니다.** 풀린 WAR나 buildpack 배치의 `pom.properties`는 읽지도 세지도
+  않았는데, 그 옆의 라이브러리 jar는 읽고 세었습니다. 이제 그 파일은 jar 리더 자신의 규칙에 따라 Maven 패키지
+  하나이며, 신원을 주지 않는 파일은 `unidentifiedArchives[]`에 이름을 밝힙니다. 여전히 이름을 대지 못하는 것은
+  `pom.properties`를 남기지 않은, 풀려 있는 애플리케이션입니다.
 
 - **`assay scan`의 어떤 메시지도 레지스트리 자격 증명을 인용하지 않습니다. v0.9.0 이후의 모든 릴리스에
   해당합니다.** 다음이 자격 증명이나 그 일부를 출력했습니다. `user:password@`가 든 URL로 준

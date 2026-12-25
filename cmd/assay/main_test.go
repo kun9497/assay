@@ -1022,7 +1022,7 @@ func TestUsage_NamesWhatAScanReads(t *testing.T) {
 		"Go binary", "jar", "pnpm", "requirements.txt", "Cargo.lock", "application packages", "(D70)",
 		"npm packages, Python distributions and Go binaries anywhere in it (D180)",
 		"Ruby gems, Composer packages and NuGet packages its own records of installation name (D187)",
-		"the Maven packages a Java archive's pom.properties names (D193)",
+		"the Maven packages named by the pom.properties of a Java archive or of an application unpacked in the image (D193)",
 		"a Java archive with no pom.properties is read and counted not evaluated",
 		"Rust crates and packages reached only through a symbolic link (links are followed under usr/lib/node_modules, usr/local/lib/node_modules and opt/app-root/src/node_modules only) are not read, and the scan's stderr names what was (D70)",
 		"Default: linux on this binary's architecture."} {
@@ -1468,8 +1468,8 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// cannot notice that the shape changed under it. Bumping this is meant to
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
-	if doc.SchemaVersion != 43 {
-		t.Errorf("SchemaVersion = %d, want 43", doc.SchemaVersion)
+	if doc.SchemaVersion != 44 {
+		t.Errorf("SchemaVersion = %d, want 44", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
 	// is dropped by the cataloger and never reaches a Finding at all.

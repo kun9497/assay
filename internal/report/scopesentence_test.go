@@ -50,13 +50,13 @@ func TestApplicationScopeSentence_Edges(t *testing.T) {
 			"Python packages in any python3 site-packages or dist-packages directory (3 installed by OS packages are left to the OS inventory) and npm packages anywhere in the image", ""},
 		{"Java archives read (D193)", []ApplicationScopeRecord{
 			{Ecosystem: "Maven", State: ScopeRead, Reach: ReachImage, Archives: intp(12), Unidentified: intp(0)}},
-			"Java packages named by the pom.properties of any Java archive in the image", ""},
+			"Java packages named by the pom.properties of any Java archive or unpacked application in the image", ""},
 		{"Java archives with no identity are said", []ApplicationScopeRecord{
 			{Ecosystem: "Maven", State: ScopeRead, Reach: ReachImage, Archives: intp(12), Unidentified: intp(3)}},
-			"Java packages named by the pom.properties of any Java archive in the image (3 archive(s) or entries with no Maven identity are not evaluated)", ""},
+			"Java packages named by the pom.properties of any Java archive or unpacked application in the image (3 archive(s) or entries with no Maven identity are not evaluated)", ""},
 		{"a Java archive that could not be read is not behind a link", []ApplicationScopeRecord{
 			{Ecosystem: "Maven", State: ScopePartial, Reach: ReachImage, Archives: intp(2)}},
-			"Java packages named by the pom.properties of any Java archive in the image (some could not be read, listed unread)", ""},
+			"Java packages named by the pom.properties of any Java archive or unpacked application in the image (some could not be read, listed unread)", ""},
 		{"a Plug'n'Play install is not read", []ApplicationScopeRecord{
 			{Ecosystem: "npm", State: ScopeNone, Reach: ReachImage, Unreadable: []string{"app/.pnp.cjs"}}},
 			"npm packages anywhere in the image", "the npm packages of 1 Yarn Plug'n'Play install(s) (.pnp.cjs)"},

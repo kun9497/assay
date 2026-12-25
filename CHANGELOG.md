@@ -9,6 +9,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed (read before upgrading)
 
+- **An image scan reads an application unpacked in the image by its `pom.properties` (D193
+  revised). Java images can gain findings with no flag changed. JSON `schemaVersion` 44,
+  breaking for a consumer that takes every Maven location for an archive.** An application
+  server unpacks a WAR, and the file that names the application is then a plain
+  `META-INF/maven/<groupId>/<artifactId>/pom.properties`, which was read only inside an
+  archive. `docker.osgeo.org/geoserver:2.24.0` gains `org.geoserver.web:gs-web-app` and 15
+  findings, four of them critical. A Maven package can now be located at that plain file,
+  and `unidentifiedArchives[].path` can be such a file. A file with no usable identity is
+  counted as not evaluated, so `--fail-on-incomplete` can exit 2 where it did not.
+
 - **`DOCKER_AUTH_CONFIG` is a link of the registry credential chain. JSON `schemaVersion` 43,
   breaking for a consumer that switches on `provenance.target.registryCredentials`.** The chain
   has four links: `ASSAY_REGISTRY_AUTH_*`, then `DOCKER_AUTH_CONFIG`, then the docker config,
@@ -320,6 +330,13 @@ All notable changes to this project are documented here. The format follows
   The README demo is regenerated with the new order, which v0.21.2 does not print.
 
 ### Fixed
+
+- **A Java application unpacked in an image is reported (D193 revised). No release is
+  affected: reading Java in an image is new since v0.21.2.** The `pom.properties` of an
+  unpacked WAR or of a buildpack's layout was neither read nor counted, while the library
+  jars beside it were. It is one Maven package now, by the jar
+  reader's own rules, and one that gives no identity is named in `unidentifiedArchives[]`.
+  Still not named: an unpacked application that keeps no `pom.properties`.
 
 - **No message of `assay scan` quotes a registry credential. Affects every release since
   v0.9.0.** These had printed one, or a piece of one: an `ASSAY_REGISTRY_AUTH_AUTHORITY` given

@@ -78,7 +78,8 @@ Commands:
                   distributions and Go binaries anywhere in it (D180),
                   and the Ruby gems, Composer packages and NuGet packages
                   its own records of installation name (D187), and the
-                  Maven packages a Java archive's pom.properties names
+                  Maven packages named by the pom.properties of a Java
+                  archive or of an application unpacked in the image
                   (D193); a Java archive with no pom.properties is read
                   and counted not evaluated. Rust crates and packages
                   reached only through a symbolic link (links are

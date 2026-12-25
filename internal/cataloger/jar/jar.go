@@ -463,14 +463,16 @@ func (p *parser) addComponent(f *zip.File, location string, levels []string) err
 		return nil
 	}
 
-	p.componentFrom(data, location, levels, f.Name)
+	p.componentFrom(data, location, levels, below(levels, f.Name))
 	return nil
 }
 
 // componentFrom is addComponent after the read: the identity one
 // pom.properties' bytes state, or a counted skip. The caller has counted
-// the component. Shared with the stream reader (D193).
-func (p *parser) componentFrom(data []byte, location string, levels []string, entry string) {
+// the component. unit is what a skip is named by: the entry, below levels, or
+// nil for a pom.properties that is a file of its own (ReadUnpacked). Shared
+// with the stream reader (D193).
+func (p *parser) componentFrom(data []byte, location string, levels, unit []string) {
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -479,7 +481,7 @@ func (p *parser) componentFrom(data []byte, location string, levels []string, en
 		// refused file returns a nil map, so the missing-key skip below
 		// counts it the same. It is kept so the refusal does not rest on
 		// that. Since D196 it also says which of the two it was.)
-		p.skip(below(levels, entry), ReasonPomInvalid)
+		p.skip(unit, ReasonPomInvalid)
 		return
 	}
 	groupID := props["groupId"]
@@ -489,7 +491,7 @@ func (p *parser) componentFrom(data []byte, location string, levels []string, en
 		// D70: never partially guess an identity from two of the three keys.
 		// A pom.properties missing one is counted and skipped, not patched
 		// with a fabricated value.
-		p.skip(below(levels, entry), ReasonPomIncomplete)
+		p.skip(unit, ReasonPomIncomplete)
 		return
 	}
 

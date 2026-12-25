@@ -2605,7 +2605,7 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			// said only that nothing was found.
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf(
 				"%w%s; and none of the application packages an image scan reads "+
-					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), "+
+					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives and the pom.properties of an unpacked application, Bitnami markers), "+
 					"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image",
 				noOSDatabase, unresolvedNote(img))
 		}

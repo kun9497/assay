@@ -176,7 +176,9 @@ func UnpackagedRuntimesLine(s *InventoryScopeRecord) string {
 // on every record whose probe applies that rule. Archives is how many Java
 // archives the image holds, on the Maven record, by any name one goes by:
 // the ones read, and with them the ones left to the OS inventory and the
-// ones listed unread (D193). Unreadable lists the Yarn Plug'n'Play
+// ones listed unread (D193). A pom.properties that stands unpacked in the
+// image is no archive and not among them, though it makes State read and is
+// counted in OSOwned and Unidentified like one. Unreadable lists the Yarn Plug'n'Play
 // loaders (.pnp.cjs, .pnp.js) in the image, on the npm record: the packages such an
 // install holds sit in zip files under no node_modules, and are not read.
 type ApplicationScopeRecord struct {
@@ -188,8 +190,9 @@ type ApplicationScopeRecord struct {
 	Archives  *int     `json:"archives,omitempty"`
 	// Unidentified (schema 37, D193) is, on the Maven record, how many Java
 	// archives, nested ones included, carry no pom.properties this could
-	// take an identity from. Each is one counted skip in the summary: the
-	// archive is there and nothing in it was compared with an advisory.
+	// take an identity from, and pom.properties files, in an archive or
+	// unpacked in the image, that state none. Each is one counted skip in the
+	// summary: it is there and nothing in it was compared with an advisory.
 	Unidentified *int `json:"unidentified,omitempty"`
 	// UnidentifiedList carries what Unidentified counts from the probes to
 	// the scan, which reports it as the document's unidentifiedArchives[]
@@ -297,8 +300,9 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 				// D180 stage 2: every executable in the image is looked at.
 				what += " anywhere in the image"
 			case a.Reach == ReachImage && a.Ecosystem == "Maven":
-				// D193: by the pom.properties inside each archive.
-				what += " named by the pom.properties of any Java archive in the image"
+				// D193: by the pom.properties inside each archive, and by
+				// the one an application unpacked in the image keeps.
+				what += " named by the pom.properties of any Java archive or unpacked application in the image"
 				if a.Unidentified != nil && *a.Unidentified > 0 {
 					what += fmt.Sprintf(" (%d archive(s) or entries with no Maven identity are not evaluated)", *a.Unidentified)
 				}
@@ -369,10 +373,12 @@ func ApplicationScopeSentence(s *InventoryScopeRecord) (read, notRead string) {
 // not be READ is in unread[] instead, and never here.
 type UnidentifiedArchive struct {
 	// Path is the archive: a path in the image, relative to the scanned
-	// directory, or the jar the scan was given.
+	// directory, or the jar the scan was given. For an application unpacked
+	// in an image it is the pom.properties itself, which is no archive's
+	// entry, and Entry is absent.
 	Path string `json:"path"`
 	// Entry is the unit inside the archive, nesting levels joined by "!";
-	// absent when the unit is the archive itself.
+	// absent when the unit is the file at Path itself.
 	Entry string `json:"entry,omitempty"`
 	// EntryPath (schema 41) is Entry one element per nesting level, each
 	// the entry's name verbatim; present exactly when Entry is. Entry

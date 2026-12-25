@@ -83,7 +83,14 @@ import (
 // `docker-auth-config-variable` (D118, revised 2026-12-24); such a pull was
 // reported as `docker-config`. No new field. Breaking for a consumer that
 // switches on that field.
-const schemaVersion = 43
+//
+// 44: a changed meaning, no new field (D193, revised 2026-12-24). An image
+// scan reads the pom.properties of an application unpacked in the image, so a
+// Maven package's location can be that plain file and not an archive,
+// unidentifiedArchives[].path can be such a file (with no entry), and the
+// Maven record of inventoryScope.applicationScope[] can say `read` with
+// archives 0. Breaking for a consumer that takes those paths for archives.
+const schemaVersion = 44
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
