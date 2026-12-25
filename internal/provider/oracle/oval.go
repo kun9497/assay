@@ -51,6 +51,11 @@ type rawDefinitionXML struct {
 				Text  string `xml:",chardata"`
 				CVSS3 string `xml:"cvss3,attr"`
 			} `xml:"cve"`
+			// Both read for the build lines alone (lines.go).
+			Issued struct {
+				Date string `xml:"date,attr"`
+			} `xml:"issued"`
+			CPEs []string `xml:"affected_cpe_list>cpe"`
 		} `xml:"advisory"`
 	} `xml:"metadata"`
 	Criteria rawCriteria `xml:"criteria"`
@@ -192,6 +197,8 @@ type resolvedDef struct {
 	cvssByCVE    map[string]string // CVE -> "CVSS:3.1/..." vector string
 	severityWord string            // raw upstream word, e.g. "IMPORTANT"
 	perMajor     map[int]map[string]map[string]map[string]bool
+	issued       string                  // "2026-11-19", or "" when it states no date
+	channels     map[int]map[string]bool // major -> the repositories it was published to (channelOf)
 }
 
 // stats counts what one parse discarded or found ambiguous, so a sync can
@@ -211,6 +218,8 @@ type stats struct {
 	WindowedGroups        int // non-kernel groups with 2+ fixed EVRs kept as per-train windows instead (D144)
 	ConflictingWindows    int // entries whose CVE groups gave different windows, kept at their own fix (D144)
 	SupersededFixes       int // entries whose every fix has a lower fix of the same train in another definition (D144)
+	LineFixes             int // fixes (definition, major, package, module stream) judging from their own build line's first epoch instead of 0 (lines.go)
+	LineNames             int // distinct (major, package) among LineFixes
 	Advisories            int // advisory.Advisory records emitted
 	Affected              int // Affected entries emitted across all of them
 
@@ -233,6 +242,7 @@ func (s stats) String() string {
 			"%d affected entr(y/ies) dropped for it; "+
 			"D144: %d multi-fix group(s) windowed by train, %d entr(y/ies) superseded by a lower fix "+
 			"of the same train, %d kept at their own fix because their groups disagreed; "+
+			"build lines: %d fix(es) of %d (major, package) name(s) held to their own epoch line; "+
 			"module streams (D81): %d gated fix(es) kept across %d distinct stream(s), "+
 			"%d module-tagged fixed version(s) stored stream-less for lack of a resolvable gate, "+
 			"%d gate(s) where comment and structural extraction disagreed (structural kept), "+
@@ -242,6 +252,7 @@ func (s stats) String() string {
 		s.SkippedLineageFixes,
 		s.AmbiguousGroups, s.SkippedAmbiguousFixes,
 		s.WindowedGroups, s.SupersededFixes, s.ConflictingWindows,
+		s.LineFixes, s.LineNames,
 		s.ModuleGatedFixesKept, s.DistinctModuleStreams,
 		s.UngatedModuleFixes, s.ModuleGateExtractionDisagreements, s.ModuleGateUnresolved)
 }
@@ -414,6 +425,16 @@ func buildDefinition(raw rawDefinitionXML, st *stats) (resolvedDef, bool) {
 		}
 	}
 
+	channels := map[int]map[string]bool{}
+	for _, cpe := range raw.Metadata.Advisory.CPEs {
+		if major, c, ok := channelOf(cpe); ok {
+			if channels[major] == nil {
+				channels[major] = map[string]bool{}
+			}
+			channels[major][c] = true
+		}
+	}
+
 	return resolvedDef{
 		id:           id,
 		database:     databaseOf(id),
@@ -421,6 +442,8 @@ func buildDefinition(raw rawDefinitionXML, st *stats) (resolvedDef, bool) {
 		cves:         cves,
 		cvssByCVE:    cvssByCVE,
 		severityWord: strings.TrimSpace(raw.Metadata.Advisory.Severity),
+		issued:       issuedDate(raw.Metadata.Advisory.Issued.Date),
+		channels:     channels,
 	}, true
 }
 
@@ -996,6 +1019,11 @@ func joinKeysFor(d resolvedDef) []string {
 // windows, it keeps its own statement, [0, its own fix): that contains
 // every group's window, so no CVE it names loses its finding. Counted as
 // ConflictingWindows.
+//
+// Every window, that one included, opens no lower than the build line its fix
+// belongs to (lineFloors). The two rules answer different questions and
+// compose: the line says which builds a fix speaks of at all, and D144's
+// trains divide one CVE's fixes within it.
 func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey][]advisory.Event) {
 	evrsOf := map[ambKey]map[string]bool{}
 	for _, d := range defs {
@@ -1072,6 +1100,16 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 		}
 	}
 
+	floors := lineFloors(defs)
+	lineNames := map[lineKey]bool{}
+	// A fix is a definition's, of one package in one module stream: its
+	// architecture branches are one fix, as they are one entry where their
+	// events agree (mergeArch).
+	type lineFix struct {
+		def, major  int
+		pkg, stream string
+	}
+	lineFixes := map[lineFix]bool{}
 	events := map[dropKey][]advisory.Event{}
 	for di, d := range defs {
 		for major, pkgs := range d.perMajor {
@@ -1081,10 +1119,11 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 					if dropped[dk] {
 						continue
 					}
+					floor := floors[lineKey{major, pkg, stream}]
 					var got []advisory.Event
 					seen, conflict := false, false
 					for _, join := range joinKeysFor(d) {
-						w := windowsFor(own, surviving[ambKey{join, major, pkg, stream}])
+						w := windowsFor(own, surviving[ambKey{join, major, pkg, stream}], floor)
 						if !seen {
 							got, seen = w, true
 						} else if !sameEvents(got, w) {
@@ -1093,7 +1132,7 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 					}
 					if conflict {
 						st.ConflictingWindows++
-						got = windowsFor(own, own)
+						got = windowsFor(own, own, floor)
 					}
 					if got == nil {
 						// Superseded in every group it sits in: each of its
@@ -1103,10 +1142,23 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 						continue
 					}
 					events[dk] = got
+					// Counted where the fix does judge from its line's floor,
+					// and once: a fix of the line that opens at its own train
+					// was counted, and one fix under two architecture
+					// branches twice (the final review, 2026-12-25).
+					if opensAtFloor(got, floor) {
+						ms, _ := splitScope(stream)
+						if f := (lineFix{di, major, pkg, ms}); !lineFixes[f] {
+							lineFixes[f] = true
+							st.LineFixes++
+						}
+						lineNames[lineKey{major: major, pkg: pkg}] = true
+					}
 				}
 			}
 		}
 	}
+	st.LineNames = len(lineNames)
 	return dropped, events
 }
 
@@ -1197,6 +1249,11 @@ func trainOf(evr string) (ev, train string) {
 // is not. An unfixed build between two trains (a 2.6.0) falls
 // in neither window; that is the one thing this gives up, recorded in D144.
 //
+// floor is the first epoch each epoch's fixes may judge (lineFloors), absent
+// for a fix that is on no line above another. "The lowest train opens at 0"
+// is said of a line: the lowest train of a line with a floor opens there,
+// whether the group holds a fix of the line below or not.
+//
 // Lowest is by rpm's order, not by spelling: "5.el9_4" and "5.el9.4" are one
 // release, so an entry fixing either owns the boundary, under the spelling
 // its own advisory gives. Compared as text, the one the map yielded second
@@ -1208,7 +1265,7 @@ func trainOf(evr string) (ev, train string) {
 // was a train of its own, and the train above it then opened at the bare
 // version, as if the version had changed, so its window held the build the
 // train below had fixed (review of the equal-fix rule, 2026-12-23).
-func windowsFor(own, group map[string]bool) []advisory.Event {
+func windowsFor(own, group map[string]bool, floor map[int]int) []advisory.Event {
 	lowest := map[string]string{}
 	evOf := map[string]string{}
 	var trains []string // by lowest fix, since the fixes come in order
@@ -1234,7 +1291,18 @@ func windowsFor(own, group map[string]bool) []advisory.Event {
 			continue
 		}
 		start := "0"
-		if i > 0 {
+		line := floor[epochOf(lowest[t])]
+		// The train before this one is of the line below when its epoch is
+		// under this line's floor. Asked as "has another floor", an epoch of
+		// this same line that has none (its fixes state no repository) or a
+		// higher one (the line below was fixed at a second epoch in between)
+		// was taken for the line below: the window opened at the floor,
+		// under that train's fix, and held builds that have it (the final
+		// review, 2026-12-25).
+		if line > 0 && (i == 0 || epochOf(lowest[trains[i-1]]) < line) {
+			// A bare "N:0" sorts below every build of epoch N.
+			start = strconv.Itoa(line) + ":0"
+		} else if i > 0 {
 			start = t
 			if !rpmSame(evOf[trains[i-1]], evOf[t]) {
 				start = evOf[t]
@@ -1243,6 +1311,18 @@ func windowsFor(own, group map[string]bool) []advisory.Event {
 		events = append(events, advisory.Event{Introduced: start}, advisory.Event{Fixed: mine[at]})
 	}
 	return events
+}
+
+// opensAtFloor reports whether one of an entry's windows opens at the floor
+// of the line its fix is on: the windows are pairs of an introduced and a
+// fixed event, as windowsFor writes them.
+func opensAtFloor(events []advisory.Event, floor map[int]int) bool {
+	for i := 0; i+1 < len(events); i += 2 {
+		if f := floor[epochOf(events[i+1].Fixed)]; f > 0 && events[i].Introduced == strconv.Itoa(f)+":0" {
+			return true
+		}
+	}
+	return false
 }
 
 // inOrder is evrs in rpm's order, equal ones by their spelling, so that

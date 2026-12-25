@@ -172,6 +172,14 @@ All notable changes to this project are documented here. The format follows
   falls. The JSON report is unchanged. The change comes with the database: it applies once
   `assay db update` installs one built with it.
 
+- **Oracle Linux and Photon OS: a build is judged by the fixes of its own build line (D144
+  and D96 revised). Findings disappear with no flag changed; needs a database built by this
+  version.** An AppStream qemu, libvirt or edk2 package on Oracle Linux was reported for
+  errata that only the KVM stack needed, and a Photon 5 package for the fix of another
+  sub-release's build: 15 findings on current Oracle 9 packages, 25 on Oracle 7's qemu, 39 on
+  `photon:5.0-20260214`. Those are gone. On Photon a build is sometimes read clean while the
+  newer build of the same package is still reported; the limits are in the two decisions.
+
 ### Added
 
 - **The report states each nesting level of an unidentified archive entry (D201). JSON
@@ -420,6 +428,23 @@ All notable changes to this project are documented here. The format follows
   4.18.0-553.180.1.el8_10 with RXSA-2026:92209, critical. A build that is not a cloud build is
   now compared with the build the cloud one was rebuilt from. Kernels below it are reported
   as before, and a cloud build is compared as written (D71 revised).
+
+- **An Oracle Linux AppStream package is not reported for a KVM-stack erratum (D144 revised).
+  Affects every release; needs a database built by this version.** Oracle builds qemu, libvirt
+  and edk2 a second time for its KVM stack, at a higher epoch, and a fix for that stack held
+  every AppStream build below it. A fix of that stack now opens just above the epoch of the
+  line below it, and the lines are read from the issue dates and repositories the archive
+  states: 54 package names on Oracle 7, 8 and 9. One
+  build line the archive never names is no longer reported for those fixes: qemu `2:2.0.0`
+  from Oracle 7's `developer_EPEL`.
+
+- **A Photon 5 package is not reported for another build line's fix (D96 revised). Affects
+  every release; needs a database built by this version.** Photon 5 builds some packages once
+  for each sub-release and lists every fix under one CVE and package, and the highest alone
+  decided: glibc 2.36 was held to 2.43's fix, and a 6.1 kernel to 6.12's. Each fix now opens
+  where its own line starts. `photon:5.0-20260214` goes from 308 findings to 269 and kernel
+  `6.1.177-1` loses about 600. Still reported where the feed cannot say: two fixes of one
+  line, and the newest builds of a sub-release line.
 
 - **A version an advisory names as last affected is reported. Affects every release.** A
   record that names each affected release as a `last_affected` after one `introduced` closed

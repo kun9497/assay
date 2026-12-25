@@ -4827,6 +4827,83 @@ full-VERSION_ID key, dropped aliases).
 majors were declared covered. Each major must now yield an advisory or the build fails, before
 anything is emitted.
 
+**Revised (2026-12-24), a key with more than one fix: each fix opens where its own build line
+starts.** Photon 5 is several releases under one name. Its spec tree builds one package more
+than once where they differ (`SPECS/90/glibc` beside `SPECS/glibc`, gated on
+`photon_subrelease`): one side stays on an old upstream version (openssl `3.0.18-2`), rebuilt
+there as a branch release where it must be (glibc `2.36-23.1.1`), and the other moves on (glibc
+`2.43-3`, openssl `3.5.7-2`). The feed has no field for the release, so it lists every line's
+fix under one (CVE, package). Each was stored as `[0, fix)`, which is the highest alone
+deciding: a build that had its own line's fix was reported until it reached another line's. The
+official `photon:5.0-20260214` image had 39 such findings, and kernel `6.1.177-1` had 649, most
+for the 6.12 kernel's fixes (review of 2026-12-24, fourth round). 46,723 keys carry more than
+one fix, 46,213 of them on Photon 5.
+
+Taking the lowest fix instead clears builds that are not fixed: glibc `2.43-6` is above
+`2.36-23`, and the fix its own line got is `2.43-7`. Taking the lowest fix of the build's own
+upstream version does the same: dnsmasq `2.90-4.1` is listed as a fix where the changelog
+fixes at `2.90-4.2`. So every fix keeps its range and opens it where its own line starts
+(`rangesFor`). A line is read from the version string, the only place the feed says it:
+
+- The first two numbers of the upstream version: 6.1 and 6.12, 3.0 and 3.5, 2.36 and 2.43 are
+  two lines, 6.1.158 and 6.1.177 one. Two fixes of one line leave the higher one deciding, as
+  before, because the feed has listed a first build that did not hold the fix and nothing in
+  it tells that from a fix listed twice.
+- The shape of the release: a plain number (`2.36-22`) is the main line, a dotted one
+  (`2.36-23.1.1`) a branch cut from the build its first number names. Within the highest
+  version a series states, a branch cut at or above the main line's fix says nothing of the
+  main line, and a branch's fix says nothing of main builds later than the one it was cut
+  from.
+
+A key with a version no line can be read from keeps `[0, fix)`. So does a key one of whose
+ranges would open above its own fix: rpm puts a pre-release under its release, so
+`3.6~rc1-1` is below `3.6`, where the series above 3.5 opens, and stored so the range closed
+under its start and every build from 3.6 on was reported (the review of the merged branches,
+2026-12-25). No fix of the feed is written so: of 259,355 ranges built from it, none is
+inverted. A start equal to its fix is left as it is, an empty window (D154): an untagged
+main fix one release above a branch is written so, and the branch build at its own fix
+stays clean. Ingestion now orders fixes with the RPM comparer, as Oracle's provider does.
+
+10,536 of the 46,723 keys are held to lines; the other 36,187 are fixes of one line and stay
+as they were. On the published images `photon:5.0-20260214` goes from 308 findings to 269 (all
+39 gone, none added), `5.0-20250803` from 347 to 321, `5.0-20251221` from 331 to 302, and the
+differential's pinned photon5 target from 160 to 158; Photon 4 is unchanged. Kernel
+`6.1.177-1` goes from 649 such CVEs to 45. Checked against Photon's own spec changelogs
+(branches 5.0 and 4.0) by the change and again by its independent verification: for no build
+this clears is the CVE named only in a later changelog entry. Of the 100 findings removed on
+six published images (those four, `5.0-20260610` and `5.0`), 65 are named in the changelog at
+or before the installed build; the other 35 are five
+glibc CVEs and two openssl ones, which the changelog names by no number and no source
+contradicts.
+
+**Gives up, stated.** What the feed cannot say stays reported, and one thing is new.
+
+- The newest builds of a sub-release line are still reported for CVEs that line has fixed:
+  `nodejs 22.24.0-0.0.1` for 11, `postgresql16 16.16-0.0.1` for 26, `postgresql15
+  15.20-0.0.1` for 22. The line there is not the first two numbers, and in version order the
+  main line's builds lie among the branch's, so no one range clears the one and keeps the
+  other. Main reports the same. New: the builds they replace are now read clean of most of
+  these, so on such a package an upgrade adds findings (`postgresql16` `16.15-0.0.1` to
+  `16.16-0.0.1` adds 26).
+- A branch build cut from a main build that already had the fix is still reported (glibc
+  `2.36-23.1` for CVE-2023-6246, fixed at `2.36-9`): 73 groups of spec and CVE outside the
+  kernel.
+- Two fixes of one line: `photon:5.0-20260610` goes from 226 findings to 224, and 15 of the
+  review's 17 rows on it remain (openssl-libs `3.5.6-3` for nine CVEs, libsolv, libssh2,
+  glibc).
+- About 16 of the 1,394 kernel keys held to lines clear a 6.1 build on the feed's word where
+  kernel.org fixed 6.1 later and no patch was found in Photon's tree (CVE-2026-45899 on
+  `6.1.177-1`). The feed is the vendor's statement and is followed.
+- An unfixed pre-release of a series is in no range when the series below it has a fix too:
+  under fixes `3.5.7-2` and `3.6.1-1` the second range opens at `3.6`, and `3.6~rc0-1` sorts
+  below that and above `3.5.7-2`. Every range from 0 held it. Photon 5's repository lists no
+  version written with a tilde (2,143 packages, 2026-12-24), so this is a shape and no count;
+  opening a series at `3.6~` would close it.
+
+Closing the first three of these needs the line as a field of the record, which the matcher
+would hold against the installed release, or Photon's changelogs as a build-time source. Neither
+is built.
+
 ---
 
 ### D97 — Arch: a distro with no release axis, and a comparer that only looks like rpm
@@ -8251,6 +8328,78 @@ and its window held the build the train below had fixed; a higher fix of a train
 other way was given a window of its own in the same way. The round-2 review found no such pair
 in the published database it searched, and Oracle's archive was not converted again for this
 change, so this closes a latent defect and moves no count that was measured.
+
+**Revised (2026-12-24), a fix is held to its own build line, and a line is read from the
+archive.** Oracle ships some packages twice under one name: the KVM stack (`kvm_utils`,
+`kvm_appstream`) builds qemu, libvirt and edk2 at a higher epoch than AppStream or `latest`
+does, and an ELSA for either says nothing of the other. A fix was stored as `[0, fix)`, so an
+ELSA only the KVM stack needed (`30:`, `31:`, `15:`, `1:`) held every AppStream build below it
+for ever: the review's Oracle 9 document of current AppStream packages reported 15 findings
+and its Oracle 7 qemu document 25, none of which those builds have (review of 2026-12-24,
+fourth round). D144's trains divide one CVE's fixes; this is one step up, between lines.
+
+Two epochs of one (major, package, module stream, architecture) are two lines when both
+halves hold (`lineFloors`, `twoLines`): the lower epoch is fixed again on a day after the
+higher epoch's first fix, in a repository no fix of the higher epoch names; and the higher
+epoch names a repository no fix of the lower names. Both are read from what every definition
+states, its issue date and the repositories in its `affected_cpe_list`. A fix on the higher
+line then opens at the first epoch above the lower line (`18:0`, `11:0`, `1:0`) and not at 0.
+Packages an ELSA fixes at the same EVR share the line, which is how a name with no history of
+its own (python3-libvirt, libvirt-lock-sanlock, qemu-virtiofsd) follows qemu or libvirt.
+Where a date or a repository is missing, or the floor would cut off what may be the line's
+own earlier epoch, the fix keeps opening at 0. D144's trains then divide inside a line.
+
+Each half alone is wrong, measured. Dates alone would split qemu 12 from 15 on Oracle 7,
+where `kvm_utils` publishes both, so 12 is simply below 15. Repositories alone would split
+conmon on Oracle 9 (AppStream at 2, `olcne` at 3), where AppStream itself later moved to 3. A
+point-release copy (`...:9:4:appstream_patch`), a frozen update-level channel
+(`u3_security_validation`, `u6_patch`) and another product's repository (`exadata_dbserver`)
+are not read as repositories.
+
+On the archive of 2026-12-24 (11,527 definitions; a download earlier that day held 11,526) 54
+names change: 10 on Oracle 7 (x86_64), 2 on Oracle 8, 42 on Oracle 9, all of qemu, libvirt and
+edk2. The build log's `build lines` part counts 463 fixes of those names held to their own line,
+a fix being a definition's of one package in one module stream whose window opens at its line's
+floor (the first form counted 672: once per architecture branch, and fixes of the line that open
+at their own train). No fixed version changes, only where windows open. The branch's independent
+verification read Oracle's own yum metadata for 16 repositories: all 51 ELSAs whose windows
+moved are published only to the KVM repositories for the architecture concerned, no CVE is added
+to a main-line build, and the CVEs added to KVM builds (38 on Oracle 8, 264 on Oracle 9) are
+each below a fix of their own line, which D144's train start had hidden. Left as they were: an
+epoch bump inside one repository (podman, nginx, container-tools, runc), conmon, and Oracle 7's
+OVMF, whose `latest` has had no fix since the higher line appeared, so the dates cannot tell a
+second line from a move.
+
+**Gives up, stated.** A CVE Oracle fixed only for the KVM stack is no longer reported on the
+main line, even where the main line has it unfixed; Oracle's archive has no word for that
+(D74's blind spot). The other way round is unchanged and was measured: a KVM build is read
+clean of a CVE only the main line fixed, with no notice (47 of 73 CVEs for Oracle 7's qemu).
+And one loss is new. A build at an epoch no definition names, below the floor, is now clean of
+the upper line's fixes: `qemu-system-x86` and `qemu-common` `2:2.0.0-1.el7.6`, from Oracle
+7's `developer_EPEL` repository, go from 50 findings to none. They are a third line the
+archive never speaks of, and they were reported before only because every lower epoch was
+held to the KVM stack's fixes. Telling such a build "not compared" instead needs a bound the
+record can state without naming a fix, which is not built.
+Until the main line is fixed once after a new line's first ELSA, that line's fixes still open
+at 0: Oracle 10's `kvm_utils` already publishes qemu 32 with no ELSA so far.
+
+A window opens at its line's floor when no train of the line is below it: when it is the
+group's lowest, or the train before it is of an epoch under the floor. The first form asked
+whether the train before had another floor, and two epochs of an upper line can have
+different ones (one whose fixes state no repository has none; a lower line fixed at a second
+epoch in between gives two): the higher fix then opened at its floor, under the lower one,
+and held builds that have the lower fix, which D144's train start had left clean. The review
+of the merged branches found it (2026-12-25). The archive of 2026-12-24 holds no such group,
+and its 116,411 entries are stored as before the correction.
+
+One corner of that rule is D144's own give-up and no more. A package with no history of its
+own takes its floor from a package built beside it, and that floor can lie at or under the
+package's own lower epoch (a floor of 10 beside a package whose AppStream builds are at 17).
+The lower line's train is then at or above the floor and is taken for the upper line's own:
+the upper fix opens at its train start, as it did before lines were read, and an unfixed
+upper-line build below that train is not reported. The first form opened at the floor there
+and held lower-line builds that have their fix. Opening above the train before it would be
+right in both; that is a second rule, and not built.
 
 ---
 

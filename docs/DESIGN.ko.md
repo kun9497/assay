@@ -1037,7 +1037,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       source 가 있는 키 있는 rpm 후보 605 → 33,898 중 33,146
 - [x] Oracle Linux: 두 ELSA 가 한 CVE 에 대해 고친 비-kernel 패키지를 버리지 않고 자기 트레인의
       가장 낮은 fix 에 맞춰 판정 (D144, 감사 A2) — 실제 아카이브: 그룹 9,090개를 구간으로,
-      레코드 9,893 → 10,518; kernel 계열은 D74 의 버림을 유지
+      레코드 9,893 → 10,518; kernel 계열은 D74 의 버림을 유지; KVM 스택의 fix 는 발행일과 저장소에서
+      읽은 자기 epoch 라인에서 열림 (2026-12-24 개정)
 - [x] 차등의 floor 가 az2023 과 wolfi 를 지키고 불완전 카운터를 읽음 (D145, 감사 A8/A17) — 0 이던
       `minAgree` / `minFindings` 를 2026-10-26 capture 의 85% 로 다시 시딩하되, grype 나 trivy 자신의
       피드를 따르는 floor 는 10-13 이후 모든 야간 capture 가 통과하도록 낮춤(wolfi `minAgree 9`,
@@ -1301,7 +1302,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       JDK 이름에 닿음(코퍼스의 10.74%); 그 과정에서 세 번째 apk db 경로(`var/lib`)
 - [x] Photon OS (D96) — 새 flat-JSON provider이고 D90의 충돌을 구조적으로 처음부터
       피함(major 셋을 가로질러 CVE당 advisory 하나), Fixed-wins와 BDSA-drop 정책을
-      측정하고 셈; 첫 차등이 완벽한 동등성(22/22, 7/7)
+      측정하고 셈; 첫 차등이 완벽한 동등성(22/22, 7/7); fix가 둘 이상인 키는 각 fix를 자기
+      빌드 라인이 시작하는 곳에서 엶(2026-12-24 개정)
 - [x] Arch Linux (D97) — 릴리스 없는 `Arch:rolling` 키, `%BASE%`를 D8의 source로
       쓰는 새 pacman cataloger, 그리고 rpm에 절대 alias되지 못하도록 테스트가
       막는 `Pacman{}` comparer(측정된 tensorflow `2.4.0rc4` 미탐); epoch 없는 tracker
