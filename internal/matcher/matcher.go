@@ -610,11 +610,12 @@ const (
 // docs/deferred-decisions.md rather than papered over with a name list this
 // project has no measurement behind.
 func ubuntuLineageOf(version string) string {
-	m := ubuntuLineageMarker.FindStringSubmatch(version)
-	if m == nil {
+	m := ubuntuLineageMarker.FindString(version)
+	if m == "" {
 		return ""
 	}
-	if strings.EqualFold(m[1], "esm") {
+	// By the marker's own letters: each alternative spells one lineage.
+	if strings.Contains(strings.ToLower(m), "esm") {
 		return "ESM"
 	}
 	return "FIPS"
@@ -641,7 +642,20 @@ func ubuntuLineageOf(version string) string {
 // stays unmatched in FIPS ecosystems is kernels whose version carries no
 // marker (4.4.0-1021.26 under linux-fips; the lineage is in the package name,
 // which this detector does not read) and libkcapi's 16.04 ~ppa builds.
-var ubuntuLineageMarker = regexp.MustCompile(`(?i)[~+](esm|fips)[0-9]|\.fips\.[0-9]|[0-9]fips[0-9]`)
+//
+// ESM has a spelling with no separator as well, `<digit>esmN`: python-apt's
+// 2.0.1ubuntu0.20.04.2esm2 on 20.04. It was judged as a mainline build, and
+// since a Pro-only CVE gives the mainline key an entry (D53 revised
+// 2026-12-24) that build, which sorts above the ESM fix 2.0.1ubuntu0.20.04.1+esm1,
+// was reported for a CVE it has the fix for. Measured across every version
+// occurrence of the Ubuntu OSV archive of 2026-12-24 (124.2M): the spelling
+// matches that one version, under a Pro key, and none of the 70.4M mainline
+// ones. Two more ESM spellings exist and are left unread: `~esm` with no
+// number (lrzip 0.616-1ubuntu0.1~esm on 14.04) and `+actuallyesmN` (amanda on
+// 14.04 and 16.04). Every record that names such a build lists it as
+// affected and none states it as a fix, so judged as a mainline build it is
+// reported for what it has.
+var ubuntuLineageMarker = regexp.MustCompile(`(?i)[~+](esm|fips)[0-9]|\.fips\.[0-9]|[0-9]fips[0-9]|[0-9]esm[0-9]`)
 
 // oracleLineageOf names the Oracle Linux lineage a package version was built
 // for, or "" for a mainline build (D79) — Ubuntu's rule (D53) with Oracle's
@@ -1141,17 +1155,29 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		// Ubuntu FIPS build and skipped as a coverage limit, which
 		// `--fail-on-incomplete=target` does not gate: a vulnerable package
 		// and exit 0.
-		if lineage := ubuntuLineageOf(p.Version); lineage != "" && strings.HasPrefix(p.Ecosystem, "Ubuntu:") {
-			res.Skipped = append(res.Skipped, Skipped{
-				Package: p,
-				Reason: fmt.Sprintf(
-					"version %q is an Ubuntu %s build, and this database holds only "+
-						"mainline %s advisories; the %s lineage publishes its own fixed "+
-						"versions and they are always later than mainline's",
-					p.Version, lineage, p.Ecosystem, lineage),
-				Cause: SkipCoverage,
-			})
-			continue
+		//
+		// The source's version is asked where the binary's own carries no
+		// marker (the final review, 2026-12-25): it is the version a deb
+		// package is judged on below, and a binary numbered apart from an
+		// ESM source was a mainline build to this check. No such package
+		// was found in the archive, so this closes a shape, not a count.
+		if strings.HasPrefix(p.Ecosystem, "Ubuntu:") {
+			what, marked, lineage := "version", p.Version, ubuntuLineageOf(p.Version)
+			if lineage == "" && p.Source != nil {
+				what, marked, lineage = "source version", p.Source.Version, ubuntuLineageOf(p.Source.Version)
+			}
+			if lineage != "" {
+				res.Skipped = append(res.Skipped, Skipped{
+					Package: p,
+					Reason: fmt.Sprintf(
+						"%s %q is an Ubuntu %s build, and this database holds only "+
+							"mainline %s advisories; the %s lineage publishes its own fixed "+
+							"versions and they are always later than mainline's",
+						what, marked, lineage, p.Ecosystem, lineage),
+					Cause: SkipCoverage,
+				})
+				continue
+			}
 		}
 
 		// D79. The same rule for Oracle Linux's Ksplice and FIPS lineages,

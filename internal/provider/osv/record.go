@@ -348,7 +348,7 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 	// false positive. Dropped here rather than at query time so no lookup path
 	// can forget the check (D16).
 	if r.Withdrawn != nil {
-		st.countWithdrawn(data, wantEcosystem, r.ID, *r.Withdrawn)
+		st.countWithdrawn(data, wantEcosystem, r.ID, *r.Withdrawn, tracker)
 		return advisory.Advisory{}, false, nil
 	}
 
@@ -468,7 +468,9 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 		// lineage key: Ecosystems never names one, familyMatches can never
 		// return true for one, and version.For refuses to resolve one. An
 		// entry dropped here is therefore unreachable by construction, not
-		// merely unreached today.
+		// merely unreached today. What a bare Pro entry says about the
+		// MAINLINE package is another matter, and is not dropped:
+		// addUbuntuProOnly, below the loop, puts it under the mainline key.
 		//
 		// It is dropped on EVERY fetch rather than only the Ubuntu one, so
 		// the invariant does not depend on pass ordering.
@@ -557,6 +559,12 @@ func convert(data []byte, wantEcosystem string, st *stats, tracker *ubuntuTracke
 			continue // nothing left to match on
 		}
 		out.Affected = append(out.Affected, aff)
+	}
+
+	// After the loop, so the entries the record states itself are stored
+	// exactly as they were and these follow them.
+	if addUbuntuProOnly(&out, r.Affected, perEntry, ubuntuCVE, tracker, st) && wantEcosystem == "Ubuntu" {
+		matchesWanted = true
 	}
 
 	// The record is dropped only when it says nothing about the ecosystem being
@@ -774,6 +782,13 @@ type stats struct {
 	UbuntuStampedNotFixed int // fix-less ranges stamped not-fixed from needed/needs-triage/pending/deferred
 	UbuntuFixless         int // fix-less Ubuntu ranges the tracker was asked about (D157's denominator)
 
+	// D53 revised: mainline entries made from a Pro entry, by fix state, and
+	// the (release, package) pairs refused, by reason (addUbuntuProOnly). Kept
+	// apart from the three above, which count what the mainline entries state
+	// themselves and are what D157's check reads.
+	UbuntuProMade    map[string]int
+	UbuntuProRefused map[string]int
+
 	// D188: Debian's tracker. Fix-less Debian ranges seen, those whose tuple
 	// the tracker names as not resolved, and those stamped undetermined.
 	DebianFixless             int
@@ -858,13 +873,14 @@ func uniformAffectedSeverity(affected []rawAffected) []advisory.Severity {
 
 // countWithdrawn counts a withdrawn record under each key it would have
 // filled had it not been withdrawn: the record is converted again without
-// its withdrawn field, with no stats and no tracker, and the keys of what
-// comes back that this archive is the family of are counted, once each. So
+// its withdrawn field, with no stats, and the keys of what comes back that
+// this archive is the family of are counted, once each. The tracker goes
+// along because a key can rest on it alone (addUbuntuProOnly). So
 // every live filter -- MAL-* (D15), ALBA/ALEA (D72), nameless and lineage
 // entries, the Echo sentinel (D92), GIT-only ranges -- applies here too,
 // with no second copy of it to drift (third review: the sentinel and
 // GIT-only entries had been counted though the live path stores neither).
-func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Time) {
+func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Time, tracker *ubuntuTracker) {
 	if s == nil {
 		return
 	}
@@ -877,7 +893,7 @@ func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Ti
 	if err != nil {
 		return
 	}
-	a, ok, err := convert(live, wantEcosystem, nil, nil)
+	a, ok, err := convert(live, wantEcosystem, nil, tracker)
 	if err != nil || !ok {
 		return
 	}
@@ -901,23 +917,25 @@ func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Ti
 
 // withdrawnSummary is Withdrawn as "Echo:Go 241, Go 12", largest first,
 // ties by name, or "none".
-func (s stats) withdrawnSummary() string {
-	if len(s.Withdrawn) == 0 {
+func (s stats) withdrawnSummary() string { return countSummary(s.Withdrawn) }
+
+func countSummary(counts map[string]int) string {
+	if len(counts) == 0 {
 		return "none"
 	}
-	keys := make([]string, 0, len(s.Withdrawn))
-	for k := range s.Withdrawn {
+	keys := make([]string, 0, len(counts))
+	for k := range counts {
 		keys = append(keys, k)
 	}
 	sort.Slice(keys, func(i, j int) bool {
-		if s.Withdrawn[keys[i]] != s.Withdrawn[keys[j]] {
-			return s.Withdrawn[keys[i]] > s.Withdrawn[keys[j]]
+		if counts[keys[i]] != counts[keys[j]] {
+			return counts[keys[i]] > counts[keys[j]]
 		}
 		return keys[i] < keys[j]
 	})
 	parts := make([]string, len(keys))
 	for i, k := range keys {
-		parts[i] = fmt.Sprintf("%s %d", k, s.Withdrawn[k])
+		parts[i] = fmt.Sprintf("%s %d", k, counts[k])
 	}
 	return strings.Join(parts, ", ")
 }

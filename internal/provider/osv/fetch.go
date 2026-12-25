@@ -464,6 +464,9 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	prov.Withdrawals, prov.WithdrawalsReported = st.withdrawals, true
 	fmt.Fprintln(p.progress, "osv: "+st.String())
 	fmt.Fprintln(p.progress, "osv: "+st.knownAffectedLine())
+	if tracker != nil {
+		fmt.Fprintln(p.progress, "osv: "+st.ubuntuProLine())
+	}
 	fmt.Fprintln(p.progress, revs.String())
 	if line := revs.conflictLine(); line != "" {
 		fmt.Fprintln(p.progress, line)

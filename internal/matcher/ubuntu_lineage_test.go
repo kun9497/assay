@@ -35,6 +35,10 @@ func TestUbuntuLineageOf(t *testing.T) {
 		{"ESM with plus", "1.1.1f-1ubuntu2.16+esm1", "ESM"},
 		{"ESM with tilde", "2.4.41-4ubuntu3.14~esm2", "ESM"},
 		{"ESM uppercase", "1.0-1ubuntu1+ESM3", "ESM"},
+		// And none at all, between two digits: python-apt on 20.04, the one
+		// version of the archive of 2026-12-24 spelled so.
+		{"ESM with no separator", "2.0.1ubuntu0.20.04.2esm2", "ESM"},
+		{"ESM with no separator, uppercase", "1.0-1ubuntu0.2ESM1", "ESM"},
 
 		// Real versions off ubuntu:22.04, catalogued 2026-08-10. None is a
 		// lineage build and none may be skipped: a detector that fired on these
@@ -50,6 +54,8 @@ func TestUbuntuLineageOf(t *testing.T) {
 		{"a package version merely containing esm", "1.0-1ubuntu1+esmtools", ""},
 		{"fips with no digit", "1.0-1ubuntu1+fips", ""},
 		{"esm with no separator", "1.0-1ubuntuesm1", ""},
+		{"esm after a digit with no digit after it", "1.0-1ubuntu0.2esmtools", ""},
+		{"esm between a letter and a digit", "2.0-1ubuntu1.2aesm3", ""},
 		{"the word inside a revision", "2.0-1ubuntu1.prefixesm", ""},
 		{"empty", "", ""},
 	} {
@@ -184,5 +190,133 @@ func TestMatch_UbuntuMainlinePackageIsEvaluated(t *testing.T) {
 	}
 	if got := res.Findings[0].Advisory.ID; got != "UBUNTU-CVE-2026-0002" {
 		t.Errorf("Advisory.ID = %q, want UBUNTU-CVE-2026-0002", got)
+	}
+}
+
+// An ESM build spelled with no separator is an ESM build to Match as well.
+// python-apt 2.0.1ubuntu0.20.04.2esm2 sorts above the ESM fix
+// 2.0.1ubuntu0.20.04.1+esm1, and the mainline key holds an entry with no fix
+// for that CVE since a Pro-only CVE gives it one (D53 revised 2026-12-24):
+// read as a mainline build, it was reported for a CVE it has the fix for.
+func TestMatch_AnESMBuildSpelledWithNoSeparatorIsNotJudged(t *testing.T) {
+	const eco = "Ubuntu:20.04:LTS"
+	store := &fakeStore{
+		covers: []string{eco},
+		byKey: map[string][]advisory.Advisory{
+			eco + string(rune(0)) + "python-apt": {{
+				ID:       "UBUNTU-CVE-2025-6966",
+				Database: "UBUNTU",
+				Affected: []advisory.Affected{{
+					Ecosystem: eco,
+					Name:      "python-apt",
+					Ranges: []advisory.Range{{
+						Type:     advisory.RangeEcosystem,
+						Events:   []advisory.Event{{Introduced: "0"}},
+						FixState: advisory.FixStateWontFix,
+					}},
+				}},
+			}},
+		},
+	}
+	for _, tc := range []struct {
+		version  string
+		reported bool
+	}{
+		{"2.0.1ubuntu0.20.04.2esm2", false},
+		// The mainline build is what the entry is for.
+		{"2.0.1ubuntu0.20.04.1", true},
+	} {
+		res, err := New(store).Match(pkgmeta.Target{
+			Distro: &pkgmeta.Distro{ID: "ubuntu", VersionID: "20.04"},
+			Packages: []pkgmeta.Package{{Name: "python3-apt", Version: tc.version, Ecosystem: eco,
+				Source: &pkgmeta.SourcePackage{Name: "python-apt"}}},
+		})
+		if err != nil {
+			t.Fatalf("%s: Match: %v", tc.version, err)
+		}
+		if got := len(res.Findings) == 1; got != tc.reported {
+			t.Errorf("%s: reported %v, want %v (%d findings)", tc.version, got, tc.reported, len(res.Findings))
+		}
+		skipped := len(res.Skipped) == 1 && res.Skipped[0].Cause == SkipCoverage &&
+			strings.Contains(res.Skipped[0].Reason, `"`+tc.version+`" is an Ubuntu ESM build`)
+		if skipped == tc.reported || len(res.Skipped) > 1 {
+			t.Errorf("%s: counted as an ESM build %v, want %v: %+v", tc.version, skipped, !tc.reported, res.Skipped)
+		}
+	}
+}
+
+// The version a deb package is judged on is its source's where it states
+// one, and the marker was read from the binary's own version alone. A binary
+// numbered apart from its source, built from an ESM source, was then a
+// mainline build: clean of a mainline fix the ESM version sorts above, with
+// nothing counted, and since a Pro-only CVE gives the mainline key an entry
+// with no fix (D53 revised 2026-12-24) reported for a CVE its build may hold
+// the fix for (the final review, 2026-12-25). No such package was found in
+// the archive; the marker is read from the version that is compared.
+func TestMatch_ABuildOfALineageSourceIsNotJudged(t *testing.T) {
+	const eco = "Ubuntu:20.04:LTS"
+	entry := func(id string, events ...advisory.Event) advisory.Advisory {
+		r := advisory.Range{Type: advisory.RangeEcosystem, Events: events}
+		if len(events) == 1 {
+			r.FixState = advisory.FixStateWontFix
+		}
+		return advisory.Advisory{ID: id, Database: "UBUNTU",
+			Affected: []advisory.Affected{{Ecosystem: eco, Name: "foo", Ranges: []advisory.Range{r}}}}
+	}
+	store := &fakeStore{
+		covers: []string{eco, "Debian:12"},
+		byKey: map[string][]advisory.Advisory{
+			eco + string(rune(0)) + "foo": {
+				entry("UBUNTU-CVE-2031-0001", advisory.Event{Introduced: "0"}),
+				entry("UBUNTU-CVE-2031-0002", advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "1.2-3ubuntu0.1"}),
+				entry("UBUNTU-CVE-2031-0003", advisory.Event{Introduced: "0"}, advisory.Event{Fixed: "1.2-3ubuntu0.9"}),
+			},
+			"Debian:12" + string(rune(0)) + "foo": {{ID: "DEBIAN-CVE-2031-0001", Database: "DEBIAN",
+				Affected: []advisory.Affected{{Ecosystem: "Debian:12", Name: "foo",
+					Ranges: []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}}}}}}}},
+		},
+	}
+	for _, tc := range []struct {
+		name, eco, version, source string
+		findings                   int
+		lineage                    string // "" when the package is judged
+	}{
+		{"the source is an ESM build, the binary numbered apart", eco, "5:1.0-1", "1.2-3ubuntu0.1+esm1", 0, "ESM"},
+		{"the source is a FIPS build", eco, "5:1.0-1", "1.2-3ubuntu0.1+Fips1", 0, "FIPS"},
+		{"the source is an ESM build spelled with no separator", eco, "5:1.0-1", "1.2-3ubuntu0.1esm2", 0, "ESM"},
+		// Controls. A mainline source is judged: no fix, a fix it has, a fix
+		// it lacks.
+		{"a mainline source", eco, "5:1.0-1", "1.2-3ubuntu0.1", 2, ""},
+		// The marker on the binary's own version, as before.
+		{"the binary is the ESM build", eco, "5:1.0-1+esm1", "1.2-3ubuntu0.1", 0, "ESM"},
+		// The marker means a lineage under Canonical's convention alone.
+		{"the same source version on Debian", "Debian:12", "5:1.0-1", "1.2-3ubuntu0.1+esm1", 1, ""},
+	} {
+		distro := &pkgmeta.Distro{ID: "ubuntu", VersionID: "20.04"}
+		if tc.eco != eco {
+			distro = &pkgmeta.Distro{ID: "debian", VersionID: "12"}
+		}
+		res, err := New(store).Match(pkgmeta.Target{Distro: distro, Packages: []pkgmeta.Package{{
+			Name: "libfoo1", Version: tc.version, Ecosystem: tc.eco, Source: &pkgmeta.SourcePackage{Name: "foo", Version: tc.source}}}})
+		if err != nil {
+			t.Fatalf("%s: Match: %v", tc.name, err)
+		}
+		if len(res.Findings) != tc.findings {
+			t.Errorf("%s: %d finding(s), want %d", tc.name, len(res.Findings), tc.findings)
+		}
+		if tc.lineage == "" {
+			if len(res.Skipped) != 0 {
+				t.Errorf("%s: skipped %+v, want the package judged", tc.name, res.Skipped)
+			}
+			continue
+		}
+		marked := tc.version
+		if ubuntuLineageOf(tc.version) == "" {
+			marked = tc.source
+		}
+		if len(res.Skipped) != 1 || res.Skipped[0].Cause != SkipCoverage ||
+			!strings.Contains(res.Skipped[0].Reason, `"`+marked+`" is an Ubuntu `+tc.lineage+` build`) {
+			t.Errorf("%s: skipped %+v, want one coverage skip naming %q as an Ubuntu %s build", tc.name, res.Skipped, marked, tc.lineage)
+		}
 	}
 }

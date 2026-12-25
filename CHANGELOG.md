@@ -180,6 +180,18 @@ All notable changes to this project are documented here. The format follows
   `photon:5.0-20260214`. Those are gone. On Photon a build is sometimes read clean while the
   newer build of the same package is still reported; the limits are in the two decisions.
 
+- **A mainline Ubuntu package is reported for a CVE that Canonical records only for Ubuntu Pro
+  (D53 revised). Findings appear with no flag changed, many on a release past standard support;
+  needs a database built by this version.** Such a CVE is recorded for the Pro lineage alone,
+  with a fix there or with none, and the mainline package read clean: `libssl1.1` on 20.04 goes
+  from 0 findings to 37, `ubuntu:20.04` from 10 to 285, and an image with `linux-libc-dev` on
+  20.04 gains thousands of rows for the kernel source (kavita 0.8.0: 1,204 to 8,581). The new
+  findings state no fixed version and carry Canonical's state (`wont-fix`, `not-fixed` or
+  `unknown`), so `--fail-on <band>` and `--fail-on-unfixable` can turn a pipeline red. An ESM
+  build that carries its marker (`+esmN`) is not evaluated, as before. One versioned like a
+  mainline build (an ESM kernel or openjdk) is judged as one, as before, and is now reported for
+  a CVE that has no fix in Ubuntu Pro either.
+
 ### Added
 
 - **The report states each nesting level of an unidentified archive entry (D201). JSON
@@ -393,6 +405,18 @@ All notable changes to this project are documented here. The format follows
   them Ubuntu's kernel metapackages (`linux-aws`, `linux-azure`), which no longer carry the
   findings of the kernel source of the same name. Other distributions keep both lookups (D8
   revised).
+
+- **A CVE recorded only for Ubuntu Pro is reported on the mainline package (D53 revised).
+  Affects every release; needs a database built by this version.** Canonical records such a CVE
+  under the Pro lineage alone, naming the mainline builds as affected, and every lineage record
+  was dropped. `db build` now gives the mainline release an entry with no fixed version and the
+  tracker's fix state: 325,080 entries on the data of 2026-12-24, most on 14.04 to 20.04. Not
+  made, and counted on the build log: a pair the tracker calls not-affected, and 82,113 pairs
+  whose ESM fix carries no ESM marker (kernels and openjdk mostly), which stay clean.
+
+- **An Ubuntu ESM build spelled with no separator is not judged as a mainline build (D53
+  revised). Affects every release.** python-apt `2.0.1ubuntu0.20.04.2esm2` is reported as not
+  evaluated, like a build marked `+esmN`. It had been counted as evaluated and clean.
 
 - **The kernel image of a Debian or Ubuntu host is judged. Affects every release.** A signed
   kernel image states a signing template as its source (`linux-signed-amd64`, `linux-signed`,

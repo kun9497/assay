@@ -2548,6 +2548,82 @@ ambiguity never arises for them. Holding D1 — every provider normalizes into O
 gives assay a problem neither had. grype carries exactly one Ubuntu channel, `esm`, and excludes
 FIPS and Realtime deliberately as separate compliance products.
 
+**Revised (2026-12-24), a CVE Canonical records only for Ubuntu Pro is reported on the mainline
+package.** This decision drops every Ubuntu key that is not mainline, because a lineage's data
+is about the lineage's builds. That holds for the fixes and not for who is affected. Where a
+release has left standard support, or a package is in universe, Canonical's record states the
+CVE under `Ubuntu:Pro:<release>` alone: its versions list names the mainline builds as affected,
+and its range ends at an ESM build, or at none where Pro has no fix either. Dropped whole, such
+a record left the mainline package counted as evaluated and clean: `libssl1.1`
+`1.1.1f-1ubuntu2.24` on 20.04 reported nothing for CVE-2026-45447 or for 36 others (review of
+2026-12-24, fourth round). On 2026-12-24 the archive held 419,481 such pairs of release and
+source package in UBUNTU-CVE records, 109,451 with an ESM fix and 310,030 with none, and 4,657
+records were dropped whole.
+
+For a UBUNTU-CVE record, a pair of release and source package that has an entry under
+`Ubuntu:Pro:<release>` and none under the mainline key now gets a mainline entry
+(`addUbuntuProOnly`). It opens where the Pro entry opens, states no fixed version, and carries
+the fix state of the tracker's mainline line by D85's mapping: `ignored` is wont-fix, `needed`,
+`needs-triage`, `pending` and `deferred` are not-fixed, and no line is unknown. The ESM fix is
+not put on it: an ESM build that carries its marker is still not evaluated, so a mainline build
+has no fix to be told. The tracker is required for this, since without it a pair Canonical calls
+not-affected could not be told apart; with `UBUNTU_TRACKER_ENABLE=0` nothing is made, and the
+build's disclosure line says so.
+
+Refused, and counted by reason on the build log's `ubuntu pro-only CVEs` line: a pair the
+tracker's mainline line does not call affected (`not-affected`, `DNE`, `released`, or a line
+closed as `was not-affected` or `was DNE`); a pair with no mainline line whose ESM lines all
+say not-affected; a Pro range that ends at a build with no ESM or FIPS marker; and an entry
+whose versions list names no mainline build. Nothing is made for a USN or a livepatch notice,
+or from a FIPS, Realtime or BlueField key.
+
+Measured on the archive and tracker of 2026-12-24: 325,080 entries are made (wont-fix
+262,846, unknown 45,559, not-fixed 16,675; 120,604 of them on 20.04, 96,974 on 18.04, 61,219
+on 16.04, 29,608 on 14.04, 7,577 on 22.04, 6,093 on 24.04 and 3,005 on 26.04) and 94,401
+pairs are refused. Each of the 70,919 records stored before keeps its old part byte for byte.
+The branch's independent verification derived the same set of pairs from a census of its own,
+0 extra and 0 missing, before the refusal on ESM lines took 58 of them away, and for 60 made
+and 60 refused pairs drawn at random it read the tracker's lines by hand.
+
+What a scan gains. The review's focal document goes from 0 findings to 37, `ubuntu:20.04`
+from 10 to 285, and GeoServer 2.24.0 on 22.04 from 2,674 to 2,753, where Trivy reports 69 of
+the 79 new ones as affected with no fix; `ubuntu:22.04` at its current build is unchanged. An
+image that holds a package built from the kernel source gains most: kavita 0.8.0 on 20.04
+goes from 1,204 findings to 8,581, and 6,525 of the new rows are of source `linux`, through
+`linux-libc-dev`. No finding is lost or changed on any of them. The new findings state no
+fixed version, so they count for `--fail-on <band>` where they are rated, for
+`--fail-on-unfixable`, and for `--fail-on-unfixable=wont-fix` where that is their state.
+
+With mainline entries that have no fix, every build the scan takes for a mainline one is
+judged against them, and one ESM build was taken for one: python-apt
+`2.0.1ubuntu0.20.04.2esm2`, spelled with no separator, sorts above the ESM fix and was
+reported for a CVE it has the fix for. `<digit>esmN` is added to the lineage marker, in the
+matcher and in the provider's copy of it, after D142's census was repeated for it: of 124.2
+million version occurrences in the archive it matches that one version, under a Pro key, and
+none of the 70.4 million mainline ones.
+
+The marker is read from the source's version too, where the package's own carries none: that
+is the version a deb package is judged on, and a binary numbered apart from an ESM source
+was a mainline build to the check, which the entries with no fix turn into a finding for a
+CVE its build may hold the fix for (the review of the merged branches, 2026-12-25). No such
+package was found in the archive. The same review found a pair that was in neither count of
+the build's line: one whose record names no CVE in `upstream` cannot be looked up in the
+tracker, is refused as before, and is now counted under that reason.
+
+**Gives up, stated.** 82,113 pairs stay as they were, clean and counted as evaluated. Their
+ESM fix carries no marker (81,266 are kernels; the rest are mostly openjdk on 16.04 to 20.04,
+then nvidia drivers, grub2 and intel-microcode), and an open range would report a Pro system
+that has the fix. A range that ends at the highest listed mainline build would cover them and
+is not built. The report does not say that a fix exists in Ubuntu Pro: a range carries a
+state and no reason (D85), so the unknown state reads "no source records a version that fixes
+this". For 57 made pairs there is no tracker line and a build that looks mainline is listed
+above the ESM fix, so such a build is reported on the record's word alone. Where the mainline
+line says not-affected and the ESM line says released or needed (most of the 12,131 pairs
+refused for it are kernels), the mainline line decides. And two ESM spellings stay unread,
+`~esm` with no number (lrzip on 14.04) and `+actuallyesmN` (amanda on 14.04 and 16.04): every
+record that names such a build lists it as affected and none states it as a fix, so read as
+a mainline build it is reported for what it has.
+
 ### D54 — A distroless dpkg database is a directory, and the layer walk learned to enumerate one
 
 **Decision.** `Image.FilesUnder(dir)` returns every regular file directly inside a directory,
