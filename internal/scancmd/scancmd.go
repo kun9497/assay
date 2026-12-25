@@ -1813,7 +1813,9 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 // It is also where a registry pull's credential source is said (D118): source
 // has no stderr, and a multi-tenant service that gives each job its own login
 // can only check the isolation held if the scan names which login answered.
-// The source's name, never a value — and nothing at all when anonymous.
+// The source's name, never a value — and nothing at all when anonymous. A
+// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan; a
+// refused pull says it in its own error instead.
 //
 // And where the platform choice is said (D119), for the same reason: one
 // record line naming the platform scanned and its digests, a warning when a
@@ -1845,6 +1847,9 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 	defer img.Close()
 	if c := img.Credentials; c.Source != source.CredentialsNone {
 		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
+	}
+	if v := img.Credentials.VariablePassedOver; v != "" {
+		fmt.Fprintf(stderr, "warning: %s\n", v)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
 	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img)

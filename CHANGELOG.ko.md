@@ -9,6 +9,17 @@
 
 ### Changed (read before upgrading)
 
+- **`DOCKER_AUTH_CONFIG`가 레지스트리 자격 증명 체인의 한 단계가 됩니다. JSON `schemaVersion` 43이며,
+  `provenance.target.registryCredentials`로 분기하는 소비자에게는 깨지는 변경입니다.** 체인은 네
+  단계입니다. `ASSAY_REGISTRY_AUTH_*`, 그다음 `DOCKER_AUTH_CONFIG`, 그다음 docker config, 그다음 podman의
+  파일입니다. 지금까지 이 변수는 docker `config.json`이 하나라도 있을 때만 쓰였고 docker config로
+  보고되었습니다. 이제는 그 파일이 있든 없든 docker 자체 클라이언트의 규칙으로 읽으며, stderr에서 그 이름으로,
+  보고서에서 `docker-auth-config-variable`로 밝힙니다. 이 변수를 설정하고 `config.json`이 없는 작업은, 익명으로
+  받거나 podman의 로그인을 쓰던 곳에서 이제 이 변수의 자격 증명을 제시합니다. 그래서 변수에 든 틀린 로그인은 이제
+  그 pull을 exit 2로 실패시키며, 오래된 `docker login`이 그러는 것과 같습니다. `credHelpers`나 `credsStore`가 든
+  값(GitLab은 자기 러너용으로 둘 다 문서화합니다)처럼 docker의 클라이언트가 거부할 값은 stderr에 경고 한 번을
+  내고 통째로 지나치며, 스캔은 다음 단계로 넘어갑니다. finding은 바뀌지 않습니다(D118 개정).
+
 - **Debian과 Ubuntu의 커널 이미지, 모듈 RPM의 재빌드, 다른 소스와 이름이 같은 Debian 또는 Ubuntu 패키지를
   다르게 판정합니다. 바뀐 플래그 없이 finding이 바뀝니다. 모든 릴리스에 해당합니다.** 패키지를 무엇과
   비교하는지에 대한 수정 다섯 가지입니다(D8, D30, D71, D80 개정. 각각은 Fixed에서 설명합니다).
@@ -288,6 +299,18 @@
   않습니다.
 
 ### Fixed
+
+- **`assay scan`의 어떤 메시지도 레지스트리 자격 증명을 인용하지 않습니다. v0.9.0 이후의 모든 릴리스에
+  해당합니다.** 다음이 자격 증명이나 그 일부를 출력했습니다. `user:password@`가 든 URL로 준
+  `ASSAY_REGISTRY_AUTH_AUTHORITY`, 실패한 credential helper의 출력, 읽지 못한 `DOCKER_AUTH_CONFIG`에 대한
+  docker의 불평, 경로 대신 JSON을 담은 `REGISTRY_AUTH_FILE`이나 `DOCKER_CONFIG`의 열기 오류, podman 항목의 키,
+  그리고 토큰을 주지 않는 토큰 서버의 응답 전체(refresh token 포함)입니다. 이제 오류는 출처와 실패의 종류를
+  밝힙니다. 그런 실패의 CI 로그를 보관하고 있다면 그 안의 자격 증명을 교체하세요. 여전히 출력되는 것은 credential
+  helper가 자기 stderr에 쓰는 것, 레지스트리의 거부 응답 본문, 실패한 매니페스트·토큰 요청을 레지스트리가
+  리다이렉트한 주소(서명된 주소는 서명째로), 그리고 입력한 그대로의 대상이며, 대상에 써 넣은 자격 증명도
+  여기에 포함됩니다. `db update`와 `db push`는 전과 같이 docker
+  라이브러리로 자격 증명을 찾으며, 거기서는 변수에 대한 docker의 불평과 실패한 helper의 출력이 여전히
+  출력됩니다(D118 개정, `docs/operating-envelope.md` 4절).
 
 - **자기 release의 나중 재빌드보다 아래인 모듈 RPM을 보고합니다. 모든 릴리스에 해당합니다.** 모듈 빌드의
   release는 플랫폼, 빌드 번호, 컨텍스트 해시로 끝나고, 같은 release의 나중 재빌드는 그 뒤에 숫자를 더합니다.

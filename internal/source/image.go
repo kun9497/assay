@@ -107,9 +107,10 @@ func IsRegistryReference(ref string) bool { return classify(ref) == kindRegistry
 // did not ask for a limit.
 //
 // A registry pull offers credentials from D118's chain — ASSAY_REGISTRY_AUTH_*,
-// then the docker login, then the podman login — and the returned Image says
-// which answered. A 401 or 403 comes back as *AuthError, wherever in the pull
-// it arrives: the top manifest, an index child, a config or a layer blob.
+// then DOCKER_AUTH_CONFIG, then the docker login, then the podman login — and
+// the returned Image says which answered. A 401 or 403 comes back as
+// *AuthError, wherever in the pull it arrives: the top manifest, an index
+// child, a config or a layer blob.
 func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	want, explicit := DefaultPlatform(), false
 	if platform != "" {
@@ -154,7 +155,8 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	}
 	out.Platform = creds.choice
 	if creds.kc != nil {
-		out.Credentials = Credentials{Registry: creds.kc.target, Source: creds.kc.source()}
+		out.Credentials = Credentials{Registry: creds.kc.target, Source: creds.kc.source(),
+			VariablePassedOver: creds.kc.variablePassedOver()}
 		// A layer blob is fetched when the cataloger opens the layer, after
 		// this function has returned, and a registry can refuse that request
 		// as well (D118).
@@ -267,6 +269,7 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 			if errors.As(err, &pe) {
 				return nil, loaded{}, err
 			}
+			err = withoutTokenAnswer(err)
 			// Decided by refusal, never by comparing asAuthError's result
 			// with err: an error interface can hold a type == panics on,
 			// and the library's transport.multierrs (a slice, returned when
@@ -533,15 +536,20 @@ type unreadable struct {
 
 // skippedNote tells a miss that entries were skipped, so "it offers X" is not
 // read as the index's whole contents when part of it could not be read.
+//
+// The note becomes a platformError's text, which the registry path passes on
+// as written, so a token server's answer is withheld here: past this point it
+// could only be cut together with the rest of the miss.
 func skippedNote(skipped []unreadable) string {
-	switch len(skipped) {
-	case 0:
+	if len(skipped) == 0 {
 		return ""
-	case 1:
-		return fmt.Sprintf(" (entry %s could not be read: %v)", skipped[0].digest, skipped[0].err)
+	}
+	first := withoutTokenAnswer(skipped[0].err)
+	if len(skipped) == 1 {
+		return fmt.Sprintf(" (entry %s could not be read: %v)", skipped[0].digest, first)
 	}
 	return fmt.Sprintf(" (%d entries could not be read; the first, %s: %v)",
-		len(skipped), skipped[0].digest, skipped[0].err)
+		len(skipped), skipped[0].digest, first)
 }
 
 // A depth bound alone permits a wide index to cause unbounded image and

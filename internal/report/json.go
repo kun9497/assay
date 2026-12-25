@@ -78,7 +78,12 @@ import (
 // package found in a nested Java archive names its nesting levels one
 // element per level, because `path` joins them with "!", which an entry's
 // name may hold. Additive; absent on every other location.
-const schemaVersion = 42
+//
+// 43: provenance.target.registryCredentials gained the value
+// `docker-auth-config-variable` (D118, revised 2026-12-24); such a pull was
+// reported as `docker-config`. No new field. Breaking for a consumer that
+// switches on that field.
+const schemaVersion = 43
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).

@@ -229,11 +229,13 @@ and `--explain` shows the evidence for a finding.
 
 **Private registries.** Scanning a registry image tries, in order:
 `ASSAY_REGISTRY_AUTH_USERNAME` + `ASSAY_REGISTRY_AUTH_PASSWORD` (or
-`ASSAY_REGISTRY_AUTH_TOKEN`), then your `docker login` (`DOCKER_CONFIG` or
-`~/.docker/config.json`, credential helpers included), then podman's (`REGISTRY_AUTH_FILE` or
-`$XDG_RUNTIME_DIR/containers/auth.json`). The environment credential is offered only to the
-target's own registry unless `ASSAY_REGISTRY_AUTH_AUTHORITY` names another; a half-set one is
-exit 2, and values are never printed. `--platform os/arch[/variant]` selects the image platform.
+`ASSAY_REGISTRY_AUTH_TOKEN`), then docker's `DOCKER_AUTH_CONFIG` variable, then your
+`docker login` (`DOCKER_CONFIG` or `~/.docker/config.json`, credential helpers included), then
+podman's (`REGISTRY_AUTH_FILE` or `$XDG_RUNTIME_DIR/containers/auth.json`). A
+`DOCKER_AUTH_CONFIG` docker's own client would refuse is passed over with a warning. The
+environment credential is offered only to the target's own registry unless
+`ASSAY_REGISTRY_AUTH_AUTHORITY` names another; a half-set one is exit 2, and assay prints no
+credential value. `--platform os/arch[/variant]` selects the image platform.
 The default is Linux on the Assay binary's architecture (for example, `linux/amd64` on Windows x64).
 The scanned platform and digest appear on stderr and in the JSON `image` object.
 

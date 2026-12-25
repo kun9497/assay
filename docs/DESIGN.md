@@ -913,11 +913,12 @@ exited 0 while 24 findings went unmentioned.
       runtime's compatibility ladder, nested indexes from a registry too; a single-platform
       mismatch is exit 2 when the flag was given and a warning on the host default; the
       chosen platform and digests go to stderr and the JSON `image` object (schema 13).
-- [x] A scan reads registry credentials (D118) — `ASSAY_REGISTRY_AUTH_*` (bound to the
-      target's registry unless an authority is named; a half-set credential is exit 2),
-      then the docker login (`DefaultKeychain`, helpers included), then podman's
-      `auth.json` read directly; 401/403 names the registry and the source tried; a stderr
-      line names the source used; no value in any output.
+- [x] A scan reads registry credentials (D118) — `ASSAY_REGISTRY_AUTH_*` (bound to the target's
+  registry unless an authority is named; a half-set credential is exit 2), then
+  `DOCKER_AUTH_CONFIG` read by docker's rules (a value docker would refuse is passed over with a
+  warning), then the docker login (`DefaultKeychain`, helpers included), then podman's
+  `auth.json` read directly; 401/403 names the registry and the source tried; a stderr line
+  names the source used; no message of assay's quotes a value.
 - [x] The differential bounds grype-only tuples on application package types (D117) —
       `maxGrypeOnlyApp` per target, keyed by grype's `artifact.type` (every type but `apk`,
       `deb`, `rpm`, `alpm` and `bitnami`, which an image scan inventories), zero for a type
