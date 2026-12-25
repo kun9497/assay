@@ -9,7 +9,7 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 42 |
+| `report` | `assay scan --output json` | `schemaVersion` | 44 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
 | `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
@@ -28,12 +28,12 @@ A bump is one of two kinds, and the changelog says which:
 
 - **Additive**: fields are added, and every existing field keeps its name, type and meaning.
   Every bump so far has been of this kind, with the exceptions noted below (schemas 12, 17,
-  18, 22, 29, 31, 34 and 37).
-- **Breaking**: a field is removed or renamed, changes type, or changes meaning. So far:
-  schemas 12, 17 and 37 changed what a field means, schemas 18, 22, 31 and 34 added one or two
+  18, 22, 29, 31, 34, 37, 43 and 44).
+- **Breaking**: a field is removed or renamed, changes type, or changes meaning. So far: schemas
+  12, 17, 37 and 44 changed what a field means, schemas 18, 22, 31, 34 and 43 added one or two
   values to a field a consumer may switch on, and schema 29 removed `roots` from two records of
-  `inventoryScope.applicationScope[]` and changed what `roots` means on the npm record. No
-  field has been renamed.
+  `inventoryScope.applicationScope[]` and changed what `roots` means on the npm record. No field
+  has been renamed.
 
 To read it safely:
 
@@ -252,6 +252,20 @@ it relied on:
   at that level spells it. Absent for a package read from the archive file itself and on every
   other location. `path` keeps its joined spelling, and an entry named `a.jar!b.jar` and `b.jar`
   inside a nested `a.jar` share it: two findings that differ only in `entryPath` are two installs.
+- Schema 43 (**breaking** for a consumer switching on `provenance.target.registryCredentials`;
+  no new field): that field gains a value, `docker-auth-config-variable` (D118 revised), when
+  the credentials offered came from the `DOCKER_AUTH_CONFIG` variable. Until now they were
+  reported as `docker-config`. The words `environment`, `docker-config`, `podman-auth-file` and
+  `none` keep their meaning.
+- Schema 44 (**breaking** for a consumer that takes a Maven location for an archive; no new
+  field): an image scan reads the `pom.properties` of an application unpacked in the image
+  (D193 revised), a plain file at `META-INF/maven/<groupId>/<artifactId>/pom.properties`. A
+  Maven package can therefore be located at that file, with its `layerDigest` and no
+  `entryPath`, where every Maven location had been an archive or an entry of one. In
+  `unidentifiedArchives[]` a record's `path` can be such a file, with no `entry`, under one of
+  the three `pom-properties-` reasons. On the Maven record of
+  `inventoryScope.applicationScope[]`, `unidentified` counts those files too, and `state` can
+  be `read` with `archives` 0, because `archives` still counts archives only.
 
 ## The provenance sidecar, status.json and `db status`
 

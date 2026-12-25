@@ -63,7 +63,7 @@ var goBinDirs = []string{"usr/bin", "usr/local/bin", "bin", "sbin", "usr/sbin", 
 // the file held whole, and no image measured carries any.
 //
 // Maven left it in D193: a Java archive is read from the layer stream by
-// its pom.properties.
+// its pom.properties, and an unpacked application by the same file on disk.
 var applicationEcosystemsNotRead = []string{"crates.io"}
 
 // installedManifest names the ecosystem whose record of installed packages
@@ -217,8 +217,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// What is taken by its name (D180 rules 5 and 7): Java archives, read since D193, and
 	// the loader a Yarn Plug'n'Play install leaves instead of node_modules.
 	javaArchives := 0
-	// jars is what the stream reader made of each archive (D193), by path.
+	// jars is what the stream reader made of each archive (D193), by path,
+	// and of each pom.properties of an unpacked application. The second are
+	// not archives and are not counted as any: unpackedPoms is only that
+	// there was one.
 	jars := map[string]jar.StreamResult{}
+	unpackedPoms := false
 	// linkedJars are the archives that are hardlink entries: seen, and not
 	// read at that name.
 	var linkedJars []string
@@ -238,7 +242,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			if isPnpLoader(p) {
 				plugAndPlay = append(plugAndPlay, p)
 			} else {
-				javaArchives++
+				if jar.IsUnpackedPom(p) {
+					unpackedPoms = true
+				} else {
+					javaArchives++
+				}
 				var res jar.StreamResult
 				if rest, ok := bytes.CutPrefix(f.Data, []byte(jarTag)); !ok || json.Unmarshal(rest, &res) != nil {
 					res = jar.StreamResult{Unreadable: "its reading was not recorded"}
@@ -277,7 +285,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// that name: the file its target was in the layer that made the link
 	// (source.HardlinkedFiles). One more pass for all of them, and only when
 	// there is one: an image without such a link pays nothing.
-	unresolvedWideNpm, unresolvedWidePy := 0, 0
+	unresolvedWideNpm, unresolvedWidePy, unresolvedPoms := 0, 0, 0
 	unresolvedManifests := map[string]int{}
 	want := map[string]source.Link{}
 	for name, l := range wideLinks {
@@ -307,9 +315,12 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	sort.Strings(plugAndPlay)
 	if len(want) > 0 {
 		// Python metadata over the per-file limit is declined, as the pass
-		// declines it as a regular file; a package.json over it fails the
-		// scan, as it does everywhere.
-		got, declined, err := img.HardlinkedFiles(ctx, want, pythoninstalled.IsMetadataAnywhere)
+		// declines it as a regular file, and an unpacked application's
+		// pom.properties is counted, as it is as a regular file; a
+		// package.json over it fails the scan, as it does everywhere.
+		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string) bool {
+			return pythoninstalled.IsMetadataAnywhere(name) || jar.IsUnpackedPom(name)
+		})
 		if err != nil {
 			return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
 		}
@@ -324,6 +335,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			f, ok := got[name]
 			if !ok {
 				if declined[name] {
+					if jar.IsUnpackedPom(name) {
+						jars[name] = jar.UnreadUnpacked(name)
+						unpackedPoms = true
+						layerOf[name] = want[name].DiffID
+					}
 					continue
 				}
 				switch {
@@ -331,6 +347,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 					unresolvedWideNpm++
 				case kind != "":
 					unresolvedManifests[kind]++
+				case jar.IsUnpackedPom(name):
+					unresolvedPoms++
 				default:
 					unresolvedWidePy++
 				}
@@ -354,6 +372,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 				wideNpm[name] = f.Data
 			case kind != "":
 				manifests[name] = f.Data
+			case jar.IsUnpackedPom(name):
+				jars[name] = jar.ReadUnpacked(bytes.NewReader(f.Data), name)
+				unpackedPoms = true
 			case pythoninstalled.IsMetadata(name):
 				pyFiles[name] = f.Data
 			default:
@@ -755,7 +776,9 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	// the same jar counts them. An archive an OS package installed is left
 	// to the OS inventory (rule 2). One that could not be read front to
 	// back, or is a hardlink entry, is listed unread: its packages are not
-	// in this inventory, and the strict gate says so.
+	// in this inventory, and the strict gate says so. An unpacked
+	// application's pom.properties goes the same way: owned, it is the OS
+	// inventory's; without an identity, it is counted and named.
 	mavenOSOwned, mavenUnread, mavenUnidentified := 0, 0, 0
 	var mavenUnidentifiedList []report.UnidentifiedArchive
 	for _, p := range sortedNames(jars) {
@@ -791,8 +814,8 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenUnread++
 		img.NoteUnresolved(p, "Java archive is a hardlink entry and was not read at this name")
 	}
-	mavenState := scopeState(javaArchives > 0)
-	if mavenUnread > 0 {
+	mavenState := scopeState(javaArchives > 0 || unpackedPoms)
+	if mavenUnread > 0 || unresolvedPoms > 0 {
 		mavenState = report.ScopePartial
 	}
 	scope = append(scope, report.ApplicationScopeRecord{Ecosystem: "Maven", State: mavenState, Reach: report.ReachImage,
@@ -892,6 +915,10 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // fixture -- is declined at the header and never read. A symlink is not a
 // candidate: nothing is followed outside the roots.
 //
+// And the pom.properties of an unpacked Java application
+// (jar.IsUnpackedPom), whatever its size: over the per-file limit it is
+// counted like an archive's (probeDigest).
+//
 // And a Python distribution's metadata in or beneath a site directory
 // anywhere (pythoninstalled.IsMetadataAnywhere), up to the per-file limit,
 // as probeCandidate takes it in the standard directories.
@@ -979,7 +1006,20 @@ const jarTag = "assay-jar\x00"
 // probeDigest is the pass's stream reader: a Java archive is read for its
 // Maven identities (D193), an executable for its Go build info (D180 stage
 // 2). Neither is held.
+//
+// The pom.properties of an unpacked application is read here too, though it
+// is small: the archive's reader counts one over the per-file limit as an
+// identity it could not read, and a file the pass holds fails the scan. One
+// whose header states such a size is counted without a byte of it read.
 func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+	if jar.IsUnpackedPom(name) {
+		return func(r io.Reader) ([]byte, bool) {
+			if h.Size > source.MaxFileBytes {
+				return keepJar(jar.UnreadUnpacked(name))
+			}
+			return keepJar(jar.ReadUnpacked(r, name))
+		}
+	}
 	if javaArchiveHere(name) {
 		return func(r io.Reader) ([]byte, bool) {
 			// The first bytes say which reader the file is for: an ELF
@@ -993,14 +1033,19 @@ func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 					return b, keep
 				}
 			}
-			b, err := json.Marshal(jar.ReadStream(br, name))
-			if err != nil {
-				return nil, false
-			}
-			return append([]byte(jarTag), b...), true
+			return keepJar(jar.ReadStream(br, name))
 		}
 	}
 	return goDigest(name, h)
+}
+
+// keepJar is what the pass keeps of what a jar reader found.
+func keepJar(res jar.StreamResult) ([]byte, bool) {
+	b, err := json.Marshal(res)
+	if err != nil {
+		return nil, false
+	}
+	return append([]byte(jarTag), b...), true
 }
 
 // The marks goDigest leaves on what it kept: build info it read (the
@@ -1140,7 +1185,7 @@ func wideManifestName(name string) bool {
 	if path.Base(name) == "package.json" {
 		return npminstalled.IsInstalledPackageJSON(name) || npminstalled.OutsideNodeModules(name)
 	}
-	return pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != ""
+	return pythoninstalled.IsMetadataAnywhere(name) || installedManifest(name) != "" || jar.IsUnpackedPom(name)
 }
 
 // probeSniff accepts every package.json unread and an executable only when

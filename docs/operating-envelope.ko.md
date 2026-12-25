@@ -194,29 +194,60 @@ mmap 크기까지 1 GiB 단위로 늘리므로(`bolt_windows.go`, `db.go`의 `mm
    지정하지 않는 한 타깃의 레지스트리에 범위가 묶입니다. 반쪽만 설정된 자격 증명은 레지스트리에
    닿기 전에 exit 2 이지(`internal/source/image.go`에서 호출되는 `newKeychain`), 조용히
    익명으로 떨어지지 않습니다.
-2. **docker 로그인**(`authn.DefaultKeychain`): `~/.docker/config.json`이나
+2. **`DOCKER_AUTH_CONFIG`**, docker 자신의 변수이며, config 파일이 있든 없든 assay 가 docker 의
+   규칙으로 읽습니다(`dockerAuthConfigCredential`):
+   `{"auths":{"<registry>":{"auth":"<base64 of user:password>"}}}`. docker 의 클라이언트가 거부할
+   값(`credsStore`나 `credHelpers`가 든 것, `auth`가 없는 항목, 깨진 JSON)은 통째로 지나치고 체인은
+   계속됩니다. 스캔을 멈추지 않습니다. 이미지를 연 뒤 stderr 한 줄이 그렇게 말합니다:
+   `warning: the DOCKER_AUTH_CONFIG variable was passed over, as docker's own client passes it
+   over: <reason>`. 401 이나 403 은 자기 메시지 안에서 말합니다. 이미지를 열지 못했을 때는 그 줄
+   대신이고, 나중에 레이어가 거부될 때는 그 줄과 함께입니다.
+3. **docker 로그인**(`authn.DefaultKeychain`): `~/.docker/config.json`이나
    `$DOCKER_CONFIG/config.json`이 있을 때만 참조합니다(`dockerConfigExists`). 홈 파일이 있어도
    라이브러리는 `$DOCKER_CONFIG`에서 로드하므로 **빈 디렉터리를 가리키는 잡별 `DOCKER_CONFIG`는
    `~/.docker`로 되돌아가지 않습니다** — 2026-10-13에 측정했고(D118) 7절의 격리 행이 검사하는
    성질입니다. `credHelpers`/`credsStore` 항목은 `PATH`의 `docker-credential-*`를 실행하며,
    config 를 읽는 것이 그것을 실행하는 데 대한 동의입니다.
-3. **podman 로그인**: `$REGISTRY_AUTH_FILE`, 없으면 `$XDG_RUNTIME_DIR/containers/auth.json`을
+4. **podman 로그인**: `$REGISTRY_AUTH_FILE`, 없으면 `$XDG_RUNTIME_DIR/containers/auth.json`을
    assay 가 직접 읽습니다. `XDG_RUNTIME_DIR`이 없으면 상대 경로가 아니라 경로 없음으로
    처리합니다(`podmanAuthPath`).
 
 서비스가 관찰할 수 있는 것: 자격 증명이 제시됐을 때 stderr 한 줄이 출처만 이름 대고 그 밖엔
 아무것도 내지 않습니다 — `registry credentials for <registry>: from the environment`(또는
-`the docker config`, `the podman auth file`; `internal/scancmd/scancmd.go`의 `catalogImage`).
-리포트의 `provenance.target.registryCredentials`가 같은 이름을 담습니다(D120). 401 이나 403 은
-레지스트리와 제시했던 출처를 이름 대는 exit 2 입니다. **자격 증명 값은 stdout, stderr, 어떤
-리포트에도 나타나지 않습니다.** 손으로 고친 config 의 한 바이트를 인용할 수 있는 라이브러리의
-JSON 오류는 오프셋으로 줄입니다(`dockerConfigError`).
+`the DOCKER_AUTH_CONFIG variable`, `the docker config`, `the podman auth file`;
+`internal/scancmd/scancmd.go`의 `catalogImage`). 리포트의
+`provenance.target.registryCredentials`가 같은 출처를 이름 댑니다(D120). 401 이나 403 은
+레지스트리와 제시했던 출처를 이름 대는 exit 2 입니다. **`assay scan`이 쓰는 어떤 메시지도** stdout,
+stderr, 어떤 리포트에서도 **자기가 찾은 자격 증명 값을 인용하지 않습니다.** 손으로 고친 config 의 한 바이트를
+인용할 수 있는 라이브러리의 JSON 오류는 오프셋으로 줄입니다(`dockerConfigError`).
+
+가리지 않는 것(D118, 2026-12-24 개정)은 다음과 같으므로, 잡의 stderr 는 자격 증명을 담을 수 있는
+것으로 다루세요:
+
+- credential helper 가 자기 stderr 에 쓰는 것. 디바이스 로그인이 거기서 입력을 요청하므로 스캔의
+  stderr 에 연결되어 있습니다.
+- 레지스트리나 토큰 서버의 거부 응답 본문, 레지스트리 라이브러리가 출력하는 그대로: JSON 본문의
+  `errors` 목록 각 항목의 code, message, detail 로, 그 밖의 본문은 보내온 그대로. 401 의 진단이 바로
+  이것입니다.
+- 토큰 서버의 응답이 JSON 이기를 멈추는 지점의 글자.
+- 레지스트리나 토큰 서버가 요청을 리다이렉트한 주소. 그 요청이 이어서 실패하면 쿼리까지 통째로
+  출력되고, 서명된 주소는 거기에 서명을 담고 있습니다(`...?X-Amz-Signature=...`). 레지스트리
+  라이브러리는 레이어 요청에서는 이것을 가리지만 매니페스트와 토큰 요청에서는 가리지 않습니다.
+  레지스트리가 그 요청을 위해 발급한, 짧은 시간만 유효한 주소이며 스캔이 제시한 자격 증명은 아닙니다.
+- 입력한 그대로의 대상. 오류에 되돌려 출력되고 리포트에 기록되므로, 거기에 써 넣은 자격
+  증명(`https://user:password@host/image`, 참조가 아닙니다)은 드러납니다.
+- `db update`, `db push`, `cmd/dbstatus`는 이 체인이 아니라 docker 라이브러리만으로 자격 증명을
+  풉니다. 거기서는 docker 가 거부한 `DOCKER_AUTH_CONFIG`에 대한 docker 자신의 불평이 출력되며, 그것은
+  값의 일부를 인용할 수 있습니다. 실패한 credential helper 가 자기 stdout 에 쓴 것도 출력되며, 그것은
+  자격 증명 전체일 수 있습니다.
 
 체인이 하지 않는 것: 테넌트를 격리하지 않습니다. 모든 출처는 프로세스의 환경과 사용자 홈에서
 읽히므로, 한 호스트에서 돌리는 두 고객의 스캔은 잡마다 자기 `DOCKER_CONFIG`,
 `REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR`, `ASSAY_REGISTRY_AUTH_*`를 받지 않는 한 그 호스트
-사용자가 가진 로그인을 공유합니다(D118, "What stays with the deployment"). SBOM,
-`docker-archive:`, `oci-dir:` 스캔은 체인을 전혀 참조하지 않습니다.
+사용자가 가진 로그인을 공유합니다(D118, "What stays with the deployment"). 자기
+`DOCKER_AUTH_CONFIG`도 받거나, 그 변수가 설정되지 않았거나 비어 있어야 합니다. 이 변수는 docker
+config 보다 먼저 읽히므로 빈 `DOCKER_CONFIG`로는 막지 못합니다. SBOM, `docker-archive:`, `oci-dir:`
+스캔은 체인을 전혀 참조하지 않습니다.
 
 ## 5. 종료
 
@@ -301,7 +332,7 @@ assay 에는 그 플래그가 없습니다. `source.Classify`(`internal/source/c
 |---|---|---|---|
 | 레지스트리 DNS 와 리다이렉트 | blob 요청에 한 번은 `http://169.254.169.254/latest/`로, 한 번은 `http://<10.0.0.5 로 풀리는 이름>/`로 `302`를 주는 테스트 레지스트리를 세우고, 각각에 `assay scan <registry>/img:tag --timeout 2m` | 첫째: exit 2, stderr 에 `SSRF protection: redirect from "<registry>" to private/link-local host "169.254.169.254" denied`. 둘째: 리다이렉트를 **따라감** — 네트워크가 막을 때만 스캔이 실패 | `checkRedirectSSRF`(go-containerregistry v0.21.7): IP 리터럴은 거부, DNS 이름은 따라감 |
 | 사설 네트워크 | 샌드박스 egress 정책을 켠 채, 그다음 끈 채 `assay scan <10.x 또는 169.254.x 로 풀리는 이름>/img:tag --timeout 1m` | 켬: 타깃을 이름 대는 연결 오류로 exit 2; 받은 바이트 없음. 끔: assay 가 연결해 fetch 함 — 멈춘 것은 스캐너가 아니라 정책 | deferred-decisions, "Safe handling of externally supplied targets": assay 에 허용 목록 없음 |
-| 자격 증명 격리 | 호스트 사용자로 `docker login <registry>`; 그다음 `DOCKER_CONFIG=$(mktemp -d) REGISTRY_AUTH_FILE=/nonexistent assay scan <registry>/private:tag 2>err.txt`; 그다음 `ASSAY_REGISTRY_AUTH_USERNAME/PASSWORD`를 설정하고 같은 명령; `grep -c "$PASSWORD" err.txt` | 첫 실행: exit 2, `UNAUTHORIZED`, `registry credentials for` 줄 없음(홈 로그인이 쓰이지 않음). 둘째: exit 0/1, stderr 에 `registry credentials for <registry>: from the environment`. 둘 다: grep 이 `0`을 출력 | D118; `internal/source/credentials.go`의 `dockerConfigExists`, `podmanAuthPath` |
+| 자격 증명 격리 | 호스트 사용자로 `docker login <registry>`; 그다음 `DOCKER_AUTH_CONFIG= DOCKER_CONFIG=$(mktemp -d) REGISTRY_AUTH_FILE=/nonexistent assay scan <registry>/private:tag 2>err.txt`; 그다음 `ASSAY_REGISTRY_AUTH_USERNAME/PASSWORD`를 설정하고 같은 명령; `grep -c "$PASSWORD" err.txt` | 첫 실행: exit 2, `UNAUTHORIZED`, `registry credentials for` 줄 없음(홈 로그인이 쓰이지 않음). 둘째: exit 0/1, stderr 에 `registry credentials for <registry>: from the environment`. 둘 다: grep 이 `0`을 출력 | D118; `internal/source/credentials.go`의 `dockerConfigExists`, `podmanAuthPath` |
 | CPU/메모리/디스크/동시성 한도 | `docker run --memory=<M> --cpus=<C> --pids-limit=<P>` 아래서 `assay scan <image> --timeout 10m --provenance p$i.json` 을 `N`개 동시에; `strace -f -e trace=openat` 또는 `$TMPDIR`와 `$ASSAY_DB_DIR`의 전후 목록 비교 | 모든 실행이 `exitCode` 0, 1, 2 중 하나인 sidecar 로 끝남 — sidecar 가 없으면 한도가 죽인 것이고 `M`이 그 타깃의 피크보다 낮다는 뜻; stdout, sidecar, 데이터베이스 디렉터리 밖에 남은 파일 없음(레지스트리 스캔의 레이어 스풀은 스캔이 도는 동안에만 `$TMPDIR`에 있음, D186) | 3절(버퍼는 한정, RSS 는 미측정); 스캔 경로의 임시 파일은 레이어 스풀 하나(`internal/source/spool.go`); 읽기 전용 `bolt.Open` |
 | 강제 종료 | `timeout -s TERM 5 assay scan <큰 이미지> --provenance p.json; echo $?; test -f p.json` | 셸 상태 124(맨으로 돌리면 143); stderr 에 `error:` 줄 **없음**; `p.json` 없음 | `cmd/`와 `internal/`에 `os/signal` 사용 없음; `recorder.finish`는 반환된 exit 에서만 실행 |
 | 장시간 동작 | `assay scan <TCP 는 받되 응답하지 않는 레지스트리>/img:tag --timeout 10s --provenance p.json; echo $?`; 그다음 `--timeout` 없이 한 번 더, 벽시계를 두고 | 플래그 있음: ~10초 안에 exit 2, stderr 에 `error: scan did not finish within 10s (--timeout): …`, `"exitCode": 2`인 `p.json` 존재. 없음: dial 30초와 TLS 10초 예산이 지난 뒤에도 스캔이 계속 돌다가 래퍼가 죽일 때까지 감 | D112; `cmd/assay/main.go`의 `context.Background()` + `withScanTimeout`; `internal/source/image.go`의 `Open` 주석 |

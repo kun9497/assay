@@ -255,6 +255,34 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 	return kept, suppressed, results
 }
 
+// NoticeWarnings returns one line for each live rule that waived nothing and
+// names a distributor's notice which a finding in reported only lists as
+// related, and which the rule would otherwise have matched (D172 revised
+// 2026-12-24). Until then such a rule waived the finding, and its author is
+// owed the reason it stopped. A finding another rule waives is not asked:
+// the first rule to match was always the one that waived it.
+//
+// reported is what the scan reports once every waiver has been applied, a
+// VEX document's included, and results is Apply's. Decided inside Apply, the
+// line said a finding was "still reported" that a statement then waived, and
+// told its author to waive what was waived (the final review, 2026-12-25).
+func (c *Config) NoticeWarnings(reported []matcher.Finding, results []RuleResult) []string {
+	var lines []string
+	for i, r := range c.Ignore {
+		if r.Vulnerability == "" || i >= len(results) || results[i].Expired || results[i].Matched > 0 {
+			continue
+		}
+		for _, f := range reported {
+			if f.RelatedNotice(r.Vulnerability) && r.matchesPackage(f) {
+				lines = append(lines, fmt.Sprintf("ignore rule %d names a distributor's notice (%s), which a finding still reported only lists as related: "+
+					"a notice is no name of such a finding, and the rule waived nothing; name the CVE to waive it", i+1, r.Vulnerability))
+				break
+			}
+		}
+	}
+	return lines
+}
+
 // liveRule is an unexpired rule and its position in the file, so a match can
 // be counted against the rule that made it.
 type liveRule struct {
@@ -316,8 +344,15 @@ func (r Rule) matchesPackage(f matcher.Finding) bool {
 // A CVE the finding only bundles is not one of its names (D171): an errata
 // is not any single CVE it fixes, and a rule naming one of them had waived
 // the whole update, siblings included. Apply waives such a CVE by itself.
+//
+// Nor is a notice the finding only relates to (D172, matcher.RelatedNotice):
+// Canonical's record for a CVE relates to every USN that mentioned it, and
+// a rule naming the rsync notice had waived zlib's finding.
 func identifierMatches(f matcher.Finding, want string) bool {
 	if _, bundled := f.BundledCVE(want); bundled {
+		return false
+	}
+	if f.RelatedNotice(want) {
 		return false
 	}
 	for _, id := range f.Identifiers {

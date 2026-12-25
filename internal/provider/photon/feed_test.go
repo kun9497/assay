@@ -149,7 +149,7 @@ func TestProcessMajor_MultiFixedVersionKeysCountsDistinctVersionsOnly(t *testing
 // TestFetch_ZeroAdvisoriesAcrossAllMajorsErrors covers that half through the
 // real HTTP path; this is the pure-function boundary underneath it).
 func TestBuildAdvisories_EmptyInputEmitsNothing(t *testing.T) {
-	got := buildAdvisories([]majorResult{{}, {}}, []string{"Photon OS:3", "Photon OS:4"})
+	got := buildAdvisories([]majorResult{{}, {}}, []string{"Photon OS:3", "Photon OS:4"}, &stats{})
 	if len(got) != 0 {
 		t.Errorf("buildAdvisories(empty) = %+v, want none", got)
 	}
@@ -164,7 +164,7 @@ func TestBuildAdvisories_DeterministicOrder(t *testing.T) {
 		pkgKey{CVE: "CVE-2026-10001", Pkg: "a"}: {"1.0-1.ph5": true},
 		pkgKey{CVE: "CVE-2026-50000", Pkg: "m"}: {"1.0-1.ph5": true},
 	}}
-	got := buildAdvisories(byMajor, []string{"Photon OS:5"})
+	got := buildAdvisories(byMajor, []string{"Photon OS:5"}, &stats{})
 	want := []string{"PHOTON-CVE-2026-10001", "PHOTON-CVE-2026-50000", "PHOTON-CVE-2026-99999"}
 	if len(got) != len(want) {
 		t.Fatalf("buildAdvisories returned %d advisories, want %d", len(got), len(want))

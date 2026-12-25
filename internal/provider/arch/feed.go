@@ -32,8 +32,11 @@ type row struct {
 	// key or an empty string, when no fix exists -- measured 100% of
 	// status=Vulnerable rows (85/85) send null, and 100% of status=Fixed
 	// rows (2,151/2,151) send a real string.
-	Fixed  *string  `json:"fixed"`
-	Issues []string `json:"issues"` // CVE ids, measured 100% CVE-shaped (8,036/8,036) -- verified below anyway
+	Fixed *string `json:"fixed"`
+	// Affected is the build that was current when the group was opened; read
+	// for the epoch it states and nothing else (packageEpochs).
+	Affected string   `json:"affected"`
+	Issues   []string `json:"issues"` // CVE ids, measured 100% CVE-shaped (8,036/8,036) -- verified below anyway
 }
 
 // cveIDPattern anchors the same shape photon.cveIDPattern and fedora's own
@@ -83,6 +86,7 @@ var cveIDPattern = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 	st := stats{OtherStatus: map[string]int{}}
 	out := make([]advisory.Advisory, 0, len(rows))
+	epochs := newPackageEpochs(rows)
 
 	for _, r := range rows {
 		st.Records++
@@ -112,10 +116,9 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 			} else {
 				st.TestingRows++
 			}
-			rng = advisory.Range{
-				Type:   advisory.RangeEcosystem,
-				Events: []advisory.Event{{Introduced: "0"}, {Fixed: *r.Fixed}},
-			}
+			// Its events are written per package below: a group's packages
+			// can have different epochs.
+			rng = advisory.Range{Type: advisory.RangeEcosystem}
 		case "Vulnerable":
 			st.VulnerableRows++
 			rng = advisory.Range{
@@ -136,6 +139,10 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 				// only ever miss.
 				st.SkippedEmptyPackage++
 				continue
+			}
+			rng := rng
+			if r.Status != "Vulnerable" {
+				rng.Events = []advisory.Event{{Introduced: "0"}, {Fixed: epochs.restore(r, pkg, *r.Fixed, &st)}}
 			}
 			affected = append(affected, advisory.Affected{
 				Ecosystem: Ecosystem,
@@ -212,14 +219,17 @@ type stats struct {
 	SkippedEmptyPackage    int
 	SkippedNoUsablePackage int
 	NonCVEIssueDropped     int
+	EpochsRestored         int // epoch-less fixes given the epoch an earlier group states (packageEpochs)
+	EpochsLeft             int // epoch-less fixes left so, of a package some group gives an epoch
 }
 
 func (s stats) String() string {
 	return fmt.Sprintf(
 		"%d record(s) -> %d advisories; %d Fixed, %d Testing, %d Vulnerable rows; "+
 			"dropped rows by status: %v; %d with no name, %d Fixed/Testing rows with no usable "+
-			"fixed version, %d with no usable package name; %d non-CVE issues[] entries dropped",
+			"fixed version, %d with no usable package name; %d non-CVE issues[] entries dropped; "+
+			"%d fix(es) with no epoch given the one an earlier group states, %d left without one although a group states one for the package",
 		s.Records, s.Advisories, s.FixedRows, s.TestingRows, s.VulnerableRows,
 		s.OtherStatus, s.SkippedNoName, s.SkippedUnusableFixed, s.SkippedNoUsablePackage,
-		s.NonCVEIssueDropped)
+		s.NonCVEIssueDropped, s.EpochsRestored, s.EpochsLeft)
 }

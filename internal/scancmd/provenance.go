@@ -364,6 +364,8 @@ func credentialName(s source.CredentialSource) string {
 	switch s {
 	case source.CredentialsEnvironment:
 		return "environment"
+	case source.CredentialsDockerAuthConfig:
+		return "docker-auth-config-variable"
 	case source.CredentialsDockerConfig:
 		return "docker-config"
 	case source.CredentialsPodmanFile:

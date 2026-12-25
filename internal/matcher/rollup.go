@@ -288,3 +288,56 @@ func scopedToNotice(a advisory.Advisory, cves []string) advisory.Advisory {
 	a.Related = keep(a.Related)
 	return a
 }
+
+// relatedNoticesOf appends to notices the distributor notices (isRollup) the
+// record a lists in `related`, upper-cased. Canonical's record for one CVE
+// lists there every USN that ever mentioned the CVE, for whatever package
+// and release: USN-5573-1, the rsync notice, on zlib's UBUNTU-CVE-2022-37434.
+// Appended to a slice of its own, as noteAliases does.
+func relatedNoticesOf(notices []string, a advisory.Advisory) []string {
+	for _, id := range a.Related {
+		if u := strings.ToUpper(id); isRollup(u) {
+			notices = append(notices[:len(notices):len(notices)], u)
+		}
+	}
+	return notices
+}
+
+// ownNoticesOf appends the notices a IS or names as its own: its id, its
+// aliases and its upstream (selfIDs), upper-cased.
+func ownNoticesOf(notices []string, a advisory.Advisory) []string {
+	for _, id := range selfIDs(a) {
+		if u := strings.ToUpper(id); isRollup(u) {
+			notices = append(notices[:len(notices):len(notices)], u)
+		}
+	}
+	return notices
+}
+
+// onlyRelated is related less own, deduplicated and sorted; nil when nothing
+// is left, which is every finding outside Ubuntu's per-CVE records.
+func onlyRelated(related, own []string) []string {
+	if len(related) == 0 {
+		return nil
+	}
+	var out []string
+	for _, id := range related {
+		if !slices.Contains(own, id) {
+			out = append(out, id)
+		}
+	}
+	return dedupSorted(out)
+}
+
+// RelatedNotice reports whether id is a distributor notice (a USN, DSA or
+// DLA) that the finding only relates to: one of its records lists the notice
+// in `related`, and none of them is that notice or names it as its own.
+//
+// Such an id is among Identifiers, so the report and --explain show it, and
+// it is no name a waiver may use (D172): a notice announces fixes for the
+// packages and releases it covers, and the record that relates to it is one
+// CVE on one package. Read as a name, the rsync notice waived zlib's
+// critical (review of 2026-12-24).
+func (f Finding) RelatedNotice(id string) bool {
+	return len(f.relatedNotices) > 0 && slices.Contains(f.relatedNotices, strings.ToUpper(id))
+}

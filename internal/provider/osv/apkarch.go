@@ -15,7 +15,10 @@ import (
 // amd64 package was judged by the aarch64 record too: twice the rows, and the
 // other architecture's fixed version among them. Stored on Affected.Arches,
 // the gate Oracle's entries already pass through (QA L4) holds each record to
-// its own architecture, and applies it where the scan cannot tell one.
+// its own architecture, and applies it where the scan cannot tell one. (Since
+// 2026-12-24 the matcher also reads a record for the other architecture when
+// that one has no record of the vulnerability and this one states a fix:
+// loneArchRecord.)
 //
 // Only these two keys: no other apk feed was measured to scope its records
 // this way, and an arch read off a purl that merely names where a package

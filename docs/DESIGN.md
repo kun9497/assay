@@ -34,9 +34,10 @@ and an application's own `package.json` become npm packages, metadata in any
 Go packages, beside Bitnami's own `/opt/bitnami` markers (D99). Since D187 installed Ruby gems,
 Composer packages and NuGet packages are read from each ecosystem's own record of installation
 (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). Since D193 Java archives are read
-by their `pom.properties`, from the layer stream. Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
+by their `pom.properties`, from the layer stream, and in an image scan so is an application unpacked there. Rust crates are not read, and the report says so per ecosystem in `inventoryScope.applicationScope[]` (D70 — "Application packages inside
 container images" in [`docs/deferred-decisions.md`](deferred-decisions.md) — holds the rest).
-The same files are read whole when the target is a directory, a jar or a binary. The cost that
+The same files, but for an unpacked application's `pom.properties`, are read whole when the
+target is a directory, a jar or a binary. The cost that
 motivated D160 was measured on the 2026-09-27 weekly run: all 22 tuples grype reported on
 `ubi8/nodejs-18` and assay did not were npm packages under `/usr/lib/node_modules`, and all 33 on
 SLE BCI 15.6 the Go standard library compiled into one binary; on 2026-11-09 those were 41 and
@@ -84,8 +85,8 @@ affect (the first three below); the rest hold for every scan and are stated only
 - **Application packages inside an image** (D70, revised by D160 and D180). An image scan checks
   the operating-system packages, Bitnami's `/opt/bitnami` markers, and npm packages, Python
   distributions and Go binaries anywhere in the image, and the Ruby gems, Composer packages and
-  NuGet packages its records of installation name (D187), and the Maven packages a Java archive's
-  `pom.properties` names (D193). A Java archive with no `pom.properties` is read, counted not
+  NuGet packages its records of installation name (D187), and the Maven packages the
+  `pom.properties` of a Java archive or of an unpacked application names (D193). A Java archive with no `pom.properties` is read, counted not
   evaluated and named in `unidentifiedArchives[]` (D196). Rust crates are not read; the
   report's `inventoryScope.applicationScope[]` says which, and the stderr note and SARIF result
   repeat it. Scan the application's lockfile, directory or binary, or an SBOM of the image, for
@@ -819,7 +820,9 @@ exited 0 while 24 findings went unmentioned.
       depth 3; log4shell found inside a synthetic Spring Boot jar end to end; filename
       guessing refused
 - [x] Rocky Linux from OSV (D71) — keys Rocky Linux:8/9/10, 84% native CVSS, module builds
-      dropped-and-counted; the five RPM-family decisions recorded
+      dropped-and-counted; the five RPM-family decisions recorded; a fix whose two-digit
+      epoch lost a digit in OSV.dev's copy takes the one AlmaLinux states (revised
+      2026-12-24)
 - [x] AlmaLinux from OSV (D72) — keys AlmaLinux:8/9/10; 0% CVSS anywhere, so the summary's
       severity word ("Important: openssh security update") is stored losslessly and banded;
       the CVE lives only in `related`, read scoped to distro-authored records; ALBA/ALEA
@@ -832,7 +835,8 @@ exited 0 while 24 findings went unmentioned.
       join; ksplice/FIPS lineages filtered since D79
 - [x] Fedora current releases from Bodhi (D75) — prose-CVE misses counted (81.7%
       ceiling), EOL freeze disclosed, unspecified severity stays Unknown; the buildable
-      RPM family closes
+      RPM family closes; a fix Bodhi gives epoch 0 takes the epoch the package's other
+      updates state (revised 2026-12-24)
 - [x] ndb rpmdb backend (D76) — openSUSE's and SLES's own package-database container
       format, the third alongside BerkeleyDB and SQLite (D44); cataloging only, no SUSE
       advisory feed yet, verified against a real SLES/BCI image (138 packages, 0 skipped)
@@ -913,11 +917,12 @@ exited 0 while 24 findings went unmentioned.
       runtime's compatibility ladder, nested indexes from a registry too; a single-platform
       mismatch is exit 2 when the flag was given and a warning on the host default; the
       chosen platform and digests go to stderr and the JSON `image` object (schema 13).
-- [x] A scan reads registry credentials (D118) — `ASSAY_REGISTRY_AUTH_*` (bound to the
-      target's registry unless an authority is named; a half-set credential is exit 2),
-      then the docker login (`DefaultKeychain`, helpers included), then podman's
-      `auth.json` read directly; 401/403 names the registry and the source tried; a stderr
-      line names the source used; no value in any output.
+- [x] A scan reads registry credentials (D118) — `ASSAY_REGISTRY_AUTH_*` (bound to the target's
+  registry unless an authority is named; a half-set credential is exit 2), then
+  `DOCKER_AUTH_CONFIG` read by docker's rules (a value docker would refuse is passed over with a
+  warning), then the docker login (`DefaultKeychain`, helpers included), then podman's
+  `auth.json` read directly; 401/403 names the registry and the source tried; a stderr line
+  names the source used; no message of assay's quotes a value.
 - [x] The differential bounds grype-only tuples on application package types (D117) —
       `maxGrypeOnlyApp` per target, keyed by grype's `artifact.type` (every type but `apk`,
       `deb`, `rpm`, `alpm` and `bitnami`, which an image scan inventories), zero for a type
@@ -1090,7 +1095,9 @@ exited 0 while 24 findings went unmentioned.
       source 605 → 33,146 of 33,898
 - [x] Oracle Linux: a non-kernel package two ELSAs fix for one CVE is held to its own train's
       lowest fix instead of being dropped (D144, audit A2) — live archive: 9,090 groups
-      windowed, records 9,893 → 10,518; the kernel family keeps D74's drop
+      windowed, records 9,893 → 10,518; the kernel family keeps D74's drop; a KVM-stack fix
+      opens at its own epoch line, read from issue dates and repositories (revised
+      2026-12-24)
 - [x] The differential's floors hold az2023 and wolfi and read the incompleteness counters
       (D145, audit A8/A17) — their zero `minAgree` / `minFindings` re-seeded at 85% of the
       2026-10-26 capture, cut where a floor tracks grype's or trivy's own feed so every
@@ -1213,7 +1220,8 @@ exited 0 while 24 findings went unmentioned.
       affected; a jammy row no longer carries or is rated by another release's CVEs, and folds
 - [x] A Chainguard or Wolfi record is held to its architecture (D184) — purl `arch` into
       `Affected.Arches`; `amd64`/`arm64` read as `x86_64`/`aarch64`; the subpackage flag is not
-      honoured as written (it would drop 100,161 pairs)
+      honoured as written (it would drop 100,161 pairs); a record that states a fix and has
+      no counterpart for the other architecture is read for both (revised 2026-12-24)
 - [x] A package is not judged under a distribution that uses another package format (D198) —
       a deb under an Alpine declaration had been keyed to Alpine and counted evaluated; it is
       reported not evaluated, and the strict gates exit 2
@@ -1223,7 +1231,9 @@ exited 0 while 24 findings went unmentioned.
       opt-in, JSON only, schema 38
 - [x] The image scan reads Maven packages inside Java archives (D193) — forward from the
       layer stream by `pom.properties`, nested archives included, never held; an archive with
-      no identity counted not evaluated, one unreadable listed unread; schema 37
+      no identity counted not evaluated, one unreadable listed unread; schema 37; the plain
+      `pom.properties` of an application unpacked in the image is read too (revised
+      2026-12-24, schema 44)
 - [x] A rating says whose score it shows (D192) — a record's own severity labels kept
       (`Severity.Source`), `vendorWord` where a word set the band, "scorer not recorded" on an
       unattributed NVD rating; no band moves; schema 36
@@ -1373,10 +1383,13 @@ exited 0 while 24 findings went unmentioned.
       package carries (10.74% of the corpus); a third apk db path (`var/lib`) en route
 - [x] Photon OS (D96) — a new flat-JSON provider with the D90 collision avoided by
       construction (one advisory per CVE across three majors), Fixed-wins and BDSA-drop
-      policies measured and counted; first differential at perfect parity (22/22, 7/7)
+      policies measured and counted; first differential at perfect parity (22/22, 7/7); a
+      key with more than one fix opens each where its own build line starts (revised
+      2026-12-24)
 - [x] Arch Linux (D97) — a release-less `Arch:rolling` key, a new pacman cataloger with
       `%BASE%` as the D8 source, and a `Pacman{}` comparer that a test forbids from ever
-      being aliased onto rpm (the tensorflow `2.4.0rc4` false negative, measured)
+      being aliased onto rpm (the tensorflow `2.4.0rc4` false negative, measured); a tracker
+      fix without its epoch takes the one an earlier group states (revised 2026-12-24)
 - [x] Hummingbird (D98) — Red Hat's hardened line, extracted from the CSAF feed assay
       already fetches: CPE-scoped, purl-read (stream labels fan out), bare rolling key;
       day-one differential traced every grype-only tuple to grype's own stale snapshot.
@@ -1384,7 +1397,9 @@ exited 0 while 24 findings went unmentioned.
       (nginx epoch 2, tomcat epoch 1 had been judged clean), in both CSAF readers
 - [x] Bitnami (D99) — an app layer riding on someone else's distro: purl-type routing,
       a revision-stripping SemVer wrapper, and a marker cataloger that reuses the D84
-      SPDX reader; day-one differential 497/497 with agree 485, dual inventory proven
+      SPDX reader; day-one differential 497/497 with agree 485, dual inventory proven; the
+      Java components' two trailing numbers and Java 8's two numberings are read since the
+      revision of 2026-12-24
 - [x] AL2023 NVIDIA and livepatch advisories (D100) — two fixed repos on the chain the
       provider already parses (the deferral's DNF-module premise was wrong); +592
       advisories, +58 net-new CVEs fully disjoint from every other feed
