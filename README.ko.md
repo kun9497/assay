@@ -218,12 +218,13 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
 
 **프라이빗 레지스트리.** 레지스트리 이미지를 스캔할 때 자격증명은 다음 순서로 시도합니다.
 `ASSAY_REGISTRY_AUTH_USERNAME` + `ASSAY_REGISTRY_AUTH_PASSWORD`(또는
-`ASSAY_REGISTRY_AUTH_TOKEN`), 그다음 `docker login`(`DOCKER_CONFIG` 또는
-`~/.docker/config.json`, 자격증명 헬퍼 포함), 그다음 podman의 것(`REGISTRY_AUTH_FILE` 또는
-`$XDG_RUNTIME_DIR/containers/auth.json`)입니다. 환경 변수 자격증명은
+`ASSAY_REGISTRY_AUTH_TOKEN`), 그다음 docker의 `DOCKER_AUTH_CONFIG` 변수, 그다음
+`docker login`(`DOCKER_CONFIG` 또는 `~/.docker/config.json`, 자격증명 헬퍼 포함), 그다음 podman의
+것(`REGISTRY_AUTH_FILE` 또는 `$XDG_RUNTIME_DIR/containers/auth.json`)입니다. docker 자체 클라이언트가
+거부할 `DOCKER_AUTH_CONFIG`는 경고를 내고 지나칩니다. 환경 변수 자격증명은
 `ASSAY_REGISTRY_AUTH_AUTHORITY`로 다른 레지스트리를 지정하지 않는 한 타깃 자신의 레지스트리에만
-제시되고, 반쪽만 설정되면 exit 2이며, 값은 출력되지 않습니다. `--platform os/arch[/variant]`로
-플랫폼을 고릅니다. 기본값은 Linux와 Assay 실행 파일의 아키텍처를 조합한 값입니다(예: Windows x64에서도
+제시되고, 반쪽만 설정되면 exit 2이며, assay는 자격증명 값을 출력하지 않습니다.
+`--platform os/arch[/variant]`로 플랫폼을 고릅니다. 기본값은 Linux와 Assay 실행 파일의 아키텍처를 조합한 값입니다(예: Windows x64에서도
 `linux/amd64`). 스캔한 플랫폼과 다이제스트는 stderr와 JSON `image` 객체에서 확인할 수 있습니다.
 
 **판정을 만든 것.** 모든 JSON·SARIF 리포트에는 `provenance` 객체가 들어갑니다. assay 빌드, 데이터베이스
@@ -247,7 +248,8 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
   스스로 적어 두는 기록에서 Ruby gem, Composer 패키지, NuGet 패키지를 읽습니다
   (`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`). 일반적인 위치 밖에서
   OS 패키지가 설치한 매니페스트나 바이너리는 OS 인벤토리에 맡깁니다. Java 아카이브는
-  `pom.properties`로 읽으며 중첩된 것도 읽습니다(D193). 그것이 없는 아카이브는 평가하지 않은 것으로 세고
+  `pom.properties`로 읽으며 중첩된 것도 읽고, 이미지에 풀려 있는 애플리케이션도 그렇게
+  읽습니다(D193). 그것이 없는 아카이브는 평가하지 않은 것으로 세고
   JSON의 `unidentifiedArchives[]`에 이름을 밝힙니다(D196). Rust crate와 심볼릭 링크로만 닿는
   패키지(링크는 `usr/lib/node_modules`, `usr/local/lib/node_modules`, `opt/app-root/src/node_modules`
   아래에서만 따라갑니다)는 읽지 않으며([미룸](docs/deferred-decisions.md)),

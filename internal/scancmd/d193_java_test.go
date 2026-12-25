@@ -172,7 +172,7 @@ func TestRun_D193_JavaArchivesInAnImageAreRead(t *testing.T) {
 	if !found {
 		t.Error("no Maven record")
 	}
-	if want := "Java packages named by the pom.properties of any Java archive in the image (1 archive(s) or entries with no Maven identity are not evaluated)"; !strings.Contains(errOut.String(), want) {
+	if want := "Java packages named by the pom.properties of any Java archive or unpacked application in the image (1 archive(s) or entries with no Maven identity are not evaluated)"; !strings.Contains(errOut.String(), want) {
 		t.Errorf("stderr note lacks %q:\n%s", want, errOut.String())
 	}
 

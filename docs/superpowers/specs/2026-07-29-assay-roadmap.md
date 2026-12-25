@@ -274,6 +274,67 @@ Severity bands, for instance, are derived from stored CVSS vectors rather than b
 build time. This removes most future "we did not store the field we now need, rebuild the
 database" situations. Storage size is not a constraint at this scale.
 
+**Revised (2026-12-24), GitHub's bound on a range with no patched version is read, at
+ingestion.** GitHub states an advisory's affected versions as a range and a first patched
+version. Where the range has an upper bound and no patched version exists (`>= 3.0.0, <
+4.0.0`, patched: none), OSV has no event for the bound, since a `fixed` would name a fix nobody
+stated. The export is a range with `introduced` alone, and the bound is kept in the entry's
+`database_specific.last_known_affected_version_range`. Stored as exported, the range held
+every later version: nuxt 4.7.1, xlsx 0.20.3, Keycloak 26.7.3, Undertow 2.4.3.Final and Mautic
+7.2.0 were reported with no fix, each past the bound its record states, and no upgrade cleared
+them (review of 2026-12-24, fourth round). On 2026-12-23 the eight language archives held 256
+such entries (Maven 100, Go 99, npm 22, NuGet 13, Packagist 12, PyPI 6, crates.io 4, RubyGems
+none), every one a single range with one `introduced` and a bound written `< X`.
+
+The provider writes the bound as the range's `limit` event (`boundKnownAffected`). That is
+OSV's own exclusive end that is no fix, and the range walk already reads it, so a version
+below it is still reported with no fix and one at or above it is not held by that range. The
+sentence of such a finding names the bound.
+
+This derives at ingestion, which this decision otherwise forbids, for the reason D16 and D35
+give for doing so: no reader of the range (the match, the advised fix of D197, the Go release
+line) can then forget the entry's bound. One more thing is changed with it. OSV's `versions`
+list for such an entry is enumerated from the open range and runs past the bound (Undertow's
+names 2.4.3.Final under `< 2.4.0.Beta1`), and the list is consulted when no range holds a
+version, so a listed version at or above the bound is dropped; a listed version the comparer
+cannot place is kept. The entry is otherwise stored as published.
+
+Read only for the shape measured. A bound beside a `fixed` event (252 entries written `<`,
+11,598 written `<=`), a `last_affected` or a `limit` of the record's own changes nothing: the
+record closes its own window. Beside a `fixed` event, a version between the bound and the fix is
+still reported, with that fix. An open range whose entry states a bound is left open, and
+counted on the build log's `github bounds` line, when the bound is not `< X`, when X or the
+version the range opens at is no version in the order the range is read in, or when X is not
+above the version the range opens at. One of the 256 is of the second kind and stays open:
+zencart/zencart's `< 1.5.5e` (GHSA-c9r9-3h38-r7vj), which Composer's order does not read. The
+other 255 are closed. An entry of an ecosystem assay does not key is passed over.
+
+Two things follow that are not the bound itself. A version on a later line of the same record
+that has a fix is now told that fix, where the open range beside it had made the finding one
+with no fix: mautic/core 6.0.0 is "fixed in 6.0.9". And for a Go module the finding often
+stays: the Go vulnerability database's own record for the same vulnerability (GO-...) states
+no end, so a module past GitHub's bound is still reported by that record, with no fix, and
+without GitHub's rating, which belongs to the record that no longer holds the version. That
+is 51 pairs of advisory and module in 36 of the 48 Go advisories that are closed; 14 of the
+pairs have no NVD rating in the published database either and become unrated (D17). The two
+databases disagree there, and each record is judged on its own (D25).
+
+Checked by the branch's independent verification on two databases built from the eight
+archives of 2026-12-24, one by main's code and one by this change. 52,518 records on each
+side; 132 differ, in the 255 entries and in nothing else, each by one added `limit` and a
+shorter list (1,796 listed versions dropped, none wrongly by Maven's own comparer, Python's
+`packaging` and the verifier's NuGet and Composer orders). The review's SBOM of packages past
+their bounds goes from 15 findings to 1 (a PYSEC record of another shape), and its control,
+the same packages below their bounds, keeps all 82. An SBOM of every listed version of the
+256 entries and the versions around each bound, 6,106 components, goes from 81,492 findings
+to 79,720: none gained, and none lost inside a stated window. GitHub's own API was asked for
+57 of the advisories: every bound is the end of its `vulnerable_version_range`, and none
+names a patched version. Trivy 0.74.0 reports none of the 14 on the review's SBOM either.
+
+The verdict changes with the database: it needs one built by this version, and a scanner
+from v0.20.0 on reading that database already honours the limit (an older one does not read
+`limit`). The sentence that names the bound comes with this version's scanner.
+
 ### D14 — A scan never fetches vulnerability data
 
 `assay db update` is the only command that fetches advisories. A missing or
@@ -2490,6 +2551,82 @@ ambiguity never arises for them. Holding D1 — every provider normalizes into O
 gives assay a problem neither had. grype carries exactly one Ubuntu channel, `esm`, and excludes
 FIPS and Realtime deliberately as separate compliance products.
 
+**Revised (2026-12-24), a CVE Canonical records only for Ubuntu Pro is reported on the mainline
+package.** This decision drops every Ubuntu key that is not mainline, because a lineage's data
+is about the lineage's builds. That holds for the fixes and not for who is affected. Where a
+release has left standard support, or a package is in universe, Canonical's record states the
+CVE under `Ubuntu:Pro:<release>` alone: its versions list names the mainline builds as affected,
+and its range ends at an ESM build, or at none where Pro has no fix either. Dropped whole, such
+a record left the mainline package counted as evaluated and clean: `libssl1.1`
+`1.1.1f-1ubuntu2.24` on 20.04 reported nothing for CVE-2026-45447 or for 36 others (review of
+2026-12-24, fourth round). On 2026-12-24 the archive held 419,481 such pairs of release and
+source package in UBUNTU-CVE records, 109,451 with an ESM fix and 310,030 with none, and 4,657
+records were dropped whole.
+
+For a UBUNTU-CVE record, a pair of release and source package that has an entry under
+`Ubuntu:Pro:<release>` and none under the mainline key now gets a mainline entry
+(`addUbuntuProOnly`). It opens where the Pro entry opens, states no fixed version, and carries
+the fix state of the tracker's mainline line by D85's mapping: `ignored` is wont-fix, `needed`,
+`needs-triage`, `pending` and `deferred` are not-fixed, and no line is unknown. The ESM fix is
+not put on it: an ESM build that carries its marker is still not evaluated, so a mainline build
+has no fix to be told. The tracker is required for this, since without it a pair Canonical calls
+not-affected could not be told apart; with `UBUNTU_TRACKER_ENABLE=0` nothing is made, and the
+build's disclosure line says so.
+
+Refused, and counted by reason on the build log's `ubuntu pro-only CVEs` line: a pair the
+tracker's mainline line does not call affected (`not-affected`, `DNE`, `released`, or a line
+closed as `was not-affected` or `was DNE`); a pair with no mainline line whose ESM lines all
+say not-affected; a Pro range that ends at a build with no ESM or FIPS marker; and an entry
+whose versions list names no mainline build. Nothing is made for a USN or a livepatch notice,
+or from a FIPS, Realtime or BlueField key.
+
+Measured on the archive and tracker of 2026-12-24: 325,080 entries are made (wont-fix
+262,846, unknown 45,559, not-fixed 16,675; 120,604 of them on 20.04, 96,974 on 18.04, 61,219
+on 16.04, 29,608 on 14.04, 7,577 on 22.04, 6,093 on 24.04 and 3,005 on 26.04) and 94,401
+pairs are refused. Each of the 70,919 records stored before keeps its old part byte for byte.
+The branch's independent verification derived the same set of pairs from a census of its own,
+0 extra and 0 missing, before the refusal on ESM lines took 58 of them away, and for 60 made
+and 60 refused pairs drawn at random it read the tracker's lines by hand.
+
+What a scan gains. The review's focal document goes from 0 findings to 37, `ubuntu:20.04`
+from 10 to 285, and GeoServer 2.24.0 on 22.04 from 2,674 to 2,753, where Trivy reports 69 of
+the 79 new ones as affected with no fix; `ubuntu:22.04` at its current build is unchanged. An
+image that holds a package built from the kernel source gains most: kavita 0.8.0 on 20.04
+goes from 1,204 findings to 8,581, and 6,525 of the new rows are of source `linux`, through
+`linux-libc-dev`. No finding is lost or changed on any of them. The new findings state no
+fixed version, so they count for `--fail-on <band>` where they are rated, for
+`--fail-on-unfixable`, and for `--fail-on-unfixable=wont-fix` where that is their state.
+
+With mainline entries that have no fix, every build the scan takes for a mainline one is
+judged against them, and one ESM build was taken for one: python-apt
+`2.0.1ubuntu0.20.04.2esm2`, spelled with no separator, sorts above the ESM fix and was
+reported for a CVE it has the fix for. `<digit>esmN` is added to the lineage marker, in the
+matcher and in the provider's copy of it, after D142's census was repeated for it: of 124.2
+million version occurrences in the archive it matches that one version, under a Pro key, and
+none of the 70.4 million mainline ones.
+
+The marker is read from the source's version too, where the package's own carries none: that
+is the version a deb package is judged on, and a binary numbered apart from an ESM source
+was a mainline build to the check, which the entries with no fix turn into a finding for a
+CVE its build may hold the fix for (the review of the merged branches, 2026-12-25). No such
+package was found in the archive. The same review found a pair that was in neither count of
+the build's line: one whose record names no CVE in `upstream` cannot be looked up in the
+tracker, is refused as before, and is now counted under that reason.
+
+**Gives up, stated.** 82,113 pairs stay as they were, clean and counted as evaluated. Their
+ESM fix carries no marker (81,266 are kernels; the rest are mostly openjdk on 16.04 to 20.04,
+then nvidia drivers, grub2 and intel-microcode), and an open range would report a Pro system
+that has the fix. A range that ends at the highest listed mainline build would cover them and
+is not built. The report does not say that a fix exists in Ubuntu Pro: a range carries a
+state and no reason (D85), so the unknown state reads "no source records a version that fixes
+this". For 57 made pairs there is no tracker line and a build that looks mainline is listed
+above the ESM fix, so such a build is reported on the record's word alone. Where the mainline
+line says not-affected and the ESM line says released or needed (most of the 12,131 pairs
+refused for it are kernels), the mainline line decides. And two ESM spellings stay unread,
+`~esm` with no number (lrzip on 14.04) and `+actuallyesmN` (amanda on 14.04 and 16.04): every
+record that names such a build lists it as affected and none states it as a fix, so read as
+a mainline build it is reported for what it has.
+
 ### D54 — A distroless dpkg database is a directory, and the layer walk learned to enumerate one
 
 **Decision.** `Image.FilesUnder(dir)` returns every regular file directly inside a directory,
@@ -3371,6 +3508,41 @@ One thing stays as it was. An RXSA record and its RLSA twin are two findings on 
 kernel below both, because their CVEs are in `upstream` and upstream is not identity (D171
 revised), and the RXSA one still names the cloud build as its fix.
 
+**Revised (2026-12-24), a Rocky fix whose epoch lost a digit takes the epoch AlmaLinux
+states.** OSV.dev's copy of Rocky's errata has lost the first digit of every two-digit epoch:
+bind's 32 is 2, dhcp's 12 is 2, qemu-kvm's 15, 17 and 18 are 5, 7 and 8, libpcap's and
+tcpdump's 14 is 4. Rocky's own Apollo service states them whole. An installed
+`32:9.16.23-...` sorts above a fix written `2:9.16.23-...`, so every such package was clean of
+every such erratum, with nothing counted but for the 23 modular entries named below: the
+review's Rocky 9 documents for bind and for dhcp reported no finding at all (review of
+2026-12-24, fourth round). On 2026-12-24 that was 533 of
+53,908 stored bounds, in 109 records.
+
+The provider repairs the bound from data the build already fetches. AlmaLinux rebuilds the
+same sources at the same epochs, so a Rocky bound with a one-digit epoch d takes AlmaLinux's
+when AlmaLinux states exactly one two-digit epoch ending in d for the package, and never d
+itself (`rockyEpochs`). The package is looked for in three places, in this order: under its
+own name on the same major; among AlmaLinux packages named `<name>-*` at the same upstream
+version, in a record whose title names `<name>` (Rocky names the source `dhcp` where AlmaLinux
+names only its binaries); and among the packages of the same build in the same Rocky record,
+which is how debuginfo packages follow. The AlmaLinux archive is read before Rocky's, whatever
+order the two are listed in. Anything else is left as published.
+
+Checked against Apollo by the branch's independent verification: all 533 repaired bounds carry
+the epoch Apollo states (325 found by name, 4 by family, 204 by the same build), and no bound
+left alone that Apollo lists is wrong. About 240 bounds have no build in Apollo to compare
+with. The build log's `rocky epochs` line counts the bounds repaired and those left as
+published: at the epoch AlmaLinux states, at another, and not named by AlmaLinux. A build
+without the AlmaLinux archive says that no bound could be checked. When OSV.dev repairs its
+copy the bounds arrive whole and the rule does nothing.
+
+The verdict changes with the database. With one built by this change the review's bind
+document goes from 0 findings to 34 and its dhcp document from 0 to 25, by the same binary.
+Not reached: 23 of the 533 are el8 modular qemu-kvm entries whose record names no module
+stream, and those are skipped with a count as before (D82), so qemu-kvm gains findings on el9
+and el10 alone. A lost digit on a package AlmaLinux names in none of the three ways would
+stay; none is known.
+
 ---
 
 ### D72 — AlmaLinux, spending the two D71 decisions it could not ship without
@@ -3539,6 +3711,30 @@ empty or reshaped page ended the release early with the release declared covered
 from security=true bugs[] titles. Each release key is dated by its own updates (KeyAsOf). An update
 whose release.name or release.version contradicts the queried release fails the release. Bodhi's
 total is compared against distinct update aliases, not rows.
+
+**Revised (2026-12-24), a fix Bodhi gives epoch 0 takes the epoch the package's other
+updates state.** For some builds of side-tag updates Bodhi answers an explicit epoch 0 where
+the build has one: `nginx-1.30.4-1.fc45` is `2:1.30.4-1.fc45` in Koji. Stored without it, the
+fix sorts below every installed nginx and the update was never reported (review of
+2026-12-24, fourth round). Inside that one update a wrong 0 cannot be told from a true one. Of
+7,990 stored fixes on 2026-12-24, 27 were wrong by Koji.
+
+A fix at epoch 0 now takes the highest epoch another stored update states for the same source
+package, when that build reached stable no later, in the same or an older release (an epoch
+never goes down), or when it has the same version-release once the `.fcNN` tag is taken off
+(`restoreEpochs`). A lower version alone is not evidence, because lowering a version is the
+usual reason a package gains an epoch. An undated update is evidence only by the same
+version-release, and an epoch this rule restored is no evidence at all. The provider holds its
+records until every release is read, and emits them then.
+
+Eight fixes are restored, each to the epoch Koji states (gimp, two of ImageMagick, two of
+OpenImageIO, two of nginx and kstars, all fc45), and no right fix is changed. Nineteen stay
+wrong: the five Rails gems in F43 to F45, rubygem-rack and rubygem-sinatra in F43, s390utils
+in F43 and one vlc build in F45. No update in the feed states an epoch that settles them. The
+build log counts the fixes restored and those left at 0 although another update states an
+epoch (3, one of them rightly at 0); the other 17 wrong ones cannot be told from a package
+that has no epoch and are in no counter. Koji's `getBuild` answers every one of them, and
+reading it would be a new build-time source, which is not taken here.
 
 ---
 
@@ -4711,6 +4907,83 @@ full-VERSION_ID key, dropped aliases).
 majors were declared covered. Each major must now yield an advisory or the build fails, before
 anything is emitted.
 
+**Revised (2026-12-24), a key with more than one fix: each fix opens where its own build line
+starts.** Photon 5 is several releases under one name. Its spec tree builds one package more
+than once where they differ (`SPECS/90/glibc` beside `SPECS/glibc`, gated on
+`photon_subrelease`): one side stays on an old upstream version (openssl `3.0.18-2`), rebuilt
+there as a branch release where it must be (glibc `2.36-23.1.1`), and the other moves on (glibc
+`2.43-3`, openssl `3.5.7-2`). The feed has no field for the release, so it lists every line's
+fix under one (CVE, package). Each was stored as `[0, fix)`, which is the highest alone
+deciding: a build that had its own line's fix was reported until it reached another line's. The
+official `photon:5.0-20260214` image had 39 such findings, and kernel `6.1.177-1` had 649, most
+for the 6.12 kernel's fixes (review of 2026-12-24, fourth round). 46,723 keys carry more than
+one fix, 46,213 of them on Photon 5.
+
+Taking the lowest fix instead clears builds that are not fixed: glibc `2.43-6` is above
+`2.36-23`, and the fix its own line got is `2.43-7`. Taking the lowest fix of the build's own
+upstream version does the same: dnsmasq `2.90-4.1` is listed as a fix where the changelog
+fixes at `2.90-4.2`. So every fix keeps its range and opens it where its own line starts
+(`rangesFor`). A line is read from the version string, the only place the feed says it:
+
+- The first two numbers of the upstream version: 6.1 and 6.12, 3.0 and 3.5, 2.36 and 2.43 are
+  two lines, 6.1.158 and 6.1.177 one. Two fixes of one line leave the higher one deciding, as
+  before, because the feed has listed a first build that did not hold the fix and nothing in
+  it tells that from a fix listed twice.
+- The shape of the release: a plain number (`2.36-22`) is the main line, a dotted one
+  (`2.36-23.1.1`) a branch cut from the build its first number names. Within the highest
+  version a series states, a branch cut at or above the main line's fix says nothing of the
+  main line, and a branch's fix says nothing of main builds later than the one it was cut
+  from.
+
+A key with a version no line can be read from keeps `[0, fix)`. So does a key one of whose
+ranges would open above its own fix: rpm puts a pre-release under its release, so
+`3.6~rc1-1` is below `3.6`, where the series above 3.5 opens, and stored so the range closed
+under its start and every build from 3.6 on was reported (the review of the merged branches,
+2026-12-25). No fix of the feed is written so: of 259,355 ranges built from it, none is
+inverted. A start equal to its fix is left as it is, an empty window (D154): an untagged
+main fix one release above a branch is written so, and the branch build at its own fix
+stays clean. Ingestion now orders fixes with the RPM comparer, as Oracle's provider does.
+
+10,536 of the 46,723 keys are held to lines; the other 36,187 are fixes of one line and stay
+as they were. On the published images `photon:5.0-20260214` goes from 308 findings to 269 (all
+39 gone, none added), `5.0-20250803` from 347 to 321, `5.0-20251221` from 331 to 302, and the
+differential's pinned photon5 target from 160 to 158; Photon 4 is unchanged. Kernel
+`6.1.177-1` goes from 649 such CVEs to 45. Checked against Photon's own spec changelogs
+(branches 5.0 and 4.0) by the change and again by its independent verification: for no build
+this clears is the CVE named only in a later changelog entry. Of the 100 findings removed on
+six published images (those four, `5.0-20260610` and `5.0`), 65 are named in the changelog at
+or before the installed build; the other 35 are five
+glibc CVEs and two openssl ones, which the changelog names by no number and no source
+contradicts.
+
+**Gives up, stated.** What the feed cannot say stays reported, and one thing is new.
+
+- The newest builds of a sub-release line are still reported for CVEs that line has fixed:
+  `nodejs 22.24.0-0.0.1` for 11, `postgresql16 16.16-0.0.1` for 26, `postgresql15
+  15.20-0.0.1` for 22. The line there is not the first two numbers, and in version order the
+  main line's builds lie among the branch's, so no one range clears the one and keeps the
+  other. Main reports the same. New: the builds they replace are now read clean of most of
+  these, so on such a package an upgrade adds findings (`postgresql16` `16.15-0.0.1` to
+  `16.16-0.0.1` adds 26).
+- A branch build cut from a main build that already had the fix is still reported (glibc
+  `2.36-23.1` for CVE-2023-6246, fixed at `2.36-9`): 73 groups of spec and CVE outside the
+  kernel.
+- Two fixes of one line: `photon:5.0-20260610` goes from 226 findings to 224, and 15 of the
+  review's 17 rows on it remain (openssl-libs `3.5.6-3` for nine CVEs, libsolv, libssh2,
+  glibc).
+- About 16 of the 1,394 kernel keys held to lines clear a 6.1 build on the feed's word where
+  kernel.org fixed 6.1 later and no patch was found in Photon's tree (CVE-2026-45899 on
+  `6.1.177-1`). The feed is the vendor's statement and is followed.
+- An unfixed pre-release of a series is in no range when the series below it has a fix too:
+  under fixes `3.5.7-2` and `3.6.1-1` the second range opens at `3.6`, and `3.6~rc0-1` sorts
+  below that and above `3.5.7-2`. Every range from 0 held it. Photon 5's repository lists no
+  version written with a tilde (2,143 packages, 2026-12-24), so this is a shape and no count;
+  opening a series at `3.6~` would close it.
+
+Closing the first three of these needs the line as a field of the record, which the matcher
+would hold against the installed release, or Photon's changelogs as a build-time source. Neither
+is built.
+
 ---
 
 ### D97 — Arch: a distro with no release axis, and a comparer that only looks like rpm
@@ -4750,6 +5023,27 @@ syft's `pkg:alpm` purls (upstream = BASE, unconditional) route through the same 
 qualifier machinery as apk/deb/rpm. Differential seeded at agree 9 of assay's 11 tuples
 against grype's own arch namespace (20 targets now); the archlinux tag is digest-pinned but
 the tracker is rolling, so maxFindings carries 4× headroom where other targets carry 2×.
+
+**Revised (2026-12-24), a tracker fix without its epoch takes the one an earlier group
+states.** Some AVG groups leave the epoch out of `fixed`: AVG-2896 gives go's fix as `1.24.4-1`
+where the build is `2:1.24.4-1`, so go `2:1.24.3-1` sorted above it and was clean (review of
+2026-12-24, fourth round). Of 2,213 stored fixes on 2026-12-24, 2,123 carry no epoch; by the
+package archive seven of those are wrong and twelve cannot be decided.
+
+A fix that states no epoch now takes the highest epoch stated in the `affected` field of a
+lower-numbered group on the same package, when that affected version is at or below the fix
+in pacman's order (`packageEpochs.restore`). Group numbers follow the order the groups were
+opened in. The `fixed` field of another group is not evidence: it is filled in long after a
+group is opened, and for avahi it states an epoch two years after the build of the group in
+question, which had none.
+
+Five fixes are restored: go in AVG-606, AVG-1215 and AVG-2896, rust in AVG-2263 and
+lib32-openssl in AVG-1142. Four of the five builds are in the archive at exactly that epoch;
+the fifth, go 1.9.4, is not archived, and every archived go build has epoch 2. Every other
+stored fix is as the tracker publishes it. Still wrong: samba's AVG-2892 (`4.22.2-1`, really
+`2:`), whose sixteen groups state no epoch anywhere, and gnome-keyring's AVG-932. The build
+log counts the fixes restored and those left without an epoch although some group states one
+for the package (four: libvirt twice, libytnef and avahi); samba is in neither count.
 
 ---
 
@@ -4865,6 +5159,96 @@ Bitnami apps, 51 Bitnami findings) joined the weekly targets (22): **assay 497 /
 / agree 485**, a symmetric 12/12 residue — the largest-corpus near-parity any target has
 posted. Independent review mutations 5/5 red (asymmetric strip, lexicographic revisions,
 unregistered purl key, dropped suffix check, replaced-not-appended inventory).
+
+**Revised (2026-12-24), Bitnami's Java components: two trailing numbers, and two numberings of
+Java 8.** Two defects on `java`, `jre` and `java-min` (review of 2026-12-24, fourth round),
+and what reading the feed for them showed.
+
+*Two trailing numbers.* A Java component carries a build number and then the package revision:
+`jre 21.0.8-12-0` is BellSoft's 21.0.8+12, by the `release` file in the component. The comparer
+took off the last number alone, `21.0.8-12` went to SemVer as a pre-release, and it sorted below
+21.0.8. Every record fixed in the installed release was reported: four on
+`bitnamilegacy/tomcat`'s jre, and all 47 on `jre 21.0.13-1115-0`, the build Bitnami's current
+Tomcat, Jenkins and Keycloak images install (38 state the fix as `21.0.13` and nine as
+`21.0.13-1`; the nine are taken up below). The same reading put a two-number build below a
+window that opens at its own release, and it was missed there: `java 22.0.0-11-0` under a window
+from `22.0.0` has 102 findings where it had none. Every trailing all-digit segment is now taken
+off before the release is compared. How two tails of one release order is read off the feed,
+which is written for Bitnami's own comparer (`bitnami/go-version`: everything after the release
+is a revision, one number is compared as a number, anything else as text, and text sorts above a
+number):
+
+- One number each: as numbers, as before (`18.6.0-3` below `18.6.0-10`).
+- Two or more each, the same count: as text. BIT-java-2026-114820 states
+  `[21.0.0, 21.0.13-1115-0)` and then `[21.0.13-25-0, 21.0.13-35-0)`, and names `21.0.13-11-0`
+  affected. `11-0` < `1115-0` < `25-0` < `35-0` is the order of the text and of nothing else.
+  Nor is the first number always a build count: `jre 21.0.13-1115-0` is BellSoft's
+  21.0.13.1+5 by its `release` file, and neither the feed nor the component says how `1115`
+  is made from that.
+- Different counts: no order, and the record is counted as not compared (D9, cause
+  `advisory`). A bound with one number on Java is a fourth version component (`21.0.13-1` is
+  21.0.13.1, `1.8.0-333` is 8u333), and the feed states one fix both ways, `21.0.13-1` in one
+  record and `21.0.13-1115-0` in another. Against `21.0.13-1` the component `21.0.13-1115-0`
+  is at the fix and the GA build `21.0.13-11-0` is below it, and nothing in the two spellings
+  says which. Bitnami's comparer puts every two-number version above every one-number bound,
+  which clears the GA build. 45 records of the live feed carry one-number bounds on these
+  components (15 for each of the three names), and none of them also carries a two-number
+  one. One record outside Java has a two-number bound, BIT-rails-2024-54133 (fixed
+  `7.2.2-2-0`): `rails 7.2.2-0` and `7.2.2-1` had been judged clean of it, and are counted as
+  not compared.
+
+  The same holds between two bounds of one range. A range that opens at `21.0.13-11-0` and
+  closes at `21.0.13-36` has bounds that do not order, and it is refused whatever is
+  installed, with the same count and cause: asked of each bound alone, such a range reached
+  the event sort, which called the two equal and put the close first, and every later
+  release was reported with no fix (the review of the merged branches, 2026-12-25). The pair
+  is asked of the range as it is written, so the answer is the same in every order of its
+  events. The whole range is refused: a build of an earlier release, whose answer the pair
+  could not change, is counted as not compared too, where it had been reported. Of the 11,313
+  ranges in the feed of 2026-12-24 none is written so.
+
+Text order is the feed's, and it has a cost where the builds of one release cross a digit
+count: `1.8.513-10-0` sorts before `1.8.513-9-0` and would be told a fix it is past, and
+`21.0.13-9-0` sorts after `21.0.13-35-0` and would not be found in a window that holds it.
+Bitnami's own comparer reads both the same way. No such pair is in the feed of 2026-12-24: the
+one release it names single-digit builds of, 1.8.513, has 5, 7 and 9 and no other, and every
+other release these windows cover starts at build 11.
+
+A version with no trailing number still names every build of its release, as before. So it
+is found in a window that opens inside that release and ends at a last affected build of it:
+`java 1.8.513` is reported by the record that states `1.8.513-5-0` to `1.8.513-7-0` (33 such
+pairs of record and bare version across the three names). It is not found in a window that
+ends at a fix inside the release, where it counts as at the fix. Bitnami's components carry
+their trailing numbers.
+
+*Two numberings of Java 8.* Bitnami versions its Java 8 component in Java's old numbering,
+`1.8.432-7-1` for 8u432. Most records write Java 8 in the new one, with the old numbering's own
+range cut out: `[0, 1.8.0)` and then `[1.9.0, 8.0.513)`. The component is in the gap of every
+such record and was judged clean. Other records are written in the component's own numbering:
+BIT-java-2026-114820 states `[1.8.0, 1.8.513-9-0)`. A component of those three names whose
+version is `1.<major>.<update>`, with a major from 1 to 8 (Java 9 dropped the leading `1.`), is
+therefore judged in the new numbering first (`<major>.0.<update>`), and in its own when that
+reading finds nothing; a finding made by the first reading says so in its reason. A record the
+second reading cannot compare is counted as not compared, and a version neither reading can read
+is named as it is installed. New first, because under a record that cuts the old range out, Java
+7 read as itself (`1.7.80`) is found below the cut and told to upgrade to `1.8.0`, which is no
+fix. By component name, because the data cannot say it: a record that closes one window at 1.8.0
+and opens the next at 8.0.0 has the shape of any project fixed on two lines.
+
+Measured against the live feed of 2026-12-24 (11,023 records): `java 1.8.432-7-1` goes from 2
+findings to 129, the 2 it had by its own numbering and 127 by the new one, the same 127 the
+component reports when written `8.0.432-7-1`; at `1.8.513-9-0` it has none. `jre 21.0.8-12-0`
+goes from 81 to 77. `jre 21.0.13-1115-0` goes from 47 to none, with 9 records not compared; the
+GA build `21.0.13-11-0` from 49 to 2, the two records that name it, with the same 9. A scan of
+an image on `jre 21.0.13-1115-0` is therefore incomplete by 9 checks until the feed states
+those fixes with two trailing numbers, as it states CVE-2026-114820's (`java 17.0.21-1115-0`
+has 6 such checks, `jre 11.0.33-1115-0` and `java 11.0.33-11-0` have 5, and
+`java 27.0.1-1115-1` has 10): `--fail-on-incomplete` exits 2 on it, and
+`--fail-on-incomplete=target` does not.
+
+Not read: `1.8.0-333` as 8u333. BIT-java-2022-34169 names its affected Java 8 that way and no
+component version equals it. A component installed under such a version (`1.8.0-432`) is read
+as update 0 and reported for every other Java 8 record; none is versioned so.
 
 ---
 
@@ -6211,6 +6595,62 @@ would be a sixth direct dependency for what a helper does. The air-gapped path i
 untouched — an SBOM, `docker-archive:` or `oci-dir:` scan never consults the chain. No
 schema change.
 
+**Revised (2026-12-24), `DOCKER_AUTH_CONFIG` is a link of the chain, and no message of assay's
+quotes a value.** Two findings of the review of 2026-12-24 (fourth round).
+
+*The variable.* docker's client library reads `DOCKER_AUTH_CONFIG` ahead of the config file,
+and assay did not know it had this source. The variable was used when some `config.json`
+existed and ignored when none did, its credentials were reported as the docker config's, a
+stale value shadowed a good login, and docker's complaint about a value it could not read went
+to stderr with a piece of the value in it. The chain is now four links:
+`ASSAY_REGISTRY_AUTH_*`, then `DOCKER_AUTH_CONFIG`, then the docker config, then podman's
+file. assay reads the variable itself, with or without a config file, by the rules of docker's
+client (v29.5.3): one JSON object whose `auths` map holds, for a registry, an `auth` that is
+the base64 of `user:password`. A key is matched exactly, the whole repository first and then
+the host, and Docker Hub is `https://index.docker.io/v1/`. The stderr source line and the 401
+message name the variable, and the report states `docker-auth-config-variable` (JSON schema
+43). The docker library, and any credential helper it starts, runs with the variable out of
+the environment.
+
+A value that client would refuse is passed over, as that client passes it over: `credsStore`,
+`credHelpers` or any other key, an entry without `auth`, an `auth` that is not the base64 of
+`user:password`, or a value that is not JSON of that shape. What that client accepts is
+accepted: white space alone and `null` are a config with no entry. The scan says the variable
+was passed over and why, quoting nothing: on a warning line once the image has been opened, and
+inside the error when the registry refuses a request. A layer is fetched after the image has
+opened, so a refusal there has both. A failure before that which is no refusal says nothing of
+it. The chain goes on. The whole value is passed over, its good entries included, which is what
+docker does. It does not stop the scan: GitLab documents `credHelpers` and `credsStore` in this
+variable for its runner, and a job that sets them scanned before and must still scan. A first
+form of this change exited 2 there, public images included, and the branch's own verification
+found it.
+
+*What is not quoted.* D118 said no credential value appears in any output. Three messages
+did: an `ASSAY_REGISTRY_AUTH_AUTHORITY` given as a URL with `user:password@` was printed back,
+a failing credential helper's output was passed on, and docker's complaint above. Reading
+every error path found three more: a path variable (`REGISTRY_AUTH_FILE`, `DOCKER_CONFIG`)
+that holds the JSON itself was quoted by the open error, the tail of a podman entry's key was
+quoted, and a token server that answers without a token had its whole answer printed, a
+refresh token included. An error of the chain now names the source and the kind of failure
+and quotes nothing that can be a value. Text from the docker config library and from a
+credential helper passes only in shapes the code recognises; an error of the pull itself
+passes as the registry library wrote it, less a token server's answer.
+
+The promise is narrowed to what assay writes of the credentials it resolves. Not withheld,
+and stated in the operating envelope: what a credential helper writes to its own stderr (it is
+connected to the terminal, and a device login prompts there); the body of a registry's or a
+token server's refusal, which is the diagnosis of a 401, as the registry library prints it
+(the code, message and detail of each entry in a JSON body's `errors` list, any other body as
+sent); the character at which a token server's answer stops being JSON; the address a
+registry or a token server redirected a manifest or token request to, when that request then
+fails, which the registry library prints with its query, a signature in it included (found by
+the review of the merged branches, 2026-12-25; main prints the same); the target itself,
+which is printed back and recorded as it was typed, so a credential written into it
+(`https://user:password@host/image`, which is no reference) is shown; and `db update`,
+`db push` and `cmd/dbstatus`, which still resolve through the library alone, where docker's
+complaint about the variable, and the output of a credential helper that fails, are printed
+as before.
+
 ---
 
 ### D119 — `--platform` chooses an image's platform the way the container runtime would, and the scan records what it chose
@@ -6534,6 +6974,80 @@ the purl's: a product label (`myproduct:release`), another repository's tag, or 
 purl with no `repository_url` adds nothing, and the purl stands as it did. An `@id` purl
 whose scheme is spelled in capitals is read for its tag and digest. The narrowing holds for
 `affected` statements too. Digest handling and platform qualifiers are unchanged.
+
+**Revised (2026-12-24), three more ways a statement names its image.** Three things a producer
+writes were not held to the image, and the statement applied more widely than it was written
+(review of 2026-12-24, fourth round).
+
+- **A package product whose `@id` is an image.** Where `identifiers.purl` is a package, the
+  `@id` beside it was not asked: `"@id": "<repository>@sha256:<build B>"` beside
+  `"identifiers": {"purl": "pkg:apk/alpine/libssl3"}` waived libssl3 in every image. The
+  `@id` is now read as the image the package is in when it cannot be anything else: an
+  image purl (`pkg:oci`, `pkg:docker`), a reference written with a transport (`docker://`,
+  `oci://`, `docker-daemon:`, `docker-archive:`, `oci-archive:`, `oci-dir:`), or a reference
+  pinned by `@sha256:`. The product still matches as the package it is, and scopes its
+  statement as an image product does. An `@id` that is a name with a tag and no digest is
+  left unread there, as before: an `@id` is free text, a product label has that shape
+  (`myproduct:release`), and read as an image it would scope a statement about a package to
+  an image nobody meant. For the same reason `@sha1:`, `@sha512:` and the short transport
+  `oci:` are not read there: a commit, a file's hash and a label (`OCI:product-line`) are
+  spelled so. An `@id` in one of the three forms that does not parse puts the product in no
+  target, with a warning (D124). A reference whose digest is written in capitals is such a
+  one; an image purl's digest is compared without regard to case, as before.
+
+  The cost, stated: `name@sha256:<hex>` is read as an image whatever its author meant, a
+  package or a file pinned by its hash included. It is how an image is pinned, and the two
+  mistakes are not equal: a statement held to an image nobody has is reported and counted
+  (`name an image that is not this target`), and one applied to every image hides a finding.
+- **The `variant` qualifier.** `pkg:oci/app@sha256:<index>?arch=arm&variant=v7` named every
+  arm image of the index and waived the arm/v6 one. `variant` is no purl-spec qualifier, and
+  producers that follow the OCI platform's three fields write it beside `arch`. It is read
+  with `arch` and `os`, and compared as the scan records a platform, through the scan's own
+  reading of `--platform` (D119): `arm` with `7` is `arm/v7`, `arm64` with `8` or `v8` is
+  `arm64`, `amd64` with `v1` is `amd64`. A variant named with no architecture is of the
+  scanned image's, and one beside an architecture the product's other identifier names is of
+  that one. Two statements of the variant in one product are held against each other as they
+  are written, case aside, before any of that: `variant=7` beside `platform=linux/arm/v7`
+  contradict, and the product matches no target. One consequence widens a statement:
+  `platform=linux/arm/7`, which matched no image, is arm/v7 now.
+- **An image product's `hashes`.** They were held to nothing when the statement was scoped
+  and to package digests when a subcomponent was matched. A tag with the SHA-256 of another
+  build waived whatever the tag held. The other way round, an image named by its digest and
+  its matching hash lent its subcomponents to nothing, so a statement that should have
+  applied did not. A product's hashes are the product's, and an image's SHA-256 is its
+  digest, so it is one more digest the scanned image must hold. A product can name three, in
+  its purl, in its `@id` and in its hashes, and each is asked: the manifest that was scanned
+  and the index it was listed in are both the image's. As with any digest (D121), a name
+  beside it adds nothing: a tag with the SHA-256 of build B is about B, under whatever name
+  B is scanned, and no longer about what the tag holds. Hashes in another algorithm alone, a
+  SHA-256 that is not 64 hex digits, or two spellings of SHA-256 with different values name a
+  build the scan cannot hold a target to: the product matches no target, with a warning,
+  whatever its identifiers say. An entry with an empty value is no entry.
+
+Not read: a qualifier of an image purl that is none of `arch`, `os`, `variant`, `platform`,
+`tag` and `repository_url` is ignored, as before, and a tag-shaped `@id` beside a package
+purl names no image. A hash is the hex alone: one written `sha256:<hex>` is not 64 hex
+digits. The image's config digest (the id `docker images` shows) is not a digest the scan
+holds a target to, so hashes that state it name no target. And a package
+`identifiers.purl` that does not parse drops its product, the image its `@id` names with it,
+as before this change (an image purl that does not parse still scopes its statement, to no
+target, D121).
+
+Three spellings of a pinned image beside a package purl are not read either, and beside them
+the package is waived in every image, as it was before this change. An `@id` written as a URL
+(`https://ghcr.io/org/app@sha256:<hex>`, BuildKit's `docker-image://`): an OpenVEX `@id` is
+an IRI, and a product's own page can end in anything. A digest whose algorithm is in capitals
+(`@SHA256:`), which no registry writes. And an `@id` on a subcomponent: the rule reads a
+statement's own products. Whether a URL that ends in `@sha256:` and 64 hex digits should put
+its statement in no target instead is not decided here.
+
+Two kinds of `@id` that stand alone are in no target, with hashes or without: an image in a file
+or a layout (`docker-archive:`, `oci-dir:`, `oci:`), whose hash may be the file's, and an image
+purl whose scheme is in capitals, which is not read where it stands alone. (An image purl that
+is read and names neither a digest nor a repository, `pkg:oci/app`, is named by its hashes, as
+the section on hashes says.) The first form of the hash rule gave such a product the digest its
+hashes state, so `PKG:oci/app@sha256:<build B>` with the hash of build A waived on A; the review
+of the merged branches found it (2026-12-25).
 
 ---
 
@@ -7897,6 +8411,78 @@ and its window held the build the train below had fixed; a higher fix of a train
 other way was given a window of its own in the same way. The round-2 review found no such pair
 in the published database it searched, and Oracle's archive was not converted again for this
 change, so this closes a latent defect and moves no count that was measured.
+
+**Revised (2026-12-24), a fix is held to its own build line, and a line is read from the
+archive.** Oracle ships some packages twice under one name: the KVM stack (`kvm_utils`,
+`kvm_appstream`) builds qemu, libvirt and edk2 at a higher epoch than AppStream or `latest`
+does, and an ELSA for either says nothing of the other. A fix was stored as `[0, fix)`, so an
+ELSA only the KVM stack needed (`30:`, `31:`, `15:`, `1:`) held every AppStream build below it
+for ever: the review's Oracle 9 document of current AppStream packages reported 15 findings
+and its Oracle 7 qemu document 25, none of which those builds have (review of 2026-12-24,
+fourth round). D144's trains divide one CVE's fixes; this is one step up, between lines.
+
+Two epochs of one (major, package, module stream, architecture) are two lines when both
+halves hold (`lineFloors`, `twoLines`): the lower epoch is fixed again on a day after the
+higher epoch's first fix, in a repository no fix of the higher epoch names; and the higher
+epoch names a repository no fix of the lower names. Both are read from what every definition
+states, its issue date and the repositories in its `affected_cpe_list`. A fix on the higher
+line then opens at the first epoch above the lower line (`18:0`, `11:0`, `1:0`) and not at 0.
+Packages an ELSA fixes at the same EVR share the line, which is how a name with no history of
+its own (python3-libvirt, libvirt-lock-sanlock, qemu-virtiofsd) follows qemu or libvirt.
+Where a date or a repository is missing, or the floor would cut off what may be the line's
+own earlier epoch, the fix keeps opening at 0. D144's trains then divide inside a line.
+
+Each half alone is wrong, measured. Dates alone would split qemu 12 from 15 on Oracle 7,
+where `kvm_utils` publishes both, so 12 is simply below 15. Repositories alone would split
+conmon on Oracle 9 (AppStream at 2, `olcne` at 3), where AppStream itself later moved to 3. A
+point-release copy (`...:9:4:appstream_patch`), a frozen update-level channel
+(`u3_security_validation`, `u6_patch`) and another product's repository (`exadata_dbserver`)
+are not read as repositories.
+
+On the archive of 2026-12-24 (11,527 definitions; a download earlier that day held 11,526) 54
+names change: 10 on Oracle 7 (x86_64), 2 on Oracle 8, 42 on Oracle 9, all of qemu, libvirt and
+edk2. The build log's `build lines` part counts 463 fixes of those names held to their own line,
+a fix being a definition's of one package in one module stream whose window opens at its line's
+floor (the first form counted 672: once per architecture branch, and fixes of the line that open
+at their own train). No fixed version changes, only where windows open. The branch's independent
+verification read Oracle's own yum metadata for 16 repositories: all 51 ELSAs whose windows
+moved are published only to the KVM repositories for the architecture concerned, no CVE is added
+to a main-line build, and the CVEs added to KVM builds (38 on Oracle 8, 264 on Oracle 9) are
+each below a fix of their own line, which D144's train start had hidden. Left as they were: an
+epoch bump inside one repository (podman, nginx, container-tools, runc), conmon, and Oracle 7's
+OVMF, whose `latest` has had no fix since the higher line appeared, so the dates cannot tell a
+second line from a move.
+
+**Gives up, stated.** A CVE Oracle fixed only for the KVM stack is no longer reported on the
+main line, even where the main line has it unfixed; Oracle's archive has no word for that
+(D74's blind spot). The other way round is unchanged and was measured: a KVM build is read
+clean of a CVE only the main line fixed, with no notice (47 of 73 CVEs for Oracle 7's qemu).
+And one loss is new. A build at an epoch no definition names, below the floor, is now clean of
+the upper line's fixes: `qemu-system-x86` and `qemu-common` `2:2.0.0-1.el7.6`, from Oracle
+7's `developer_EPEL` repository, go from 50 findings to none. They are a third line the
+archive never speaks of, and they were reported before only because every lower epoch was
+held to the KVM stack's fixes. Telling such a build "not compared" instead needs a bound the
+record can state without naming a fix, which is not built.
+Until the main line is fixed once after a new line's first ELSA, that line's fixes still open
+at 0: Oracle 10's `kvm_utils` already publishes qemu 32 with no ELSA so far.
+
+A window opens at its line's floor when no train of the line is below it: when it is the
+group's lowest, or the train before it is of an epoch under the floor. The first form asked
+whether the train before had another floor, and two epochs of an upper line can have
+different ones (one whose fixes state no repository has none; a lower line fixed at a second
+epoch in between gives two): the higher fix then opened at its floor, under the lower one,
+and held builds that have the lower fix, which D144's train start had left clean. The review
+of the merged branches found it (2026-12-25). The archive of 2026-12-24 holds no such group,
+and its 116,411 entries are stored as before the correction.
+
+One corner of that rule is D144's own give-up and no more. A package with no history of its
+own takes its floor from a package built beside it, and that floor can lie at or under the
+package's own lower epoch (a floor of 10 beside a package whose AppStream builds are at 17).
+The lower line's train is then at or above the floor and is taken for the upper line's own:
+the upper fix opens at its train start, as it did before lines were read, and an unfixed
+upper-line build below that train is not reported. The first form opened at the floor there
+and held lower-line builds that have their fix. Opening above the train before it would be
+right in both; that is a second rule, and not built.
 
 ---
 
@@ -11224,6 +11810,35 @@ notice on seven focal kernel pairs where they disagree. Without the tracker
 (`UBUNTU_TRACKER_ENABLE=0`) the list is the map alone. A database built before this reads as
 it did.
 
+**Revised (2026-12-24), a notice a finding only relates to is no name of it.** "Gives up"
+above says a notice's id is not made a name of the CVE findings. It was one all the same,
+through another field. Canonical's record for one CVE lists in `related` every USN that ever
+mentioned the CVE, for whatever package and release, and a waiver may name any identifier of a
+finding. An ignore rule or a VEX statement for USN-5573-1, the rsync notice, therefore
+suppressed zlib's critical UBUNTU-CVE-2022-37434, on a release that notice does not cover
+(review of 2026-12-24, fourth round). Of the 84 findings on jammy's libssl3 3.0.2-0ubuntu1, 50
+carried a USN that is not the notice for that package and release.
+
+A finding now knows which notices it only relates to (`Finding.RelatedNotice`): a USN, DSA or
+DLA that one of its records lists in `related`, and that none of its records is or names in
+its aliases or upstream. Neither an ignore rule nor a VEX statement matches the finding
+through such a notice. In the published database of 2026-12-13 only Ubuntu's per-CVE records
+list a notice there (260,778 listings, USNs all); the rule is written for the three shapes
+this decision folds. Three things are as they were. The id stays among the finding's
+identifiers, so the report and `--explain` show it. A notice that is the finding (a notice
+that was kept, D171) is waived by its own id. A related id that is neither a notice nor a
+bundled CVE names the finding as before.
+
+A rule or a statement that waived nothing for this reason says so on stderr and tells its
+author to name the CVE, because until this change it waived the finding. That is said of a
+rule that names such a notice and whose other fields the finding satisfies, and of a
+statement that names one, is about the finding's package and has a status that waives; in
+both cases only where the finding is still reported, and only where the rule or statement
+matched no finding at all. Where another rule or statement waives the finding, nothing is
+said: the ignore file's rules run before a document's statements, and a rule is told once
+both have run. Other statements about the same notice are not weighed: one that a later `affected`
+would have overridden is told the same.
+
 ### D173 — A database records what it holds, and can be checked against it
 
 **Decision (2026-11-23).** The build stores a sha256 of each data bucket's entries in `Meta.Digests`.
@@ -12261,6 +12876,87 @@ x86_64; an amd64 scan no longer sees the aarch64-only ones, which is the vendor'
 read as written. An inventory naming more than one architecture has no single system
 architecture, and its noarch packages keep both architectures' records.
 
+**Revised (2026-12-24), a record written for one architecture alone is read for the other.**
+"Gives up" above read a missing counterpart as the vendor's statement. It is not one. The
+feed's records are made from a scan of each architecture's build (each names the component
+the scanner found, in `ecosystem_specific.components`), and both builds come from one source
+at one version, so a record for one of them with none for the other is a gap in the feed. In
+the Wolfi archive of 2026-12-24, 6,141 of 184,055 live aarch64 records have no live x86_64
+record of the same package that shares an identifier with them, over 919 packages, and 6,076
+of 183,534 x86_64 records have no aarch64 one, over 980 packages. Held to their architecture,
+the other was never asked and nothing was counted. On the review's document of four Wolfi
+packages (conftest, k9s, delve and runc-1.4, each in the live x86_64 index) an x86_64 scan
+reported 60 findings and an aarch64 scan 80, and a scan of the x86_64 conftest binary itself
+found, from its own build info, the seven CVEs the package's x86_64 records lacked (review of
+2026-12-24, fourth round). Chainguard's own `security.json` states its fixes for the package
+with no architecture.
+
+A record written for another architecture is now read for a package when it states where
+its vulnerability ends (a fix, a last affected version or a limit) and no record written for
+the package's own architecture, or for no architecture, names the same vulnerability for it:
+an alias or an upstream identifier in common, under any name the package is looked up by
+(`loneArchRecord`, `statesAnEnd`). Where both architectures have a record each keeps its own,
+different fixes included, which is this decision as it stood. The finding's reason names the
+architecture the record is written for. Only under the feed's two keys: Oracle states each
+architecture's fix as a test of its own (QA L4), and an architecture it does not name is one
+the fix is not for.
+
+On that document, with the public database of 2026-12-13, x86_64 goes from 60 findings to 82,
+which is 22 more for 21 CVEs (one is in two records), and aarch64 from 80 to 87, and nothing is
+lost. k9s, delve and runc-1.4 then report the same vulnerabilities on both architectures.
+conftest still shows five more rows on aarch64: for each of five CVEs the feed holds two aarch64
+records and one x86_64 record.
+
+The branch's independent verification scanned Wolfi's whole live index of 2026-12-24, one
+document for each architecture (14,887 package names for x86_64, 14,883 for aarch64). At the
+newest builds x86_64 goes from 58,554 findings to 58,941 and aarch64 from 58,286 to 58,829, with
+none lost and no new skip, and the scan takes as long as before (10.6 s). It downloaded 42 of
+the packages that gain findings and scanned their Go binaries: of the 143 findings those
+packages gain, 123 are also reported from the binary's own build info, 2 are for Windows only,
+and 18 are not reported from the binary, most of them standard-library CVEs. On fifteen
+Chainguard images (the weekly differential's pinned wolfi-base, and the current wolfi-base,
+static, busybox, nginx, python, node, go, jdk, curl, git, redis, postgres, kubectl and helm),
+scanned for amd64 and for arm64, nothing changes: 304 findings on each architecture before and
+after. All 198 saved Oracle Linux documents report as before.
+
+Chainguard's own archive, which holds the packages Wolfi does not, has 18,447 such records
+written for aarch64 alone and 62,567 for x86_64 alone (counted by record on 2026-12-24; the
+figures under "Gives up" above counted pairs of package and CVE on 2026-12-11). 29,970 of the
+x86_64 ones are of packages with no aarch64 record of any kind. If such a package is built for
+x86_64 alone, as that suggests, the rule never meets it on aarch64; if an aarch64 build of it is
+scanned, every record of that package that states an end is read for it. 13,611 of the rest are
+kernel records: the feed holds 36,507 kernel records written for x86_64 and 5,961 for aarch64.
+`linux-aws-6.12` has 2,822 and 90, so on aarch64 that package was asked about a thirtieth of
+what it was asked on x86_64.
+
+**Gives up, stated.** A record that states no end is not read for the other architecture.
+Wrongly read, it is a finding no upgrade clears, and there is a place where it is wrong: a
+counterpart the vendor withdrew is not stored (D16), so its record looks like one that never had
+any. 32 lone records of the two archives have a withdrawn counterpart, on four packages. For
+`kubectl-1.27-default` and `kubectl-1.28-default` the withdrawn aarch64 records had called the
+newest builds fixed while the live x86_64 ones state no fix, and a first form of this rule,
+which read those too, added 20 findings on aarch64 at the newest builds (found by the
+verification). So a record with no fix that exists for one architecture alone is not read
+for the other, and an unfixed vulnerability it truly records is still not reported there: 34
+such records in Wolfi's archive, of which 20 are those two packages' and rightly unread, and
+948 in Chainguard's among packages with records for both architectures, 849 of them on five
+kernel packages. Closing that needs `db build` to keep, for these two keys, which architecture a
+withdrawn record was written for.
+
+A lone record that states a fix is read even where its counterpart was withdrawn, as for
+`jupyter-docker-stacks`: it ends at its fix. The fix shown is that record's, which
+can be lower than the one `security.json` states: `ffmpeg-7.1` and its subpackages on x86_64 are
+told 7.1.3-r1 by the aarch64 record where `security.json` says 7.1.5-r2. A vulnerability in code
+built for one architecture only cannot be told from a gap: a kernel CVE in x86 code, recorded
+for x86_64 alone with a fix, is read for an aarch64 kernel package below that fix (of 30 such
+additions the verification sampled on old kernel builds, none was in x86 code alone and four may
+be). A package of an architecture the feed writes no record for, such as riscv64, is read by
+the records of both architectures that state an end, which is two rows where a vulnerability
+has a record for each (a package of unknown architecture is read by every record, as before);
+Wolfi and Chainguard build for x86_64 and aarch64. A record
+that names no alias and no upstream identifier stays with its architecture, since it cannot be
+shown to have no counterpart; no live record of the archive is such.
+
 ---
 
 ### D185 — a finding advises the fix that clears every record grouped into it
@@ -13166,6 +13862,57 @@ Two more from the same review, in the Python probe (R1, R2):
 A hardlinked archive is still not read at that name: it is listed unread and the strict gate
 fails, as D193 says, now under an npm root too. Not changed: a hardlink at a runtime's name
 is not listed by D191's runtime record when the regular file has another name.
+
+**Revised (2026-12-24), an application unpacked in the image is read by its own
+`pom.properties`.** An application server unpacks a WAR, and a buildpack lays an application
+out as directories. The `META-INF/maven/<groupId>/<artifactId>/pom.properties` that names the
+application is then a plain file, and it was read only inside an archive. On disk it was
+neither a package, nor a counted skip, nor listed unread, while the library jars beside it
+were read: `docker.osgeo.org/geoserver:2.24.0` had no `org.geoserver.web:gs-web-app`, and so
+no GHSA-mc43-4fqr-c965 (CVE-2024-34711, critical), which the same application packed as a WAR
+reports (review of 2026-12-24, fourth round).
+
+A regular file or a hardlink at
+`[<any directories>/]META-INF/maven/<one directory>/<one directory>/pom.properties` is now one
+Maven package, located at that file with the file's layer and read by the jar reader's parser
+and its rules for an identity (`jar.IsUnpackedPom`, `jar.ReadUnpacked`). The names are matched
+as written, case included, anywhere in the image and whatever the file mode. The content
+decides the identity, as inside an archive; the two directories are not held against it. A
+file that gives no identity is one counted skip: in `summary.notEvaluated` and
+`targetIncomplete`, in the Maven record's `unidentified`, and named in
+`unidentifiedArchives[]` by its path with the reason a `pom.properties` in an archive would
+have. One over the per-file limit is `pom-properties-unreadable`, decided from the size in
+its tar header with no byte read, and so is a hardlink to one. A file an OS package owns is
+left to the OS inventory and counted in `osOwned` (D180's fifth rule with D162's digest
+rule). A symbolic link is not followed.
+
+The report's fields keep their names and change what they can mean, so the JSON schema is 44
+(breaking for a consumer that takes these paths for archives): a Maven package can be located
+at a plain `pom.properties`, `unidentifiedArchives[].path` can be such a file, with no
+`entry`, and the Maven record can say `read` with `archives` 0, since `archives` still counts
+archives only. Such a package carries no file digest, so a VEX statement held to a file hash
+does not reach it. The scope sentence on stderr and in SARIF, the help text and the refusal
+of an image with nothing to read name the unpacked application too.
+
+Measured on nine public images before and after, against the public database of 2026-12-13:
+11 packages and 15 findings are added and nothing is removed. geoserver 2.24.0 gains
+`gs-web-app` and 15 findings on it (4 critical, 6 high, 5 medium); CVE-2024-34711 is the one
+CVE new to the report, and the other 14 were already reported on a library jar. Spring Cloud
+Skipper and Data Flow, JSPWiki, XWiki (six files under one root) and GeoNetwork gain the
+application's own identity and no finding. A census of twelve images found 11 such files,
+each a complete identity at exactly this path. The branch's independent verification scanned
+169 saved docker archives with both binaries and found the reports identical but for the
+reworded sentence.
+
+**Gives up, stated.** An unpacked application that keeps no `pom.properties`, a Gradle build
+for one, is still not named, and nothing counts it; a `pom.xml` alone is not read. A directory
+scan does not read a plain `pom.properties`. One install appears twice where a WAR also packs
+its own classes as a library jar (GeoNetwork: once at the file, once at the jar). An archive
+still hides an identity it keeps below its root: `ehcache-2.10.9.2.jar` holds 52
+`pom.properties` under `rest-management-private-classpath/META-INF/maven/`, which the
+archive reader passes over and the same tree unpacked would now give. And a `pom.properties`
+below the per-file limit is parsed whole: 200 MiB of one costs about 4 GB of memory, inside an
+archive as on disk.
 
 ### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
 

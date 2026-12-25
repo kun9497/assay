@@ -217,7 +217,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		}
 	}
 
-	advisories := buildAdvisories(byMajor, majorEco)
+	advisories := buildAdvisories(byMajor, majorEco, &st)
 	// D20's guard, the same shape amazon/oracle/fedora all end their own
 	// Fetch on: three files that together yield zero advisories means the
 	// feed's shape changed or the id/status filters no longer match, not

@@ -519,3 +519,54 @@ func TestAffectsVersion_InclusiveOperandIsPEP440Only(t *testing.T) {
 		t.Errorf("deb 1.0+dfsg listed as 1.0: hit=%v err=%v", hit, err)
 	}
 }
+
+// The sentence of a hit names the limit the version was found below when
+// nothing else closes its window, and only then: beside a fix or a last
+// affected version the limit is not what the reader upgrades past.
+func TestInRange_TheSentenceNamesALimitOnlyWhereNothingElseClosesTheWindow(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		r     advisory.Range
+		v     string
+		want  string
+	}{
+		{"a limit alone", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "2.0.0"}), "1.5.0",
+			"1.5.0 is at or above 1.0.0 and below 2.0.0, where the range the advisory states as affected ends, with no fixed version recorded"},
+		{"from any earlier version", rng(advisory.RangeSemver, intro("0"), advisory.Event{Limit: "2.0.0"}), "1.5.0",
+			"1.5.0 is at or above any earlier version and below 2.0.0, where the range the advisory states as affected ends, with no fixed version recorded"},
+		{"no limit", rng(advisory.RangeSemver, intro("1.0.0")), "1.5.0",
+			"1.5.0 is at or above 1.0.0, with no fixed version recorded"},
+		{"an unbounded limit", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "*"}), "1.5.0",
+			"1.5.0 is at or above 1.0.0, with no fixed version recorded"},
+		{"a fix below the limit", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Fixed: "1.8.0"}, advisory.Event{Limit: "2.0.0"}), "1.5.0",
+			"1.5.0 is at or above 1.0.0 and below the fix 1.8.0"},
+		{"a last affected version below the limit", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{LastAffected: "1.8.0"}, advisory.Event{Limit: "2.0.0"}), "1.5.0",
+			"1.5.0 is at or above 1.0.0 and at or below 1.8.0"},
+		// Of several limits, the one the version was found below.
+		{"the second of two limits", rng(advisory.RangeSemver, intro("1.0.0"), advisory.Event{Limit: "1.2.0"}, advisory.Event{Limit: "3.0.0"}), "1.5.0",
+			"1.5.0 is at or above 1.0.0 and below 3.0.0, where the range the advisory states as affected ends, with no fixed version recorded"},
+	} {
+		hit, ev, err := InRange(SemVer{}, tc.v, tc.r)
+		if err != nil || !hit {
+			t.Errorf("%s: hit %t, %v", tc.label, hit, err)
+			continue
+		}
+		if ev.Reason != tc.want || ev.Fixed != "" && !strings.Contains(tc.want, "the fix") {
+			t.Errorf("%s:\n reason %q\n want   %q (fixed %q)", tc.label, ev.Reason, tc.want, ev.Fixed)
+		}
+	}
+}
+
+// RangeComparer is the order InRange is handed for a range: the provider
+// checks a bound in it before writing the bound (boundKnownAffected).
+func TestRangeComparer_IsTheOrderARangeIsWalkedIn(t *testing.T) {
+	if _, ok := RangeComparer(PEP440{}, advisory.RangeSemver).(SemVer); !ok {
+		t.Error("a SEMVER range of a PEP 440 ecosystem is not compared as SemVer")
+	}
+	if _, ok := RangeComparer(PEP440{}, advisory.RangeEcosystem).(PEP440); !ok {
+		t.Error("an ECOSYSTEM range of a PEP 440 ecosystem is not compared as PEP 440")
+	}
+	if _, ok := RangeComparer(Maven{}, advisory.RangeSemver).(SemVer); !ok {
+		t.Error("a SEMVER range of Maven is not compared as SemVer")
+	}
+}

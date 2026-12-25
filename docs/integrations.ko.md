@@ -61,8 +61,9 @@ NVD/EPSS/KEV를 다루려면 `--db-max-rating-age`를 따로 넘기십시오 —
 것이라 첫 번째 플래그를 넓히는 대신 자신만의 게이트를 얻습니다.
 
 이 게이트는 이미지의 운영체제 패키지와, 이미지 어디에 있든 npm 패키지, Python 배포본, Go
-바이너리(D180), 그리고 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지(D187), 그리고 Java 아카이브의
-`pom.properties`가 이름 붙이는 Maven 패키지(D193)를 다룹니다. Rust crate, 심볼릭 링크로만 닿는
+바이너리(D180), 그리고 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지(D187), 그리고 Java
+아카이브나 이미지에 풀려 있는 애플리케이션의 `pom.properties`가 이름 붙이는 Maven 패키지(D193)를
+다룹니다. Rust crate, 심볼릭 링크로만 닿는
 패키지(링크는 `usr/lib/node_modules`, `usr/local/lib/node_modules`, `opt/app-root/src/node_modules`
 아래에서만 따라갑니다), Yarn Plug'n'Play 설치는
 이미지 스캔이 인벤토리화하지 않으므로(D70, [미룸](deferred-decisions.ko.md)), 여기서 통과해도 그것들에 대해서는

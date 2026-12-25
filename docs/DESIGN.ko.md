@@ -32,9 +32,9 @@ Fedora의 Bodhi; SUSE의 CSAF VEX; Photon, Arch, Azure Linux 자체 피드까지
 되며, Go 빌드 정보를 가진 모든 실행 파일은 Go 패키지가 되어 Bitnami 자체의 `/opt/bitnami`
 마커(D99)와 나란히 놓입니다. D187부터는 설치된 Ruby gem, Composer 패키지, NuGet 패키지를 각 생태계가
 설치를 기록하는 곳(`specifications/*.gemspec`, `composer/installed.json`, `*.deps.json`)에서 읽습니다.
-D193부터 Java 아카이브는 레이어 스트림에서 `pom.properties`로 읽습니다. Rust crate는 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
+D193부터 Java 아카이브는 레이어 스트림에서 `pom.properties`로 읽으며, 이미지 스캔에서는 거기에 풀려 있는 애플리케이션도 그렇게 읽습니다. Rust crate는 읽지 않으며, 보고서가 `inventoryScope.applicationScope[]`에 ecosystem별로 그렇게 말합니다(D70 —
 [`docs/deferred-decisions.ko.md`](deferred-decisions.ko.md)의 "컨테이너 이미지 안의 애플리케이션
-패키지" 항목이 나머지를 쥐고 있습니다). 대상이 디렉터리·jar·바이너리일 때는 같은 파일들을 통째로
+패키지" 항목이 나머지를 쥐고 있습니다). 대상이 디렉터리·jar·바이너리일 때는 같은 파일들을(풀린 애플리케이션의 `pom.properties`는 빼고) 통째로
 읽습니다. D160의 동기가 된 대가는 2026-09-27 주간 실행에서 측정됐습니다: grype가 `ubi8/nodejs-18`에서
 보고했지만 assay는 보고하지 않은 22개 튜플은 모두 `/usr/lib/node_modules` 아래의 npm 패키지이고, SLE
 BCI 15.6의 33개는 모두 하나의 바이너리에 컴파일된 Go 표준 라이브러리였습니다. 2026-11-09에는 그것이
@@ -79,7 +79,7 @@ this result cannot be trusted").
 
 - **이미지 안의 애플리케이션 패키지**(D70, D160과 D180으로 개정). 이미지 스캔은 운영체제 패키지,
   Bitnami의 `/opt/bitnami` 마커, 그리고 이미지 어디에 있든 npm 패키지, Python 배포본, Go 바이너리를
-  검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도, Java 아카이브의 `pom.properties`가 이름 붙이는 Maven 패키지도 검사합니다(D187, D193).
+  검사하고, 설치 기록이 이름 붙이는 Ruby gem, Composer 패키지, NuGet 패키지도, Java 아카이브나 풀려 있는 애플리케이션의 `pom.properties`가 이름 붙이는 Maven 패키지도 검사합니다(D187, D193).
   `pom.properties`가 없는 Java 아카이브는 읽되 평가하지 않은 것으로 세고 `unidentifiedArchives[]`에
   이름을 밝힙니다(D196). Rust crate는 읽지 않으며, 보고서의 `inventoryScope.applicationScope[]`가 어느 것인지 말하고 stderr
   노트와 SARIF 결과가 그것을 반복합니다. 나머지는 애플리케이션의 lockfile, 디렉터리, 바이너리, 또는
@@ -777,7 +777,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       탐색; 합성 Spring Boot jar 안에서 log4shell을 끝에서 끝까지 찾아냄; 파일명 추측은
       거부
 - [x] Rocky Linux를 OSV에서 (D71) — Rocky Linux:8/9/10로 키를 잡고, 네이티브 CVSS 84%,
-      module 빌드는 버려서 셈; RPM계 다섯 결정을 기록
+      module 빌드는 버려서 셈; RPM계 다섯 결정을 기록; OSV.dev 사본에서 두 자리 epoch의 한
+      자리를 잃은 수정은 AlmaLinux가 밝히는 epoch를 받음(2026-12-24 개정)
 - [x] AlmaLinux를 OSV에서 (D72) — AlmaLinux:8/9/10으로 키를 잡고, CVSS는 어디에도 0%라서
       요약문의 심각도 단어("Important: openssh security update")를 무손실로 저장하고
       밴드화합니다; CVE는 오직 `related`에만 있어 배포판이 직접 쓴 레코드로 범위를 좁혀
@@ -791,7 +792,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       ksplice/FIPS 계보는 D79부터 필터링됨
 - [x] Fedora 현재 릴리스를 Bodhi에서 (D75) — 산문에서 뽑아내지 못한 CVE는 세어서 표시(2026-08-19
       측정 당시 커버리지 81.7%), EOL 동결을 공개, unspecified 심각도는 Unknown으로 남음;
-      빌드 가능한 RPM 계열이 닫힘
+      빌드 가능한 RPM 계열이 닫힘; Bodhi가 epoch 0을 주는 수정은 그 패키지의 다른 업데이트가
+      밝히는 epoch를 받음(2026-12-24 개정)
 - [x] ndb rpmdb 백엔드(D76) — openSUSE와 SLES 자신만의 패키지 데이터베이스 컨테이너 포맷으로,
       BerkeleyDB와 SQLite(D44)에 이은 세 번째; 카탈로징만 하며 SUSE advisory 피드는 아직 없음,
       실제 SLES/BCI 이미지로 검증(패키지 138개, skip 0건)
@@ -870,9 +872,10 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       객체(스키마 13)에 남음.
 - [x] 스캔은 레지스트리 자격증명을 읽는다 (D118) — `ASSAY_REGISTRY_AUTH_*`(authority를
       지정하지 않으면 타깃의 레지스트리에 묶이며, 반쪽만 설정된 자격증명은 종료 코드 2),
-      그다음 docker 로그인(`DefaultKeychain`, helper 포함), 그다음 podman의 `auth.json`을
-      직접 읽음; 401/403은 레지스트리와 시도한 출처를 밝힘; stderr 한 줄이 쓰인 출처를
-      밝힘; 어떤 출력에도 값은 없음.
+      그다음 docker의 규칙으로 읽는 `DOCKER_AUTH_CONFIG`(docker가 거부할 값은 경고를 내고
+      지나침), 그다음 docker 로그인(`DefaultKeychain`, helper 포함), 그다음 podman의
+      `auth.json`을 직접 읽음; 401/403은 레지스트리와 시도한 출처를 밝힘; stderr 한 줄이 쓰인
+      출처를 밝힘; assay의 어떤 메시지도 값을 인용하지 않음.
 - [x] 차등은 애플리케이션 패키지 타입의 grype-only 튜플에 상한을 둔다 (D117) —
       타깃별 `maxGrypeOnlyApp`, grype의 `artifact.type`을 키로 하며(`apk`, `deb`, `rpm`,
       `alpm`, 그리고 이미지 스캔이 인벤토리하는 `bitnami`를 뺀 모든 타입), 이름 없는 타입은 0; ceiling이므로 야간 게이트는 `info:`로
@@ -1034,7 +1037,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       source 가 있는 키 있는 rpm 후보 605 → 33,898 중 33,146
 - [x] Oracle Linux: 두 ELSA 가 한 CVE 에 대해 고친 비-kernel 패키지를 버리지 않고 자기 트레인의
       가장 낮은 fix 에 맞춰 판정 (D144, 감사 A2) — 실제 아카이브: 그룹 9,090개를 구간으로,
-      레코드 9,893 → 10,518; kernel 계열은 D74 의 버림을 유지
+      레코드 9,893 → 10,518; kernel 계열은 D74 의 버림을 유지; KVM 스택의 fix 는 발행일과 저장소에서
+      읽은 자기 epoch 라인에서 열림 (2026-12-24 개정)
 - [x] 차등의 floor 가 az2023 과 wolfi 를 지키고 불완전 카운터를 읽음 (D145, 감사 A8/A17) — 0 이던
       `minAgree` / `minFindings` 를 2026-10-26 capture 의 85% 로 다시 시딩하되, grype 나 trivy 자신의
       피드를 따르는 floor 는 10-13 이후 모든 야간 capture 가 통과하도록 낮춤(wolfi `minAgree 9`,
@@ -1143,7 +1147,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       CVE를 지니거나 그것으로 등급이 매겨지지 않으며, 접힘
 - [x] Chainguard나 Wolfi 레코드는 자기 아키텍처로 한정됨 (D184) — purl의 `arch`를
       `Affected.Arches`로; `amd64`/`arm64`는 `x86_64`/`aarch64`로 읽음; 하위 패키지 플래그는 적힌
-      대로 따르지 않음(쌍 100,161개가 사라짐)
+      대로 따르지 않음(쌍 100,161개가 사라짐); 수정을 밝혔고 다른 아키텍처의 짝이 없는 레코드는 둘
+      모두에 대해 읽음(2026-12-24 개정)
 - [x] 패키지는 다른 패키지 형식을 쓰는 배포판 아래에서 판정하지 않음 (D198) — Alpine 선언 아래의
       deb에 Alpine 키가 붙어 평가한 것으로 세어졌음; 이제 미평가로 보고하며 strict 게이트는 exit 2
 - [x] 아키텍처 게이트는 한 ecosystem 키 안의 CPU 단어를 읽음 (D195) — 관련 없는 SBOM 컴포넌트의
@@ -1152,7 +1157,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       스키마 38
 - [x] 이미지 스캔이 Java 아카이브 안의 Maven 패키지를 읽음 (D193) — 레이어 스트림에서
       `pom.properties`로 앞에서 뒤로, 중첩된 아카이브 포함, 붙들지 않음; 신원이 없는 아카이브는
-      평가하지 않은 것으로 세고, 읽을 수 없는 것은 읽지 않음으로 올림; 스키마 37
+      평가하지 않은 것으로 세고, 읽을 수 없는 것은 읽지 않음으로 올림; 스키마 37; 이미지에 풀려 있는
+      애플리케이션의 일반 파일 `pom.properties`도 읽음(2026-12-24 개정, 스키마 44)
 - [x] 레이팅은 누구의 점수를 보여 주는지 말함 (D192) — 레코드 자신의 severity 라벨 보존
       (`Severity.Source`), 단어가 band를 정한 곳에는 `vendorWord`, 귀속되지 않은 NVD 레이팅에는 "scorer not
       recorded"; band는 움직이지 않음; 스키마 36
@@ -1296,10 +1302,12 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
       JDK 이름에 닿음(코퍼스의 10.74%); 그 과정에서 세 번째 apk db 경로(`var/lib`)
 - [x] Photon OS (D96) — 새 flat-JSON provider이고 D90의 충돌을 구조적으로 처음부터
       피함(major 셋을 가로질러 CVE당 advisory 하나), Fixed-wins와 BDSA-drop 정책을
-      측정하고 셈; 첫 차등이 완벽한 동등성(22/22, 7/7)
+      측정하고 셈; 첫 차등이 완벽한 동등성(22/22, 7/7); fix가 둘 이상인 키는 각 fix를 자기
+      빌드 라인이 시작하는 곳에서 엶(2026-12-24 개정)
 - [x] Arch Linux (D97) — 릴리스 없는 `Arch:rolling` 키, `%BASE%`를 D8의 source로
       쓰는 새 pacman cataloger, 그리고 rpm에 절대 alias되지 못하도록 테스트가
-      막는 `Pacman{}` comparer(측정된 tensorflow `2.4.0rc4` 미탐)
+      막는 `Pacman{}` comparer(측정된 tensorflow `2.4.0rc4` 미탐); epoch 없는 tracker
+      수정은 앞선 그룹이 밝히는 epoch를 받음(2026-12-24 개정)
 - [x] Hummingbird (D98) — Red Hat의 강화 라인이고, assay가 이미 받아오는 CSAF
       피드에서 추출함: CPE 범위, purl로 읽음(stream label이 갈라짐), 맨 rolling
       키; 첫날 차등이 grype 전용 튜플 전부를 grype 자신의 낡은 스냅샷으로 추적함.
@@ -1308,7 +1316,8 @@ Docker 데몬은 의도적으로 소스에서 제외했습니다. import하면 �
 - [x] Bitnami (D99) — 남의 배포판 위에 올라탄 애플리케이션 레이어: purl-type
       라우팅, 리비전을 벗겨내는 SemVer wrapper, 그리고 D84의 SPDX 리더를
       재사용하는 마커 cataloger; 첫날 차등 497/497에 agree 485, 이중 인벤토리를
-      증명함
+      증명함; Java 컴포넌트의 뒤에 붙는 숫자 둘과 Java 8의 두 번호 체계는
+      2026-12-24의 개정부터 읽음
 - [x] AL2023 NVIDIA와 livepatch advisory (D100) — provider가 이미 파싱하는 체인
       위의 고정 저장소 둘(보류의 DNF-module 전제가 틀렸음); advisory +592건,
       다른 모든 피드와 완전히 서로소인 순증 CVE +58건
@@ -1455,7 +1464,8 @@ Debian은 backport를 버전에 **적습니다**(`7.74.0-1.3+deb11u10`). (CVE, �
       버전이 `+esmN`이나 `+FipsN`을 달고 있는 패키지는 메인라인 데이터로 판단하는 대신
       평가 불가로 보고합니다. 측정이 예상을 뒤집었습니다 — 오류는 FIPS 호스트에서의 조용한
       **미탐**이지 오탐이 아닙니다. Canonical이 같은 베이스 버전에 `+FipsN`을 붙이고
-      dpkg가 그것을 위로 정렬하기 때문입니다
+      dpkg가 그것을 위로 정렬하기 때문입니다. Ubuntu Pro에 대해서만 기록된 CVE는 메인라인 키에 수정이
+      없고 추적기의 상태를 담은 항목을 줍니다(2026-12-24 개정)
 - [x] distroless 이미지는 데이터베이스를 `var/lib/dpkg/status.d` 디렉터리에 둡니다(D54).
       `Image.FilesUnder`가 이름 지정 경로와 같은 레이어 규칙으로 열거합니다 — 최신 레이어가 이기고,
       whiteout은 아래 레이어를 가리되 자기 레이어는 가리지 않으며, opaque 표식은 디렉터리를

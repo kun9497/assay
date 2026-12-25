@@ -283,6 +283,13 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 			r.Type, ErrInvalid)
 	}
 
+	// Two bounds that do not order against each other refuse the range.
+	// Asked of the range as written, before a limit can answer and before
+	// splitDegenerate takes anything out of it (boundsOrder says why).
+	if err := boundsOrder(c, r.Events); err != nil {
+		return false, Evidence{}, err
+	}
+
 	// OSV only *recommends* that events arrive sorted, and its reference
 	// algorithm sorts before walking. An advisory that lists a later window
 	// first is well-formed, and walking it in file order returns "not
@@ -296,8 +303,9 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	// exclusively, as OSV's evaluation reads it -- a version is inside only
 	// when it is below some limit ("*" is no bound). Parked at the end of
 	// the sort and never acted on, a limit of 2.0.0 had left 2.0.0 and 2.0.1
-	// affected. A limit is no fix, so it never becomes Evidence.Fixed.
-	below, err := beforeLimits(c, v, r.Events)
+	// affected. A limit is no fix, so it never becomes Evidence.Fixed; the
+	// sentence of a hit that nothing else closes names it (describe).
+	below, limit, err := beforeLimits(c, v, r.Events)
 	if err != nil {
 		return false, Evidence{}, err
 	}
@@ -461,7 +469,7 @@ func InRange(c Comparer, v string, r advisory.Range) (bool, Evidence, error) {
 	}
 
 	if inside {
-		ev.Reason = describe(v, ev)
+		ev.Reason = describe(v, ev, limit)
 		if named {
 			ev.Reason = fmt.Sprintf("%s is a version the advisory names as last affected", v)
 		}
@@ -682,8 +690,69 @@ func sortEvents(c Comparer, in []advisory.Event) ([]advisory.Event, error) {
 	return out, nil
 }
 
+// boundsOrder refuses a range two of whose bounds the comparer reads one at
+// a time and will not order against each other. Bitnami's does that since
+// D99's revision of 2026-12-24: two builds of one release whose tails differ
+// in count (21.0.13-11-0 and 21.0.13-36). Validated one at a time, such a
+// pair reached the sort, eventLess dropped the error and called the two
+// equal, and its tie rule put the close first: [21.0.13-11-0, 21.0.13-36)
+// opened and never closed, and every later release was reported with no fix,
+// where the comparer before the revision read it clean (the final review,
+// 2026-12-25). The installed version says nothing here: one of another
+// release orders against both bounds.
+//
+// Every pair is asked, not only those the sort would compare: the sort
+// compares the pairs it needs, so its own errors would refuse one order of a
+// range's events and walk another. And of the range as it is written, by
+// InRange before anything else reads it: asked of the events splitDegenerate
+// left, a bare bound of the pair's release (which equals every build of it)
+// let that pass take the pair's open out with it in some orders, and the same
+// four events were refused in one order and judged in another (the review of
+// the corrections, 2026-12-25).
+//
+// The whole range is refused, whatever is installed: a build of an earlier
+// release, whose answer the pair could not change, is counted as not
+// compared too. Telling which answers a pair can change is a rule about the
+// walk that this does not try to state.
+//
+// Bitnami alone, where ranges are a few events long: no other comparer
+// refuses two versions it reads, but for Composer's dev- branch, whose bound
+// the walk refuses as before (unreadablePackageVersion), and a quadratic pass
+// over every range of every ecosystem is a cost this defect does not justify.
+// A bound that cannot be read at all is left to sortEvents, which says so.
+func boundsOrder(c Comparer, events []advisory.Event) error {
+	if _, ok := c.(Bitnami); !ok {
+		return nil
+	}
+	readable := func(v string) bool {
+		if v == "" || v == introducedSentinel {
+			return false
+		}
+		_, err := c.Compare(v, v)
+		return err == nil
+	}
+	for i, a := range events {
+		va := eventVersion(a)
+		if !readable(va) {
+			continue
+		}
+		for _, b := range events[i+1:] {
+			vb := eventVersion(b)
+			if !readable(vb) {
+				continue
+			}
+			if _, err := c.Compare(va, vb); err != nil {
+				return withCause(CauseAdvisoryData,
+					fmt.Errorf("the advisory's range bounds %q and %q do not order against each other: %w", va, vb, err))
+			}
+		}
+	}
+	return nil
+}
+
 // eventLess is sortEvents' order. Every non-empty, non-sentinel bound must
-// already have been validated: it cannot report a comparison error.
+// already have been validated, alone (sortEvents) and for Bitnami against
+// every other (boundsOrder, in InRange): it cannot report a comparison error.
 func eventLess(c Comparer, a, b advisory.Event) bool {
 	vi, vj := eventVersion(a), eventVersion(b)
 	// Events carrying no bound at all — a bare `limit`, or a malformed
@@ -799,7 +868,12 @@ func opensAt(c Comparer, v, bound string, strict bool) (bool, error) {
 	return cmp > 0, nil
 }
 
-func describe(v string, ev Evidence) string {
+// describe is the sentence of a hit. limit is the finite limit the version
+// was found below, "" when the range has none: it is named only where no fix
+// and no last affected version closes the window, because there it is the
+// one upper bound that was compared, and a reader told "no fixed version
+// recorded" beside a range that ends has been told half of it (D10).
+func describe(v string, ev Evidence, limit string) string {
 	lower := ev.Introduced
 	if lower == introducedSentinel {
 		lower = "any earlier version"
@@ -813,6 +887,8 @@ func describe(v string, ev Evidence) string {
 		return fmt.Sprintf("%s is %s %s and below the fix %s", v, at, lower, ev.Fixed)
 	case ev.LastAffected != "":
 		return fmt.Sprintf("%s is %s %s and at or below %s", v, at, lower, ev.LastAffected)
+	case limit != "":
+		return fmt.Sprintf("%s is %s %s and below %s, where the range the advisory states as affected ends, with no fixed version recorded", v, at, lower, limit)
 	default:
 		return fmt.Sprintf("%s is %s %s, with no fixed version recorded", v, at, lower)
 	}
@@ -822,30 +898,32 @@ func describe(v string, ev Evidence) string {
 // range carries no finite limit, or when v is below at least one of them
 // (OSV evaluation: limit events, "*" meaning unbounded). An unreadable limit
 // is the advisory's data at fault, as unreadablePackageVersion tells it.
-func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, error) {
+// The second result is the finite limit v was found below, "" when none was
+// compared.
+func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, string, error) {
 	var limits []string
 	for _, e := range events {
 		if e.Limit == "" {
 			continue
 		}
 		if e.Limit == "*" {
-			return true, nil
+			return true, "", nil
 		}
 		limits = append(limits, e.Limit)
 	}
 	if len(limits) == 0 {
-		return true, nil
+		return true, "", nil
 	}
 	for _, l := range limits {
 		cmp, err := c.Compare(v, l)
 		if err != nil {
-			return false, unreadablePackageVersion(c, v, "limit", l, err)
+			return false, "", unreadablePackageVersion(c, v, "limit", l, err)
 		}
 		if cmp < 0 {
-			return true, nil
+			return true, l, nil
 		}
 	}
-	return false, nil
+	return false, "", nil
 }
 
 // rangeComparer is the order a range is evaluated in: the ecosystem's own,
@@ -858,6 +936,13 @@ func beforeLimits(c Comparer, v string, events []advisory.Event) (bool, error) {
 // verdict. Bitnami (whose SEMVER ranges carry a revision rule of their own)
 // and the distribution comparers keep their order.
 func rangeComparer(c Comparer, t advisory.RangeType) Comparer {
+	return RangeComparer(c, t)
+}
+
+// RangeComparer is rangeComparer for a caller outside this package: the OSV
+// provider checks a bound it is about to write in the order the scan will
+// read it in.
+func RangeComparer(c Comparer, t advisory.RangeType) Comparer {
 	if t != advisory.RangeSemver {
 		return c
 	}

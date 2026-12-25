@@ -5,9 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -25,6 +29,11 @@ const (
 	EnvRegistryAuthority = "ASSAY_REGISTRY_AUTH_AUTHORITY"
 )
 
+// EnvDockerAuthConfig is docker's own variable: the auths map of a config
+// file, as JSON. GitLab CI sets it in every job of a project that has a private
+// registry configured.
+const EnvDockerAuthConfig = "DOCKER_AUTH_CONFIG"
+
 // CredentialSource names which link of D118's chain answered for a registry.
 // It is a name, never a value: the whole point of reporting it is that the
 // line saying "the docker config" can be printed and logged where the
@@ -33,10 +42,11 @@ type CredentialSource string
 
 const (
 	// CredentialsNone is an anonymous pull — nothing in the chain answered.
-	CredentialsNone         CredentialSource = ""
-	CredentialsEnvironment  CredentialSource = "the environment"
-	CredentialsDockerConfig CredentialSource = "the docker config"
-	CredentialsPodmanFile   CredentialSource = "the podman auth file"
+	CredentialsNone             CredentialSource = ""
+	CredentialsEnvironment      CredentialSource = "the environment"
+	CredentialsDockerAuthConfig CredentialSource = "the " + EnvDockerAuthConfig + " variable"
+	CredentialsDockerConfig     CredentialSource = "the docker config"
+	CredentialsPodmanFile       CredentialSource = "the podman auth file"
 )
 
 // Credentials says what a registry pull was offered: the registry, and which
@@ -46,6 +56,9 @@ const (
 type Credentials struct {
 	Registry string
 	Source   CredentialSource
+	// VariablePassedOver is what to say of a DOCKER_AUTH_CONFIG the chain
+	// looked at and passed over; empty when there was none. It quotes nothing.
+	VariablePassedOver string
 }
 
 // envCredential is D118's first source, read once per Open. The values are
@@ -97,16 +110,20 @@ func readEnvCredential() (envCredential, error) {
 	if authority != "" {
 		reg, err := name.NewRegistry(authority)
 		if err != nil {
-			return envCredential{}, fmt.Errorf("%s is not a registry host: %w", EnvRegistryAuthority, err)
+			// Not %w: the library quotes the value it refused, and a URL with
+			// user:password@ in it is the likeliest thing to be refused here.
+			return envCredential{}, fmt.Errorf("%s is not a registry host; set host or "+
+				"host:port, with no scheme, user or path", EnvRegistryAuthority)
 		}
 		e.authority = reg.RegistryStr()
 	}
 	return e, nil
 }
 
-// keychain is D118's chain: the environment, then the docker login, then the
-// podman login, first non-anonymous answer wins. It records which one answered
-// so the scan can say so — and so a 401 can say what was offered.
+// keychain is D118's chain: the environment, then DOCKER_AUTH_CONFIG, then the
+// docker login, then the podman login, first non-anonymous answer wins. It
+// records which one answered so the scan can say so — and so a 401 can say
+// what was offered.
 type keychain struct {
 	env envCredential
 	// target is the scan target's own registry. An unscoped environment
@@ -114,8 +131,9 @@ type keychain struct {
 	// asked about, so a job's credential is offered only where the job pointed.
 	target string
 
-	mu   sync.Mutex
-	used CredentialSource
+	mu         sync.Mutex
+	used       CredentialSource
+	passedOver string // see Credentials.VariablePassedOver
 }
 
 func newKeychain(target name.Reference) (*keychain, error) {
@@ -146,6 +164,12 @@ func (k *keychain) source() CredentialSource {
 	return k.used
 }
 
+func (k *keychain) variablePassedOver() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.passedOver
+}
+
 func (k *keychain) resolve(r authn.Resource) (authn.Authenticator, CredentialSource, error) {
 	reg := r.RegistryStr()
 
@@ -159,12 +183,27 @@ func (k *keychain) resolve(r authn.Resource) (authn.Authenticator, CredentialSou
 		return &authn.Basic{Username: k.env.username, Password: k.env.password}, CredentialsEnvironment, nil
 	}
 
+	// A variable docker's client would refuse is passed over, as that client
+	// does: GitLab documents credHelpers and credsStore in it for its runner,
+	// and a job that sets them has to scan. It is said on stderr and in a
+	// refusal, because the login the job meant to give was not offered.
+	a, err := dockerAuthConfigCredential(r)
+	if err != nil {
+		k.mu.Lock()
+		k.passedOver = fmt.Sprintf("%s was passed over, as docker's own client passes it over: %v",
+			CredentialsDockerAuthConfig, err)
+		k.mu.Unlock()
+	}
+	if a != nil {
+		return a, CredentialsDockerAuthConfig, nil
+	}
+
 	// DefaultKeychain is consulted only when a docker config exists. Without
 	// one it falls back to podman's file itself, and an answer from there
 	// would be reported as the docker config's; with one it never reads
 	// podman's file at all — the case the third source below exists for.
 	if dockerConfigExists() {
-		a, err := authn.DefaultKeychain.Resolve(r)
+		a, err := resolveDockerLogin(r)
 		if err != nil {
 			return nil, CredentialsNone, dockerConfigError(err)
 		}
@@ -173,7 +212,7 @@ func (k *keychain) resolve(r authn.Resource) (authn.Authenticator, CredentialSou
 		}
 	}
 
-	a, err := podmanCredential(r)
+	a, err = podmanCredential(r)
 	if err != nil {
 		return nil, CredentialsNone, err
 	}
@@ -183,20 +222,175 @@ func (k *keychain) resolve(r authn.Resource) (authn.Authenticator, CredentialSou
 	return authn.Anonymous, CredentialsNone, nil
 }
 
+// dockerEnvMu serialises every use of DOCKER_AUTH_CONFIG in this package.
+// resolveDockerLogin takes the variable out of the process's environment for
+// the length of a library call, and a read that landed inside that call would
+// take a set variable for an unset one.
+var dockerEnvMu sync.Mutex
+
+// dockerAuthConfig is what docker/cli accepts in the variable (v29.5.3,
+// configfile.parseEnvConfig): the auths map, with auth as the one key of an
+// entry. Any other key is refused there, credsStore, credHelpers, username,
+// password and identitytoken included, so it is refused here.
+type dockerAuthConfig struct {
+	Auths map[string]struct {
+		Auth string `json:"auth"`
+	} `json:"auths"`
+}
+
+// dockerAuthConfigCredential returns DOCKER_AUTH_CONFIG's credential for r's
+// registry, or nil when the variable is unset, empty or has no entry for it.
+// An error is a value docker's client would refuse, and quotes none of it.
+//
+// docker/cli reads the variable itself, but only on the way to a config file:
+// through DefaultKeychain it was used when some config.json happened to exist
+// and ignored otherwise, was reported as the docker config, and was complained
+// about on os.Stderr with a piece of the value quoted. As a link of the chain
+// it is none of those.
+func dockerAuthConfigCredential(r authn.Resource) (authn.Authenticator, error) {
+	dockerEnvMu.Lock()
+	raw := os.Getenv(EnvDockerAuthConfig)
+	dockerEnvMu.Unlock()
+
+	entries, err := parseDockerAuthConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	// The keys DefaultKeychain asks docker/cli for, in its order, and matched
+	// exactly as docker/cli matches the variable's: Docker Hub is its index
+	// URL and nothing else, and no key is normalised. matchAuthKey is podman's
+	// more generous rule and would accept entries docker ignores.
+	for _, key := range []string{r.String(), r.RegistryStr()} {
+		if key == name.DefaultRegistry {
+			key = authn.DefaultAuthKey
+		}
+		if b, ok := entries[key]; ok {
+			return &b, nil
+		}
+	}
+	return nil, nil
+}
+
+// parseDockerAuthConfig is docker/cli's parseEnvConfig with errors that quote
+// nothing. It accepts what that accepts: white space alone is an empty config,
+// and one malformed entry refuses the whole value, whichever registry it is
+// for. No error names an entry, because a credential pasted in the wrong place
+// is a map key.
+func parseDockerAuthConfig(raw string) (map[string]authn.Basic, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var c dockerAuthConfig
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
+		var se *json.SyntaxError
+		var te *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &se):
+			return nil, fmt.Errorf("not valid JSON at byte %d", se.Offset)
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			return nil, errors.New("not valid JSON: it ends too early")
+		case errors.As(err, &te):
+			return nil, fmt.Errorf("not docker's format at byte %d", te.Offset)
+		}
+		// What is left is DisallowUnknownFields' error, which has no type and
+		// quotes the key.
+		return nil, errors.New("it holds a key docker does not accept there; only auths, " +
+			"and auth in each entry, are read")
+	}
+	if d.More() {
+		return nil, errors.New("it holds more than one JSON value")
+	}
+	entries := make(map[string]authn.Basic, len(c.Auths))
+	// Sorted, so that a value broken in two ways reports the same one each run.
+	for _, addr := range slices.Sorted(maps.Keys(c.Auths)) {
+		auth := c.Auths[addr].Auth
+		if auth == "" {
+			return nil, errors.New("an entry has no auth")
+		}
+		dec, err := base64.StdEncoding.DecodeString(auth)
+		if err != nil {
+			return nil, errors.New("the auth of an entry is not base64")
+		}
+		user, pass, ok := strings.Cut(string(dec), ":")
+		if !ok || user == "" {
+			return nil, errors.New("the auth of an entry is not user:password")
+		}
+		entries[addr] = authn.Basic{Username: user, Password: strings.Trim(pass, string(rune(0)))}
+	}
+	return entries, nil
+}
+
+// resolveDockerLogin asks DefaultKeychain for the docker login with
+// DOCKER_AUTH_CONFIG out of the environment, because docker/cli reads the
+// variable ahead of the file on every lookup and there is no option to stop
+// it. The chain has already asked the variable, so what comes back from here
+// is the config file's or its helper's, and named rightly. A helper started by
+// this call does not see the variable either.
+func resolveDockerLogin(r authn.Resource) (authn.Authenticator, error) {
+	dockerEnvMu.Lock()
+	defer dockerEnvMu.Unlock()
+	if v, ok := os.LookupEnv(EnvDockerAuthConfig); ok {
+		if err := os.Unsetenv(EnvDockerAuthConfig); err != nil {
+			return nil, err
+		}
+		defer os.Setenv(EnvDockerAuthConfig, v)
+	}
+	return authn.DefaultKeychain.Resolve(r)
+}
+
+// The two shapes docker/cli gives a failure of its config file and of a
+// credential helper. Neither has an error type.
+const (
+	dockerConfigParsing = "parsing config file ("
+	dockerHelperFailed  = "error getting credentials - err: "
+	dockerHelperOutput  = ", out: `"
+)
+
 // dockerConfigError reduces DefaultKeychain's error to text that cannot carry
-// a credential. The library hands back docker/cli's config error unchanged,
-// and that wraps encoding/json's decode error with %w: a syntax error quotes
-// the offending character, which in a hand-edited config can be a byte of a
-// password or of the encoded auth field — the same reason podmanCredential
-// prints only the offset.
+// a credential. It lets through the shapes it knows and nothing else, so a
+// library that starts to word a failure differently loses the diagnosis and
+// not the secret.
 //
-// A type mismatch is rewritten too: its Value is the literal for a number
-// ("number 12345"), so an unquoted numeric password would be echoed.
+// A failure of the file is wrapped by docker/cli around encoding/json's: a
+// syntax error quotes the offending character, which in a hand-edited config
+// can be a byte of a password or of the encoded auth field, and a type
+// mismatch quotes the literal for a number ("number 12345"), so an unquoted
+// numeric password would be echoed. Both keep only the offset.
 //
-// Every other failure keeps its text, because that text is the diagnosis: a
-// credential helper missing from PATH, an unreadable file, an auth field that
-// is not base64 (whose error gives a byte offset, not the data).
+// A credential helper's failure quotes the helper's stdout, which is where a
+// helper writes the credential. How the program failed comes before that and
+// is made of the program's name and the system's words, so it is kept: a
+// helper missing from PATH is the commonest of these. The cut is at the first
+// separator, so nothing in the output can move it.
 func dockerConfigError(err error) error {
+	msg := err.Error()
+	if rest, ok := strings.CutPrefix(msg, dockerHelperFailed); ok {
+		how, _, ok := strings.Cut(rest, dockerHelperOutput)
+		if !ok {
+			how = "no reason given"
+		}
+		return fmt.Errorf("read docker config: the credential helper it names failed: %s "+
+			"(what the helper printed is not shown, because it can hold the credential)", how)
+	}
+	// Opening the file failed. The path is the variable's value, and nothing
+	// has shown yet that it is a path, so the variable is named instead.
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return fmt.Errorf("read docker config: %s: %w", dockerConfigName(), pe.Err)
+	}
+	if !strings.HasPrefix(msg, dockerConfigParsing) {
+		// A helper that exits 0 has its output decoded as JSON, and that error
+		// comes back with nothing around it.
+		var se *json.SyntaxError
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &se) || errors.As(err, &te) ||
+			errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return errors.New("read docker config: the credential helper it names did not answer in the helper protocol")
+		}
+		return errors.New("read docker config: the docker login could not be read")
+	}
 	var se *json.SyntaxError
 	if errors.As(err, &se) {
 		return fmt.Errorf("read docker config: not valid JSON at byte %d", se.Offset)
@@ -205,7 +399,23 @@ func dockerConfigError(err error) error {
 	if errors.As(err, &te) {
 		return fmt.Errorf("read docker config: not docker's config format at byte %d", te.Offset)
 	}
-	return fmt.Errorf("read docker config: %w", err)
+	var be base64.CorruptInputError
+	if errors.As(err, &be) {
+		return fmt.Errorf("read docker config: the auth of an entry is not base64 at byte %d of it", int64(be))
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return errors.New("read docker config: not valid JSON: the file ends too early")
+	}
+	return errors.New("read docker config: the auth of an entry is not user:password")
+}
+
+// dockerConfigName is where docker/cli loads its config from, in the terms the
+// user set it in.
+func dockerConfigName() string {
+	if os.Getenv("DOCKER_CONFIG") != "" {
+		return "$DOCKER_CONFIG/config.json"
+	}
+	return "~/.docker/config.json"
 }
 
 // envScope is the registry the environment credential answers for.
@@ -250,6 +460,14 @@ func podmanAuthPath() string {
 	return ""
 }
 
+// podmanAuthName is podmanAuthPath in the terms the user set it in.
+func podmanAuthName() string {
+	if os.Getenv("REGISTRY_AUTH_FILE") != "" {
+		return "the file REGISTRY_AUTH_FILE names"
+	}
+	return "$XDG_RUNTIME_DIR/containers/auth.json"
+}
+
 // podmanAuthFile is the slice of podman's auth.json assay reads — docker's
 // config format, which is why it is parsed here with encoding/json rather than
 // through docker/cli: importing that would make it a direct dependency.
@@ -273,7 +491,15 @@ func podmanCredential(r authn.Resource) (authn.Authenticator, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read podman auth file: %w", err)
+		// Not %w: the error quotes the path, and until the file has been read
+		// nothing shows that the variable holds a path and not the JSON itself.
+		// Windows refuses such a name as invalid, not as missing.
+		reason := err
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			reason = pe.Err
+		}
+		return nil, fmt.Errorf("read podman auth file: %s: %w", podmanAuthName(), reason)
 	}
 	var f podmanAuthFile
 	if err := json.Unmarshal(raw, &f); err != nil {
@@ -307,6 +533,9 @@ func podmanCredential(r authn.Resource) (authn.Authenticator, error) {
 // normalised through name.NewRegistry so docker.io and index.docker.io are one
 // host. A repository-scoped key wins over the bare host, the longest first —
 // podman's own precedence.
+//
+// key is for a message: the host and repository that matched, not the entry's
+// text, whose tail after a URL's host is matched against nothing.
 func matchAuthKey(f podmanAuthFile, r authn.Resource) (auth, key string, ok bool) {
 	reg := r.RegistryStr()
 	repo := strings.TrimPrefix(r.String(), reg)
@@ -338,7 +567,7 @@ func matchAuthKey(f podmanAuthFile, r authn.Resource) (auth, key string, ok bool
 			}
 		}
 		if len(path) > bestLen {
-			auth, key, ok, bestLen = v.Auth, k, true, len(path)
+			auth, key, ok, bestLen = v.Auth, strings.TrimSuffix(host+"/"+path, "/"), true, len(path)
 		}
 	}
 	return auth, key, ok
@@ -356,16 +585,23 @@ type AuthError struct {
 	// by ASSAY_REGISTRY_AUTH_AUTHORITY to another registry — the case where
 	// "no credentials were offered" is true and baffling at once.
 	EnvScopedTo string
-	Err         error
+	// VariablePassedOver is Credentials.VariablePassedOver: a login the job
+	// gave in DOCKER_AUTH_CONFIG and that was never offered.
+	VariablePassedOver string
+	Err                error
 }
 
 func (e *AuthError) Error() string {
 	status := fmt.Sprintf("%d %s", e.Status, http.StatusText(e.Status))
 	var what string
 	if e.Source == CredentialsNone {
+		variable := string(CredentialsDockerAuthConfig) + ", "
+		if e.VariablePassedOver != "" {
+			variable = ""
+		}
 		what = fmt.Sprintf("registry %s answered %s and no credentials were offered "+
-			"(the environment, the docker config and the podman auth file had none for it)",
-			e.Registry, status)
+			"(the environment, %sthe docker config and the podman auth file had none for it)",
+			e.Registry, status, variable)
 		if e.EnvScopedTo != "" {
 			what += fmt.Sprintf("; the environment credential is scoped by %s to %s",
 				EnvRegistryAuthority, e.EnvScopedTo)
@@ -374,8 +610,16 @@ func (e *AuthError) Error() string {
 		what = fmt.Sprintf("registry %s answered %s to the credentials offered from %s",
 			e.Registry, status, e.Source)
 	}
-	return fmt.Sprintf("pull %s: %s; run `docker login %s`, or set %s and %s (or %s): %v",
-		e.Ref, what, e.Registry, EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, e.Err)
+	if e.VariablePassedOver != "" {
+		what += "; " + e.VariablePassedOver
+	}
+	advice := fmt.Sprintf("run `docker login %s`", e.Registry)
+	if e.Source == CredentialsDockerAuthConfig {
+		// A docker login comes after the variable, so it would change nothing.
+		advice = "correct the registry's entry in " + EnvDockerAuthConfig
+	}
+	return fmt.Sprintf("pull %s: %s; %s, or set %s and %s (or %s): %v",
+		e.Ref, what, advice, EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, e.Err)
 }
 
 func (e *AuthError) Unwrap() error { return e.Err }
@@ -388,15 +632,34 @@ func (e *AuthError) Unwrap() error { return e.Err }
 // mid-scan or a registry that refuses blob pulls by policy answers there, so
 // Open wraps each registry layer's opener too.
 func asAuthError(err error, ref string, kc *keychain) error {
+	err = withoutTokenAnswer(err)
 	te := refusal(err)
 	if te == nil {
 		return err
 	}
-	ae := &AuthError{Ref: ref, Registry: kc.target, Status: te.StatusCode, Source: kc.source(), Err: err}
+	ae := &AuthError{Ref: ref, Registry: kc.target, Status: te.StatusCode, Source: kc.source(),
+		VariablePassedOver: kc.variablePassedOver(), Err: err}
 	if ae.Source == CredentialsNone && kc.env.set() && kc.envScope() != kc.target {
 		ae.EnvScopedTo = kc.envScope()
 	}
 	return ae
+}
+
+// noTokenInAnswer is go-containerregistry's failure when a token server
+// answers 200 with neither token nor access_token. The whole answer follows it.
+const noTokenInAnswer = "no token in bearer response:"
+
+// withoutTokenAnswer cuts a token server's answer out of err. The library
+// prints it when it holds no token under a name it knows, and what it holds
+// then is a refresh token, or a token under another name: a live credential,
+// issued for the one the scan offered. Every other error is returned as it is.
+func withoutTokenAnswer(err error) error {
+	before, _, ok := strings.Cut(err.Error(), noTokenInAnswer)
+	if !ok {
+		return err
+	}
+	return errors.New(before + "the registry's token server answered without a token " +
+		"(its answer is not shown, because it can hold a credential)")
 }
 
 // refusal returns the registry's 401 or 403 inside err, or nil when err is

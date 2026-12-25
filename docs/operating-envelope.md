@@ -203,29 +203,62 @@ A registry scan resolves credentials through one chain, first answer wins
    `ASSAY_REGISTRY_AUTH_AUTHORITY` names another. A half-set credential is exit 2 before the
    registry is contacted (`newKeychain`, called in `internal/source/image.go`), never a
    silent fall-back to anonymous.
-2. **The docker login** (`authn.DefaultKeychain`): consulted only when `~/.docker/config.json`
+2. **`DOCKER_AUTH_CONFIG`**, docker's own variable, read by assay with docker's rules and with or
+   without a config file (`dockerAuthConfigCredential`):
+   `{"auths":{"<registry>":{"auth":"<base64 of user:password>"}}}`. A value docker's client would
+   refuse (`credsStore` or `credHelpers` in it, an entry without `auth`, broken JSON) is passed
+   over whole and the chain goes on; it does not stop the scan. One stderr line says so once
+   the image has opened: `warning: the DOCKER_AUTH_CONFIG variable was passed over, as docker's
+   own client passes it over: <reason>`. A 401 or 403 says it in its own message: instead of
+   that line when the image could not be opened, and beside it when a layer is refused later.
+3. **The docker login** (`authn.DefaultKeychain`): consulted only when `~/.docker/config.json`
    or `$DOCKER_CONFIG/config.json` exists (`dockerConfigExists`). When the home file exists
    the library still loads from `$DOCKER_CONFIG`, so **a per-job `DOCKER_CONFIG` pointed at an
    empty directory does not fall back to `~/.docker`** — measured 2026-10-13 (D118) and the
    property the isolation row in section 7 tests. A `credHelpers`/`credsStore` entry runs the
    named `docker-credential-*` from `PATH`; reading the config is consent to run it.
-3. **The podman login**: `$REGISTRY_AUTH_FILE`, else `$XDG_RUNTIME_DIR/containers/auth.json`,
+4. **The podman login**: `$REGISTRY_AUTH_FILE`, else `$XDG_RUNTIME_DIR/containers/auth.json`,
    read by assay itself; an unset `XDG_RUNTIME_DIR` yields no path rather than a relative one
    (`podmanAuthPath`).
 
 What the service can observe: when a credential was offered, one stderr line names the source
 and nothing else — `registry credentials for <registry>: from the environment` (or `the
-docker config`, `the podman auth file`; `catalogImage` in `internal/scancmd/scancmd.go`), and
-the report's `provenance.target.registryCredentials` carries the same name (D120). A 401 or
-403 is exit 2 naming the registry and the source that was offered. **No credential value
-appears on stdout, stderr or in any report**; the library's JSON errors, which can quote a
-byte of a hand-edited config, are reduced to an offset (`dockerConfigError`).
+DOCKER_AUTH_CONFIG variable`, `the docker config`, `the podman auth file`; `catalogImage` in
+`internal/scancmd/scancmd.go`), and the report's `provenance.target.registryCredentials` names
+the same source (D120). A 401 or 403 is exit 2 naming the registry and the source that was
+offered. **No message `assay scan` writes quotes a credential value it resolved**, on stdout,
+stderr or in any report; the library's JSON errors, which can quote a byte of a hand-edited
+config, are reduced to an offset (`dockerConfigError`).
+
+What is not withheld (D118, revised 2026-12-24), so treat a job's stderr as able to hold a
+credential:
+
+- What a credential helper writes to its own stderr. It is connected to the scan's stderr,
+  because a device login prompts there.
+- The body of a registry's or a token server's refusal, as the registry library prints it:
+  the code, message and detail of each entry in a JSON body's `errors` list, and any other
+  body as sent. It is the diagnosis of a 401.
+- The character at which a token server's answer stops being JSON.
+- The address a registry or a token server redirected a request to, when that request then
+  fails: it is printed whole, its query included, and a signed address carries its signature
+  there (`...?X-Amz-Signature=...`). The registry library withholds it for a layer and not
+  for a manifest or a token request. It is an address the registry issued for the request,
+  good for a short time, and not the credential the scan offered.
+- The target as it was typed. It is printed back in errors and recorded in the report, so a
+  credential written into it (`https://user:password@host/image`, which is no reference) is
+  shown.
+- `db update`, `db push` and `cmd/dbstatus` resolve credentials through the docker library
+  alone, not through this chain. There docker's own complaint about a `DOCKER_AUTH_CONFIG` it
+  refuses is printed, and it can quote a piece of the value. So is what a credential helper
+  that fails wrote to its stdout, which can be the whole credential.
 
 What the chain does not do: it does not isolate tenants. Every source is read from the
 process's environment and the user's home, so two customers' scans on one host share whatever
 login that host user holds unless each job gets its own `DOCKER_CONFIG`,
 `REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR` and `ASSAY_REGISTRY_AUTH_*` (D118, "What stays with
-the deployment"). An SBOM, `docker-archive:` or `oci-dir:` scan never consults the chain.
+the deployment"), and its own `DOCKER_AUTH_CONFIG`, or that variable unset or empty: it is read
+before the docker config, so an empty `DOCKER_CONFIG` does not keep it out. An SBOM,
+`docker-archive:` or `oci-dir:` scan never consults the chain.
 
 ## 5. Termination
 
@@ -318,7 +351,7 @@ exit statuses such as `timeout`'s 124 are the tools' documented values, not obse
 |---|---|---|---|
 | Registry DNS and redirects | Stand up a test registry that answers a blob request with `302` to `http://169.254.169.254/latest/` once, and to `http://<name that resolves to 10.0.0.5>/` once; `assay scan <registry>/img:tag --timeout 2m` against each | First: exit 2, stderr contains `SSRF protection: redirect from "<registry>" to private/link-local host "169.254.169.254" denied`. Second: the redirect is **followed** — the scan fails only if the network blocks it | `checkRedirectSSRF` (go-containerregistry v0.21.7): IP literals refused, DNS names followed |
 | Private networks | `assay scan <name resolving to 10.x or 169.254.x>/img:tag --timeout 1m` with the sandbox's egress policy on, then off | On: exit 2 with a connection error naming the target; no bytes fetched. Off: assay connects and fetches — the policy, not the scanner, is what stopped it | deferred-decisions, "Safe handling of externally supplied targets": no allow-list in assay |
-| Credential isolation | `docker login <registry>` as the host user; then `DOCKER_CONFIG=$(mktemp -d) REGISTRY_AUTH_FILE=/nonexistent assay scan <registry>/private:tag 2>err.txt`; then the same with `ASSAY_REGISTRY_AUTH_USERNAME/PASSWORD` set; `grep -c "$PASSWORD" err.txt` | First run: exit 2, `UNAUTHORIZED`, no `registry credentials for` line (the home login was not used). Second: exit 0/1, stderr `registry credentials for <registry>: from the environment`. Both: the grep prints `0` | D118; `dockerConfigExists`, `podmanAuthPath` in `internal/source/credentials.go` |
+| Credential isolation | `docker login <registry>` as the host user; then `DOCKER_AUTH_CONFIG= DOCKER_CONFIG=$(mktemp -d) REGISTRY_AUTH_FILE=/nonexistent assay scan <registry>/private:tag 2>err.txt`; then the same with `ASSAY_REGISTRY_AUTH_USERNAME/PASSWORD` set; `grep -c "$PASSWORD" err.txt` | First run: exit 2, `UNAUTHORIZED`, no `registry credentials for` line (the home login was not used). Second: exit 0/1, stderr `registry credentials for <registry>: from the environment`. Both: the grep prints `0` | D118; `dockerConfigExists`, `podmanAuthPath` in `internal/source/credentials.go` |
 | CPU/memory/disk/concurrency limits | `N` concurrent `assay scan <image> --timeout 10m --provenance p$i.json` under `docker run --memory=<M> --cpus=<C> --pids-limit=<P>`; `strace -f -e trace=openat` or a before/after listing of `$TMPDIR` and `$ASSAY_DB_DIR` | Every run ends with a sidecar whose `exitCode` is 0, 1 or 2 — a missing sidecar means the limit killed it and `M` is below that target's peak; no file left behind outside stdout, the sidecars and the database directory (a registry scan's layer spool exists in `$TMPDIR` only while the scan runs, D186) | section 3 (buffers bounded, RSS unmeasured); the scan path's one temporary file is the layer spool (`internal/source/spool.go`); read-only `bolt.Open` |
 | Forced termination | `timeout -s TERM 5 assay scan <large image> --provenance p.json; echo $?; test -f p.json` | Shell status 124 (or 143 when run bare); **no** `error:` line on stderr; `p.json` absent | no `os/signal` use in `cmd/` or `internal/`; `recorder.finish` runs only on a returned exit |
 | Long-running operation | `assay scan <registry that accepts TCP and never answers>/img:tag --timeout 10s --provenance p.json; echo $?`; then once more without `--timeout`, with a wall clock | With the flag: exit 2 within ~10 s, stderr `error: scan did not finish within 10s (--timeout): …`, `p.json` present with `"exitCode": 2`. Without: the scan is still running after the 30 s dial and 10 s TLS budgets have passed, until the wrapper kills it | D112; `context.Background()` plus `withScanTimeout` in `cmd/assay/main.go`; the `Open` comment in `internal/source/image.go` |

@@ -1101,8 +1101,11 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// table or trip --fail-on, but every renderer still shows it as a
 	// counted, reasoned block — the matcher stayed pure, and suppression is
 	// visible, never silent (matcher.Result.Suppressed's own doc comment).
-	if code := applyIgnoreRules(&res, opts.IgnoreFile, stderr, &prov.Waivers); code != 0 {
-		return code
+	// Its own name: this function's result is the named `code`, and := here
+	// would assign that.
+	ignoreCode, tellIgnoreNotices := applyIgnoreRules(&res, opts.IgnoreFile, stderr, &prov.Waivers)
+	if ignoreCode != 0 {
+		return ignoreCode
 	}
 
 	// D104. Runs AFTER applyIgnoreRules, deliberately: a finding
@@ -1113,6 +1116,10 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, outerIndexes, inventory), stderr, &prov.Waivers); code != 0 {
 		return code
 	}
+	// The ignore file's word about a notice that waived nothing, asked of
+	// what both passes left: decided before VEX ran, it called a finding
+	// "still reported" that a statement then waived (D172 revised).
+	tellIgnoreNotices(res.Findings)
 
 	// D87. Computed unconditionally — not only when --fail-on-eol is set —
 	// because the table/JSON/SARIF renderers surface the fact regardless of
@@ -1428,23 +1435,24 @@ func article(kind source.TargetKind) string {
 // which names the working directory — its hash, and what each rule did. With
 // IgnoreNone it records "none", not discovered, so a reader can tell "opted
 // out" from "nothing was there to discover" (which leaves it null).
-func applyIgnoreRules(res *matcher.Result, ignoreFile string, stderr io.Writer, w *report.WaiversProvenance) int {
+func applyIgnoreRules(res *matcher.Result, ignoreFile string, stderr io.Writer, w *report.WaiversProvenance) (code int, tellNotices func(reported []matcher.Finding)) {
+	tellNotices = func([]matcher.Finding) {}
 	path := ignoreFile
 	rec := &report.IgnoreFileProvenance{Path: ignoreFile, Rules: []report.IgnoreRuleProvenance{}}
 	if path == IgnoreNone {
 		w.IgnoreFile = rec
-		return 0
+		return 0, tellNotices
 	}
 	if path == "" {
 		// No --config: look for the default in the working directory, and
 		// run without one if there is none.
 		wd, err := os.Getwd()
 		if err != nil {
-			return 0 // cannot look; behave as if there is no config
+			return 0, tellNotices // cannot look; behave as if there is no config
 		}
 		p, ok := ignore.Discover(wd)
 		if !ok {
-			return 0
+			return 0, tellNotices
 		}
 		path = p
 		rec.Path, rec.Discovered = ignore.DefaultFile, true
@@ -1461,11 +1469,18 @@ func applyIgnoreRules(res *matcher.Result, ignoreFile string, stderr io.Writer, 
 			msg = strings.ReplaceAll(msg, path, ignore.DefaultFile)
 		}
 		fmt.Fprintf(stderr, "error: %s\n", msg)
-		return 2
+		return 2, tellNotices
 	}
 	warn := func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
 	rec.SHA256 = cfg.SHA256
 	kept, suppressed, rules := cfg.Apply(res.Findings, time.Now(), warn)
+	// Told by the caller once VEX has run too: a rule is told its notice
+	// waived nothing only for a finding the scan reports in the end.
+	tellNotices = func(reported []matcher.Finding) {
+		for _, line := range cfg.NoticeWarnings(reported, rules) {
+			warn(line)
+		}
+	}
 	for _, rr := range rules {
 		rec.Rules = append(rec.Rules, report.IgnoreRuleProvenance{
 			Rule: rr.Rule, Expires: rr.Expires, Expired: rr.Expired, Matched: rr.Matched,
@@ -1479,7 +1494,7 @@ func applyIgnoreRules(res *matcher.Result, ignoreFile string, stderr io.Writer, 
 	if n := stillReported(kept, "ignore-file"); n > 0 {
 		fmt.Fprintf(stderr, "%d CVE(s) waived by %s on finding(s) still reported for the other CVEs they bundle\n", n, path)
 	}
-	return 0
+	return 0, tellNotices
 }
 
 // stillReported counts the bundled CVEs source has waived on findings that
@@ -1798,7 +1813,9 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 // It is also where a registry pull's credential source is said (D118): source
 // has no stderr, and a multi-tenant service that gives each job its own login
 // can only check the isolation held if the scan names which login answered.
-// The source's name, never a value — and nothing at all when anonymous.
+// The source's name, never a value — and nothing at all when anonymous. A
+// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan; a
+// refused pull says it in its own error instead.
 //
 // And where the platform choice is said (D119), for the same reason: one
 // record line naming the platform scanned and its digests, a warning when a
@@ -1830,6 +1847,9 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 	defer img.Close()
 	if c := img.Credentials; c.Source != source.CredentialsNone {
 		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
+	}
+	if v := img.Credentials.VariablePassedOver; v != "" {
+		fmt.Fprintf(stderr, "warning: %s\n", v)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
 	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img)
@@ -2585,7 +2605,7 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 			// said only that nothing was found.
 			return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, fmt.Errorf(
 				"%w%s; and none of the application packages an image scan reads "+
-					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives, Bitnami markers), "+
+					"(npm, Python, Go binaries with build info, Ruby gems, Composer, NuGet, Java archives and the pom.properties of an unpacked application, Bitnami markers), "+
 					"so there is nothing to check: scan the application's lockfile, directory or binary, or an SBOM of the image",
 				noOSDatabase, unresolvedNote(img))
 		}

@@ -309,7 +309,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 			if readErr != nil {
 				p.skip(below(nil, name), ReasonPomUnreadable)
 			} else {
-				p.componentFrom(data, path, nil, name)
+				p.componentFrom(data, path, nil, below(nil, name))
 			}
 		case readErr != nil:
 			// A nested archive that could not be read: seen, not examined.

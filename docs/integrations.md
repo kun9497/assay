@@ -64,8 +64,9 @@ their own gate rather than widening the first one.
 
 This gate covers the image's operating-system packages, plus the npm packages, Python
 distributions and Go binaries anywhere in the image (D180), and the Ruby gems, Composer packages
-and NuGet packages its records of installation name (D187), and the Maven packages a Java
-archive's `pom.properties` names (D193). Rust crates, packages reached only through a symbolic link
+and NuGet packages its records of installation name (D187), and the Maven packages named by
+the `pom.properties` of a Java archive or of an application unpacked in the image (D193). Rust
+crates, packages reached only through a symbolic link
 (links are followed under `usr/lib/node_modules`, `usr/local/lib/node_modules` and
 `opt/app-root/src/node_modules` only) and a Yarn Plug'n'Play install are not inventoried by an image scan
 (D70, [deferred](deferred-decisions.md)), so a pass here says nothing about them — for those,

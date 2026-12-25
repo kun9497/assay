@@ -2264,11 +2264,13 @@ out of scope for the same reason: each needs a notion of "this deployment's netw
 customer's budget" that only the deployment has — the same boundary D112's own "What stays
 out" draws around `--timeout`, which bounds one scan's wall clock and nothing about the
 process running it. Since D118 (2026-10-13) a scan does read registry credentials, from
-`ASSAY_REGISTRY_AUTH_*`, the docker login and the podman login in that order. That makes the
-credential boundary concrete rather than moving it: a job that does not get its own
-`DOCKER_CONFIG`, `REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR` and `ASSAY_REGISTRY_AUTH_*` scans
-with whatever login the host user holds. A per-job empty `DOCKER_CONFIG` was measured not to
-fall back to `~/.docker`, and the scan's stderr names the source a credential came from.
+`ASSAY_REGISTRY_AUTH_*`, `DOCKER_AUTH_CONFIG`, the docker login and the podman login in that
+order. That makes the credential boundary concrete rather than moving it: a job that does not
+get its own `DOCKER_AUTH_CONFIG`, `DOCKER_CONFIG`, `REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR` and
+`ASSAY_REGISTRY_AUTH_*` scans with whatever login the host user holds. A per-job empty
+`DOCKER_CONFIG` was measured not to fall back to `~/.docker` (`DOCKER_AUTH_CONFIG` is read
+before it and has to be unset or empty too), and the scan's stderr names the source a
+credential came from.
 
 **The working directory is an input too (QA 2026-11-02).** With no `--config`, a scan
 discovers `.assay.yaml` in the directory it runs from and applies its waivers -- so a service

@@ -78,7 +78,8 @@ Commands:
                   distributions and Go binaries anywhere in it (D180),
                   and the Ruby gems, Composer packages and NuGet packages
                   its own records of installation name (D187), and the
-                  Maven packages a Java archive's pom.properties names
+                  Maven packages named by the pom.properties of a Java
+                  archive or of an application unpacked in the image
                   (D193); a Java archive with no pom.properties is read
                   and counted not evaluated. Rust crates and packages
                   reached only through a symbolic link (links are
@@ -258,11 +259,17 @@ directory scan reads none of it):
                         Offer the credential to this registry only. Without it
                         the credential is offered only to the target's own
                         registry (D118).
-  Without these, the docker login is used (DOCKER_CONFIG, else
-  ~/.docker/config.json, with its credential helpers), then podman's
-  (REGISTRY_AUTH_FILE, else $XDG_RUNTIME_DIR/containers/auth.json); with none, the
-  pull is anonymous. Values are never printed; stderr names only which source
-  answered.
+  DOCKER_AUTH_CONFIG=<json>
+                        Read next, in docker's own format and no other:
+                        {"auths":{"<registry>":{"auth":"<base64 user:password>"}}}.
+                        A value docker's own client would refuse (credsStore
+                        or credHelpers in it, an entry without auth, broken
+                        JSON) is passed over with a warning.
+  Without these, or for a registry they have no entry for, the docker login is
+  used (DOCKER_CONFIG, else ~/.docker/config.json, with its credential helpers),
+  then podman's (REGISTRY_AUTH_FILE, else $XDG_RUNTIME_DIR/containers/auth.json);
+  with none, the pull is anonymous. assay prints no value; stderr names only
+  which source answered.
 
 Environment (every command):
   ASSAY_DB_DIR=<dir>    Directory holding vulnerability.db. Default: assay/db/v<schema>

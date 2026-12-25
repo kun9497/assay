@@ -2173,11 +2173,13 @@ D112는 스캔이 이미 손에 쥔 타깃에서 읽는 것에 상한을 둡니�
 "이 고객의 예산"이라는 개념을 필요로 하며 — 이는 D112 자신의 "빠지는 것"이 `--timeout`
 둘레에 그은 것과 같은 경계입니다. `--timeout`은 스캔 한 번의 wall clock을 제한할 뿐,
 그것을 돌리는 프로세스에 대해서는 아무것도 제한하지 않습니다. D118(2026-10-13)부터 스캔은
-레지스트리 자격증명을 실제로 읽으며, `ASSAY_REGISTRY_AUTH_*`, docker 로그인, podman 로그인 순입니다.
-이는 자격증명 경계를 옮기는 것이 아니라 구체적으로 만듭니다: 자신만의 `DOCKER_CONFIG`,
-`REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR`, `ASSAY_REGISTRY_AUTH_*`를 받지 못한 작업은 호스트 사용자가
-쥔 로그인으로 스캔합니다. 작업별 빈 `DOCKER_CONFIG`는 `~/.docker`로 되돌아가지 않는 것으로
-측정되었고, 스캔의 stderr는 자격증명이 어느 출처에서 왔는지 밝힙니다.
+레지스트리 자격증명을 실제로 읽으며, `ASSAY_REGISTRY_AUTH_*`, `DOCKER_AUTH_CONFIG`, docker 로그인,
+podman 로그인 순입니다. 이는 자격증명 경계를 옮기는 것이 아니라 구체적으로 만듭니다: 자신만의
+`DOCKER_AUTH_CONFIG`, `DOCKER_CONFIG`, `REGISTRY_AUTH_FILE`/`XDG_RUNTIME_DIR`,
+`ASSAY_REGISTRY_AUTH_*`를 받지 못한 작업은 호스트 사용자가 쥔 로그인으로 스캔합니다. 작업별 빈
+`DOCKER_CONFIG`는 `~/.docker`로 되돌아가지 않는 것으로 측정되었고(`DOCKER_AUTH_CONFIG`는 그보다 먼저
+읽히므로 이것도 설정하지 않거나 비워 두어야 합니다), 스캔의 stderr는 자격증명이 어느 출처에서 왔는지
+밝힙니다.
 
 **작업 디렉터리도 입력입니다(QA 2026-11-02).** `--config` 가 없으면 스캔은 자신이 실행된
 디렉터리에서 `.assay.yaml` 을 찾아 그 waiver 를 적용합니다 — 그래서 직접 작성하지 않은 checkout

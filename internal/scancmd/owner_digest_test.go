@@ -244,10 +244,14 @@ func ownerKinds(t *testing.T) []ownerKind {
 	bbolt := "go.etcd.io/bbolt " + repoBBoltVersion(t)
 	packagedBin := append(append([]byte(nil), bin...), "as packaged"...)
 	jar := func(v string) []byte { return jarWith(t, "org.apache.logging.log4j", "log4j-core", v, nil) }
+	pom := func(v string) []byte { _, b := pomProps("org.apache.logging.log4j", "log4j-core", v); return b }
+	pomAt, _ := pomProps("org.apache.logging.log4j", "log4j-core", "")
 	twig := func(v string) []byte { return []byte(`{"packages":[{"name":"twig/twig","version":"` + v + `"}]}`) }
 	return []ownerKind{
 		{name: "a Java archive", path: "usr/share/java/log4j-core.jar", packaged: jar("2.14.0"), author: jar("2.14.1"), pkg: "org.apache.logging.log4j:log4j-core 2.14.1"},
 		{name: "an archive outside usr", path: "opt/java/log4j-core.jar", packaged: jar("2.14.0"), author: jar("2.14.1"), pkg: "org.apache.logging.log4j:log4j-core 2.14.1"},
+		{name: "an unpacked application's pom.properties", path: "usr/share/webapps/app/" + pomAt, packaged: pom("2.14.0"), author: pom("2.14.1"), pkg: "org.apache.logging.log4j:log4j-core 2.14.1"},
+		{name: "one outside usr", path: "srv/app/" + pomAt, packaged: pom("2.14.0"), author: pom("2.14.1"), pkg: "org.apache.logging.log4j:log4j-core 2.14.1"},
 		{name: "Python metadata", path: "usr/lib/python3.11/site-packages/requests-2.31.0.dist-info/METADATA", packaged: pyMeta("requests", "2.30.0"), author: pyMeta("requests", "2.31.0"), pkg: "requests 2.31.0"},
 		{name: "Python metadata elsewhere", path: "opt/venv/lib/python3.11/site-packages/requests-2.31.0.dist-info/METADATA", packaged: pyMeta("requests", "2.30.0"), author: pyMeta("requests", "2.31.0"), pkg: "requests 2.31.0"},
 		{name: "a package.json outside the npm roots", path: "usr/share/app/node_modules/lodash/package.json", packaged: pj("lodash", "4.17.19"), author: pj("lodash", "4.17.20"), pkg: "lodash 4.17.20"},
@@ -483,6 +487,7 @@ func TestRun_ALinkedManifestAndItsRecord(t *testing.T) {
 func TestRun_HardlinkedFilesAndTheirRecords(t *testing.T) {
 	vulnDB := ownerVulnDB(t)
 	jar := jarWith(t, "org.apache.logging.log4j", "log4j-core", "2.14.1", nil)
+	pomAt, pom := pomProps("org.apache.logging.log4j", "log4j-core", "2.14.1")
 	for _, tc := range []struct {
 		name, at        string
 		body, packaged  []byte
@@ -491,6 +496,8 @@ func TestRun_HardlinkedFilesAndTheirRecords(t *testing.T) {
 		{"a manifest with other bytes", "usr/share/app/node_modules/lodash/package.json", pj("lodash", "4.17.20"), pj("lodash", "4.17.19"), 0, 0},
 		{"a manifest with the package's bytes", "usr/share/app/node_modules/lodash/package.json", pj("lodash", "4.17.20"), pj("lodash", "4.17.20"), 1, 0},
 		{"an archive", "usr/share/java/log4j-core.jar", jar, []byte("another archive"), 1, 0},
+		{"an unpacked application with other bytes", "usr/share/app/" + pomAt, pom, []byte("another file"), 0, 0},
+		{"an unpacked application with the package's bytes", "usr/share/app/" + pomAt, pom, pom, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, doc := scanOwner(t, vulnDB, []probeLayerEntry{

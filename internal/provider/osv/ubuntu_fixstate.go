@@ -73,9 +73,10 @@ type ubuntuTrackerKey struct {
 }
 
 // ubuntuTrackerEntry is one tuple's raw tracker state, kept exactly as
-// parsed. reason is carried here and nowhere further: see ubuntuFixState's
-// own comment for why it never reaches advisory.Range, the same way Red
-// Hat's own remediation category text never does.
+// parsed. reason goes no further than this package (addUbuntuProOnly reads
+// one phrase of it): see ubuntuFixState's own comment for why it never
+// reaches advisory.Range, the same way Red Hat's own remediation category
+// text never does.
 type ubuntuTrackerEntry struct {
 	state  string
 	reason string
@@ -88,10 +89,21 @@ type ubuntuTrackerEntry struct {
 // panic.
 type ubuntuTracker struct {
 	entries map[ubuntuTrackerKey]ubuntuTrackerEntry
+
+	// What addUbuntuProOnly alone asks, kept out of entries so that no state
+	// stampUbuntuFixState gives a mainline entry rests on it: the bare lines
+	// ubuntuTrackerLineRe's exact spacing does not read, and the tuples with
+	// no bare line of either kind whose every ESM line says not-affected.
+	irregular      map[ubuntuTrackerKey]ubuntuTrackerEntry
+	esmNotAffected map[ubuntuTrackerKey]bool
 }
 
 func newUbuntuTracker() *ubuntuTracker {
-	return &ubuntuTracker{entries: map[ubuntuTrackerKey]ubuntuTrackerEntry{}}
+	return &ubuntuTracker{
+		entries:        map[ubuntuTrackerKey]ubuntuTrackerEntry{},
+		irregular:      map[ubuntuTrackerKey]ubuntuTrackerEntry{},
+		esmNotAffected: map[ubuntuTrackerKey]bool{},
+	}
 }
 
 func (t *ubuntuTracker) lookup(cve, pkg, release string) (ubuntuTrackerEntry, bool) {
@@ -106,6 +118,7 @@ func (t *ubuntuTracker) lookup(cve, pkg, release string) (ubuntuTrackerEntry, bo
 // rejected) against ubuntuCodenameRelease.
 type ubuntuStanza struct {
 	release, pkg, state, reason string
+	esm                         bool // an ESM line (parseUbuntuProLine only)
 }
 
 // parseUbuntuTrackerLine parses one line of a tracker file body. Every other
@@ -133,7 +146,7 @@ func parseUbuntuTrackerLine(line string) (ubuntuStanza, bool) {
 // buffering costs nothing a CVE file's size (a few KB) would notice.
 func parseUbuntuTrackerFile(data []byte, tracker *ubuntuTracker, st *stats) bool {
 	var cve string
-	var stanzas []ubuntuStanza
+	var stanzas, proStanzas []ubuntuStanza
 	for _, raw := range strings.Split(string(data), "\n") {
 		line := strings.TrimRight(raw, "\r")
 		if m := ubuntuTrackerCandidateRe.FindStringSubmatch(line); m != nil {
@@ -142,6 +155,8 @@ func parseUbuntuTrackerFile(data []byte, tracker *ubuntuTracker, st *stats) bool
 		}
 		if s, ok := parseUbuntuTrackerLine(line); ok {
 			stanzas = append(stanzas, s)
+		} else if s, ok := parseUbuntuProLine(line); ok {
+			proStanzas = append(proStanzas, s)
 		}
 	}
 	if cve == "" {
@@ -161,6 +176,7 @@ func parseUbuntuTrackerFile(data []byte, tracker *ubuntuTracker, st *stats) bool
 			st.UbuntuTuplesLoaded++
 		}
 	}
+	tracker.addProStanzas(cve, proStanzas)
 	return true
 }
 

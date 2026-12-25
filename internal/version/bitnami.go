@@ -26,11 +26,39 @@ import (
 // know which operand is the installed version and which is the advisory
 // bound (the Comparer interface does not say, and rangeeval.go calls this
 // with either in either position).
+//
+// The trailing numbers can be two (revised 2026-12-24): Bitnami's Java
+// components carry a build number and then the package revision, jre
+// 21.0.8-12-0 for BellSoft's 21.0.8+12. With the last one alone taken off,
+// "21.0.8-12" went to SemVer{} and was a pre-release of the release it is,
+// and every record fixed in 21.0.8 was reported on it. Every trailing
+// all-digit segment is taken now.
+//
+// How two tails of one release order is read off the feed, which is written
+// for Bitnami's own comparer (github.com/bitnami/go-version: everything
+// after the release is a "revision", one number compared as a number,
+// anything else as text, and text above a number):
+//
+//   - One number each: as numbers, as before.
+//   - Two or more each, the same count: as text. BIT-java-2026-114820 states
+//     [21.0.0, 21.0.13-1115-0) and then [21.0.13-25-0, 21.0.13-35-0), with
+//     21.0.13-11-0 affected: 11-0 < 1115-0 < 25-0 < 35-0 is the order of the
+//     text and of nothing else. 1115 is no build count: the component
+//     21.0.13-1115-0 is BellSoft's 21.0.13.1+5, by its own release file.
+//   - Different counts: no order. A one-number bound on Java is a fourth
+//     version component (21.0.13-1 is 21.0.13.1; 1.8.0-333 is 8u333), and
+//     the feed states the same fix both ways: 21.0.13-1 in one record and
+//     21.0.13-1115-0 in another. Against 21.0.13-1 the component
+//     21.0.13-1115-0 is at the fix and the GA build 21.0.13-11-0 is below
+//     it, and nothing in the two spellings says which. Bitnami's comparer
+//     puts every two-number version above every one-number bound, which
+//     clears the GA build. Here the pair is an error and the matcher counts
+//     the record as not compared (D9), as Composer{} does for a dev- branch.
 type Bitnami struct{}
 
 func (Bitnami) Compare(a, b string) (int, error) {
-	coreA, revA, hasRevA := stripBitnamiRevision(a)
-	coreB, revB, hasRevB := stripBitnamiRevision(b)
+	coreA, tailA := splitBitnamiTail(a)
+	coreB, tailB := splitBitnamiTail(b)
 
 	cmp, err := SemVer{}.Compare(coreA, coreB)
 	if err != nil {
@@ -40,23 +68,32 @@ func (Bitnami) Compare(a, b string) (int, error) {
 		return cmp, nil
 	}
 
-	// Cores are equal. Two revisions on ONE version (18.6.0-3 vs 18.6.0-10)
-	// order numerically -- rpmvercmp-style, not lexicographically, so "10"
-	// sorts above "3" (compareNumeric orders by digit-string LENGTH first,
-	// the same rule semver.go's own core-identifier comparison uses).
-	if hasRevA && hasRevB {
-		return compareNumeric(trimLeadingZeros(revA), trimLeadingZeros(revB)), nil
+	// Cores are equal. Where both sides state trailing numbers, the type's
+	// comment says where each rule is read from; where either states none,
+	// the rule is the one below.
+	if len(tailA) > 0 && len(tailB) > 0 {
+		switch {
+		case len(tailA) != len(tailB):
+			return 0, fmt.Errorf("bitnami: %w: %q and %q do not order (one release, with %d and %d trailing numbers, and which number is which is not stated)",
+				ErrInvalid, a, b, len(tailA), len(tailB))
+		case len(tailA) == 1:
+			// rpmvercmp-style, not as text, so "10" sorts above "3"
+			// (compareNumeric orders by digit-string LENGTH first, the same
+			// rule semver.go's own core-identifier comparison uses).
+			return compareNumeric(trimLeadingZeros(tailA[0]), trimLeadingZeros(tailB[0])), nil
+		default:
+			return strings.Compare(strings.Join(tailA, "-"), strings.Join(tailB, "-")), nil
+		}
 	}
 
-	// Exactly one side carries a revision (or neither does, which this
-	// branch also covers trivially since hasRevA == hasRevB == false already
-	// implies equal, unrevisioned cores). A bare fixed bound ("18.6.0") is
-	// deliberately treated as equal to ANY revision of that same core
-	// ("18.6.0-3", "18.6.0-10", ...): the revision is Bitnami's own
-	// repackaging metadata, not an upstream release, and an advisory that
-	// names no revision at all is naming the whole build train, not "only
-	// the unrevisioned one". This is what makes "18.6.0-3 at-or-above fixed
-	// 18.6.0" resolve NOT VULNERABLE, the D99 worked example.
+	// Exactly one side carries trailing numbers, or neither does. A bare
+	// fixed bound ("18.6.0") is deliberately treated as equal to ANY
+	// revision of that same core ("18.6.0-3", "18.6.0-10", "21.0.8-12-0"):
+	// the revision is Bitnami's own repackaging metadata, not an upstream
+	// release, and an advisory that names no revision at all is naming the
+	// whole build train, not "only the unrevisioned one". This is what makes
+	// "18.6.0-3 at-or-above fixed 18.6.0" resolve NOT VULNERABLE, the D99
+	// worked example.
 	//
 	// Documented trade-off: this also makes a genuine SemVer pre-release
 	// with a bare numeric identifier ("1.19.0-0", measured on
@@ -70,21 +107,22 @@ func (Bitnami) Compare(a, b string) (int, error) {
 	return 0, nil
 }
 
-// stripBitnamiRevision splits s into its semver core and Bitnami's own
-// trailing packaging revision: "18.6.0-3" -> ("18.6.0", "3", true). Only the
-// LAST hyphen-separated segment is tried, and only when it is entirely
-// digits — a pre-release or build-train label like "7.4-update41.0" or
+// splitBitnamiTail splits s into its semver core and Bitnami's own trailing
+// packaging numbers: "18.6.0-3" -> ("18.6.0", ["3"]), "21.0.8-12-0" ->
+// ("21.0.8", ["12", "0"]). Every hyphen-separated segment at the end that is
+// entirely digits is taken, and never the first segment, which is the core
+// -- a pre-release or build-train label like "7.4-update41.0" or
 // "4.0-beta1.0" (measured among the 44 advisory strings SemVer{} refuses
-// outright) has a non-numeric tail and is left untouched, so this never
-// rescues a string D99 deliberately leaves as a skip.
-func stripBitnamiRevision(s string) (core, revision string, ok bool) {
-	i := strings.LastIndexByte(s, '-')
-	if i < 0 || i == len(s)-1 {
-		return s, "", false
+// outright) ends in a segment that is not all digits and is left untouched,
+// so this never rescues a string D99 deliberately leaves as a skip.
+func splitBitnamiTail(s string) (core string, tail []string) {
+	core = s
+	for {
+		i := strings.LastIndexByte(core, '-')
+		if i < 0 || !isNumericID(core[i+1:]) {
+			return core, tail
+		}
+		tail = append([]string{core[i+1:]}, tail...)
+		core = core[:i]
 	}
-	rev := s[i+1:]
-	if !isNumericID(rev) {
-		return s, "", false
-	}
-	return s[:i], rev, true
 }

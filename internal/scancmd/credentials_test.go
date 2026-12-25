@@ -165,7 +165,7 @@ func isolateCredentials(t *testing.T) (dockerConfig string) {
 	t.Setenv("REGISTRY_AUTH_FILE", "")
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	for _, v := range []string{"ASSAY_REGISTRY_AUTH_USERNAME", "ASSAY_REGISTRY_AUTH_PASSWORD",
-		"ASSAY_REGISTRY_AUTH_TOKEN", "ASSAY_REGISTRY_AUTH_AUTHORITY"} {
+		"ASSAY_REGISTRY_AUTH_TOKEN", "ASSAY_REGISTRY_AUTH_AUTHORITY", "DOCKER_AUTH_CONFIG"} {
 		t.Setenv(v, "")
 	}
 	return dockerConfig
