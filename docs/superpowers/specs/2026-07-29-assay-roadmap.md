@@ -4862,6 +4862,96 @@ Bitnami apps, 51 Bitnami findings) joined the weekly targets (22): **assay 497 /
 posted. Independent review mutations 5/5 red (asymmetric strip, lexicographic revisions,
 unregistered purl key, dropped suffix check, replaced-not-appended inventory).
 
+**Revised (2026-12-24), Bitnami's Java components: two trailing numbers, and two numberings of
+Java 8.** Two defects on `java`, `jre` and `java-min` (review of 2026-12-24, fourth round),
+and what reading the feed for them showed.
+
+*Two trailing numbers.* A Java component carries a build number and then the package revision:
+`jre 21.0.8-12-0` is BellSoft's 21.0.8+12, by the `release` file in the component. The comparer
+took off the last number alone, `21.0.8-12` went to SemVer as a pre-release, and it sorted below
+21.0.8. Every record fixed in the installed release was reported: four on
+`bitnamilegacy/tomcat`'s jre, and all 47 on `jre 21.0.13-1115-0`, the build Bitnami's current
+Tomcat, Jenkins and Keycloak images install (38 state the fix as `21.0.13` and nine as
+`21.0.13-1`; the nine are taken up below). The same reading put a two-number build below a
+window that opens at its own release, and it was missed there: `java 22.0.0-11-0` under a window
+from `22.0.0` has 102 findings where it had none. Every trailing all-digit segment is now taken
+off before the release is compared. How two tails of one release order is read off the feed,
+which is written for Bitnami's own comparer (`bitnami/go-version`: everything after the release
+is a revision, one number is compared as a number, anything else as text, and text sorts above a
+number):
+
+- One number each: as numbers, as before (`18.6.0-3` below `18.6.0-10`).
+- Two or more each, the same count: as text. BIT-java-2026-114820 states
+  `[21.0.0, 21.0.13-1115-0)` and then `[21.0.13-25-0, 21.0.13-35-0)`, and names `21.0.13-11-0`
+  affected. `11-0` < `1115-0` < `25-0` < `35-0` is the order of the text and of nothing else.
+  Nor is the first number always a build count: `jre 21.0.13-1115-0` is BellSoft's
+  21.0.13.1+5 by its `release` file, and neither the feed nor the component says how `1115`
+  is made from that.
+- Different counts: no order, and the record is counted as not compared (D9, cause
+  `advisory`). A bound with one number on Java is a fourth version component (`21.0.13-1` is
+  21.0.13.1, `1.8.0-333` is 8u333), and the feed states one fix both ways, `21.0.13-1` in one
+  record and `21.0.13-1115-0` in another. Against `21.0.13-1` the component `21.0.13-1115-0`
+  is at the fix and the GA build `21.0.13-11-0` is below it, and nothing in the two spellings
+  says which. Bitnami's comparer puts every two-number version above every one-number bound,
+  which clears the GA build. 45 records of the live feed carry one-number bounds on these
+  components (15 for each of the three names), and none of them also carries a two-number
+  one. One record outside Java has a two-number bound, BIT-rails-2024-54133 (fixed
+  `7.2.2-2-0`): `rails 7.2.2-0` and `7.2.2-1` had been judged clean of it, and are counted as
+  not compared.
+
+  The same holds between two bounds of one range. A range that opens at `21.0.13-11-0` and
+  closes at `21.0.13-36` has bounds that do not order, and it is refused whatever is
+  installed, with the same count and cause: asked of each bound alone, such a range reached
+  the event sort, which called the two equal and put the close first, and every later
+  release was reported with no fix (the review of the merged branches, 2026-12-25). The pair
+  is asked of the range as it is written, so the answer is the same in every order of its
+  events. The whole range is refused: a build of an earlier release, whose answer the pair
+  could not change, is counted as not compared too, where it had been reported. Of the 11,313
+  ranges in the feed of 2026-12-24 none is written so.
+
+Text order is the feed's, and it has a cost where the builds of one release cross a digit
+count: `1.8.513-10-0` sorts before `1.8.513-9-0` and would be told a fix it is past, and
+`21.0.13-9-0` sorts after `21.0.13-35-0` and would not be found in a window that holds it.
+Bitnami's own comparer reads both the same way. No such pair is in the feed of 2026-12-24: the
+one release it names single-digit builds of, 1.8.513, has 5, 7 and 9 and no other, and every
+other release these windows cover starts at build 11.
+
+A version with no trailing number still names every build of its release, as before. So it
+is found in a window that opens inside that release and ends at a last affected build of it:
+`java 1.8.513` is reported by the record that states `1.8.513-5-0` to `1.8.513-7-0` (33 such
+pairs of record and bare version across the three names). It is not found in a window that
+ends at a fix inside the release, where it counts as at the fix. Bitnami's components carry
+their trailing numbers.
+
+*Two numberings of Java 8.* Bitnami versions its Java 8 component in Java's old numbering,
+`1.8.432-7-1` for 8u432. Most records write Java 8 in the new one, with the old numbering's own
+range cut out: `[0, 1.8.0)` and then `[1.9.0, 8.0.513)`. The component is in the gap of every
+such record and was judged clean. Other records are written in the component's own numbering:
+BIT-java-2026-114820 states `[1.8.0, 1.8.513-9-0)`. A component of those three names whose
+version is `1.<major>.<update>`, with a major from 1 to 8 (Java 9 dropped the leading `1.`), is
+therefore judged in the new numbering first (`<major>.0.<update>`), and in its own when that
+reading finds nothing; a finding made by the first reading says so in its reason. A record the
+second reading cannot compare is counted as not compared, and a version neither reading can read
+is named as it is installed. New first, because under a record that cuts the old range out, Java
+7 read as itself (`1.7.80`) is found below the cut and told to upgrade to `1.8.0`, which is no
+fix. By component name, because the data cannot say it: a record that closes one window at 1.8.0
+and opens the next at 8.0.0 has the shape of any project fixed on two lines.
+
+Measured against the live feed of 2026-12-24 (11,023 records): `java 1.8.432-7-1` goes from 2
+findings to 129, the 2 it had by its own numbering and 127 by the new one, the same 127 the
+component reports when written `8.0.432-7-1`; at `1.8.513-9-0` it has none. `jre 21.0.8-12-0`
+goes from 81 to 77. `jre 21.0.13-1115-0` goes from 47 to none, with 9 records not compared; the
+GA build `21.0.13-11-0` from 49 to 2, the two records that name it, with the same 9. A scan of
+an image on `jre 21.0.13-1115-0` is therefore incomplete by 9 checks until the feed states
+those fixes with two trailing numbers, as it states CVE-2026-114820's (`java 17.0.21-1115-0`
+has 6 such checks, `jre 11.0.33-1115-0` and `java 11.0.33-11-0` have 5, and
+`java 27.0.1-1115-1` has 10): `--fail-on-incomplete` exits 2 on it, and
+`--fail-on-incomplete=target` does not.
+
+Not read: `1.8.0-333` as 8u333. BIT-java-2022-34169 names its affected Java 8 that way and no
+component version equals it. A component installed under such a version (`1.8.0-432`) is read
+as update 0 and reported for every other Java 8 record; none is versioned so.
+
 ---
 
 ### D100 — AL2023's NVIDIA and livepatch repos, and a deferral whose premise was wrong

@@ -77,6 +77,22 @@ All notable changes to this project are documented here. The format follows
   D180 lists what the check does not detect. Nothing changes for an image without one, and
   the JSON schema does not change (D180 revised).
 
+- **Bitnami Java images: false findings on the installed release are gone, Java 8 is reported,
+  and some checks are incomplete on current images (D99 revised). Findings and exit codes
+  change with no flag changed.**
+  - A `java`, `jre` or `java-min` component is no longer reported for records fixed in the
+    release it is: `jre 21.0.8-12-0` loses 4 findings, and `jre 21.0.13-1115-0` loses all 47
+    it had (38 are judged fixed, and 9 are counted as not compared, below).
+  - A Java 8 component (`1.8.432-7-1`) is judged: 127 more findings against the feed of
+    2026-12-24. It had 2 findings before.
+  - A build of the very release a record's window opens at is in that window. It sorted below
+    the window and was missed: a `java 22.0.0-11-0` would gain 102 findings.
+  - Where a record states a fix as `21.0.13-1` and the component is `21.0.13-1115-0`, the two
+    do not order and the record is counted as not compared. A scan of an image on
+    `jre 21.0.13-1115-0`, which Bitnami's current Tomcat, Jenkins and Keycloak images
+    install, has 9 such checks (`jre 11.0.33-1115-0`, in its Cassandra and ZooKeeper images,
+    has 5): `--fail-on-incomplete` exits 2 on it, and `--fail-on-incomplete=target` does not.
+
 - **An image scan reads the Maven packages inside Java archives (D193). Java images gain
   findings and not-evaluated counts; `--fail-on` can newly exit 1 and `--fail-on-incomplete`
   2. JSON `schemaVersion` 37.** Until now an image's jars were counted and not read.
@@ -369,6 +385,21 @@ All notable changes to this project are documented here. The format follows
   packages carry. A title's stream is trusted only where what follows it cannot be the rest
   of its name, and otherwise the record's module packages are reported as not evaluated.
   ALSA-2022:5468, whose title begins with its own id, is read as `php:8.0` (D82 revised).
+
+- **A Bitnami Java build is not a pre-release of its own version (D99 revised). Affects every
+  release.** `jre 21.0.8-12-0` is BellSoft's 21.0.8+12 with package revision 0. Only the last
+  number was taken off, and `21.0.8-12` sorted below 21.0.8, so every record fixed in the
+  installed release was reported. Every trailing number is taken off now. A version and a
+  bound of one release order as Bitnami's feed is written: as numbers when each has one
+  trailing number, as text when each has the same count of two or more (`1115-0` before
+  `25-0`). Where both state trailing numbers and the counts differ, they do not order, and
+  the record is counted as not compared.
+
+- **Bitnami's Java 8 components are judged (D99 revised). Affects every release.** The
+  component is versioned `1.8.432` and most records write Java 8 as `8.0.x`, with `1.8.x` cut
+  out of the range, so it was clean of every such CVE. It is read in both numberings, and a
+  finding made in the new one says which version was compared. Only `java`, `jre` and
+  `java-min` are read this way, and only `1.1` to `1.8`: Java 9 dropped the leading `1.`.
 
 - **SLES 11 statements written with a space before LTSS are read. Affects every release;
   needs a database built by this version.** SUSE writes `SUSE Linux Enterprise Server 11 SP4

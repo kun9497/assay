@@ -1384,7 +1384,9 @@ exited 0 while 24 findings went unmentioned.
       (nginx epoch 2, tomcat epoch 1 had been judged clean), in both CSAF readers
 - [x] Bitnami (D99) — an app layer riding on someone else's distro: purl-type routing,
       a revision-stripping SemVer wrapper, and a marker cataloger that reuses the D84
-      SPDX reader; day-one differential 497/497 with agree 485, dual inventory proven
+      SPDX reader; day-one differential 497/497 with agree 485, dual inventory proven; the
+      Java components' two trailing numbers and Java 8's two numberings are read since the
+      revision of 2026-12-24
 - [x] AL2023 NVIDIA and livepatch advisories (D100) — two fixed repos on the chain the
       provider already parses (the deferral's DNF-module premise was wrong); +592
       advisories, +58 net-new CVEs fully disjoint from every other feed

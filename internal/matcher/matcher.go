@@ -1376,6 +1376,11 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 				// is written against the source (D41).
 				compareVersion = p.Source.Version
 			}
+			// D99 revised (2026-12-24): a Bitnami Java component versioned
+			// in Java's old numbering is judged in the new one first, where
+			// most of its records are written, and in its own when that
+			// finds nothing (bitnamiJavaVersion). "" for every other package.
+			newJava, _ := bitnamiJavaVersion(p.Ecosystem, lookupName, compareVersion)
 			// D71 revised (2026-12-24): a build that is not Rocky's cloud
 			// kernel is held against a cloud record at the build the cloud
 			// one was rebuilt from (rockyMainlineComparer).
@@ -1529,7 +1534,28 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						}
 					}
 					aff = readAtInstalledEpoch(ownMinorOnly(aff, compareVersion), compareVersion)
-					hit, ev, unreadable, err := version.AffectsVersion(evalCmp, compareVersion, aff)
+					// judgedAt is the reading of the version the entry's
+					// verdict was reached at: the package's own, or a Bitnami
+					// Java component's in the new numbering.
+					judgedAt := compareVersion
+					if newJava != "" {
+						judgedAt = newJava
+					}
+					hit, ev, unreadable, err := version.AffectsVersion(evalCmp, judgedAt, aff)
+					if newJava != "" && !hit {
+						// In its own numbering. A hit there is the finding. A
+						// first reading that found nothing and had no error
+						// leaves the verdict to this one, its error included:
+						// a record that could not be compared in the
+						// component's own numbering is not a clean one. An
+						// error of the first reading stands when this one
+						// finds nothing, and when both fail the error is this
+						// one's, which names the version as it is installed
+						// and not one nobody wrote.
+						if hit2, ev2, unreadable2, err2 := version.AffectsVersion(evalCmp, compareVersion, aff); hit2 || err == nil || err2 != nil {
+							hit, ev, unreadable, err, judgedAt = hit2, ev2, unreadable2, err2, compareVersion
+						}
+					}
 					// D30: the advisory WAS evaluated, and some enumerated
 					// version in it was not. That is a third state — neither a
 					// clean verdict nor a skipped advisory — and it is recorded
@@ -1590,7 +1616,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 						continue
 					}
 					checkAt := len(checks)
-					checks = append(checks, fixCheck{ids: identifiers(a), cmp: evalCmp, aff: aff, installed: compareVersion})
+					checks = append(checks, fixCheck{ids: identifiers(a), cmp: evalCmp, aff: aff, installed: judgedAt})
 					if hit {
 						// QA 2026-12-04 C8: a Go record's entries judged as
 						// one union are cleared only at the last release
@@ -1628,6 +1654,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							ev.Reason = fmt.Sprintf(
 								"%s (the signing template %q this package states as its source stands for the source package %q, which the advisory names; the package's own version was compared)",
 								ev.Reason, signedBy, lookupName)
+						} else if judgedAt != compareVersion {
+							// D10: the package line shows 1.8.432 and the
+							// record's fix says 8.0.511.
+							ev.Reason = fmt.Sprintf(
+								"%s (Bitnami versions this Java component in Java's old numbering and writes this advisory in the new one: the installed %q was compared as %q)",
+								ev.Reason, compareVersion, judgedAt)
 						} else if compareVersion != p.Version {
 							// D41/D134: the version the Reason names is the
 							// SOURCE package's, which the package line never
