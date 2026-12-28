@@ -466,7 +466,7 @@ func TestRun_AnEpochAnUnjudgedMainPackageDisputesIsNotUsed(t *testing.T) {
 		{"component epoch 1 against 0", `{"type":"library","name":"httpd","version":"1:2.4.53-7.el9","purl":"` + httpd + `&epoch=0"}`, 0, false},
 		{"an epoch that is no number", obomPkg(httpd + "&epoch=two"), 0, false},
 		{"an epoch in the version that is no number", obomPkg("pkg:rpm/rocky/httpd@two:2.4.53-7.el9?" + q), 0, false},
-		{"another build", obomPkg("pkg:rpm/rocky/httpd@2.4.51-1.el9?distro=rocky-9&arch=x86_64&arch=aarch64&upstream=httpd-2.4.51-1.el9.src.rpm"), 2, true},
+		{"another build", obomPkg("pkg:rpm/rocky/httpd@2.4.51-1.el9?distro=rocky-9&arch=x86_64&arch=aarch64&epoch=1&upstream=httpd-2.4.51-1.el9.src.rpm"), 2, true},
 		{"siblings that agree with it", obomPkg(httpd + "&arch=aarch64"), 2, true},
 		{"epoch 1 against a sibling majority of 0", obomPkg(httpd + "&epoch=1&arch=aarch64"), 2, false},
 		{"sound", obomPkg(httpd), 0, true},
@@ -488,6 +488,42 @@ func TestRun_AnEpochAnUnjudgedMainPackageDisputesIsNotUsed(t *testing.T) {
 				}
 				slices.Reverse(comps)
 			}
+		}
+	}
+}
+
+// A package listed under the subject and at the top level is one install, and
+// every epoch either listing states is that install's.
+func TestRun_AFoldedListingKeepsEveryEpochStated(t *testing.T) {
+	db := qaDB(t, qaRec{"ROCKY-X", "Rocky Linux:9", "httpd", "2.4.57-5.el9"})
+	const q = "distro=rocky-9&arch=x86_64&upstream=httpd-2.4.53-7.el9.src.rpm&epoch=1"
+	one := obomPkg("pkg:rpm/rocky/httpd@2.4.53-7.el9?" + q)
+	two := obomPkg("pkg:rpm/rocky/httpd@2.4.53-7.el9?" + q + "&epoch=0")
+	ssl := obomPkg("pkg:rpm/rocky/mod_ssl@2.4.53-7.el9?" + q)
+	for _, l := range [][2]string{{one, two}, {two, one}} {
+		v := qaScan(t, db, writeSBOM(t, "cyclonedx", `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":{"type":"container","name":"app","components":[`+l[0]+`]}},"components":[`+l[1]+`,`+ssl+`]}`))
+		if v.evaluated != 0 || !slices.ContainsFunc(v.reasons, func(r string) bool { return strings.Contains(r, "the source of mod_ssl") }) {
+			t.Errorf("exit %d evaluated %d findings %v reasons %q; want neither judged", v.exit, v.evaluated, v.findings, v.reasons)
+		}
+	}
+}
+
+// The same in SPDX, whose reader builds its packages on its own.
+func TestRun_SPDXAnEpochAnUnjudgedMainPackageDisputesIsNotUsed(t *testing.T) {
+	db := qaDB(t, qaRec{"ROCKY-X", "Rocky Linux:9", "httpd", "2.4.57-5.el9"})
+	const (
+		q     = "distro=rocky-9&arch=x86_64&upstream=httpd-2.4.53-7.el9.src.rpm"
+		httpd = "pkg:rpm/rocky/httpd@2.4.53-7.el9?" + q + "&epoch=1"
+		ssl   = "pkg:rpm/rocky/mod_ssl@2.4.53-7.el9?" + q + "&epoch=1"
+	)
+	for name, refs := range map[string]string{
+		"one purl":                     spdxRef(httpd + "&epoch=0"),
+		"two purls, the second at two": spdxRef(httpd) + "," + spdxRef(httpd+"&epoch=0"),
+		"two purls, the first at two":  spdxRef(httpd+"&epoch=0") + "," + spdxRef(httpd),
+	} {
+		v := qaScan(t, db, writeSBOM(t, "spdx", spdxDoc("", spdxOS("mod_ssl", ssl, ""), `{"SPDXID":"SPDXRef-httpd","name":"httpd","externalRefs":[`+refs+`]}`)))
+		if v.exit != 2 || v.evaluated != 0 || !slices.ContainsFunc(v.reasons, func(r string) bool { return strings.Contains(r, "the source of mod_ssl") }) {
+			t.Errorf("%s: exit %d evaluated %d findings %v reasons %q; want neither judged", name, v.exit, v.evaluated, v.findings, v.reasons)
 		}
 	}
 }

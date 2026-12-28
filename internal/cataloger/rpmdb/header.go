@@ -678,7 +678,8 @@ func lendsEpoch(p pkgmeta.Package) bool {
 // 13 findings gone and nothing said (review of 2026-12-28). So e must be an
 // epoch the listing states, and it may state none lower, which would bring
 // fixes back into range: openssl listed at 1 and at 2 leaves openssl-libs
-// judged at 1. An epoch that is no number could be any.
+// judged at 1. One that is no number is no epoch e could be, and epochLess
+// reads it as 0.
 //
 // sameBuild is whether e came from p's own build (step 2). A listing of
 // another build then says nothing, as step 3's epoch would not have been
@@ -692,8 +693,7 @@ func heldBy(listings []pkgmeta.Package, p pkgmeta.Package, e string, sameBuild b
 		states, lower := false, false
 		for _, s := range stated {
 			states = states || sameEpoch(s, e)
-			n, err := strconv.ParseUint(epochWord(s), 10, 32)
-			lower = lower || err != nil || epochLess(strconv.FormatUint(n, 10), epochWord(e))
+			lower = lower || epochLess(s, e)
 		}
 		if states && !lower {
 			continue
