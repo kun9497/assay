@@ -234,9 +234,9 @@ func publishedCovers(t *testing.T, ref, eco string) bool {
 // stops appearing, and the publish guard (refuseCoverageRegression, push.go)
 // reads that as the advisory loss it exists to refuse. It is right to refuse:
 // the same signal is produced by a provider disabled for one run and by a key
-// that flaps between archive snapshots. But no workflow can pass --force
-// (db-publish.yml and db-backfill.yml both run `db push <ref>` bare), so until
-// an operator pushes once by hand the nightly is refused EVERY day.
+// that flaps between archive snapshots. And no scheduled run passes --force
+// (db-publish.yml passes it only where a dispatcher set its `force` input), so
+// until an operator forces one publish the nightly is refused EVERY day.
 //
 // The operator's question is how many times that costs, and the answer is the
 // whole procedure: Pack writes the coverage annotations from the staged

@@ -59,7 +59,9 @@ func (b breach) infoString() string {
 //     false positives by total count.
 //   - A disagreement ceiling (maxGrypeOnlyApp D117, maxAssayOnlyFixed D146)
 //     counts findings one scanner has and the other does not. The weekly run
-//     judges it, and it is the one that catches false positives in bulk.
+//     judges it. maxAssayOnlyFixed sees false positives in bulk only where
+//     they state a fix: an explosion of findings with none is in neither
+//     count, and leaves the growth ceiling's information line alone.
 //     Under regressionsOnly (D114's publish gate) it is information: it moves
 //     with an upstream's timing, and blocking the nightly on it would stop
 //     the database updating until someone edited a JSON file.
