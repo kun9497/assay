@@ -1469,7 +1469,7 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
 	if doc.SchemaVersion != 45 {
-		t.Errorf("SchemaVersion = %d, want 44", doc.SchemaVersion)
+		t.Errorf("SchemaVersion = %d, want 45", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
 	// is dropped by the cataloger and never reaches a Finding at all.

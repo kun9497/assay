@@ -61,7 +61,7 @@ func ownersAndNpmPackagesInJSON(t *testing.T, tarPath string) (map[string]string
 		t.Fatalf("JSON: %v\n%s", err, out.String())
 	}
 	if doc.SchemaVersion != 45 {
-		t.Errorf("schemaVersion = %d, want 44 (ownedBy is a schema change)", doc.SchemaVersion)
+		t.Errorf("schemaVersion = %d, want 45 (ownedBy is a schema change)", doc.SchemaVersion)
 	}
 	got := map[string]string{}
 	for _, f := range doc.Findings {
