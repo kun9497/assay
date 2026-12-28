@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/dbartifact"
+	"github.com/kun9497/assay/internal/source"
 	"github.com/kun9497/assay/internal/store"
 )
 
@@ -123,9 +123,14 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 		return 2
 	}
 
-	target, err := name.ParseReference(ref)
+	target, err := source.ParseReference(ref)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %q is not a valid reference: %v\n", ref, err)
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+	auth, err := RegistryAuth(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: push: %v\n", err)
 		return 2
 	}
 	// Checked before writing, against the manifest only -- remote.Image is
@@ -142,12 +147,11 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 		return code
 	}
 	fmt.Fprintf(stderr, "pushing to %s…\n", target)
-	if err := remote.Write(target, img,
-		remote.WithContext(ctx),
-		remote.WithAuthFromKeychain(authn.DefaultKeychain)); err != nil {
-		fmt.Fprintf(stderr, "error: push: %v\n", err)
+	if err := remote.Write(target, img, auth.Options(ctx, remote.DefaultTransport)...); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", pushError(auth, target, err))
 		return 2
 	}
+	sayNotes(auth, stderr)
 	digest, err := img.Digest()
 	if err != nil {
 		fmt.Fprintf(stderr, "error: read digest: %v\n", err)
@@ -158,6 +162,17 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 	// discipline says a capturable result is not a diagnostic.
 	fmt.Fprintf(stdout, "%s@%s\n", target.Context().Name(), digest)
 	return 0
+}
+
+// pushError words a failed push. A refusal names the push itself
+// (source.AuthError); anything else is said to be one.
+func pushError(auth *source.RegistryAuth, target name.Reference, err error) error {
+	err = auth.Error("push", target.String(), err)
+	var refused *source.AuthError
+	if errors.As(err, &refused) {
+		return err
+	}
+	return fmt.Errorf("push: %w", err)
 }
 
 // stripEnrichment is store.StripEnrichment, and the seam Push calls it
@@ -346,16 +361,22 @@ func totalRatings(m store.Meta) int {
 // error, which made a registry outage indistinguishable from a first publish
 // and let a push through with no check at all.
 func refuseCoverageRegression(ctx context.Context, target name.Reference, incoming dbartifact.Meta, force bool, stderr io.Writer) int {
-	published, err := remote.Image(target,
-		remote.WithContext(ctx),
-		remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	auth, err := RegistryAuth(target)
+	if err != nil {
+		// Not a check --force can waive: the push would stop on it too.
+		fmt.Fprintf(stderr, "error: push: %v\n", err)
+		return 2
+	}
+	opts := auth.Options(ctx, remote.DefaultTransport)
+	words := func(err error) error { return auth.Error("pull", target.String(), err) }
+	published, err := remote.Image(target, opts...)
 	compared := target.String()
 	// sameTag is false only when the baseline is the previous schema's tag
 	// (D60): its build time orders nothing about this tag's history.
 	sameTag := true
 	if err != nil {
 		if !missingArtifact(err) {
-			return coverageCheckFailed(err, force, stderr)
+			return coverageCheckFailed(words(err), force, stderr)
 		}
 		// D60. A schema bump moves the tag, so the FIRST push to :vN has
 		// nothing at its own tag to compare against — and every check below
@@ -369,17 +390,15 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// should not fall below.
 		prev, perr := previousSchemaRef(target)
 		if perr != nil {
-			fmt.Fprintf(stderr, "no published artifact to compare against (%v); publishing\n", err)
+			fmt.Fprintf(stderr, "no published artifact to compare against (%v); publishing\n", words(err))
 			return 0
 		}
-		published, err = remote.Image(prev,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		published, err = remote.Image(prev, opts...)
 		if err != nil {
 			if !missingArtifact(err) {
-				return coverageCheckFailed(err, force, stderr)
+				return coverageCheckFailed(words(err), force, stderr)
 			}
-			fmt.Fprintf(stderr, "no published artifact to compare against (%v); publishing\n", err)
+			fmt.Fprintf(stderr, "no published artifact to compare against (%v); publishing\n", words(err))
 			return 0
 		}
 		compared = prev.String()
@@ -398,10 +417,10 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// 2026-12-16: a secdb file's loss went out that way).
 		baseline, berr := baselineFromLayer(published)
 		if berr != nil {
-			return coverageCheckFailed(fmt.Errorf("%v; and its layer gives no baseline either: %v", err, berr), force, stderr)
+			return coverageCheckFailed(fmt.Errorf("%v; and its layer gives no baseline either: %w", words(err), words(berr)), force, stderr)
 		}
 		fmt.Fprintf(stderr, "%s: %v; comparing against a baseline unpacked from its layer (%s)\n",
-			compared, err, baselineSummary(baseline))
+			compared, words(err), baselineSummary(baseline))
 		cur = baseline
 		// The layer records a time whether or not the manifest states one,
 		// and advisoriesBuiltBefore compares only a stated one.
@@ -413,7 +432,7 @@ func refuseCoverageRegression(ctx context.Context, target name.Reference, incomi
 		// once so the first upgraded publisher has a real baseline too.
 		baseline, err := baselineFromLayer(published)
 		if err != nil {
-			return coverageCheckFailed(err, force, stderr)
+			return coverageCheckFailed(words(err), force, stderr)
 		}
 		// Said out loud: this is the one branch a post-merge job log could
 		// not otherwise prove ran, and the first publish after the

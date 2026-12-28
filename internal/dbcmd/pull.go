@@ -13,13 +13,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/kun9497/assay/internal/dbartifact"
 	"github.com/kun9497/assay/internal/dbcmd/trust"
+	"github.com/kun9497/assay/internal/source"
 	"github.com/kun9497/assay/internal/store"
 )
 
@@ -58,23 +58,28 @@ type PullOptions struct {
 }
 
 // PullWith is Pull with every waiver spelled out.
-func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout, stderr io.Writer) int {
-	allowUnsigned := opts.AllowUnsigned
-	target, err := name.ParseReference(ref)
+func PullWith(ctx context.Context, dbPath, ref string, waive PullOptions, stdout, stderr io.Writer) int {
+	allowUnsigned := waive.AllowUnsigned
+	target, err := source.ParseReference(ref)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %q is not a valid reference: %v\n", ref, err)
+		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
-	fmt.Fprintf(stderr, "fetching %s…\n", target)
-	img, err := remote.Image(target,
-		remote.WithContext(ctx),
-		remote.WithTransport(bodyTransport{remote.DefaultTransport}),
-		remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	auth, err := RegistryAuth(target)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, err)
+		return 2
+	}
+	opts := auth.Options(ctx, bodyTransport{remote.DefaultTransport})
+	fmt.Fprintf(stderr, "fetching %s…\n", target)
+	img, err := remote.Image(target, opts...)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Error("pull", target.String(), err))
 		fmt.Fprintln(stderr, "  to build the database yourself instead, run `assay db build`")
 		return 2
 	}
+
+	sayNotes(auth, stderr)
 
 	// Checked before the layer is touched. remote.Image is lazy, so this
 	// costs a manifest fetch rather than the whole database -- which is the
@@ -83,7 +88,7 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 	// trade for one HTTP request.
 	m, err := dbartifact.MetaOf(img)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
+		fmt.Fprintf(stderr, "error: %v\n", auth.Error("pull", target.String(), err))
 		return 2
 	}
 	if m.SchemaVersion != store.SchemaVersion {
@@ -104,7 +109,7 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 	// a refused artifact leaves no temp file and never touched the lock.
 	d, err := img.Digest()
 	if err != nil {
-		fmt.Fprintf(stderr, "error: digest of %s: %v\n", target, err)
+		fmt.Fprintf(stderr, "error: digest of %s: %v\n", target, auth.Error("pull", target.String(), err))
 		return 2
 	}
 	// The hint leads with the one benign cause (QA 2026-11-02 P3 #21): the
@@ -114,7 +119,7 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 	// mirror clause and --allow-unsigned, the hint steered an operator who
 	// only had to wait into installing unverified. No retry loop here: the
 	// window is the publisher's, and `db update` is one attempt by design.
-	keyID, unverified, code := verifyPulled(ctx, target, d, allowUnsigned, "refusing to install",
+	keyID, unverified, code := verifyPulled(ctx, auth, opts, target, d, allowUnsigned, "refusing to install",
 		"if the publisher pushed moments ago the signature may still be on its way: retry in a minute; "+
 			"otherwise a mirror must copy the signature tag too, or pass --allow-unsigned to install it unverified", stderr)
 	if code != 0 {
@@ -139,9 +144,10 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 	// that dies halfway must not leave a truncated database where a scan
 	// will find it and report a confident, wrong, clean result.
 	tmp := dbPath + ".tmp"
-	if err := unpackWithRetry(ctx, img, tmp, stderr); err != nil {
+	words := func(err error) error { return auth.Error("pull", target.String(), err) }
+	if err := unpackWithRetry(ctx, img, tmp, words, stderr); err != nil {
 		os.Remove(tmp)
-		fmt.Fprintf(stderr, "error: unpack database: %v\n", err)
+		fmt.Fprintf(stderr, "error: unpack database: %v\n", words(err))
 		return 2
 	}
 	// Opened before it is installed: an artifact that unpacks cleanly but
@@ -178,7 +184,7 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 	// annotation need not agree with what it holds. A database that states
 	// no build time, on either side, is not refused -- there is nothing to
 	// order -- and neither is a first install.
-	if _, pinned := target.(name.Digest); !pinned && !opts.AllowOlder && metaErr == nil {
+	if _, pinned := target.(name.Digest); !pinned && !waive.AllowOlder && metaErr == nil {
 		if installed := installedBuiltAt(dbPath); !incoming.BuiltAt.IsZero() && incoming.BuiltAt.Before(installed) {
 			os.Remove(tmp)
 			fmt.Fprintf(stderr, "error: %s was built %s, before the database already installed (%s); refusing to replace a newer database with an older one\n",
@@ -281,16 +287,19 @@ func PullWith(ctx context.Context, dbPath, ref string, opts PullOptions, stdout,
 // for the identical reason -- Pull's own store.Open validation would refuse
 // a genuine N-1 seed before dbcmd.Update ever got to read it.
 func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer) int {
-	target, err := name.ParseReference(ref)
+	target, err := source.ParseReference(ref)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %q is not a valid reference: %v\n", ref, err)
+		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
+	auth, err := RegistryAuth(target)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, err)
+		return 2
+	}
+	opts := auth.Options(ctx, bodyTransport{remote.DefaultTransport})
 	fmt.Fprintf(stderr, "fetching %s…\n", target)
-	img, fetchErr := remote.Image(target,
-		remote.WithContext(ctx),
-		remote.WithTransport(bodyTransport{remote.DefaultTransport}),
-		remote.WithAuthFromKeychain(authn.DefaultKeychain))
+	img, fetchErr := remote.Image(target, opts...)
 	if fetchErr != nil && isSchemaTag(target) && strings.Contains(fetchErr.Error(), "MANIFEST_UNKNOWN") {
 		// D60's own bootstrap case, one door over: the tag moves on a schema
 		// bump, so the FIRST seed pull of a new schema has nothing at its own
@@ -305,17 +314,16 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 			fmt.Fprintf(stderr, "%s does not exist yet; seeding from %s, the previous schema\n",
 				target, prev)
 			target = prev
-			img, fetchErr = remote.Image(target,
-				remote.WithContext(ctx),
-				remote.WithTransport(bodyTransport{remote.DefaultTransport}),
-				remote.WithAuthFromKeychain(authn.DefaultKeychain))
+			img, fetchErr = remote.Image(target, opts...)
 		}
 	}
 	if fetchErr != nil {
-		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, fetchErr)
+		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Error("pull", target.String(), fetchErr))
 		fmt.Fprintln(stderr, "  to build the database yourself instead, run `assay db build`")
 		return 2
 	}
+
+	sayNotes(auth, stderr)
 
 	// Checked before the layer is touched, exactly as Pull does it and for
 	// the same reason: a schema mismatch is the ordinary state of an
@@ -323,7 +331,7 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 	// for one HTTP request.
 	m, err := dbartifact.MetaOf(img)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
+		fmt.Fprintf(stderr, "error: %v\n", auth.Error("pull", target.String(), err))
 		return 2
 	}
 	// SchemaVersion OR SchemaVersion-1 -- the seed contract (D67), not
@@ -348,10 +356,10 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 	// whatever it had been fed.
 	d, err := img.Digest()
 	if err != nil {
-		fmt.Fprintf(stderr, "error: digest of %s: %v\n", target, err)
+		fmt.Fprintf(stderr, "error: digest of %s: %v\n", target, auth.Error("pull", target.String(), err))
 		return 2
 	}
-	if _, _, code := verifyPulled(ctx, target, d, false, "refusing to seed from it",
+	if _, _, code := verifyPulled(ctx, auth, opts, target, d, false, "refusing to seed from it",
 		"a mirror must copy the signature tag too; a hand-pushed artifact is signed by dispatching db-sign.yml with its digest", stderr); code != 0 {
 		return code
 	}
@@ -364,9 +372,10 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 	// that dies halfway must not leave a truncated file where dbcmd.Update
 	// will find and read it next.
 	tmp := dbPath + ".tmp"
-	if err := unpackWithRetry(ctx, img, tmp, stderr); err != nil {
+	words := func(err error) error { return auth.Error("pull", target.String(), err) }
+	if err := unpackWithRetry(ctx, img, tmp, words, stderr); err != nil {
 		os.Remove(tmp)
-		fmt.Fprintf(stderr, "error: unpack database: %v\n", err)
+		fmt.Fprintf(stderr, "error: unpack database: %v\n", words(err))
 		return 2
 	}
 	// store.OpenSeedRatings, not store.Open: this download is a --seed
@@ -405,6 +414,24 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 	return 0
 }
 
+// RegistryAuth is the credential chain for a request to target (D118). The
+// registry of DefaultRef counts as one nobody named, whether it was the
+// default or spelled out: the two are the same text.
+func RegistryAuth(target name.Reference) (*source.RegistryAuth, error) {
+	def, err := name.NewRepository(DefaultRef)
+	if err != nil {
+		return nil, err
+	}
+	return source.NewRegistryAuth(target, target.Context().RegistryStr() != def.RegistryStr())
+}
+
+// sayNotes prints which source answered for the registry, in a scan's words.
+func sayNotes(auth *source.RegistryAuth, stderr io.Writer) {
+	for _, line := range auth.Notes() {
+		fmt.Fprintln(stderr, line)
+	}
+}
+
 // isSchemaTag reports whether ref is the tag this binary's schema version
 // publishes to, in whatever repository: what Ref returns, on ghcr or a mirror.
 func isSchemaTag(ref name.Reference) bool {
@@ -423,9 +450,12 @@ func isSchemaTag(ref name.Reference) bool {
 // binary was not built with), and a transport failure (retry, fix auth --
 // reported with the registry's own error, never as "not signed", or an
 // operator would reach for --allow-unsigned to get past a 403).
-func verifyPulled(ctx context.Context, target name.Reference, d v1.Hash, allowUnsigned bool, refusal, hint string, stderr io.Writer) (keyID string, unverified bool, code int) {
-	keyID, err := trust.Verify(ctx, target.Context(), d, TrustedKeys(),
-		remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+func verifyPulled(ctx context.Context, auth *source.RegistryAuth, opts []remote.Option, target name.Reference, d v1.Hash, allowUnsigned bool, refusal, hint string, stderr io.Writer) (keyID string, unverified bool, code int) {
+	keyID, err := trust.Verify(ctx, target.Context(), d, TrustedKeys(), opts...)
+	var said error
+	if err != nil {
+		said = auth.Error("pull", target.String(), err)
+	}
 	switch {
 	case err == nil:
 		return keyID, false, 0
@@ -445,11 +475,11 @@ func verifyPulled(ctx context.Context, target name.Reference, d v1.Hash, allowUn
 		}
 		fmt.Fprintf(stderr, "error: the signature on %s@%s does not verify under any key this assay trusts (%s) — %s\n",
 			target, d, strings.Join(ids, ", "), refusal)
-		fmt.Fprintf(stderr, "  %v\n", err)
+		fmt.Fprintf(stderr, "  %v\n", said)
 		fmt.Fprintln(stderr, "  a signature that is present and wrong is never installed; if the publisher rotated its key, upgrade assay")
 		return "", false, 2
 	default:
-		fmt.Fprintf(stderr, "error: fetch signature for %s@%s: %v\n", target, d, err)
+		fmt.Fprintf(stderr, "error: fetch signature for %s@%s: %v\n", target, d, said)
 		return "", false, 2
 	}
 }
@@ -495,8 +525,9 @@ const transferAttempts = 3
 // no database layer at all -- is the artifact's, not the link's, and fails
 // at once: retrying it would only repeat the same answer three times. So
 // does a pull whose context is done -- cancelled, or past --timeout -- whose
-// read error is the context's, not the link's.
-func unpackWithRetry(ctx context.Context, img v1.Image, tmp string, stderr io.Writer) error {
+// read error is the context's, not the link's. words is how an error is
+// printed; what is returned is the error itself.
+func unpackWithRetry(ctx context.Context, img v1.Image, tmp string, words func(error) error, stderr io.Writer) error {
 	var err error
 	for n := 1; n <= transferAttempts; n++ {
 		_ = os.Remove(tmp)
@@ -507,7 +538,7 @@ func unpackWithRetry(ctx context.Context, img v1.Image, tmp string, stderr io.Wr
 			return err
 		}
 		if n < transferAttempts {
-			fmt.Fprintf(stderr, "download interrupted (%v); retrying (%d/%d)\n", err, n+1, transferAttempts)
+			fmt.Fprintf(stderr, "download interrupted (%v); retrying (%d/%d)\n", words(err), n+1, transferAttempts)
 			transferRetryPause(n)
 		}
 	}

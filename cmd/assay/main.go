@@ -245,8 +245,9 @@ db build flags:
                   survives until the next full build: fine for a seed at
                   most a day old, wrong for anything older.
 
-Environment (scan of a registry image only — an SBOM, archive, layout, binary or
-directory scan reads none of it):
+Environment (what asks a registry: the scan of a registry image, db update,
+db build --seed and db push — an SBOM, archive, layout, binary or directory scan
+reads none of it):
   ASSAY_REGISTRY_AUTH_USERNAME=<user>
   ASSAY_REGISTRY_AUTH_PASSWORD=<pass>
                         Basic credentials for the registry the target names.
@@ -258,7 +259,8 @@ directory scan reads none of it):
   ASSAY_REGISTRY_AUTH_AUTHORITY=<host>
                         Offer the credential to this registry only. Without it
                         the credential is offered only to the target's own
-                        registry (D118).
+                        registry (D118). A db command sends it to the default
+                        database's registry only when this names that registry.
   DOCKER_AUTH_CONFIG=<json>
                         Read next, in docker's own format and no other:
                         {"auths":{"<registry>":{"auth":"<base64 user:password>"}}}.
@@ -1223,7 +1225,7 @@ func resolveUpdateRef(args []string, stderr io.Writer) (ref string, allowUnsigne
 			// D169. Accepted here so it is not refused as unknown; the
 			// dispatch reads it (see case "update").
 		default:
-			fmt.Fprintf(stderr, "error: unknown db update flag %q (want --from <ref>, --allow-unsigned or --allow-older)\n", args[i])
+			fmt.Fprintf(stderr, "error: unknown db update flag %q (want --from <ref>, --allow-unsigned or --allow-older)\n", source.ShownReference(args[i]))
 			return "", false, false
 		}
 	}
@@ -1247,7 +1249,7 @@ func resolveBuildSeed(args []string, stderr io.Writer) (ref string, has, ok bool
 		return "", false, true
 	}
 	if args[2] != "--seed" {
-		fmt.Fprintf(stderr, "error: unknown db build flag %q (want --seed <ref>)\n", args[2])
+		fmt.Fprintf(stderr, "error: unknown db build flag %q (want --seed <ref>)\n", source.ShownReference(args[2]))
 		return "", false, false
 	}
 	if len(args) < 4 {
@@ -1255,7 +1257,7 @@ func resolveBuildSeed(args []string, stderr io.Writer) (ref string, has, ok bool
 		return "", false, false
 	}
 	if len(args) > 4 {
-		fmt.Fprintf(stderr, "error: unexpected argument %q: db build takes --seed <ref> and --ratings-only\n", args[4])
+		fmt.Fprintf(stderr, "error: unexpected argument %q: db build takes --seed <ref> and --ratings-only\n", source.ShownReference(args[4]))
 		return "", false, false
 	}
 	return args[3], true, true
@@ -1375,7 +1377,7 @@ func resolvePushRef(args []string, stderr io.Writer) (ref string, force bool, ok
 		return positional[0], force, true
 	default:
 		fmt.Fprintf(stderr, "error: unexpected argument %q: db push takes exactly one reference (already have %q)\n",
-			positional[1], positional[0])
+			source.ShownReference(positional[1]), source.ShownReference(positional[0]))
 		return "", false, false
 	}
 }
