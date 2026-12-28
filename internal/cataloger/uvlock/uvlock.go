@@ -82,7 +82,11 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		stats   cyclonedx.Stats
 		skipped []Skipped
 	)
-	doc, err := tomlblock.Scan(data)
+	// uv 0.2.30 and 0.2.34 wrote the array as "distribution", under the same
+	// version 1, and 0.9.26 still reads it (all run 2026-12-28). Not looked
+	// for, such a lock has a version and no package: an empty lock, and a
+	// clean scan.
+	doc, err := tomlblock.Scan(data, "distribution")
 	if err != nil {
 		// Reported unread by the caller: a file whose blocks are not known
 		// is not a shorter inventory.

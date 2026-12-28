@@ -41,25 +41,39 @@ type Doc struct {
 // Scan parses a lockfile. An error means which packages it holds is not
 // known: the document is not TOML, or its "package" is not an array of
 // tables.
-func Scan(data []byte) (Doc, error) {
+//
+// aliases are other names the format's own tool reads the array under. A
+// document with the array under two names is an error, as it is to uv.
+func Scan(data []byte, aliases ...string) (Doc, error) {
 	root, err := Parse(data)
 	if err != nil {
 		return Doc{}, err
 	}
 	doc := Doc{Table: root}
-	v, ok := root.Get("package")
+	key := "package"
+	v, ok := root.Get(key)
+	for _, alias := range aliases {
+		other, has := root.Get(alias)
+		if !has {
+			continue
+		}
+		if ok {
+			return Doc{}, fmt.Errorf("%s and %s are the same array under two names", key, alias)
+		}
+		key, v, ok = alias, other, true
+	}
 	if !ok {
 		return doc, nil
 	}
 	list, isArray := v.([]any)
 	if !isArray {
-		return Doc{}, fmt.Errorf("package is not an array of tables")
+		return Doc{}, fmt.Errorf("%s is not an array of tables", key)
 	}
 	doc.Listed = true
 	for _, e := range list {
 		t, isTable := e.(*Table)
 		if !isTable {
-			return Doc{}, fmt.Errorf("package is not an array of tables")
+			return Doc{}, fmt.Errorf("%s is not an array of tables", key)
 		}
 		var b Block
 		b.Name = t.Str("name")
