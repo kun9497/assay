@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -65,6 +66,16 @@ type packageEntry struct {
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
+	// BundleDependencies names the dependencies the package carries inside
+	// itself. Kept raw: npm writes a list, and a package.json may say true,
+	// which must not make the whole lockfile unreadable.
+	BundleDependencies json.RawMessage `json:"bundleDependencies"`
+}
+
+// bundles reports whether the entry lists dep as bundled.
+func (e packageEntry) bundles(dep string) bool {
+	var names []string
+	return json.Unmarshal(e.BundleDependencies, &names) == nil && slices.Contains(names, dep)
 }
 
 // depEntry is one value in the v1 "dependencies" tree. Dependencies nests
@@ -254,6 +265,7 @@ func checkContainer(data []byte, path string) error {
 // range here would reach the report.
 func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgmeta.Package, stats *cyclonedx.Stats, skipped *[]Skipped) {
 	requested := requestedSources(entries)
+	asked := rootNames(entries[""])
 	// Judged in a pass of their own: a member directory sorts before its
 	// link as often as after it ("apps/x" < "node_modules/x" <
 	// "packages/x"), and the member's disclosure depends on the answer.
@@ -388,6 +400,11 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			*skipped = append(*skipped, Skipped{Name: name, Reason: SkipReason(c)})
 			continue
 		}
+		if names := asked[key]; len(names) > 0 && !slices.Contains(names, name) {
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: name, Reason: fmt.Sprintf("the project asks for %q at this path and the entry is %q, so the package it is cannot be told", names[0], name)})
+			continue
+		}
 
 		*pkgs = append(*pkgs, pkgmeta.Package{
 			Name:      name,
@@ -509,6 +526,28 @@ func requestedSources(entries map[string]packageEntry) map[string]SourceClass {
 	return out
 }
 
+// rootNames maps the install path of each dependency of the root project to
+// the registry names its specs ask for there: its own, or an alias's target.
+// npm installs one of them: it refuses an override that changes a root
+// dependency (EOVERRIDE). It is asked of the root alone. An override may put
+// another package under any other requester, and the lockfile does not record
+// overrides, so there a stated name is the only word on what was installed
+// (npm 11.16.0, all three run 2026-12-28).
+func rootNames(root packageEntry) map[string][]string {
+	out := map[string][]string{}
+	for _, deps := range []map[string]string{root.Dependencies, root.DevDependencies, root.OptionalDependencies, root.PeerDependencies} {
+		for dep, spec := range deps {
+			name := dep
+			if target, _, ok := aliasSpec(spec); ok {
+				name = target
+			}
+			key := "node_modules/" + dep
+			out[key] = append(out[key], name)
+		}
+	}
+	return out
+}
+
 // resolveFrom finds the install path Node would load dependency name from
 // when required by the entry at key from: from's own node_modules first,
 // then each ancestor directory's, up to the project root.
@@ -533,18 +572,19 @@ func resolveFrom(entries map[string]packageEntry, from, name string) (string, bo
 	}
 }
 
-// aliasSpec reads npm 6's spelling of an alias, where the v1 "version" field
-// carries the whole target spec: "npm:lodash@4.17.20". It returns the
+// aliasSpec reads the spec of an alias, "npm:lodash@4.17.20", which npm 6
+// also wrote whole into the v1 "version" field. It returns the
 // registry name and version, or ok=false when version is not an alias spec.
 // Split on the LAST '@', because a scoped target ("npm:@scope/real@2.0.0")
 // carries one in its name. A spec with no version part ("npm:lodash")
 // returns the name and an empty version, which the caller counts the way it
 // counts any versionless entry.
 func aliasSpec(version string) (name, ver string, ok bool) {
-	spec, ok := strings.CutPrefix(version, "npm:")
-	if !ok {
-		return "", "", false
+	const prefix = "npm:"
+	if len(version) < len(prefix) || !strings.EqualFold(version[:len(prefix)], prefix) {
+		return "", "", false // npm reads the prefix in any case
 	}
+	spec := version[len(prefix):]
 	if i := strings.LastIndex(spec, "@"); i > 0 {
 		return spec[:i], spec[i+1:], true
 	}
@@ -640,6 +680,11 @@ const unresolvedReason = "the project requires it and it has no entry in this lo
 // 11.16.0, run 2026-12-28) -- so one that is missing was lost from the file,
 // and the entries that are left had been a complete, clean inventory.
 //
+// The one exception is what a directory bundles: npm leaves that to the
+// directory of a file: dependency and names it there only. It does write an
+// entry for what the root or a workspace member bundles, but nothing on a
+// member's own entry says it is one, so only the root's are asked for.
+//
 // The project is the "" root and the directories of this checkout the
 // lockfile keys (workspace members, file: directories). It is asked of
 // nothing else. An installed package's own dependencies are not asked: that
@@ -655,7 +700,7 @@ func unresolved(entries map[string]packageEntry) []string {
 		}
 		for _, deps := range []map[string]string{e.Dependencies, e.DevDependencies} {
 			for dep := range deps {
-				if _, optional := e.OptionalDependencies[dep]; optional {
+				if _, optional := e.OptionalDependencies[dep]; optional || from != "" && e.bundles(dep) {
 					continue
 				}
 				if _, ok := resolveFrom(entries, from, dep); !ok {
