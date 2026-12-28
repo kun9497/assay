@@ -279,7 +279,10 @@ type liveProduct struct {
 	// image (imageWithHashes); they are not kept here.
 	hashes map[string]string
 	// unread is set for a package product whose hashes cannot be held to any
-	// build (hashProblems): it matches nothing.
+	// build (hashProblems): it matches nothing. hashesAgree refuses each of
+	// those too, so a mutation clearing this waives nothing more (verified
+	// 2026-12-28); it is here so that what was already said of the document
+	// is not said again of each package.
 	unread bool
 	// nodes are the scanned SBOM's components this product names, resolved
 	// once per Apply (QA 2026-12-03 K2): a non-image product's
