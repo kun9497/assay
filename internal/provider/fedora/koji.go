@@ -29,19 +29,20 @@ const kojiMaxBytes = 16 << 20
 // kojiEpochs asks Koji for the epoch of each build, by its name-version-
 // release, which is Koji's own key for a build. A build it does not know, or
 // answers about in a shape this does not read, is absent from the result. An
-// error comes with what was answered before it.
+// error comes with what was answered.
 func kojiEpochs(ctx context.Context, url string, nvrs []string) (map[string]int, error) {
 	out := map[string]int{}
-	for batch := range slices.Chunk(nvrs, kojiBatch) {
+	err := buildepoch.Each(ctx, slices.Collect(slices.Chunk(nvrs, kojiBatch)), func(batch []string) error {
 		data, _, err := buildepoch.Request(ctx, url, kojiRequest(batch), kojiMaxBytes)
 		if err != nil {
-			return out, err
+			return err
 		}
 		if err := readKoji(data, batch, out); err != nil {
-			return out, fmt.Errorf("%s: %w", url, err)
+			return fmt.Errorf("%s: %w", url, err)
 		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 // kojiRequest is one XML-RPC multiCall of getBuild.

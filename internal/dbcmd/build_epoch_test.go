@@ -57,8 +57,16 @@ type bodhiBuild struct {
 // fedoraFeeds serves one Fedora 43 update for each build given and, at /koji,
 // Koji's answers. koji maps a build to its epoch, -1 for the nil Koji writes
 // for a build without one; a build absent from it is unknown to Koji. A nil
-// koji is a server that is down.
+// koji is a server that is down, and noAnswer fails the request that names the
+// build.
 func fedoraFeeds(t *testing.T, bodhi map[string]int, koji map[string]int) *fedora.Provider {
+	t.Helper()
+	return fedora.New(fedoraOptions(t, bodhi, koji))
+}
+
+const noAnswer = -2
+
+func fedoraOptions(t *testing.T, bodhi map[string]int, koji map[string]int) fedora.Options {
 	t.Helper()
 	asked := regexp.MustCompile(`<string>([^<]+\.fc43)</string>`)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +86,12 @@ func fedoraFeeds(t *testing.T, bodhi map[string]int, koji map[string]int) *fedor
 			return
 		}
 		body, _ := io.ReadAll(r.Body)
+		for _, m := range asked.FindAllSubmatch(body, -1) {
+			if koji[string(m[1])] == noAnswer {
+				http.Error(w, "not this one", http.StatusForbidden)
+				return
+			}
+		}
 		fmt.Fprint(w, "<methodResponse><params><param><value><array><data>")
 		for _, m := range asked.FindAllSubmatch(body, -1) {
 			epoch, ok := koji[string(m[1])]
@@ -95,8 +109,8 @@ func fedoraFeeds(t *testing.T, bodhi map[string]int, koji map[string]int) *fedor
 		fmt.Fprint(w, "</data></array></value></param></params></methodResponse>")
 	}))
 	t.Cleanup(srv.Close)
-	return fedora.New(fedora.Options{BaseURL: srv.URL + "/updates/", KojiURL: srv.URL + "/koji",
-		Releases: []fedora.Release{{Name: "F43", Ecosystem: "Fedora:43"}}, Progress: t.Output()})
+	return fedora.Options{BaseURL: srv.URL + "/updates/", KojiURL: srv.URL + "/koji",
+		Releases: []fedora.Release{{Name: "F43", Ecosystem: "Fedora:43"}}, Progress: t.Output()}
 }
 
 func TestUpdate_AFedoraFixWithoutItsEpochTakesKojis(t *testing.T) {
@@ -164,18 +178,34 @@ func TestUpdate_TwoEpochsForOneBuildAreUncertainBetweenThem(t *testing.T) {
 	}
 }
 
-// archFeeds serves the tracker's groups, the repositories' databases and the
-// archive's listings. current is each package's version in the repositories;
-// archived the versions the archive lists, nil for an archive that is down.
-// requested collects the packages whose listing was asked for.
+// archFeeds is archOptions' provider for one group per package, each fixed in
+// the version given and stating nothing else about the package.
 func archFeeds(t *testing.T, fixes map[string]string, current map[string]string, archived map[string][]string, requested *[]string) *arch.Provider {
+	t.Helper()
+	var groups []group
+	for _, name := range sortedKeys(fixes) {
+		groups = append(groups, group{name, "0-1", fixes[name]})
+	}
+	return arch.New(archOptions(t, groups, current, archived, requested))
+}
+
+// group is one tracker group, numbered by its place in the list.
+type group struct{ pkg, affected, fixed string }
+
+// archOptions serves the tracker's groups, the repositories' databases and the
+// archive's listings. current is each package's version in the repositories,
+// or "down" under a repository's name; archived the versions the archive
+// lists, nil for an archive that is down. A package listed with nil is
+// refused, one with no version has an empty directory. requested collects the
+// packages whose listing was asked for.
+func archOptions(t *testing.T, groups []group, current map[string]string, archived map[string][]string, requested *[]string) arch.Options {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/all.json" {
 			var rows []map[string]any
-			for i, name := range sortedKeys(fixes) {
-				rows = append(rows, map[string]any{"name": fmt.Sprintf("AVG-%d", 100+i), "packages": []string{name}, "status": "Fixed",
-					"fixed": fixes[name], "affected": "0-1", "issues": []string{"CVE-2031-7001"}})
+			for i, g := range groups {
+				rows = append(rows, map[string]any{"name": fmt.Sprintf("AVG-%d", 100+i), "packages": []string{g.pkg}, "status": "Fixed",
+					"fixed": g.fixed, "affected": g.affected, "issues": []string{"CVE-2031-7001"}})
 			}
 			_ = json.NewEncoder(w).Encode(rows)
 			return
@@ -185,6 +215,10 @@ func archFeeds(t *testing.T, fixes map[string]string, current map[string]string,
 			return
 		}
 		if repo, ok := strings.CutPrefix(r.URL.Path, "/repos/last/"); ok {
+			if current[strings.SplitN(repo, "/", 2)[0]] == "down" {
+				http.Error(w, "refused", http.StatusForbidden)
+				return
+			}
 			var b bytes.Buffer
 			gz := gzip.NewWriter(&b)
 			tw := tar.NewWriter(gz)
@@ -212,6 +246,10 @@ func archFeeds(t *testing.T, fixes map[string]string, current map[string]string,
 			http.NotFound(w, r)
 			return
 		}
+		if builds == nil {
+			http.Error(w, "refused", http.StatusForbidden)
+			return
+		}
 		for _, v := range builds {
 			f := url.PathEscape(name + "-" + v + "-x86_64.pkg.tar.zst")
 			f = strings.ReplaceAll(f, ":", "%3A")
@@ -219,7 +257,7 @@ func archFeeds(t *testing.T, fixes map[string]string, current map[string]string,
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return arch.New(arch.Options{URL: srv.URL + "/all.json", ArchiveURL: srv.URL, Progress: t.Output()})
+	return arch.Options{URL: srv.URL + "/all.json", ArchiveURL: srv.URL, Progress: t.Output()}
 }
 
 func TestUpdate_AnArchFixWithoutItsEpochTakesTheArchives(t *testing.T) {
@@ -300,6 +338,134 @@ func TestUpdate_ArchArchiveDownOrPrunedKeepsWhatTheSeedLearned(t *testing.T) {
 		}
 		if n := len(m.Providers["Arch Linux Security Tracker"].BuildEpochs); n != 2 {
 			t.Errorf("%s: %d epochs kept, want 2", label, n)
+		}
+	}
+}
+
+// What Koji says of a build tonight comes before every other source, and an
+// epoch the two leave open settles nothing for another build.
+func TestUpdate_KojiComesBeforeTheOtherEvidence(t *testing.T) {
+	bodhi := map[string]int{
+		"dropped-1.9-1.fc43": 1, "dropped-2.0-1.fc43": 0,
+		"twice-3.0-1.fc43": 2, "twice-4.0-1.fc43": 0,
+		"moved-5.0-1.fc43": 0,
+	}
+	seed := mustBuild(t, "", fedoraFeeds(t, bodhi, map[string]int{"moved-5.0-1.fc43": 1}))
+	db, _ := openOut(t, mustBuild(t, seed, fedoraFeeds(t, bodhi, map[string]int{
+		"dropped-1.9-1.fc43": 1, "dropped-2.0-1.fc43": -1, // the later build has none
+		"twice-3.0-1.fc43": 1, // and 4.0-1 is unknown to Koji
+		"moved-5.0-1.fc43": 2,
+	})))
+	for _, tc := range []struct{ name, installed, want string }{
+		// The earlier update's epoch 1 is not put on a build Koji records
+		// without one.
+		{"dropped", "1:1.9-1.fc43", "clean"},
+		// Bodhi's 2 is contradicted, so it is not put on 4.0-1.
+		{"twice", "2:3.5-1.fc43", "clean"},
+		// The seed learned 1.
+		{"moved", "2:4.9-1.fc43", "fixed"},
+	} {
+		if got := verdict(t, db, "rpm", "Fedora:43", tc.name, tc.installed); got != tc.want {
+			t.Errorf("%s %s: %s, want %s", tc.name, tc.installed, got, tc.want)
+		}
+	}
+}
+
+// One request Koji does not answer costs the builds it named and no others.
+func TestUpdate_AKojiRequestThatFailsCostsOnlyItsOwnBuilds(t *testing.T) {
+	bodhi := map[string]int{"zeta-2.0-1.fc43": 0}
+	for i := range 200 { // the first request in full
+		bodhi[fmt.Sprintf("a%03d-1.0-1.fc43", i)] = 0
+	}
+	var said strings.Builder
+	opts := fedoraOptions(t, bodhi, map[string]int{"a000-1.0-1.fc43": noAnswer, "zeta-2.0-1.fc43": 1})
+	opts.Progress = &said
+	db, _ := openOut(t, mustBuild(t, "", fedora.New(opts)))
+	if got := verdict(t, db, "rpm", "Fedora:43", "zeta", "1:1.9-1.fc43"); got != "fixed" {
+		t.Errorf("zeta 1:1.9-1: %s, want fixed", got)
+	}
+	if got := verdict(t, db, "rpm", "Fedora:43", "a000", "0.9-1.fc43"); got != "fixed" {
+		t.Errorf("a000 0.9-1: %s, want what Bodhi states kept", got)
+	}
+	if !strings.Contains(said.String(), "1 of 2 request(s)") {
+		t.Errorf("the build does not say how much was not answered:\n%s", said.String())
+	}
+}
+
+// The archive's build of the very version comes before what earlier groups
+// and the seed give, and where it holds that version under several epochs the
+// earlier groups say which of them are too low.
+func TestUpdate_TheArchivesBuildAndTheEarlierGroups(t *testing.T) {
+	groups := []group{
+		{"dup", "1:1.7-1", "1:1.8-1"}, {"dup", "1:1.9-1", "2.0-1"},
+		{"three", "1:1.7-1", "1:1.8-1"}, {"three", "1:1.9-1", "2.0-1"},
+		{"above", "3:1.7-1", "1:0.5-1"}, {"above", "3:1.9-1", "2.0-1"},
+		{"dropped", "1:1.7-1", "1:1.8-1"}, {"dropped", "0-1", "2.0-1"},
+		{"higher", "1:1.7-1", "1:1.8-1"}, {"higher", "0-1", "2.0-1"},
+		{"moved", "0-1", "2.0-1"},
+	}
+	current := map[string]string{"dup": "1:3.0-1", "three": "2:3.0-1", "above": "3:3.0-1", "dropped": "1:3.0-1", "higher": "2:3.0-1", "moved": "2:3.0-1"}
+	seed := mustBuild(t, "", arch.New(archOptions(t, groups, current, map[string][]string{"moved": {"1:2.0-1"}}, nil)))
+	db, _ := openOut(t, mustBuild(t, seed, arch.New(archOptions(t, groups, current, map[string][]string{
+		"dup":     {"2.0-1", "1:1.8-1", "1:1.9-1", "1:2.0-1", "1:3.0-1"},
+		"three":   {"2.0-1", "1:1.8-1", "1:2.0-1", "2:2.0-1"},
+		"above":   {"2.0-1", "1:2.0-1", "3:1.8-1"},
+		"dropped": {"1:1.8-1", "2.0-1"},
+		"higher":  {"1:1.8-1", "2:2.0-1"},
+		"moved":   {"2:2.0-1"},
+	}, nil))))
+	for _, tc := range []struct{ name, installed, want string }{
+		{"dup", "1:1.9-1", "fixed"},
+		{"dup", "1:2.0-1", "clean"},
+		{"three", "1:1.9-1", "fixed"},
+		{"three", "2:1.9-1", "undetermined"},
+		{"three", "2:2.0-1", "clean"},
+		// Neither recorded epoch is as high as the groups say.
+		{"above", "1:1.9-1", "undetermined"},
+		{"above", "3:1.9-1", "undetermined"},
+		// One build, recorded without an epoch: that is the build.
+		{"dropped", "1:1.9-1", "clean"},
+		{"higher", "2:1.9-1", "fixed"},
+		// The seed learned 1.
+		{"moved", "2:1.9-1", "fixed"},
+	} {
+		if got := verdict(t, db, "alpm", arch.Ecosystem, tc.name, tc.installed); got != tc.want {
+			t.Errorf("%s %s: %s, want %s", tc.name, tc.installed, got, tc.want)
+		}
+	}
+}
+
+// One package, or one repository, the archive does not answer for costs that
+// one and no others.
+func TestUpdate_AnArchivePageThatFailsCostsOnlyItself(t *testing.T) {
+	groups := []group{{"dup", "0-1", "2.0-1"}, {"gone", "0-1", "2.0-1"}, {"stays", "0-1", "2.0-1"}, {"zeta", "0-1", "2.0-1"}}
+	for _, tc := range []struct {
+		label, said string
+		core        string
+		dup         []string
+		gone        string
+	}{
+		{"empty directory", "1 of 3 request(s)", "", []string{}, "fixed"},
+		{"refused", "1 of 3 request(s)", "", nil, "fixed"},
+		// A package no repository that was read holds may be in this one, so
+		// it is not taken for one Arch removed.
+		{"repository refused", "1 of 3 request(s)", "down", []string{"1:2.0-1"}, "clean"},
+	} {
+		var said strings.Builder
+		opts := archOptions(t, groups, map[string]string{"dup": "1:3.0-1", "zeta": "1:3.0-1", "stays": "3.0-1", "core": tc.core},
+			map[string][]string{"dup": tc.dup, "gone": {"1:2.0-1"}, "zeta": {"1:2.0-1"}}, nil)
+		opts.Progress = &said
+		db, _ := openOut(t, mustBuild(t, "", arch.New(opts)))
+		for name, want := range map[string]string{"zeta": "fixed", "gone": tc.gone} {
+			if got := verdict(t, db, "alpm", arch.Ecosystem, name, "1:1.9-1"); got != want {
+				t.Errorf("%s: %s 1:1.9-1: %s, want %s", tc.label, name, got, want)
+			}
+		}
+		if got := verdict(t, db, "alpm", arch.Ecosystem, "dup", "1.9-1"); got != "fixed" {
+			t.Errorf("%s: dup 1.9-1: %s, want what the tracker states kept", tc.label, got)
+		}
+		if !strings.Contains(said.String(), tc.said) {
+			t.Errorf("%s: the build does not say how much was not answered:\n%s", tc.label, said.String())
 		}
 	}
 }

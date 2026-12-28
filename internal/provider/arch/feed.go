@@ -3,6 +3,7 @@ package arch
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -216,10 +217,11 @@ func (r row) fixedIn() (string, bool) {
 }
 
 // fixRanges is the ranges of one package's fix, at the epoch the evidence
-// gives it: the archive's build of that very version; then what an earlier
-// build of the database learned from one (prior: a build's epoch does not
-// change, and the archive drops old files); then the tracker's own earlier
-// groups (packageEpochs). None of these leaves the tracker's string as it was
+// gives it: the archive's build of that very version, or, where it holds
+// several under it, the ones no earlier group rules out, because an epoch
+// never goes down; then what an earlier build of the database learned from
+// one (prior: a build's epoch does not change, and the archive drops old
+// files); then the tracker's own earlier groups (packageEpochs). None of these leaves the tracker's string as it was
 // published, with one exception: when the archive knows the package only
 // with an epoch and the tracker states none, the two contradict each other,
 // and the fix is held between them (buildepoch.Ranges). Its epoch is no
@@ -233,6 +235,12 @@ func fixRanges(pkg, fixed string, inferred int, states bool, archived archivedBu
 	var e store.BuildEpoch
 	var change bool
 	switch {
+	case len(exact) > 1 && inferred > 0:
+		left := slices.DeleteFunc(slices.Clone(exact), func(epoch int) bool { return epoch < inferred })
+		if len(left) == 0 {
+			left = append(exact, inferred) // the groups contradict every one of them
+		}
+		e, change = store.BuildEpoch{Low: slices.Min(left), High: slices.Max(left)}, true
 	case len(exact) > 0:
 		e, change = buildepoch.Judge(stated, exact)
 	case seeded && (known.Low == known.High || inferred == 0):

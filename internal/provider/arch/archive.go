@@ -43,17 +43,26 @@ type archivedBuilds map[string][]string
 // whose current build has none never had one: 65 of the tracker's packages
 // are left on 2026-12-28, where asking for every one was over 600 requests.
 //
-// An error comes with what was answered before it.
+// A repository that cannot be read leaves the packages it holds looking
+// removed, so then only an epoch some other source gives is a reason to ask.
+// An error comes with what was answered.
 func readArchive(ctx context.Context, base string, rows []row, prior map[string]store.BuildEpoch) (archivedBuilds, error) {
 	current := map[string]int{}
-	for _, repo := range repositories {
+	reposErr := buildepoch.Each(ctx, repositories, func(repo string) error {
 		u := fmt.Sprintf("%s/repos/last/%s/os/x86_64/%s.db", base, repo, repo)
 		data, _, err := buildepoch.Request(ctx, u, nil, repoMaxBytes)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if err := readRepository(data, current); err != nil {
-			return nil, fmt.Errorf("%s: %w", u, err)
+			return fmt.Errorf("%s: %w", u, err)
+		}
+		return nil
+	})
+	if reposErr != nil {
+		reposErr = fmt.Errorf("repository databases: %w", reposErr)
+		if len(current) == 0 {
+			return nil, reposErr
 		}
 	}
 
@@ -67,7 +76,7 @@ func readArchive(ctx context.Context, base string, rows []row, prior map[string]
 		for _, p := range r.Packages {
 			epoch, held := current[p]
 			_, known := prior[buildepoch.Key(p, fixed)]
-			if p != "" && (stated > 0 || epoch > 0 || !held || known) {
+			if p != "" && (stated > 0 || epoch > 0 || (!held && reposErr == nil) || known) {
 				want[p] = true
 			}
 		}
@@ -79,22 +88,26 @@ func readArchive(ctx context.Context, base string, rows []row, prior map[string]
 	slices.Sort(names)
 
 	out := archivedBuilds{}
-	for _, p := range names {
+	err := buildepoch.Each(ctx, names, func(p string) error {
 		u := fmt.Sprintf("%s/packages/%s/%s/", base, url.PathEscape(p[:1]), url.PathEscape(p))
 		data, status, err := buildepoch.Request(ctx, u, nil, listingMaxBytes)
 		if status == http.StatusNotFound {
-			continue
+			return nil
 		}
 		if err != nil {
-			return out, err
+			return err
 		}
 		builds := readListing(string(data), p)
 		if len(builds) == 0 {
-			return out, fmt.Errorf("%s names no build of %s: the archive's listing may have changed shape", u, p)
+			return fmt.Errorf("%s names no build of %s: the archive's listing may have changed shape", u, p)
 		}
 		out[p] = builds
+		return nil
+	})
+	if err != nil {
+		err = fmt.Errorf("package listings: %w", err)
 	}
-	return out, nil
+	return out, errors.Join(reposErr, err)
 }
 
 // readRepository adds the epoch of every package a repository database holds.

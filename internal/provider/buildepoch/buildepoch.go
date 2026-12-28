@@ -43,8 +43,9 @@ func Evr(epoch int, vr string) string {
 // nothing to change: the record has no such build, or it agrees.
 //
 // A feed that states none is silent, so the record settles it. A feed that
-// states another epoch, or a record that holds the build under two, is a
-// contradiction neither side can settle, and the epochs named bound it.
+// states another epoch, or a record that holds the build under two of which
+// neither is the stated one, is a contradiction neither side can settle, and
+// the epochs named bound it.
 func Judge(stated int, recorded []int) (e store.BuildEpoch, ok bool) {
 	if len(recorded) == 0 {
 		return e, false
@@ -90,6 +91,39 @@ func Ranges(e store.BuildEpoch, vr string) []advisory.Range {
 // for either source when measured (2026-12-28); a source that is slower than
 // this is treated as one that did not answer.
 const Budget = 10 * time.Minute
+
+// giveUpAfter is how many requests in a row may fail before a source is
+// taken for one that is not answering.
+const giveUpAfter = 5
+
+// Each asks for every item in turn. One that fails is passed over, so that
+// one bad page does not cost the items after it; giveUpAfter in a row, or the
+// end of ctx, ends the asking. The error says how many were not answered for
+// and why the first was not.
+func Each[T any](ctx context.Context, items []T, ask func(T) error) error {
+	var first error
+	failed, inARow := 0, 0
+	for i, item := range items {
+		err := ask(item)
+		if err == nil {
+			inARow = 0
+			continue
+		}
+		if first == nil {
+			first = err
+		}
+		failed++
+		inARow++
+		if inARow == giveUpAfter || ctx.Err() != nil {
+			failed += len(items) - i - 1
+			break
+		}
+	}
+	if failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("%d of %d request(s) not answered, the first because: %w", failed, len(items), first)
+}
 
 const (
 	attempts       = 3

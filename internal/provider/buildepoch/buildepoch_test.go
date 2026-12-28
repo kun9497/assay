@@ -2,6 +2,7 @@ package buildepoch
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,5 +69,43 @@ func TestRequest_WhatIsTriedAgain(t *testing.T) {
 	cancel()
 	if _, _, err := Request(ctx, "http://127.0.0.1:1/", nil, 1); err == nil || !strings.Contains(err.Error(), "canceled") {
 		t.Errorf("a cancelled build: %v", err)
+	}
+}
+
+func TestEach_OneFailureIsPassedOverAndARunOfThemEndsIt(t *testing.T) {
+	first, later := errors.New("first"), errors.New("later")
+	for _, tc := range []struct {
+		name    string
+		answers string // one item each: '.' answered, 'x' not
+		asked   int
+		said    string
+	}{
+		{"all answered", "...", 3, ""},
+		{"one not", ".x.", 3, "1 of 3 request(s) not answered, the first because: first"},
+		{"the last not", "..x", 3, "1 of 3 "},
+		{"never five in a row", "xxxx.xxxx.", 10, "8 of 10 "},
+		{"five in a row", ".xxxxx....", 6, "9 of 10 "},
+	} {
+		asked, failed := 0, 0
+		err := Each(context.Background(), []byte(tc.answers), func(b byte) error {
+			asked++
+			if b == '.' {
+				return nil
+			}
+			if failed++; failed == 1 {
+				return first
+			}
+			return later
+		})
+		if asked != tc.asked || (tc.said == "") != (err == nil) || (err != nil && (!errors.Is(err, first) || !strings.Contains(err.Error(), tc.said))) {
+			t.Errorf("%s: %d asked, %v; want %d, %q", tc.name, asked, err, tc.asked, tc.said)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	asked := 0
+	err := Each(ctx, []int{1, 2, 3}, func(int) error { asked++; cancel(); return ctx.Err() })
+	if asked != 1 || err == nil || !strings.Contains(err.Error(), "3 of 3 ") {
+		t.Errorf("out of time: %d asked, %v; want one, and all three counted", asked, err)
 	}
 }
