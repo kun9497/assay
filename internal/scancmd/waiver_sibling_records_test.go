@@ -157,3 +157,58 @@ func runBundledRaw(t *testing.T, db string, opts Options) rawRun {
 	code := Run(context.Background(), db, bundledSBOM(t), opts, &out, &errOut)
 	return rawRun{code, out.String(), errOut.String()}
 }
+
+// Review of the integrated branch (2026-12-28). "Latest statement wins" was
+// decided once for the finding's own names and once for each sibling record,
+// and the two contests never saw each other: a vendor's later `affected` for
+// one advisory did not withdraw an older waiver of the report that covers
+// it, nor the other way round, where main had kept the finding in both. A
+// later statement that waives nothing, about the whole or about a part,
+// withdraws an older waiver of either.
+func TestRun_VEXALaterAffectedForAPartOrTheWholeWithdrawsTheOlderWaiver(t *testing.T) {
+	db := closureDB(t)
+	const t1, t2 = "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"
+	for name, tc := range map[string]struct {
+		statements []string
+		kept       bool
+		waived     []string
+	}{
+		"whole waived, then a part affected":        {[]string{vexStatus(sibGo, "not_affected", t1), vexStatus(sibA, "affected", t2)}, true, nil},
+		"the same, written in the other order":      {[]string{vexStatus(sibA, "affected", t2), vexStatus(sibGo, "not_affected", t1)}, true, nil},
+		"parts waived, then the whole affected":     {[]string{vexStatus(sibA, "not_affected", t1), vexStatus(sibB, "not_affected", t1), vexStatus(sibGo, "affected", t2)}, true, nil},
+		"the same, the whole first in the document": {[]string{vexStatus(sibGo, "affected", t2), vexStatus(sibA, "not_affected", t1), vexStatus(sibB, "not_affected", t1)}, true, nil},
+		"one part waived, the other affected later": {[]string{vexStatus(sibB, "not_affected", t1), vexStatus(sibA, "affected", t2)}, true, []string{sibB}},
+		// The newer statement is the waiver: it stands.
+		"a part affected, then the whole waived": {[]string{vexStatus(sibA, "affected", t1), vexStatus(sibGo, "not_affected", t2)}, false, nil},
+		"the whole affected, then parts waived":  {[]string{vexStatus(sibGo, "affected", t1), vexStatus(sibA, "not_affected", t2), vexStatus(sibB, "not_affected", t2)}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runSibling(t, db, Options{VEXFiles: []string{writeVEX(t, tc.statements...)}})
+			if tc.kept {
+				r.reported(t, "vex", tc.waived...)
+				return
+			}
+			r.suppressed(t, "vex")
+		})
+	}
+}
+
+// A third advisory of the same database, one that is a single CVE, is an
+// advisory of that database like the two beside it: waiving the two leaves
+// it, naming it waives it alone, and the three together are everything the
+// database says.
+func TestRun_AThirdAdvisoryOfTheDatabaseIsWaivedByItselfToo(t *testing.T) {
+	const sibC, sibC3 = "GHSA-cccc-cccc-cccc", "CVE-2031-3003"
+	db := siblingDB(t,
+		advisory.Advisory{ID: sibA, Database: "GHSA", Aliases: []string{sibC1, sibC2, sibB, sibGo}},
+		advisory.Advisory{ID: sibB, Database: "GHSA", Aliases: []string{sibC1, sibC2, sibA, sibGo}},
+		advisory.Advisory{ID: sibC, Database: "GHSA", Aliases: []string{sibC3, sibGo}},
+		advisory.Advisory{ID: sibGo, Database: "GO", Aliases: []string{sibC1, sibC2, sibC3, sibA, sibB, sibC}},
+	)
+	if r := runSibling(t, db, Options{}); r.code != 1 || len(r.doc.Findings) != 1 {
+		t.Fatalf("no waiver: exit=%d findings=%d, want one finding\n%s", r.code, len(r.doc.Findings), r.stderr)
+	}
+	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibA, sibB)}).reported(t, "ignore-file", sibA, sibB)
+	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibC)}).reported(t, "ignore-file", sibC)
+	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibA, sibB, sibC)}).suppressed(t, "ignore-file", sibA+": ", sibB+": ", sibC+": ")
+}
