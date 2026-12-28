@@ -2882,12 +2882,14 @@ Not deferred decisions — traps to handle when the relevant code is written.
 
 **While Photon's feed is not found, its keys are held at the last published night
 (D110 revised 2026-12-28).** `photon_cve_metadata/` left Broadcom's host on 2026-12-23. The
-nightly sets `PHOTON_HOLD_MISSING=1`, so a file still `404 Not Found` after three requests
-carries the seed's `Photon OS:3`, `:4` and `:5` keys forward, frozen, and the publish goes on.
+nightly sets `PHOTON_HOLD_MISSING=1`, so while all three files answer `404 Not Found` to every
+request the seed's `Photon OS:3`, `:4` and `:5` keys are carried forward, frozen, and the
+publish goes on. If only some of the files come back, the build fails again until a person
+decides.
 What Photon fixes or withdraws meanwhile is not in the database, and a Photon scan shows only
 the frozen date. Nothing reopens the failure issue while the hold lasts: the run page carries a
 warning annotation and `db status` lists the frozen keys. The hold is for "not found" alone and
-ends by itself the night the files answer. Revisit: if the files are not back, read Photon's
+ends by itself the night all the files answer. Revisit: if the files are not back, read Photon's
 advisories from another source (`photon_oval_definitions/` on the same host had not been
 written since 2026-10-30 when this was recorded), or retire the three keys so a Photon scan
 reads not evaluated instead of an ageing answer.

@@ -22,8 +22,8 @@ type Provider interface {
 }
 
 // ErrHoldFromSeed is what a Provider's Fetch wraps when its feed is not
-// there at all -- the server answered "not found" for a file the provider
-// knows by a fixed address -- AND the operator asked for the published data
+// there at all -- the server answered "not found" for every file the
+// provider knows by a fixed address -- AND the operator asked for the published data
 // to be held in that case (D110 revised 2026-12-28; Photon's
 // PHOTON_HOLD_MISSING is the one switch that makes a provider say it). The
 // build then carries that provider's keys from the seed, frozen, where any

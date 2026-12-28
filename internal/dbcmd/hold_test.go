@@ -189,8 +189,11 @@ func TestHold_RefusedWhereThereIsNothingSoundToHold(t *testing.T) {
 			if !strings.Contains(logs, tc.want) {
 				t.Errorf("stderr does not say %q:\n%s", tc.want, logs)
 			}
-			if strings.Contains(logs, "holding the seed's") {
+			if strings.Contains(logs, "holding the seed's") || strings.Contains(logs, "held from seed)") {
 				t.Errorf("stderr claims a hold on a refused build:\n%s", logs)
+			}
+			if !strings.Contains(logs, " (failed)\n") {
+				t.Errorf("the timing table does not mark the provider failed:\n%s", logs)
 			}
 			if _, err := os.Stat(dst); !os.IsNotExist(err) {
 				t.Errorf("a refused build left a database at %s (stat err=%v)", dst, err)

@@ -239,7 +239,8 @@ epoch (D71, D75 and D97 revised), opens an Oracle KVM-stack fix and a Photon mul
 their own build line (D144 and D96 revised), and gives the mainline Ubuntu key an entry for a
 CVE Canonical records only for Ubuntu Pro (D53 revised). Since 2026-12-28 a seeded
 `db build` under `PHOTON_HOLD_MISSING=1` (on in the nightly) carries Photon's keys from the
-seed, frozen, when a feed file is not found, where any other failure still aborts (D110
+seed, frozen, when every feed file is not found on every request, where anything else still
+aborts (D110
 revised; Broadcom removed the folder on 2026-12-23). What each of these leaves is under
 Known hazards in `docs/deferred-decisions.md`. Findings
 can be waived through a

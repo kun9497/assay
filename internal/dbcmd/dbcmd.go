@@ -691,11 +691,20 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 			os.Remove(tmp)
 			fmt.Fprintf(stderr, "error: provider %s: %v\n", h.name, h.err)
 			fmt.Fprintf(stderr, "error: provider %s is not held from the seed: seed %s holds no key of it\n", h.name, label)
+			// The row was written before the seed could be asked.
+			for i := range timings {
+				if timings[i].Kind == "provider" && timings[i].Name == h.name {
+					timings[i].Held, timings[i].Failed = false, true
+				}
+			}
 			reportTimings(stderr, timings, buildStarted)
 			return 2
 		}
 		fmt.Fprintf(stderr, "warning: %s: feed not found; holding the seed's %d key(s) frozen instead of failing the build (%s): %v\n",
 			h.name, len(seedProv.Ecosystems), strings.Join(seedProv.Ecosystems, ", "), h.err)
+		// Records stays 0, as it is for any key carry-forward restores: it
+		// is what the provider fetched this run, and `db status` lists the
+		// held keys as frozen beside it.
 		meta.Providers[h.name] = store.Provenance{Source: seedProv.Source, DataAsOf: seedProv.DataAsOf, HeldFromSeed: true}
 	}
 	if seedPath != "" && !ratingsOnly {

@@ -187,10 +187,11 @@ jobs:
           # D110 revised 2026-12-28. Broadcom removed photon_cve_metadata/ on
           # 2026-12-23 and five nightly publishes failed on it, every other
           # distribution's data standing still behind three Photon keys. With
-          # this on, a Photon file that is "not found" after three requests
-          # holds the published Photon keys, frozen, and the build goes on;
-          # any other Photon failure still fails it, and the feed is asked
-          # again every night. The step below turns a hold into a warning.
+          # this on, a night on which every Photon file is "not found" on
+          # all three requests holds the published Photon keys, frozen, and
+          # the build goes on; anything else still fails it, one file missing
+          # while another answers included, and the feed is asked again every
+          # night. The step below turns a hold into a warning.
           PHOTON_HOLD_MISSING: "1"
           # The runner has ~15.7 GiB. memwatch measured the build at 14.4 and
           # 14.9 GiB peak RSS (2026-11-27, 11-28), with 200 MiB left and 3 GiB

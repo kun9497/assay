@@ -5949,20 +5949,24 @@ reached nobody, and the published database was a day from D139's seven-day warni
 `PHOTON_ENABLE=0` is no way round it, by the same rule: a provider that did not run carries
 nothing and `db push` refuses the narrower candidate. A provider may now wrap
 `provider.ErrHoldFromSeed`, and Photon does when `PHOTON_HOLD_MISSING=1` (off by default, on in
-`db-publish.yml`) and a file is still `404 Not Found` after its three requests. `Update` then
+`db-publish.yml`) and every one of its files answered `404 Not Found` to every one of its three
+requests. `Update` then
 enters that provider into carry-forward as one that ran and declared nothing, which the
 whole-key rule already carries and freezes: the keys stay declared, `Frozen[key]` is the seed's
 date for them, the basis says the feed was not found and is marked uncertain, and the provider's
 `DataAsOf` is the seed's (D12). A scan discloses it as it does any frozen key (D111). It is held
 only where that is sound: with a seed that holds a key of that provider, and with nothing
-emitted before the failure. A 5xx, a 410, a cut body, a file that arrived and does not parse, a
-file naming another release than its address (D199) and every other provider's failure abort
-the build as before. The feed is asked again every night, and the first night it answers the
+emitted before the failure. Every file is still asked after one is found missing, so a 5xx, a
+410, a cut body, a file that arrived and does not parse and a file naming another release than
+its address (D199) abort the build as before, whichever file it is; so does one file missing
+while another answers, because a hold there would freeze a release whose feed is live with no
+night on which it would end; and so does every other provider's failure. The feed is asked again every night, and the first night it answers the
 keys are live and the freeze is gone. The nightly prints a warning annotation when a provider
 was held, because its failure issue closes on a successful publish. **What this gives up:**
 while held, a fix or a withdrawal Photon publishes is not in the database, and only the frozen
-date and that annotation say so; and one night's CDN 404 (2026-10-17, 2026-11-06) now
-publishes yesterday's Photon data where it failed the publish. Not built: a hold for any other
+date and that annotation say so; and a night on which the whole folder is briefly gone (it came
+back within a day in 2026-03 and on 2026-11-06) now publishes yesterday's Photon data where it
+failed the publish. `db status` shows 0 records for a held provider, the count it fetched. Not built: a hold for any other
 provider, and a judgement of "gone" the operator did not switch on.
 
 ---
