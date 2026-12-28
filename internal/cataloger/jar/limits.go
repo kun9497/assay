@@ -1,6 +1,11 @@
 package jar
 
-import "github.com/kun9497/assay/internal/source"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/kun9497/assay/internal/source"
+)
 
 // A pom.properties is read whole and parsed in memory, wherever it stands:
 // alone in an image, in an archive, or in an archive inside one. It was held
@@ -34,16 +39,51 @@ type Scan struct{ poms int64 }
 // NewScan is a scan that has read nothing yet.
 func NewScan() *Scan { return &Scan{poms: MaxPomScanBytes} }
 
-// PomLimit is the most the next pom.properties may hold: the limit on one,
-// or what is left of the scan's where that is less. A caller that knows a
-// file's size asks before it reads any of it.
-func (s *Scan) PomLimit() int64 {
-	return min(MaxPomBytes, source.MaxFileBytes, s.poms)
+// onePom is the most any one pom.properties may hold.
+func onePom() int64 { return min(MaxPomBytes, source.MaxFileBytes) }
+
+// pomLimit is the most the next pom.properties may hold: the limit on one,
+// or what is left of the scan's where that is less.
+func (s *Scan) pomLimit() int64 { return min(onePom(), s.poms) }
+
+// PomRefused says why a pom.properties of size bytes is not read, naming the
+// limit it is over, or "" when it may be. A caller that knows a file's size
+// asks before it reads any of it; pending is the size of those it asked for
+// and has not read yet. It gives the limit and not the size, which a file
+// refused part way through its read does not say either.
+func (s *Scan) PomRefused(size, pending int64) string {
+	switch {
+	case size > onePom():
+		return fmt.Sprintf("it holds more than %d bytes, the limit on one pom.properties", onePom())
+	case size > s.poms-pending:
+		return fmt.Sprintf("it would take the pom.properties this scan reads past %d bytes, the limit on all of them together", MaxPomScanBytes)
+	}
+	return ""
 }
 
-// PomsLeft is what is left of the scan's budget, for a caller that asks for
-// several files before it reads any.
-func (s *Scan) PomsLeft() int64 { return s.poms }
+// pomLimitError is a pom.properties refused for its size, as opposed to one
+// that is damaged: the report tells the two apart by it.
+type pomLimitError struct{ why string }
+
+func (e *pomLimitError) Error() string { return e.why }
+
+// limitDetail is what a pom.properties' failed read says of a limit, "" when
+// none was the reason.
+func limitDetail(err error) string {
+	var le *pomLimitError
+	if errors.As(err, &le) {
+		return le.why
+	}
+	return ""
+}
+
+// overLimit is the refusal of an entry that holds size bytes or more.
+func (p *parser) overLimit(name string, size int64, pom bool) error {
+	if pom {
+		return &pomLimitError{p.scan.PomRefused(size, 0)}
+	}
+	return fmt.Errorf("%s: decompressed size exceeds the %d byte cap", name, source.MaxFileBytes)
+}
 
 // charge takes a pom.properties about to be parsed from the scan's budget. One
 // that was refused costs it nothing, whether a header gave its size away or

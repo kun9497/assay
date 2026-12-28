@@ -324,9 +324,11 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		// does everywhere. The files come back all at once, so what is asked
 		// for is held to the budget here and not only when each is read.
 		var pomsAsked int64
+		pomRefused := map[string]string{}
 		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string, size int64) bool {
 			if jar.IsUnpackedPom(name) {
-				if size > javaScan.PomLimit() || size > javaScan.PomsLeft()-pomsAsked {
+				if why := javaScan.PomRefused(size, pomsAsked); why != "" {
+					pomRefused[name] = why
 					return true
 				}
 				pomsAsked += size
@@ -349,7 +351,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			if !ok {
 				if declined[name] {
 					if jar.IsUnpackedPom(name) {
-						jars[name] = jar.UnreadUnpacked(name)
+						jars[name] = jar.UnreadUnpacked(name, pomRefused[name])
 						unpackedPoms = true
 						layerOf[name] = want[name].DiffID
 					}
@@ -815,7 +817,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenUnidentified += res.Stats.SkippedNoVersion
 		for _, u := range res.Unidentified {
 			mavenUnidentifiedList = append(mavenUnidentifiedList, report.UnidentifiedArchive{
-				Path: p, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, LayerDigest: layerOf[p]})
+				Path: p, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail, LayerDigest: layerOf[p]})
 		}
 	}
 	sort.Strings(linkedJars)
@@ -1032,8 +1034,8 @@ func probeDigest(java *jar.Scan) source.Digest {
 func probeDigestOf(java *jar.Scan, name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 	if jar.IsUnpackedPom(name) {
 		return func(r io.Reader) ([]byte, bool) {
-			if h.Size > java.PomLimit() {
-				return keepJar(jar.UnreadUnpacked(name))
+			if why := java.PomRefused(h.Size, 0); why != "" {
+				return keepJar(jar.UnreadUnpacked(name, why))
 			}
 			return keepJar(java.ReadUnpacked(r, name))
 		}

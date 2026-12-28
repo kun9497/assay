@@ -43,7 +43,7 @@ func (s *Scan) ReadUnpacked(r io.Reader, path string) StreamResult {
 	p := s.newParser(path)
 	data, _, err := p.readBounded(r, path, path, true)
 	if err != nil {
-		return UnreadUnpacked(path)
+		return UnreadUnpacked(path, limitDetail(err))
 	}
 	p.stats.Components++
 	p.componentFrom(data, path, nil, nil)
@@ -52,11 +52,11 @@ func (s *Scan) ReadUnpacked(r io.Reader, path string) StreamResult {
 
 // UnreadUnpacked is what ReadUnpacked gives for a file it cannot read, for a
 // caller that knows so without reading it: an image's layer states a file's
-// size in front of it, and one past PomLimit need not be read to learn that
-// it is.
-func UnreadUnpacked(path string) StreamResult {
+// size in front of it, and one over a limit need not be read to learn that
+// it is. detail is what PomRefused said, "" for a file that is damaged.
+func UnreadUnpacked(path, detail string) StreamResult {
 	p := newParser(path)
 	p.stats.Components++
-	p.skip(nil, ReasonPomUnreadable)
+	p.skipPom(nil, detail)
 	return StreamResult{Stats: p.stats, Unidentified: p.unid}
 }

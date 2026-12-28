@@ -25,6 +25,9 @@ import (
 const (
 	pomLimit     = 1 << 20
 	pomScanLimit = 64 << 20
+
+	overOne = "it holds more than 1048576 bytes, the limit on one pom.properties"
+	overAll = "it would take the pom.properties this scan reads past 67108864 bytes, the limit on all of them together"
 )
 
 // pomOf is an identity padded to n bytes by a comment line, which changes
@@ -103,10 +106,15 @@ func TestRun_APomPropertiesPastItsLimitIsNotEvaluated(t *testing.T) {
 			t.Errorf("exit %d, summary %+v, unread %+v; want 2, %d components, %d not evaluated, none\n%s",
 				code, doc.Summary, doc.Unread, components, len(wantUnnamed), note)
 		}
-		// The renderers for people say that a limit can be why.
+		for _, u := range doc.UnidentifiedArchives {
+			if u.Reason == "pom-properties-unreadable" && u.Detail != overOne {
+				t.Errorf("%s: detail %q, want %q", u.Path, u.Detail, overOne)
+			}
+		}
+		// The renderers for people say which limit, and what it is.
 		for _, output := range []string{"", "sarif"} {
-			if out, _, _ := provRun(t, d193DB(t), target, Options{Output: output}); !strings.Contains(out, "over the limit") {
-				t.Errorf("output %q does not say a limit can be why:\n%s", output, out)
+			if out, _, _ := provRun(t, d193DB(t), target, Options{Output: output}); !strings.Contains(out, "its pom.properties was not read: "+overOne) {
+				t.Errorf("output %q does not say which limit is why:\n%s", output, out)
 			}
 		}
 	}
@@ -154,6 +162,29 @@ func TestRun_APomPropertiesPastItsLimitIsNotEvaluated(t *testing.T) {
 		check(t, "docker-archive:"+tarPath, 5, []string{"org.example/at@1 @ " + at, "org.example/under@1 @ " + at}, []string{
 			"srv/app.jar |  | no-pom-properties", "srv/app.jar | BOOT-INF/lib/inner.jar!" + overAt + " | pom-properties-unreadable"})
 	})
+}
+
+// One that is damaged, and not over a limit, says that and no limit.
+func TestRun_ADamagedPomPropertiesSaysNoLimit(t *testing.T) {
+	at, body := pomOf("bad", "1", 200)
+	data := sizedJar(t, map[string][]byte{at: body})
+	i := bytes.Index(data, []byte("artifactId=bad"))
+	data[i+len("artifactId=")] ^= 1 // no longer what the checksum was taken of
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "app.jar"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tarPath := filepath.Join(t.TempDir(), "image.tar")
+	writeLayeredProbeImage(t, tarPath, alpineLayer(), []probeLayerEntry{{name: "srv/app.jar", body: data}})
+	for _, target := range []string{"dir:" + dir, "jar:" + filepath.Join(dir, "app.jar"), "docker-archive:" + tarPath} {
+		_, doc, _, _ := scanPoms(t, target, Options{})
+		if us := doc.UnidentifiedArchives; len(us) != 1 || us[0].Reason != "pom-properties-unreadable" || us[0].Detail != "" {
+			t.Errorf("%s: %+v, want one unreadable, with no limit", target, us)
+		}
+		if out, _, _ := provRun(t, d193DB(t), target, Options{}); !strings.Contains(out, "its pom.properties could not be read: it is damaged") || strings.Contains(out, "limit on") {
+			t.Errorf("%s: the table does not say it is damaged:\n%s", target, out)
+		}
+	}
 }
 
 // The limit is applied before the read: a large one costs no memory, as a
@@ -212,6 +243,11 @@ func TestRun_PomPropertiesShareOneBudget(t *testing.T) {
 			for _, k := range doc.keys() {
 				if !strings.HasSuffix(k, "| pom-properties-unreadable") {
 					t.Errorf("unidentified %s, want pom-properties-unreadable", k)
+				}
+			}
+			for _, u := range doc.UnidentifiedArchives {
+				if u.Detail != overAll {
+					t.Errorf("%s: detail %q, want %q", u.Path, u.Detail, overAll)
 				}
 			}
 		})

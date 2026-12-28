@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"sort"
@@ -108,6 +109,9 @@ type Unidentified struct {
 	EntryPath []string
 	// Reason is one of the Reason constants.
 	Reason string
+	// Detail is the limit a ReasonPomUnreadable was over; "" when it was
+	// damaged, and with every other reason.
+	Detail string
 }
 
 // Why a unit has no Maven identity. A closed list: a renderer words each.
@@ -283,6 +287,13 @@ func (p *parser) skip(levels []string, reason string) {
 		u.EntryPath = append([]string(nil), levels...)
 	}
 	p.unid = append(p.unid, u)
+}
+
+// skipPom is skip for a pom.properties that was not read: detail is the
+// limit it was over, "" when it was damaged.
+func (p *parser) skipPom(levels []string, detail string) {
+	p.skip(levels, ReasonPomUnreadable)
+	p.unid[len(p.unid)-1].Detail = detail
 }
 
 // below is levels with name added as the next level down, in a slice of
@@ -469,7 +480,7 @@ func (p *parser) addComponent(f *zip.File, location string, levels []string) err
 		// Unreadable or larger than the cap: the identity cannot be trusted,
 		// so this is a skip rather than a guess — the same rule a missing key
 		// gets below.
-		p.skip(below(levels, f.Name), ReasonPomUnreadable)
+		p.skipPom(below(levels, f.Name), limitDetail(err))
 		return nil
 	}
 
@@ -542,7 +553,7 @@ func noIdentity(value string) bool {
 // small compressed entry can claim, or actually inflate to, an enormous
 // decompressed size (a "zip bomb").
 //
-// A pom.properties is held to PomLimit instead, on both checks below.
+// A pom.properties is held to pomLimit instead, on both checks below.
 //
 // The cap is the same variable the archive is checked against in Parse, not
 // a constant of equal value (D112's revision): it was 512 MiB here since D61
@@ -564,10 +575,10 @@ func noIdentity(value string) bool {
 // learn it is over. location is only for the error, which names the entry
 // relative to the archive so the path is said once.
 func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
-	limit := p.limit(isPomProperties(f.Name))
+	pom := isPomProperties(f.Name)
+	limit := p.limit(pom)
 	if f.UncompressedSize64 > uint64(limit) {
-		return nil, fmt.Errorf("%s: declared decompressed size %d exceeds the %d byte cap",
-			f.Name, f.UncompressedSize64, limit)
+		return nil, p.overLimit(f.Name, int64(min(f.UncompressedSize64, math.MaxInt64)), pom)
 	}
 
 	rc, err := f.Open()
@@ -599,7 +610,7 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 		return nil, &budgetError{source.ArchiveLimitError(p.path, entry)}
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", f.Name, limit)
+		return nil, p.overLimit(f.Name, int64(len(data)), pom)
 	}
 	return data, nil
 }
@@ -607,7 +618,7 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 // limit is the most one entry may inflate to.
 func (p *parser) limit(pom bool) int64 {
 	if pom {
-		return p.scan.PomLimit()
+		return p.scan.pomLimit()
 	}
 	return source.MaxFileBytes
 }

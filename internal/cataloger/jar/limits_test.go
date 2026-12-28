@@ -29,14 +29,14 @@ func TestScan_TheReadIsBounded(t *testing.T) {
 	if e.n > 2*MaxPomBytes {
 		t.Errorf("%d bytes taken, want the limit's %d and a buffer", e.n, MaxPomBytes)
 	}
-	if s.PomsLeft() != MaxPomScanBytes {
-		t.Errorf("charged %d for a file that was refused", MaxPomScanBytes-s.PomsLeft())
+	if s.poms != MaxPomScanBytes {
+		t.Errorf("charged %d for a file that was refused", MaxPomScanBytes-s.poms)
 	}
 	// Spent to nothing, and an empty file is still a file.
 	s = &Scan{poms: 10}
 	s.ReadUnpacked(io.LimitReader(&endless{}, 10), at)
-	if s.PomsLeft() != 0 || s.PomLimit() != 0 {
-		t.Errorf("left %d, limit %d; want 0, 0", s.PomsLeft(), s.PomLimit())
+	if s.poms != 0 || s.pomLimit() != 0 {
+		t.Errorf("left %d, limit %d; want 0, 0", s.poms, s.pomLimit())
 	}
 	if res := s.ReadUnpacked(strings.NewReader(""), at); len(res.Unidentified) != 1 || res.Unidentified[0].Reason != ReasonPomIncomplete {
 		t.Errorf("an empty file = %+v, want it incomplete", res)

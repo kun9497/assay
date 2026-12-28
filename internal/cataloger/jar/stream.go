@@ -310,7 +310,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		case k.pom:
 			p.stats.Components++
 			if readErr != nil {
-				p.skip(below(nil, name), ReasonPomUnreadable)
+				p.skipPom(below(nil, name), limitDetail(readErr))
 			} else {
 				p.componentFrom(data, path, nil, below(nil, name))
 			}
@@ -354,7 +354,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 			case usize > p.limit(k.pom):
 				// readEntry's first check: what the header states is
 				// enough to refuse it, and none of it is read.
-				readErr = fmt.Errorf("%s: declared decompressed size %d exceeds the %d byte cap", name, usize, p.limit(k.pom))
+				readErr = p.overLimit(name, usize, k.pom)
 			case method == methodStored:
 				data, _, readErr = p.readBounded(lr, name, path, k.pom)
 			case method == methodDeflate:
@@ -433,7 +433,7 @@ func (p *parser) readBounded(r io.Reader, name, location string, pom bool) ([]by
 		return nil, n, &budgetError{source.ArchiveLimitError(p.path, name)}
 	}
 	if n > limit {
-		return nil, n, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", name, limit)
+		return nil, n, p.overLimit(name, n, pom)
 	}
 	return data, n, nil
 }
