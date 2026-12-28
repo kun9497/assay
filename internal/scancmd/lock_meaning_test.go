@@ -225,7 +225,15 @@ func TestRun_ARequiredNpmDependencyWithNoEntryIsNotEvaluated(t *testing.T) {
 		{"dev missing", "package-lock.json", lock(`"devDependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"in both lists, counted once", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"devDependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"a member's missing, not reported", "package-lock.json", lock(`"workspaces":["w"]`, `,"w":{"version":"1.0.0","dependencies":{"lodash":"1"}}`), 0, "", 0, false, ""},
-		{"resolved for a member alone", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"workspaces":["w"]`, `,"w":{"version":"1.0.0"},"w/node_modules/lodash":{"version":"2.0.0"}`), 2, "", 1, false, missing},
+		// An entry for the name under any directory counts as its entry: npm
+		// keys the root's own packages by another path when the project was
+		// reached through a link (`npm --prefix <link>/app install`, npm
+		// 11.16.0), and asking for "node_modules/<name>" alone called such a
+		// lock, which `npm ci` installs from, incomplete (third review,
+		// 2026-12-28). A dependency resolved only for a member is therefore
+		// no longer reported.
+		{"resolved for a member alone", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"workspaces":["w"]`, `,"w":{"version":"1.0.0"},"w/node_modules/lodash":{"version":"1.0.0"}`), 1, "lodash@1.0.0", 0, false, ""},
+		{"keyed through a link to the project", "package-lock.json", `{"lockfileVersion":3,"packages":{"":{"dependencies":{"lodash":"1"},"devDependencies":{"minimist":"1"}},"../../real/app/node_modules/lodash":{"version":"1.0.0"},"../../real/app/node_modules/minimist":{"version":"1.2.8"}}}`, 1, "lodash@1.0.0", 0, false, ""},
 		{"a member's nested", "package-lock.json", lock(`"workspaces":["w"]`, `,"w":{"version":"1.0.0","dependencies":{"lodash":"1","minimist":"1"}},"w/node_modules/lodash":{"version":"1.0.0"}`), 1, "lodash@1.0.0", 0, false, ""},
 		{"the root's bundled", "package-lock.json", lock(`"bundleDependencies":["lodash"],"dependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"optional", "package-lock.json", lock(`"optionalDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
