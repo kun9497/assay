@@ -120,7 +120,11 @@ func TestRun_SPDXTheEdgesEpochHoldsBesideTheQualifier(t *testing.T) {
 		{"2, above a fix at 1", "1:2.4.57-9.el9", src + "&epoch=2", nil, false, false},
 		{"it outranks the siblings' vote", "2.4.57-9.el9", src + "&epoch=0", []string{tools}, true, false},
 		{"the main package agrees", "2.4.57-9.el9", src + "&epoch=0", []string{httpd}, true, false},
-		{"the main package differs", "2.4.57-9.el9", src + "&epoch=2", []string{httpd}, false, true},
+		{"the main package differs", "2.4.57-9.el9", src + "&epoch=2", []string{httpd + "&epoch=1"}, false, true},
+		// A main package that writes no epoch states none (policy A): read
+		// as epoch 0 it "contradicted" the edge, and the subpackage was not
+		// evaluated where it had been (review of the repair, 2026-12-28).
+		{"the main package omits its epoch", "1:2.4.57-9.el9", src + "&epoch=1", []string{httpd}, true, false},
 		{"an unjudged main package differs", "2.4.57-9.el9", src + "&epoch=2", []string{httpd + "&arch=aarch64"}, false, true},
 	} {
 		v := scan(tc.fixed, ssl+up, tc.source, tc.others...)
