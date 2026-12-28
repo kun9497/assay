@@ -82,23 +82,29 @@ func recordSecDBRowsLost(w *store.Bolt, supplement []advisory.Advisory, owner ma
 		}
 		p.SecDBRowsLost[key] = l
 		running[owner[key]] = p
-		fmt.Fprintf(stderr, "%s: %d of the %d fixes secdb gave the seed are in no record of this build (%d package(s), %s first); `db push` refuses more than a fifth (D190)\n",
+		fmt.Fprintf(stderr, "%s: %d of the %d fixes secdb gave the seed are in no record of this build (%d package(s), %s first); `db push` refuses more than 5%% over two packages or more (D190)\n",
 			key, l.Gone, l.Held, l.Packages, l.First)
 	}
 	return nil
 }
 
 // secdbRowsRegression refuses a candidate that lost, under one release, more
-// than a fifth of the rows its seed's secdb supplement held, over at least
-// secdbRowsLostPackages packages. By package as well as by row because secdb
-// trims one large package's history on its own (dotnet11-runtime, 11
-// versions to 1), and a handful of withdrawn packages is not a file that
-// went. Refused here and not by the build, for secdbFileRegression's reason:
-// --force is the way past a change that is real.
+// of the rows its seed's secdb supplement held than store.CountFell allows
+// (5%), over two packages or more. It asked for a fifth and five packages
+// first, and the main.json files of 2026-12-28 without each package's newest
+// version passed it for every release, v3.21 with 16 of 41 rows gone over
+// three packages: a supplement is a few packages with many rows each.
+//
+// One package alone never refuses, whatever its share, because secdb trims
+// one package's history on its own (dotnet11-runtime, 11 versions to 1). So
+// what is not refused is a loss under one package, or within the 5%: those
+// are the build's line on stderr. Refused here and not by the build, for
+// secdbFileRegression's reason: --force is the way past a change that is
+// real.
 func secdbRowsRegression(incoming dbartifact.Meta) string {
 	var lost []string
 	for _, key := range sortedKeys(incoming.SecDBRowsLost) {
-		if l := incoming.SecDBRowsLost[key]; l.Packages >= secdbRowsLostPackages && l.Gone*5 > l.Held {
+		if l := incoming.SecDBRowsLost[key]; l.Packages > 1 && store.CountFell(l.Held, l.Held-l.Gone) {
 			lost = append(lost, fmt.Sprintf("%s %d of %d (%d package(s), %s first)", key, l.Gone, l.Held, l.Packages, l.First))
 		}
 	}
@@ -108,5 +114,3 @@ func secdbRowsRegression(incoming dbartifact.Meta) string {
 	return fmt.Sprintf("fixes Alpine's secdb gave the seed are in no record of this build, and OSV did not take them over: %s "+
 		"(a secdb file that lost its newest entries, or an old copy of one)", strings.Join(lost, ", "))
 }
-
-const secdbRowsLostPackages = 5
