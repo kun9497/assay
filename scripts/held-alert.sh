@@ -20,7 +20,9 @@
 # data, 30 days support is judged again. Nothing here switches a source or
 # retires a key: each stage asks a person. The stage last announced is kept
 # in the issue's text, so a night that changes nothing notifies nobody and a
-# night that was missed is caught up.
+# night that was missed is caught up. The stages are the issue's, not each
+# key's: a key younger than the oldest is listed with its age and gets no
+# comment for a stage the issue has passed or it passed itself while younger.
 #
 # Needs GH_TOKEN with issues:write and GH_REPO, as ops-alert.sh does.
 set -eu
@@ -119,7 +121,8 @@ if [ -n "$steps" ]; then
 	gh issue edit "$open" --add-assignee "$owner" >/dev/null || echo "held-alert: could not assign ${owner}" >&2
 	echo "held-alert: #${open} reached ${stage} days"
 fi
-# The text carries the stage of what is held now. When the oldest key returns
-# and younger ones stay, it goes down, and their own stages are announced.
+# The text carries the stage of the oldest key held now. When that key returns
+# and younger ones stay, it goes down without a comment, and the next stage
+# the oldest of them reaches is announced.
 gh issue edit "$open" --body "$body" >/dev/null
 echo "held-alert: #${open} is up to date (${days} days)"

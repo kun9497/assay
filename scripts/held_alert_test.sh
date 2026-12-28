@@ -122,6 +122,18 @@ says late-fourteen '**14 days.**'
 says late-created-at-0 'held-stage: 0'
 says late-recorded 'held-stage: 14'
 
+# The stages are the issue's, by its oldest key. That key returning takes the
+# text's stage down with no comment for one the younger key had passed, and
+# the younger key's next stage is announced.
+check oldest-returned "7 30" "held
+$(row 9 2026-12-18 'Other:1')" 0 "$list
+issue edit 7"
+says oldest-returned-lowers-the-stage 'held-stage: 7'
+says oldest-returned-lists-the-younger '- `Other:1`: data of 2026-12-18, 9 day(s) old'
+check younger-reaches-its-next "7 7" "held
+$(row 14 2026-12-18 'Other:1')" 0 "$reached"
+says younger-next-is-announced '**14 days.**'
+
 # A stage whose comment failed is not recorded as announced.
 FAILS="issue comment" run comment-fails "7 7" "held
 $(row 14 2026-12-18 'Photon OS:4')"
