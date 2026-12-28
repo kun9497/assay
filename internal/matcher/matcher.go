@@ -168,6 +168,18 @@ type Finding struct {
 	// Never written after Match returns.
 	aliases []string
 	aliasOf map[string]string
+	// members is, while records join, the database and id of each joined
+	// record that names more than one CVE as what it is (bundlesCVEs):
+	// database, id, database, id. siblings is the ids among them whose
+	// database gave the finding two or more such records, sorted, set once
+	// the finding is whole (C1, 2026-12-28). OSV exports aliases as a
+	// closure, so two GitHub advisories one Go report covers name each other
+	// and both CVEs and join into one finding; each is still its own
+	// advisory, and a waiver naming one says nothing of the other. Read by
+	// BundledCVE, WaivableParts and FullyWaived. Empty for every finding in
+	// which no database speaks twice.
+	members  []string
+	siblings []string
 	// noticed is, while records join, the notices each joined record lists
 	// in `related` (relatedNoticesOf), and selfNoticed the notices a joined
 	// record is or names as its own. relatedNotices is the first less the
@@ -1799,6 +1811,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 								Identifiers:        lookupIDs(a),
 								bundle:             bundleOf(a),
 								aliases:            noteAliases(nil, a),
+								members:            noteMember(nil, a),
 								noticed:            relatedNoticesOf(nil, a),
 								selfNoticed:        ownNoticesOf(nil, a),
 								pkg:                pkgIndex,
@@ -1809,6 +1822,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 							f.Identifiers = append(f.Identifiers, lookupIDs(a)...)
 							f.bundle = append(f.bundle[:len(f.bundle):len(f.bundle)], bundleOf(a)...)
 							f.aliases = noteAliases(f.aliases, a)
+							f.members = noteMember(f.members, a)
 							f.noticed = relatedNoticesOf(f.noticed, a)
 							f.selfNoticed = ownNoticesOf(f.selfNoticed, a)
 							if beats(r, winnerOf(*f)) {
@@ -1920,7 +1934,8 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 		if len(res.Findings[i].Bundled) > 0 {
 			res.Findings[i].aliasOf = aliasMap(res.Findings[i].aliases)
 		}
-		res.Findings[i].bundle, res.Findings[i].aliases = nil, nil
+		res.Findings[i].siblings = siblingsOf(res.Findings[i].members)
+		res.Findings[i].bundle, res.Findings[i].aliases, res.Findings[i].members = nil, nil, nil
 		res.Findings[i].relatedNotices = onlyRelated(res.Findings[i].noticed, res.Findings[i].selfNoticed)
 		res.Findings[i].noticed, res.Findings[i].selfNoticed = nil, nil
 		if err := m.annotate(&res.Findings[i], sevMemo); err != nil {
@@ -2148,6 +2163,7 @@ func absorb(findings []Finding, group map[string]int, dst, src int) {
 	d.Identifiers = append(d.Identifiers, s.Identifiers...)
 	d.bundle = append(d.bundle[:len(d.bundle):len(d.bundle)], s.bundle...)
 	d.aliases = append(d.aliases[:len(d.aliases):len(d.aliases)], s.aliases...)
+	d.members = append(d.members[:len(d.members):len(d.members)], s.members...)
 	d.noticed = append(d.noticed[:len(d.noticed):len(d.noticed)], s.noticed...)
 	d.selfNoticed = append(d.selfNoticed[:len(d.selfNoticed):len(d.selfNoticed)], s.selfNoticed...)
 	if beats(winnerOf(*s), winnerOf(*d)) {
@@ -2274,10 +2290,29 @@ func (f Finding) BundledCVE(id string) (string, bool) {
 			return c, true
 		}
 	}
+	// One of two records a database gave the finding is a part of it, not a
+	// name of the whole (siblings).
+	for _, s := range f.siblings {
+		if strings.EqualFold(s, id) {
+			return s, true
+		}
+	}
 	if c := f.aliasOf[strings.ToUpper(id)]; c != "" && slices.Contains(f.Bundled, c) {
 		return c, true
 	}
 	return "", false
+}
+
+// WaivableParts is what a waiver may exonerate on the finding one at a time
+// while the finding stays reported: the CVEs it bundles (D171) and, where a
+// database gave it two or more records, each of those records by its id
+// (C1). A finding is suppressed once every bundled CVE, or every one of
+// those records, has been waived (FullyWaived).
+func (f Finding) WaivableParts() []string {
+	if len(f.siblings) == 0 {
+		return f.Bundled
+	}
+	return append(f.Bundled[:len(f.Bundled):len(f.Bundled)], f.siblings...)
 }
 
 // IsWaived reports whether the bundled CVE cve has been waived.
@@ -2299,6 +2334,12 @@ func (f Finding) IsWaived(cve string) bool {
 func (f Finding) FullyWaived() bool {
 	if len(f.Bundled) == 0 {
 		return false
+	}
+	// Every advisory a database gave the finding waived by its own id is
+	// everything that database says of it (siblings), whatever CVE spelling
+	// is left unnamed.
+	if len(f.siblings) > 0 && !slices.ContainsFunc(f.siblings, func(s string) bool { return !f.IsWaived(s) }) {
+		return true
 	}
 	for _, id := range f.Identifiers {
 		if _, bundled := f.BundledCVE(id); !bundled && strings.HasPrefix(strings.ToUpper(id), "CVE-") {
