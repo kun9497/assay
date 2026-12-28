@@ -2,6 +2,7 @@ package vex
 
 import (
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -13,8 +14,9 @@ const (
 	// roleSuperseded: a newer revision of the same document was given, so
 	// this one's statements are not read.
 	roleSuperseded
-	// roleConflicting: another document claims the same @id, author and
-	// revision with different content. Its statements still take part in
+	// roleConflicting: another document of the same @id and author has
+	// different content, and which of the two is the newer revision cannot be
+	// told. Its statements still take part in
 	// "latest statement wins", but none of them suppresses: which of the two
 	// a producer meant cannot be told, and the order the files were given
 	// in must not decide it.
@@ -31,10 +33,14 @@ const (
 //
 // A document without both an @id and an author is no revision of anything
 // and is applied as before; so is every document of a group whose members
-// all have one revision. Revisions are ordered by version when both carry
-// one, else by last_updated (the issue timestamp when absent). Two
-// documents of one group equal on both and identical in content are one
-// document given twice; different in content, they conflict.
+// all have one revision. Two revisions are ordered by version when both
+// carry one, else by when each was made (compareRevision). That does not
+// order three: version 2 is newer than version 1 by number, version 1 than
+// an unnumbered revision by date, and the unnumbered one than version 2 by
+// date. So the group is judged whole (newestRevisions): what is left is the
+// revisions no other is known to replace, in whatever order they were given.
+// One of them is applied; several with one content are one document given
+// more than once; several that differ conflict.
 func revisionRoles(docs []*Document, warn func(string)) []docRole {
 	roles := make([]docRole, len(docs))
 	groups := map[string][]int{}
@@ -54,15 +60,7 @@ func revisionRoles(docs []*Document, warn func(string)) []docRole {
 		if len(members) < 2 {
 			continue
 		}
-		top := []int{members[0]}
-		for _, i := range members[1:] {
-			switch c := compareRevision(docs[i], docs[top[0]]); {
-			case c > 0:
-				top = []int{i}
-			case c == 0:
-				top = append(top, i)
-			}
-		}
+		top := newestRevisions(docs, members)
 		newest := map[int]bool{}
 		for _, i := range top {
 			newest[i] = true
@@ -82,15 +80,52 @@ func revisionRoles(docs []*Document, warn func(string)) []docRole {
 					d.Path, docs[top[0]].Path, d.ID, revisionLabel(docs[top[0]])))
 			case conflict:
 				roles[i] = roleConflicting
-				warn(fmt.Sprintf("vex document %s and another document claim the same @id %s, author and revision (%s) with different content; none of their statements suppresses a finding",
-					d.Path, d.ID, revisionLabel(d)))
+				warn(fmt.Sprintf("vex document %s (%s) and another document of the same @id %s and author differ in content, and which revision is the newest cannot be told from their versions and dates; none of their statements suppresses a finding",
+					d.Path, revisionLabel(d), d.ID))
 			}
 		}
 	}
 	return roles
 }
 
-// compareRevision orders two revisions of one document.
+// newestRevisions is the members of one group that no member outside them is
+// as new as, sorted by path so that what is said of them does not follow the
+// order the files were given in.
+//
+// It is the smallest such set: "at least as new as" holds one way or the
+// other between any two revisions, so whichever is at least as new as the
+// most others is in it, and with it everything that reaches it by steps of
+// "at least as new as" -- a ring is taken whole or not at all.
+func newestRevisions(docs []*Document, members []int) []int {
+	start, most := members[0], -1
+	for _, i := range members {
+		n := 0
+		for _, j := range members {
+			if compareRevision(docs[i], docs[j]) >= 0 {
+				n++
+			}
+		}
+		if n > most {
+			start, most = i, n
+		}
+	}
+	in := map[int]bool{start: true}
+	top := []int{start}
+	for k := 0; k < len(top); k++ {
+		for _, i := range members {
+			if !in[i] && compareRevision(docs[i], docs[top[k]]) >= 0 {
+				in[i] = true
+				top = append(top, i)
+			}
+		}
+	}
+	sort.Slice(top, func(a, b int) bool { return docs[top[a]].Path < docs[top[b]].Path })
+	return top
+}
+
+// compareRevision orders two revisions of one document: by version when both
+// carry one and they differ, else by date. 0 is "neither is known to be the
+// newer", which is also the answer where either date is missing.
 func compareRevision(a, b *Document) int {
 	if a.HasVersion && b.HasVersion && a.Version != b.Version {
 		if a.Version > b.Version {
@@ -99,22 +134,19 @@ func compareRevision(a, b *Document) int {
 		return -1
 	}
 	ta, tb := updatedAt(a), updatedAt(b)
-	switch {
-	case ta.After(tb):
-		return 1
-	case ta.Before(tb):
-		return -1
+	if ta.IsZero() || tb.IsZero() {
+		return 0
 	}
-	return 0
+	return ta.Compare(tb)
 }
 
 // updatedAt is when a revision was made: last_updated, else the issue
-// timestamp, else zero.
+// timestamp, else zero -- which a last_updated that is no date is too.
 func updatedAt(d *Document) time.Time {
-	if d.HasLastUpdated {
+	switch {
+	case d.HasLastUpdated:
 		return d.LastUpdated
-	}
-	if d.HasTimestamp {
+	case d.HasTimestamp && !d.UnreadUpdate:
 		return d.Timestamp
 	}
 	return time.Time{}

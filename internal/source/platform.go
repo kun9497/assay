@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+
+	"github.com/kun9497/assay/internal/filedigest"
 )
 
 // D119. One normalisation, one selector, for every image path: a registry
@@ -68,6 +70,19 @@ type PlatformChoice struct {
 	// asked for. A VEX statement naming any of them names this image
 	// (QA 2026-10-30). A sibling index is not on the path and is not here.
 	OuterIndexDigests []string
+	// ContentHashes is, for each digest above, the hashes of the bytes it
+	// names under every algorithm filedigest.Content computes, keyed by the
+	// digest. A VEX product may state more hashes of an image than its
+	// SHA-256, and each is held to the manifest or the index (2026-12-28).
+	ContentHashes map[string]map[string]string
+}
+
+// keepHashes records the hashes of raw, the bytes digest names.
+func (c *PlatformChoice) keepHashes(digest string, raw []byte) {
+	if c.ContentHashes == nil {
+		c.ContentHashes = map[string]map[string]string{}
+	}
+	c.ContentHashes[digest] = filedigest.OfContent(raw)
 }
 
 // HostPlatform is the platform a scan asks for when --platform is not given:

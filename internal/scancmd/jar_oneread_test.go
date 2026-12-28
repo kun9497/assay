@@ -20,7 +20,7 @@ func TestRun_D196_AJarTargetsHashIsTheParsedReadsOwn(t *testing.T) {
 	db := provDB(t, dir)
 	jarPath := writeJarFixture(t, "app.jar", "org.example", "app", "1.0.0")
 	prev := readJarTarget
-	readJarTarget = func(p string) (jar.Archive, error) {
+	readJarTarget = func(p string, _ ...string) (jar.Archive, error) {
 		a, err := prev(p)
 		a.SHA256 = strings.Repeat("ab", 32)
 		return a, err
@@ -50,13 +50,13 @@ func TestRun_D196_AJarTargetThatChangedOrDisagreesIsExit2(t *testing.T) {
 	sum := sha256.Sum256(data)
 	for _, tc := range []struct {
 		name     string
-		read     func(string) (jar.Archive, error)
+		read     func(string, ...string) (jar.Archive, error)
 		stderr   string
 		wantHash any
 	}{
-		{"changed", func(p string) (jar.Archive, error) { return jar.Archive{}, &jar.ChangedError{Path: p} },
+		{"changed", func(p string, _ ...string) (jar.Archive, error) { return jar.Archive{}, &jar.ChangedError{Path: p} },
 			"changed while it was being read", nil},
-		{"list is not the count", func(string) (jar.Archive, error) {
+		{"list is not the count", func(string, ...string) (jar.Archive, error) {
 			return jar.Archive{Stats: cyclonedx.Stats{Components: 1, SkippedNoVersion: 1}, SHA256: "aa"}, nil
 		}, jarPath + ": 1 unit(s) counted as unidentified", hex.EncodeToString(sum[:])},
 	} {

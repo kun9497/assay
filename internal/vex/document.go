@@ -18,6 +18,7 @@
 package vex
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -60,7 +61,11 @@ type Document struct {
 	HasVersion     bool
 	LastUpdated    time.Time
 	HasLastUpdated bool
-	Statements     []Statement
+	// UnreadUpdate is true when last_updated states something that is no
+	// date: when this revision was made is then not known, and the issue
+	// timestamp does not stand in for it.
+	UnreadUpdate bool
+	Statements   []Statement
 }
 
 // Statement is one normalized OpenVEX statement. Order is the statement's
@@ -110,7 +115,8 @@ type Product struct {
 	// Hashes are the product's own "hashes" (OpenVEX component field),
 	// algorithm normalised as normHashes spells it. A product carrying any
 	// names one build: it matches a package only when the scan computed the
-	// same hash for that package's bytes (QA 2026-12-03 L3).
+	// same hashes for that package's bytes (QA 2026-12-03 L3). An entry the
+	// document damaged is kept as one (hashProblems).
 	Hashes map[string]string
 }
 
@@ -140,13 +146,13 @@ type rawStatementV2 struct {
 		Identifiers struct {
 			PURL string `json:"purl"`
 		} `json:"identifiers"`
-		Hashes        map[string]string `json:"hashes"`
+		Hashes        rawHashes `json:"hashes"`
 		Subcomponents []struct {
 			ID          string `json:"@id"`
 			Identifiers struct {
 				PURL string `json:"purl"`
 			} `json:"identifiers"`
-			Hashes map[string]string `json:"hashes"`
+			Hashes rawHashes `json:"hashes"`
 		} `json:"subcomponents"`
 	} `json:"products"`
 	Status          string `json:"status"`
@@ -195,6 +201,8 @@ func Load(path string) (*Document, error) {
 	}
 	if ts, ok := parseTimestamp(raw.LastUpdated); ok {
 		doc.LastUpdated, doc.HasLastUpdated = ts, true
+	} else if raw.LastUpdated != "" {
+		doc.UnreadUpdate = true
 	}
 	doc.Version, doc.HasVersion = parseVersion(raw.Version)
 
@@ -305,9 +313,12 @@ func parseTimestamp(s string) (time.Time, bool) {
 }
 
 // parseVersion reads a document's "version", an integer in v0.2.0 and a
-// string holding one in v0.0.1. ok is false for anything else.
+// string holding one in v0.0.1. ok is false for anything else, null
+// included: null decodes into an int without an error and leaves it 0, and
+// read as version 0 a later revision that retracts a waiver lost to the
+// version 1 it replaces.
 func parseVersion(raw json.RawMessage) (int, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return 0, false
 	}
 	var n int
@@ -322,36 +333,3 @@ func parseVersion(raw json.RawMessage) (int, bool) {
 	}
 	return 0, false
 }
-
-// normHashes spells a hashes map the way pkgmeta.Package.Digests does:
-// algorithm lowercased with its dashes and underscores removed ("sha-256"
-// is "sha256"), value lowercased and trimmed. Entries with an empty value
-// are dropped; nil when none is left.
-//
-// Two spellings of one algorithm with different values ("sha-256" and
-// "sha256") become contradictoryHash, which equals no digest. One of the two
-// used to win by the order the map happened to be walked in, and one
-// document gave two verdicts over repeated scans (the branch's verification,
-// 2026-12-25).
-func normHashes(in map[string]string) map[string]string {
-	var out map[string]string
-	for k, v := range in {
-		algo := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(k)))
-		v = strings.ToLower(strings.TrimSpace(v))
-		if algo == "" || v == "" {
-			continue
-		}
-		if out == nil {
-			out = map[string]string{}
-		}
-		if prev, seen := out[algo]; seen && prev != v {
-			v = contradictoryHash
-		}
-		out[algo] = v
-	}
-	return out
-}
-
-// contradictoryHash stands for an algorithm a product gave two values for.
-// No digest is spelled so.
-const contradictoryHash = "(two values)"

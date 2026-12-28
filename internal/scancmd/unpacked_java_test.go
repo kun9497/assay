@@ -354,7 +354,7 @@ func TestProbes_AnUnpackedApplicationCarriesNoHash(t *testing.T) {
 		t.Errorf("packages %+v, err %v; want one with no digest", pkgs, err)
 	}
 	// A file the reader is offered by name alone, as the pass offers it.
-	if f := probeDigest("a/"+name, &tar.Header{Typeflag: tar.TypeReg}); f == nil {
+	if f := probeDigest(nil)("a/"+name, &tar.Header{Typeflag: tar.TypeReg}); f == nil {
 		t.Error("the pass would hold the file whole")
 	}
 }

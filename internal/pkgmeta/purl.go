@@ -24,6 +24,11 @@ type PURL struct {
 	// vulnerable in the other, both counted as evaluated. The same value
 	// repeated states one thing and is not listed.
 	Conflicting []string
+	// EmptyVersion is true for a purl whose name ends in "@" with nothing
+	// after it. Version is "" for it as for a purl that states no version,
+	// and to a reader for whom the second means every version the two are not
+	// one: a version was meant and is missing (crosscheck of 2026-12-28).
+	EmptyVersion bool
 }
 
 // ConflictReason is why a package whose purl p repeats a qualifier with
@@ -157,7 +162,7 @@ func parsePURL(s string, strict bool) (PURL, error) {
 		if err != nil {
 			return PURL{}, fmt.Errorf("parse purl %q version: %w", s, err)
 		}
-		p.Version = v
+		p.Version, p.EmptyVersion = v, v == ""
 		path = path[:i]
 	}
 

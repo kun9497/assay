@@ -47,7 +47,7 @@ func (c *collector) contains(sub string) bool {
 // whose manifest digest is the one row 21's image product names, so that
 // statement stays in scope under D121 and rows 21-23 keep testing what they
 // were written for — subcomponent matching — rather than image scope.
-var adversarialTarget = Target{Image: true, Digests: []string{"sha256:deadbeef"}}
+var adversarialTarget = Target{Image: true, Digests: []string{"sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}
 
 // applyOne runs Apply against a single finding and reports whether it was
 // suppressed, its reason if so, and every warning collected — the shape
@@ -374,7 +374,7 @@ func TestApply_AdversarialTable(t *testing.T) {
 		Vulnerability: Vulnerability{Name: "CVE-2031-0021"},
 		Status:        "fixed",
 		Products: []Product{{
-			PURLAttr:      "pkg:oci/row21image@sha256:deadbeef",
+			PURLAttr:      "pkg:oci/row21image@sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
 			Subcomponents: []Product{{PURLAttr: "pkg:deb/debian/row21libssl3@3.0.11"}},
 		}},
 	}}}

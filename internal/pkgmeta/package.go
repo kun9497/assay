@@ -25,7 +25,8 @@ type Package struct {
 	Type      string // purl type: golang | npm | pypi | apk | deb
 	Ecosystem string // OSV ecosystem key, resolved at catalog time
 	// Digests are hashes of the package's own bytes, as this scan computed
-	// them: algorithm (lowercase, no dash: "sha256") to lowercase hex. Set
+	// them (filedigest.Content): algorithm (lowercase, no dash: "sha256") to
+	// lowercase hex. Shared between packages, never written to. Set
 	// only where the scan read the artifact itself -- a jar's packages read
 	// from the jar file -- so a VEX product scoped to one build's hash
 	// applies to that build alone (QA 2026-12-03 L3). Never an SBOM's or a

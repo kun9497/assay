@@ -1,8 +1,8 @@
 package vex
 
 import (
+	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -95,7 +95,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 	// findings or bundled CVEs that package carries.
 	warnedMiss := map[string]bool{}
 	missed := func(ls liveStatement, pkgPURL string, m scopeMiss) {
-		key := fmt.Sprintf("%d %s %s", ls.index, pkgPURL, m.product)
+		key := fmt.Sprintf("%d %s %s %s", ls.index, pkgPURL, m.product, m.why)
 		if warnedMiss[key] {
 			return
 		}
@@ -250,8 +250,11 @@ func ownIdentifiers(f matcher.Finding) []string {
 // avoids one warning per finding for a scan with many findings and one bad
 // statement.
 type liveProduct struct {
-	isPURL bool
-	purl   pkgmeta.PURL
+	// retracts is set for a product of a statement that waives nothing
+	// (reading.retracts), and for the products under it.
+	retracts bool
+	isPURL   bool
+	purl     pkgmeta.PURL
 	// goModule is the module path a pkg:golang product names, its subpath
 	// joined on (pkgmeta.GoPURLPath). Read by goModuleMatches alone.
 	goModule string
@@ -270,9 +273,8 @@ type liveProduct struct {
 	image *imageRef
 	// inImage is set for a PACKAGE product that names, in its @id, the image
 	// it is in (imageBesidePackage). The product matches as the package it
-	// is, and scopes its statement as an image product does. Read for a
-	// statement's own products alone: a subcomponent's is set and not asked,
-	// so an image named there scopes nothing (as before; in the decision).
+	// is, and scopes its statement as an image product does, a subcomponent
+	// as much as a statement's own product.
 	inImage       *imageRef
 	subcomponents []liveProduct
 	// hashes are a package product's (QA 2026-12-03 L3): when set, the
@@ -280,10 +282,37 @@ type liveProduct struct {
 	// agree. An image product's hashes name the image and are folded into
 	// image (imageWithHashes); they are not kept here.
 	hashes map[string]string
+	// unread is set for a package product whose hashes cannot be held to any
+	// build (hashProblems): in a waiver it matches nothing. hashesAgree refuses each of
+	// those too, so a mutation clearing this waives nothing more (verified
+	// 2026-12-28); it is here so that what was already said of the document
+	// is not said again of each package.
+	unread bool
 	// nodes are the scanned SBOM's components this product names, resolved
 	// once per Apply (QA 2026-12-03 K2): a non-image product's
 	// subcomponents apply only to a package the SBOM places inside them.
 	nodes []int
+}
+
+// reading is how one statement's products are read. What cannot be read of a
+// restriction is never read in a waiver's favour, and which way that is
+// depends on the statement (the review of 2026-12-28). In one that waives, the
+// product then matches nothing. In one that waives nothing -- "affected",
+// "under_investigation" -- the part that can be read decides: such a statement
+// does one thing here, withdraw an older waiver, and dropping it for its
+// damage brought that waiver back and a finding's exit 1 to 0.
+type reading struct {
+	retracts bool
+	warn     func(string)
+}
+
+// outcome is what a warning says became of the product: waiver, in a
+// statement that waives.
+func (r reading) outcome(waiver string) string {
+	if r.retracts {
+		return "its statement waives nothing, so it still withdraws an older waiver wherever the rest of it applies"
+	}
+	return waiver
 }
 
 // buildLiveProduct resolves one Product into its matchable form. A product
@@ -291,100 +320,124 @@ type liveProduct struct {
 // identifiers.purl (the v0.0.1 shape, and any v0.2.0 document that names a
 // purl directly as @id) — PURLAttr wins when both are present, since it is
 // the field the spec defines specifically to carry a purl.
-func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
+func buildLiveProduct(retracts bool, p Product, warn func(string)) (liveProduct, bool) {
+	rd := reading{retracts: retracts, warn: warn}
 	docPurlStr := p.PURLAttr
 	if docPurlStr == "" && strings.HasPrefix(p.ID, "pkg:") {
 		docPurlStr = p.ID
 	}
-	var lp liveProduct
+	lp := liveProduct{retracts: retracts}
 	if docPurlStr != "" {
 		// Strict: a repeated qualifier key is not a purl (ECMA-427 §5.6.6),
 		// and read first-value-wins it waived or kept the package by the
 		// order the values were written in (QA 2026-12-02 E9).
-		parsed, err := pkgmeta.ParsePURLStrict(docPurlStr)
-		if err != nil {
-			if isImagePURLType(docPurlStr) {
-				// D121: an image product that cannot be read still names an
-				// image. Dropping it would unscope its statement, and the
-				// bare top-level duplicates beside it (the Docker Hardened
-				// Images shape) would then apply to every image. It scopes
-				// the statement to an image no target matches instead — when
-				// in doubt, skipped, never applied. Its subcomponents go with
-				// it: they could only ever apply inside that image.
-				warn(fmt.Sprintf("vex product purl %q names an image but could not be parsed; its statement applies to no target: %v",
-					docPurlStr, err))
-				return liveProduct{image: &imageRef{never: true}}, true
-			}
+		parsed, err := rd.productPURL(docPurlStr)
+		if err != nil && !isImagePURLType(docPurlStr) {
 			// Row 33: an unparseable DOC purl must not become a wildcard —
 			// this product contributes no match, ever, rather than falling
 			// back to exact-string comparison against a purl-shaped literal
 			// nothing will ever equal.
 			warn(fmt.Sprintf("vex product purl %q could not be parsed and will never match: %v", docPurlStr, err))
+			if p.PURLAttr != "" {
+				// The image its @id names was dropped with it, and a bare
+				// product beside it was then about every image.
+				if img, ok := imageBesidePackage(p.ID, rd); ok {
+					return liveProduct{retracts: retracts, inImage: &img}, true
+				}
+			}
 			return liveProduct{}, false
+		}
+		img, isImg := imageFromPURL(parsed)
+		if err != nil {
+			// D121: an image product that cannot be read still names an
+			// image. Dropping it would unscope its statement, and the
+			// bare top-level duplicates beside it (the Docker Hardened
+			// Images shape) would then apply to every image. It scopes
+			// the statement to an image no target matches instead — when
+			// in doubt, skipped, never applied.
+			warn(fmt.Sprintf("vex product purl %q names an image but could not be parsed; %s: %v",
+				docPurlStr, rd.outcome("its statement applies to no target"), err))
+			img, isImg = unreadImage, true
 		}
 		lp.isPURL = true
 		lp.purl = parsed
 		if parsed.Type == "golang" {
 			lp.goModule = pkgmeta.GoPURLPath(parsed, docPurlStr)
 		}
-		if img, ok := imageFromPURL(parsed); ok {
+		if isImg {
 			if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
-				img = imageAlsoNamedByID(img, p.ID, warn)
+				img = imageAlsoNamedByID(img, p.ID, rd)
 			}
-			img = imageWithHashes(img, p.Hashes, docPurlStr, warn)
+			img = readableImage(imageWithHashes(img, p.Hashes, docPurlStr, rd), docPurlStr, rd)
 			lp.image = &img
 		} else if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
-			if img, ok := imageBesidePackage(p.ID, warn); ok {
+			if img, ok := imageBesidePackage(p.ID, rd); ok {
 				lp.inImage = &img
 			}
 		}
 		lp.isSource = isSourcePURL(parsed)
 	} else {
 		lp.exactID = p.ID
-		img, ok, err := imageFromReference(p.ID)
+		img, ok, err := imageFromID(p.ID, rd)
 		if ok {
 			if err != nil {
-				warn(fmt.Sprintf("vex product %q looks like an image reference but could not be parsed; its statement applies to no target: %v",
-					p.ID, err))
+				warn(fmt.Sprintf("vex product %q looks like an image reference but could not be parsed; %s: %v",
+					p.ID, rd.outcome("its statement applies to no target"), err))
 				// Its hashes do not bring it back: they might name the build
 				// the reference would have named, or another.
-				img.never = true
+				img = unreadImage
 			}
 			if img == (imageRef{}) {
 				// An image the reference names nothing of: one in a file or a
-				// layout, or an image purl in a case this path does not read.
-				// It was in no target because it was the zero value, and the
-				// hashes read next gave it a digest: "PKG:oci/app@<build B>"
-				// with the hash of build A waived on A, and the hash beside
+				// layout. It was in no target because it was the zero value,
+				// and the hashes read next gave it a digest: the hash beside
 				// "docker-archive:app.tar" may be the file's (the final
 				// review, 2026-12-25). In no target, said so.
 				img.never = true
 			}
-			img = imageWithHashes(img, p.Hashes, p.ID, warn)
+			img = readableImage(imageWithHashes(img, p.Hashes, p.ID, rd), p.ID, rd)
 			lp.image = &img
 		}
 	}
 	for _, sc := range p.Subcomponents {
-		if built, ok := buildLiveProduct(sc, warn); ok {
+		if built, ok := buildLiveProduct(retracts, sc, warn); ok {
 			lp.subcomponents = append(lp.subcomponents, built)
 		}
 	}
 	if lp.image == nil {
 		lp.hashes = p.Hashes
-		// Sorted: told inside the loop over the map, two such algorithms
-		// changed places on stderr between identical runs.
-		var contradicted []string
-		for algo, v := range p.Hashes {
-			if v == contradictoryHash {
-				contradicted = append(contradicted, algo)
-			}
-		}
-		sort.Strings(contradicted)
-		for _, algo := range contradicted {
-			warn(fmt.Sprintf("vex product %q states two different values for its %s hash; the product matches nothing", productText(p), algo))
+		for _, why := range hashProblems(p.Hashes) {
+			lp.unread = true
+			warn(fmt.Sprintf("vex product %q %s; %s", productText(p), why, rd.outcome("the product matches nothing")))
 		}
 	}
 	return lp, true
+}
+
+// productPURL parses a product's purl. "name@" is refused: a purl that
+// states no version is about every version, deliberately (D104), and one that
+// ends its name with "@" is missing the version it meant (the crosscheck of
+// 2026-12-28).
+//
+// A statement that waives nothing keeps what such a purl does say (reading):
+// the name without the version, and of a qualifier stated twice neither value.
+func (r reading) productPURL(s string) (pkgmeta.PURL, error) {
+	p, err := pkgmeta.ParsePURLStrict(s)
+	if err == nil && p.EmptyVersion {
+		err = errors.New(`its name ends with "@" and it states no version`)
+	}
+	if err == nil || !r.retracts {
+		return p, err
+	}
+	p, unreadable := pkgmeta.ParsePURL(s)
+	if unreadable != nil {
+		return p, err
+	}
+	for _, k := range p.Conflicting {
+		delete(p.Qualifiers, k)
+	}
+	r.warn(fmt.Sprintf("vex product purl %q could not be read whole; %s: %v", s, r.outcome(""), err))
+	return p, nil
 }
 
 // productText names a product in a warning: its purl, or its @id.
@@ -404,25 +457,41 @@ func productText(p Product) string {
 // hash lent its subcomponents to nothing, because the hash was compared with
 // the digests of packages, which have none.
 //
-// Hashes in another algorithm alone, a sha-256 that is not 64 hex digits, or
-// two sha-256 values that differ name a build the scan cannot hold a target
-// to: the product then matches no target (D124's rule), with a warning, and
-// nothing else it says brings it back.
-func imageWithHashes(img imageRef, hashes map[string]string, label string, warn func(string)) imageRef {
-	if len(hashes) == 0 {
-		return img
+// Every other hash it states must be of the same bytes (imageRef.
+// contradicted). Hashes no build can be held to (hashProblems) name one the
+// scan cannot tell a target by: the product then matches no target (D124's
+// rule), with a warning for each, and nothing else it says brings it back.
+func imageWithHashes(img imageRef, hashes map[string]string, label string, rd reading) imageRef {
+	for _, why := range hashProblems(hashes) {
+		rd.warn(fmt.Sprintf("vex product %q names an image and %s; %s", label, why,
+			rd.outcome("its hashes cannot be held to one and the product matches no target")))
+		img.never, img.unread = true, true
 	}
-	sum := hashes["sha256"]
-	switch {
-	case sum == contradictoryHash:
-		warn(fmt.Sprintf("vex product %q names an image and states two different sha-256 hashes; the product matches no target", label))
-	case len(sum) != 64 || strings.Trim(sum, "0123456789abcdef") != "":
-		warn(fmt.Sprintf("vex product %q names an image and its hashes hold no sha-256 of 64 hex digits, which is what an image digest can be compared with; the product matches no target", label))
-	default:
-		img.hashDigest = "sha256:" + sum
-		return img
+	if d := "sha256:" + hashes["sha256"]; isSHA256(d) {
+		img.hashDigest = d
 	}
-	img.never = true
+	for i, algo := range otherHashes {
+		img.hashOther[i] = hashes[algo]
+	}
+	return img
+}
+
+// readableImage puts an image product in no target, and says so, where what
+// it states can be no image's: a digest that is not a whole SHA-256, or a
+// platform that is none -- v8 beside v9 is neither, and a statement that
+// names one of the two is not known to be about either.
+func readableImage(img imageRef, label string, rd reading) imageRef {
+	why := img.platform.problem()
+	for _, d := range []string{img.digest, img.alsoDigest} {
+		if d != "" && !isSHA256(d) {
+			why = fmt.Sprintf("states the digest %q, which is not sha256 and 64 hex digits", d)
+			img.unread = true
+		}
+	}
+	if why != "" && !img.never {
+		rd.warn(fmt.Sprintf("vex product %q names an image and %s; %s", label, why, rd.outcome("its statement applies to no target")))
+		img.never = true
+	}
 	return img
 }
 
@@ -440,30 +509,29 @@ func imageWithHashes(img imageRef, hashes map[string]string, label string, warn 
 // statement about a package to an image nobody meant, and the statement
 // would apply to nothing. A name with a tag is therefore left unread here,
 // as it was.
-func imageBesidePackage(id string, warn func(string)) (imageRef, bool) {
+func imageBesidePackage(id string, rd reading) (imageRef, bool) {
 	if !unmistakablyAnImage(id) {
 		return imageRef{}, false
 	}
-	img, isImg, err := imageFromID(id)
+	img, isImg, err := imageFromID(id, rd)
 	if !isImg {
 		return imageRef{}, false
 	}
 	if err != nil {
-		warn(fmt.Sprintf("vex product %q names the image its package is in but could not be parsed; its statement applies to no target: %v", id, err))
-		return imageRef{never: true}, true
+		rd.warn(fmt.Sprintf("vex product %q names the image its package is in but could not be parsed; %s: %v",
+			id, rd.outcome("its statement applies to no target"), err))
+		return unreadImage, true
 	}
-	return img, true
+	return readableImage(img, id, rd), true
 }
 
 // unmistakablyAnImage reports whether id is spelled in a way only an image
-// is: a pkg:oci or pkg:docker purl, a containers transport, or a reference
-// whose "@" is followed by "sha256:", the digest every registry and every
-// scanned image is named by (a deb version's epoch, "libssl3@1:3.1.4", is
-// not that).
+// is: a pkg:oci or pkg:docker purl, a containers transport, or a pin
+// (imagePin; a deb version's epoch, "libssl3@1:3.1.4", is not one).
 //
 // Narrower than what an @id standing alone is read as (imageFromReference),
 // because here the other reading is a statement about a package that
-// applies: "sha1:", "sha512:" and any other word before the colon may be a
+// applies: "sha1:" and any other word before the colon may be a
 // commit or a file's hash, and the transport "oci:" is short enough to be a
 // label ("OCI:product-line"). Each of those was read as an image by the
 // first form of this rule and stopped a statement main applied (the
@@ -472,13 +540,12 @@ func imageBesidePackage(id string, warn func(string)) (imageRef, bool) {
 // statement held to an image nobody has is reported and counted, where one
 // applied to every image hides a finding.
 //
-// Two spellings of a pinned image are NOT read, as they were not before, and
-// the decision says so: an @id written as a URL ("https://ghcr.io/org/app@
-// sha256:<hex>", BuildKit's "docker-image://..."), because an OpenVEX @id is
-// an IRI and a product's own page can end in anything, and a digest whose
-// algorithm is in capitals ("@SHA256:"), which no registry writes. Beside
-// such an @id the package is still waived on every image.
+// The pin is read however it is spelled, in a URL too: beside such an
+// @id the package was once waived on every image, the one place where a pin
+// that was written down restricted nothing (the crosscheck of 2026-12-28).
+// Any other URL stays what an @id usually is, the address of a page.
 func unmistakablyAnImage(id string) bool {
+	id = strings.TrimSpace(id)
 	lower := strings.ToLower(id)
 	for _, tr := range referenceTransports {
 		if strings.HasPrefix(lower, tr) {
@@ -493,24 +560,22 @@ func unmistakablyAnImage(id string) bool {
 	if isImagePURLType(id) {
 		return true
 	}
-	if strings.HasPrefix(lower, "pkg:") || strings.Contains(id, "://") {
-		return false
-	}
-	i := strings.LastIndexByte(id, '@')
-	return i >= 0 && strings.HasPrefix(id[i+1:], "sha256:")
+	_, ok := imagePin(id)
+	return ok
 }
 
 // imageFromID reads an @id as an image, by purl or by reference. isImg is
 // false for an @id that is no image at all; err says an image-shaped one
 // could not be read.
-func imageFromID(id string) (img imageRef, isImg bool, err error) {
+func imageFromID(id string, rd reading) (img imageRef, isImg bool, err error) {
+	id = strings.TrimSpace(id)
 	// A purl's scheme and type are case-insensitive. ParsePURL lowers the type
 	// itself and wants the scheme in lower case; read as anything else,
 	// "PKG:oci/app?tag=1.0" was an image that named nothing, and the
 	// repository-only purl beside it waived every tag (review 2026-12-23,
 	// second round).
 	if len(id) >= len("pkg:") && strings.EqualFold(id[:len("pkg:")], "pkg:") {
-		parsed, perr := pkgmeta.ParsePURLStrict("pkg:" + id[len("pkg:"):])
+		parsed, perr := rd.productPURL("pkg:" + id[len("pkg:"):])
 		if perr != nil {
 			return imageRef{}, isImagePURLType(id), perr
 		}
@@ -532,45 +597,21 @@ func (lp *liveProduct) resolveNodes(ix *componentIndex) {
 	}
 }
 
-// hashesAgree reports whether a package's digests identify the build a
-// product's hashes name: at least one algorithm both carry, and every such
-// algorithm equal. A package whose hash the scan did not compute agrees
-// with nothing -- a statement about one build is never read as being about
-// a build that could not be told apart from it.
-func hashesAgree(want, have map[string]string) bool {
-	common := 0
-	for algo, v := range want {
-		if v == contradictoryHash {
-			// Two values for one algorithm name no one build, whatever
-			// another algorithm says.
-			return false
-		}
-		h, ok := have[algo]
-		if !ok {
-			continue
-		}
-		if h != v {
-			return false
-		}
-		common++
-	}
-	return common > 0
-}
-
 // imageAlsoNamedByID folds a product's @id into the image its
 // identifiers.purl names (combineImageRefs says why). An @id that is not an
 // image at all -- a document IRI, a plain name -- adds nothing. One that is
 // image-shaped and cannot be read scopes the product to no target, the D124
 // rule: it might have been the digest that narrows the purl's tag, and when
 // in doubt the statement is skipped, never applied.
-func imageAlsoNamedByID(img imageRef, id string, warn func(string)) imageRef {
-	other, isImg, err := imageFromID(id)
+func imageAlsoNamedByID(img imageRef, id string, rd reading) imageRef {
+	other, isImg, err := imageFromID(id, rd)
 	if !isImg {
 		return img
 	}
 	if err != nil {
-		warn(fmt.Sprintf("vex product %q names its image beside identifiers.purl but could not be parsed; its statement applies to no target: %v", id, err))
-		img.never = true
+		rd.warn(fmt.Sprintf("vex product %q names its image beside identifiers.purl but could not be parsed; %s: %v",
+			id, rd.outcome("its statement applies to no target"), err))
+		img.never, img.unread = true, true
 		return img
 	}
 	return combineImageRefs(img, other)
@@ -605,9 +646,22 @@ func imageAlsoNamedByID(img imageRef, id string, warn func(string)) imageRef {
 // through the product and through nothing else -- and the reason says which
 // product it was held to.
 func (lp liveProduct) matches(s subject) (matched, versionless bool, viaSource, within string) {
-	// Never an image product's: those name the image (imageWithHashes).
-	if len(lp.hashes) > 0 && !hashesAgree(lp.hashes, s.pkg.Digests) {
+	if lp.unread && !lp.retracts {
 		return false, false, "", ""
+	}
+	// Never an image product's: those name the image (imageWithHashes).
+	if len(lp.hashes) > 0 {
+		if ok, why := hashesAgree(lp.hashes, s.pkg.Digests); !ok && !(lp.retracts && hashesMayAgree(lp.hashes, s.pkg.Digests)) {
+			if why != "" && s.misses != nil {
+				// Said only where the product is about this package.
+				bare, quiet := lp, s
+				bare.hashes, quiet.misses = nil, nil
+				if m, _, _, _ := bare.matches(quiet); m {
+					*s.misses = append(*s.misses, scopeMiss{why: why})
+				}
+			}
+			return false, false, "", ""
+		}
 	}
 	switch {
 	case lp.image != nil:
@@ -1133,14 +1187,17 @@ func (d *Document) liveStatements(target Target, ix *componentIndex, warn func(s
 			inScope  bool // and one of them is the target
 		)
 		for _, p := range s.Products {
-			lp, ok := buildLiveProduct(p, warn)
+			lp, ok := buildLiveProduct(!suppresses, p, warn)
 			if !ok {
 				continue
 			}
 			lp.resolveNodes(ix)
 			if lp.image != nil {
 				scoped = true
-				if !lp.image.matches(target) {
+				if !lp.image.covers(target, lp.retracts) {
+					if why := lp.image.contradicted(target); why != "" && !lp.image.never {
+						warn(fmt.Sprintf("vex product %q names an image and %s; the product matches no target", productText(p), why))
+					}
 					// Another image's subcomponents are that image's: a
 					// statement naming image A with busybox and image B with
 					// libssl3 says nothing about libssl3 in A (QA 2026-12-02
@@ -1156,11 +1213,26 @@ func (d *Document) liveStatements(target Target, ix *componentIndex, warn func(s
 				// image product does: the statement is about it, and this
 				// product applies there alone.
 				scoped = true
-				if !lp.inImage.matches(target) {
+				if !lp.inImage.covers(target, lp.retracts) {
 					continue
 				}
 				inScope = true
 			}
+			// The same of a package named under a product: "@id" pinning
+			// build B beside its purl is that package in B, wherever the
+			// statement puts it.
+			subs := lp.subcomponents[:0]
+			for _, sc := range lp.subcomponents {
+				if sc.inImage != nil {
+					scoped = true
+					if !sc.inImage.covers(target, lp.retracts) {
+						continue
+					}
+					inScope = true
+				}
+				subs = append(subs, sc)
+			}
+			lp.subcomponents = subs
 			products = append(products, lp)
 		}
 		// D121. A statement that names an image speaks for that image as a

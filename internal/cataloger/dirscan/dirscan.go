@@ -191,7 +191,10 @@ func (m Manifests) GoMod() (Read, bool) {
 // different - there is nothing here this scan understands, and that must
 // read as an error, not as a clean scan of zero packages, matching what
 // gomod.Parse already does for a directory with no go.mod.
-func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
+//
+// hashes are the algorithms a Java archive's packages are hashed under beside
+// SHA-256 (jar.ReadOpen).
+func Parse(root string, hashes ...string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 	manifests, skipped, err := Walk(root)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, Manifests{}, err
@@ -221,7 +224,7 @@ func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 	found.Unread = append(found.Unread, skipped...)
 
 	for _, m := range manifests {
-		r, u := parseManifest(root, m)
+		r, u := parseManifest(root, m, hashes...)
 		if u != nil {
 			found.Unread = append(found.Unread, *u)
 			continue
@@ -429,7 +432,7 @@ func openError(k Kind, full string, err error) error {
 // silently - no packages, no Unread, no error - which is exactly the class of
 // silent false negative this whole slice exists to remove, reproduced inside
 // the slice's own dispatch code.
-func parseManifest(root string, m Manifest) (parsed, *Unread) {
+func parseManifest(root string, m Manifest, hashes ...string) (parsed, *Unread) {
 	full := filepath.Join(root, filepath.FromSlash(m.Path))
 	fail := func(err error) (parsed, *Unread) {
 		return parsed{}, &Unread{Path: m.Path, Reason: err.Error(), Failed: true}
@@ -456,7 +459,7 @@ func parseManifest(root string, m Manifest) (parsed, *Unread) {
 	defer f.Close()
 
 	if m.Kind == KindJarArchive {
-		a, err := readJar(f, full)
+		a, err := readJar(f, full, hashes...)
 		if err != nil {
 			// jar's own errors name the path; a ChangedError among them is an
 			// archive replaced while it was read, unread like any other.

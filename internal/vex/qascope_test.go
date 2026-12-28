@@ -38,8 +38,10 @@ func TestApplyAll_TransportShorthandRetracts(t *testing.T) {
 		{"oci://alpine", true, false},
 		{"docker://debian:latest", false, false},
 		{"docker://debian", false, false},
-		{"docker://Alpine", false, true}, // not a repository name: refused, scoped to nothing
-		{"docker://", false, true},
+		// Not a repository name, and none: which image was meant is lost, so
+		// the waiver does not stand (2026-12-28; it did, with this warning).
+		{"docker://Alpine", true, true},
+		{"docker://", true, true},
 	} {
 		correction := doc1(Product{ID: tc.image, Subcomponents: []Product{productFor(purl)}})
 		correction.Timestamp, correction.HasTimestamp = old.Timestamp.Add(time.Hour), true
@@ -62,7 +64,7 @@ func TestApplyAll_TransportShorthandRetracts(t *testing.T) {
 	}
 	// A bare word without a transport is still the D104 table's plain
 	// identifier, not docker.io/library/alpine.
-	if lp, _ := buildLiveProduct(Product{ID: "alpine"}, func(m string) { t.Fatal(m) }); lp.image != nil {
+	if lp, _ := buildLiveProduct(false, Product{ID: "alpine"}, func(m string) { t.Fatal(m) }); lp.image != nil {
 		t.Errorf("bare \"alpine\" read as an image: %+v", *lp.image)
 	}
 }
@@ -158,7 +160,7 @@ func TestImageAlsoNamedByID(t *testing.T) {
 		{"package purl @id", "pkg:npm/app@1.0.0", tagPURL, map[string]bool{"tagged": true, "own": true}, false},
 	} {
 		c := &collector{}
-		lp, ok := buildLiveProduct(Product{ID: tc.id, PURLAttr: tc.purl}, c.warn)
+		lp, ok := buildLiveProduct(false, Product{ID: tc.id, PURLAttr: tc.purl}, c.warn)
 		if !ok || lp.image == nil {
 			t.Errorf("%s: not an image product", tc.name)
 			continue
@@ -173,7 +175,7 @@ func TestImageAlsoNamedByID(t *testing.T) {
 		}
 	}
 	// The platform qualifiers of both identifiers are held together.
-	lp, _ := buildLiveProduct(Product{ID: "pkg:oci/app@" + testDigest + "?arch=arm64", PURLAttr: tagPURL}, func(m string) { t.Fatal(m) })
+	lp, _ := buildLiveProduct(false, Product{ID: "pkg:oci/app@" + testDigest + "?arch=arm64", PURLAttr: tagPURL}, func(m string) { t.Fatal(m) })
 	if lp.image.matches(Target{Image: true, Digests: []string{testDigest}, Platform: "linux/amd64"}) ||
 		!lp.image.matches(Target{Image: true, Digests: []string{testDigest}, Platform: "linux/arm64"}) {
 		t.Errorf("the @id's arch qualifier was not held: %+v", *lp.image)

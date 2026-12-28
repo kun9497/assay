@@ -3,9 +3,7 @@ package jar
 import (
 	"bufio"
 	"compress/flate"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -14,6 +12,7 @@ import (
 	"sort"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -50,6 +49,9 @@ type StreamResult struct {
 	Unreadable   string
 	// SHA256 is the archive's own hash, in hex, when it was read.
 	SHA256 string
+	// Hashes is every hash of the archive that was asked for, SHA256's
+	// included.
+	Hashes map[string]string
 }
 
 const (
@@ -150,9 +152,11 @@ func unreadable(format string, args ...any) error {
 
 // ReadStream reads the Java archive r, located at path, forward. path names
 // the archive in every package's location, as Parse's argument does.
-func ReadStream(r io.Reader, path string) StreamResult {
+//
+// hashes are the algorithms Hashes holds beside SHA-256.
+func ReadStream(r io.Reader, path string, hashes ...string) StreamResult {
 	p := newParser(path)
-	sum := sha256.New()
+	sum := filedigest.NewContent(hashes...)
 	entries, err := p.walk(&countReader{r: bufio.NewReaderSize(io.TeeReader(r, sum), 64<<10)}, path)
 	if err != nil {
 		return StreamResult{Unreadable: err.Error()}
@@ -174,27 +178,28 @@ func ReadStream(r io.Reader, path string) StreamResult {
 	}
 	sortPackages(p.pkgs)
 	// The walk ends at the stream's end, so the hash is the whole file's.
-	res := StreamResult{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: hex.EncodeToString(sum.Sum(nil))}
+	sums := sum.Sums()
+	res := StreamResult{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sums["sha256"], Hashes: sums}
 	res.Stamp(path)
 	return res
 }
 
-// Stamp gives the archive's own packages the archive's hash, as Parse does
+// Stamp gives the archive's own packages the archive's hashes, as Parse does
 // (QA 2026-12-03 L3): a VEX statement scoped to one build's bytes reaches
 // that build. A nested archive's packages carry none. It is a method
 // because Package.Digests does not survive the JSON a result is carried in
 // between the layer pass and the catalog, and the caller stamps again.
 func (s *StreamResult) Stamp(path string) {
-	stampDigest(s.Packages, path, s.SHA256)
+	stampDigests(s.Packages, path, s.Hashes)
 }
 
-func stampDigest(pkgs []pkgmeta.Package, path, sum string) {
-	if sum == "" {
+func stampDigests(pkgs []pkgmeta.Package, path string, hashes map[string]string) {
+	if len(hashes) == 0 {
 		return
 	}
 	for i := range pkgs {
 		if len(pkgs[i].Locations) > 0 && pkgs[i].Locations[0].Path == path {
-			pkgs[i].Digests = map[string]string{"sha256": sum}
+			pkgs[i].Digests = hashes
 		}
 	}
 }

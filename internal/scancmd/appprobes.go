@@ -104,8 +104,9 @@ func isELF(head []byte) bool {
 //
 // owned is the file ownership the OS database already yielded (rpm, apk);
 // osPkgs the OS inventory, for the dpkg and pacman lists this pass reads
-// (D162). Both may be nil: the probes then locate without an owner.
-func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, []report.RuntimeRecord, error) {
+// (D162). Both may be nil: the probes then locate without an owner. hashes are
+// what a Java archive is hashed under beside SHA-256.
+func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package, hashes ...string) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, []report.RuntimeRecord, error) {
 	var (
 		pkgs  []pkgmeta.Package
 		stats cyclonedx.Stats
@@ -136,7 +137,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	if owned == nil {
 		owned = newFileOwners(img)
 	}
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, owned.digesting(probeDigest))
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, owned.digesting(probeDigest(hashes)))
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -1011,32 +1012,34 @@ const jarTag = "assay-jar\x00"
 // is small: the archive's reader counts one over the per-file limit as an
 // identity it could not read, and a file the pass holds fails the scan. One
 // whose header states such a size is counted without a byte of it read.
-func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
-	if jar.IsUnpackedPom(name) {
-		return func(r io.Reader) ([]byte, bool) {
-			if h.Size > source.MaxFileBytes {
-				return keepJar(jar.UnreadUnpacked(name))
-			}
-			return keepJar(jar.ReadUnpacked(r, name))
-		}
-	}
-	if javaArchiveHere(name) {
-		return func(r io.Reader) ([]byte, bool) {
-			// The first bytes say which reader the file is for: an ELF
-			// executable with an archive's name is the Go reader's (D180:
-			// a Go binary named tool.jar), and everything else the Java
-			// reader's, which lists what it cannot read. Peek consumes
-			// nothing, so either reader starts at the file's first byte.
-			br := bufio.NewReaderSize(r, 512)
-			if head, _ := br.Peek(4); isELF(head) {
-				if b, keep, taken := goNamedAsArchive(name, h, br); taken {
-					return b, keep
+func probeDigest(hashes []string) func(string, *tar.Header) func(io.Reader) ([]byte, bool) {
+	return func(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+		if jar.IsUnpackedPom(name) {
+			return func(r io.Reader) ([]byte, bool) {
+				if h.Size > source.MaxFileBytes {
+					return keepJar(jar.UnreadUnpacked(name))
 				}
+				return keepJar(jar.ReadUnpacked(r, name))
 			}
-			return keepJar(jar.ReadStream(br, name))
 		}
+		if javaArchiveHere(name) {
+			return func(r io.Reader) ([]byte, bool) {
+				// The first bytes say which reader the file is for: an ELF
+				// executable with an archive's name is the Go reader's (D180:
+				// a Go binary named tool.jar), and everything else the Java
+				// reader's, which lists what it cannot read. Peek consumes
+				// nothing, so either reader starts at the file's first byte.
+				br := bufio.NewReaderSize(r, 512)
+				if head, _ := br.Peek(4); isELF(head) {
+					if b, keep, taken := goNamedAsArchive(name, h, br); taken {
+						return b, keep
+					}
+				}
+				return keepJar(jar.ReadStream(br, name, hashes...))
+			}
+		}
+		return goDigest(name, h)
 	}
-	return goDigest(name, h)
 }
 
 // keepJar is what the pass keeps of what a jar reader found.

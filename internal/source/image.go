@@ -139,6 +139,7 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 		if err := checkManifestDigest(raw, h); err != nil {
 			return nil, fmt.Errorf("%s: %w", ref, err)
 		}
+		creds.choice.keepHashes(md, raw)
 	}
 	// Only a registry's layers cost a request per pass (D186); a tarball and
 	// a layout are already files.
@@ -419,6 +420,7 @@ type v1Index struct {
 }
 
 func (w v1Index) IndexManifest() (*v1.IndexManifest, error) { return w.idx.IndexManifest() }
+func (w v1Index) RawManifest() ([]byte, error)              { return w.idx.RawManifest() }
 func (w v1Index) Image(h v1.Hash) (v1.Image, error) {
 	return w.idx.Image(h)
 }
@@ -504,7 +506,23 @@ func imageFromIndex(ctx context.Context, idx indexReader, what string, parent v1
 	for _, h := range c.outer {
 		choice.OuterIndexDigests = append(choice.OuterIndexDigests, h.String())
 	}
+	// An index already read, so this is no request; one whose bytes are not
+	// to hand (a test's double) has no hashes, and a statement that states
+	// more than its SHA-256 is not applied.
+	for _, above := range c.above {
+		if r, ok := above.idx.(interface{ RawManifest() ([]byte, error) }); ok {
+			if raw, err := r.RawManifest(); err == nil && checkManifestDigest(raw, above.digest) == nil {
+				choice.keepHashes(above.digest.String(), raw)
+			}
+		}
+	}
 	return img, choice, nil
+}
+
+// walkedIndex is an index the walk read under digest.
+type walkedIndex struct {
+	digest v1.Hash
+	idx    indexReader
 }
 
 // candidate is one image an index offers, its platform normalised.
@@ -518,6 +536,8 @@ type candidate struct {
 	// first: the path from the index that was asked for to this image, and
 	// nothing beside it.
 	outer []v1.Hash
+	// above is those indexes and parent's, each with its reader.
+	above []walkedIndex
 	idx   indexReader
 	// img is set when the image was already read to learn its platform.
 	img v1.Image
@@ -558,7 +578,9 @@ const maxIndexDepth = 4
 const maxIndexDescriptors = 4096
 
 type indexWalk struct {
-	expanded    map[v1.Hash]bool
+	expanded map[v1.Hash]bool
+	// path is the indexes from the top to the one being walked.
+	path        []walkedIndex
 	descriptors int
 	candidates  []candidate
 	skipped     []unreadable
@@ -591,6 +613,15 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 		return fmt.Errorf("%s exceeds the %d-descriptor image index limit", what, maxIndexDescriptors)
 	}
 	w.descriptors += len(m.Manifests)
+	if parent.Hex != "" {
+		// The capacity is cut so a sibling's append copies, and what a
+		// candidate kept of the path stays its own.
+		// Left on the path, a sibling index would add hashes under a digest
+		// this image does not have, which nothing asks for: no verdict moves.
+		at := len(w.path)
+		w.path = append(w.path[:at:at], walkedIndex{parent, idx})
+		defer func() { w.path = w.path[:at] }()
+	}
 	for _, d := range m.Manifests {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -663,7 +694,7 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 			}
 			w.candidates = append(w.candidates, candidate{
 				plat:   normalizePlatform(v1.Platform{OS: cf.OS, Architecture: cf.Architecture, Variant: cf.Variant}),
-				digest: d.Digest, parent: parent, outer: outer, idx: idx, img: img,
+				digest: d.Digest, parent: parent, outer: outer, above: w.path, idx: idx, img: img,
 				root: w.root, refName: w.refName,
 			})
 			continue
@@ -677,7 +708,7 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 		}
 		w.candidates = append(w.candidates, candidate{
 			plat:   normalizePlatform(*p),
-			digest: d.Digest, parent: parent, outer: outer, idx: idx,
+			digest: d.Digest, parent: parent, outer: outer, above: w.path, idx: idx,
 			root: w.root, refName: w.refName,
 		})
 	}
