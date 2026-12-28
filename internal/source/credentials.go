@@ -478,6 +478,24 @@ func podmanAuthPath() string {
 	return ""
 }
 
+// LoginFiles are the files a registry login is read from: docker's config.json
+// in both places the chain looks, and podman's auth.json. They need not exist.
+// What a credential helper keeps its logins in is not among them: assay does
+// not know it.
+func LoginFiles() []string {
+	var files []string
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".docker", "config.json"))
+	}
+	if d := os.Getenv("DOCKER_CONFIG"); d != "" {
+		files = append(files, filepath.Join(d, "config.json"))
+	}
+	if p := podmanAuthPath(); p != "" {
+		files = append(files, p)
+	}
+	return files
+}
+
 // podmanAuthName is podmanAuthPath in the terms the user set it in.
 func podmanAuthName() string {
 	if os.Getenv("REGISTRY_AUTH_FILE") != "" {

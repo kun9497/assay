@@ -441,8 +441,11 @@ type foundRPMDB struct {
 // package in it at usr/lib/sysimage/rpm (212,992 bytes) beside the real one
 // at var/lib/rpm (18 MB), and the preferred, empty one was read: "none of
 // [...] holds an rpm database", exit 2, on an official base image. With
-// none that holds a package the first is kept, and the read reports it as
-// before.
+// none that holds a package the first that did not read is kept, so that its
+// own error is what the scan ends on: behind an empty one it was said that
+// there is no database, and a write-ahead log and the way to fold it in were
+// never mentioned. With none of those either it is the first. One error is
+// reported, not one for each.
 //
 // The databases not chosen are returned with what each is, for the caller
 // to report (D170: a second database with something in it is reported not
@@ -469,7 +472,8 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, 
 		}
 	}
 	if chosen < 0 {
-		return cands[0], nil, true
+		unread := slices.IndexFunc(held, func(h rpmDBHeld) bool { return h.err != nil })
+		return cands[max(unread, 0)], nil, true
 	}
 	var others []dbNotRead
 	named := []foundRPMDB{cands[chosen]}
