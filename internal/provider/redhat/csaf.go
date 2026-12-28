@@ -1101,7 +1101,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 	// package's own name first: CVE-2026-68118 has kernel-rt.src affected and
 	// kernel-rt-core under investigation, and an entry for kernel-rt-core hid
 	// its source's. It is still reached through its source where that one is
-	// under investigation too, as 692 of the 694 lists measured have it.
+	// under investigation too. 692 of the 694 release lists measured on
+	// 2026-12-27 name a source; the other two, OVMF in CVE-2017-3736 and
+	// java-1.8.0-ibm in CVE-2014-3086, are left out and counted.
 	type release struct{ eco, stream string }
 	settles := map[release]bool{}
 	if len(investigated) > 0 {
