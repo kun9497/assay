@@ -353,7 +353,9 @@ func (s stats) String() string {
 			"%d with no fix available: %d will not be fixed, %d not fixed yet, %d with no reason given, "+
 			"%d tagged both ways, %d remediations naming a product group); "+
 			"%d package entries under investigation stored as undetermined (D188), "+
+			"%d of them only up to a support channel's fix, "+
 			"%d left to a settled status of the same package, "+
+			"%d subpackages left out where another package of the release is settled, "+
 			"%d ids under investigation that name no package clearly, %d of products outside this store; "+
 			"skipped %d module builds with no readable stream, %d flatpak-scoped entries, "+
 			"%d module contexts that did not parse as name:stream, "+
@@ -373,7 +375,7 @@ func (s stats) String() string {
 		s.Documents, s.Advisories, s.Affected, s.ModuleKept, len(s.moduleStreams),
 		s.Unfixable, s.UnfixableWontFix, s.UnfixableNotFixed, s.UnfixableUnstated,
 		s.UnfixableBothReasons, s.RemediationGrouped,
-		s.UnderInvestigation, s.InvestigationSettled, s.InvestigationUnclear, s.InvestigationOutside,
+		s.UnderInvestigation, s.InvestigationBounded, s.InvestigationSettled, s.InvestigationNoOwner, s.InvestigationUnclear, s.InvestigationOutside,
 		s.SkippedModule, s.SkippedFlatpak, s.SkippedModuleContext,
 		s.SkippedNonRHEL, s.SkippedELSFixed, s.ChannelRefixes, s.SkippedImage,
 		s.SkippedNoCPE, s.SkippedWholeProduct, s.SkippedBadProduct, s.SkippedNoPurl,

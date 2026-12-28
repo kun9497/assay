@@ -686,11 +686,17 @@ type stats struct {
 	// UnderInvestigation is the affected entries stored as undetermined
 	// because Red Hat lists the package under investigation and gives it no
 	// settled status (C2). It is no part of Unfixable, whose three reasons
-	// are for a package Red Hat calls affected. InvestigationSettled is the
-	// packages a settled status of the same document left out; the other two
-	// count product ids, not packages (investigatedKeys).
+	// are for a package Red Hat calls affected. InvestigationBounded is those
+	// of them that end at a support channel's fixed build.
+	//
+	// InvestigationSettled is the packages a settled status of the same
+	// document left out, InvestigationNoOwner the subpackages left out
+	// because the document settles a package that may be their source. The
+	// last two count product ids, not packages (investigatedKeys).
 	UnderInvestigation   int
 	InvestigationSettled int
+	InvestigationBounded int
+	InvestigationNoOwner int
 	InvestigationUnclear int
 	InvestigationOutside int
 	// ModuleKept counts product_status entries scoped to a module stream and
@@ -848,12 +854,14 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 	fixed := map[productKey]map[string]bool{}
 	unfixed := map[productKey]bool{}
 	// pending is the packages under investigation that no settled status
-	// names, notAffected the ones Red Hat says are not affected, read only
-	// where something is under investigation.
+	// names. notAffected is the ones Red Hat says are not affected, and
+	// channelFixed the builds a support channel fixed, both read only where
+	// something is under investigation.
 	pending := map[productKey]bool{}
 	notAffected := map[productKey]bool{}
+	channelFixed := map[productKey]map[string]bool{}
 	var investigated []productKey
-	settledCounted := map[productKey]bool{}
+	sources := map[productKey]bool{}
 	// remedy records which reasons Red Hat gave, per package, for a fix not
 	// existing. Filled from the remediation lists, which are a separate section
 	// of the document from product_status and join to it by product id.
@@ -949,7 +957,15 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			add(id, false)
 		}
 		if len(v.ProductStatus.UnderInvestigation) > 0 {
-			investigated = append(investigated, investigatedKeys(v.ProductStatus.UnderInvestigation, cpe, hummingbirdPkgs, st)...)
+			investigated = append(investigated, investigatedKeys(v.ProductStatus.UnderInvestigation, cpe, hummingbirdPkgs, sources, st)...)
+			for _, id := range v.ProductStatus.Fixed {
+				if k, evr, ok := channelBuild(id, cpe); ok {
+					if channelFixed[k] == nil {
+						channelFixed[k] = map[string]bool{}
+					}
+					channelFixed[k][evr] = true
+				}
+			}
 			settled, err := v.ProductStatus.KnownNotAffected.ids()
 			if err != nil {
 				// What is settled cannot be read, so nothing of this
@@ -958,7 +974,8 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 				investigated = nil
 			}
 			for _, id := range settled {
-				if k, _, why := resolveProduct(id, false, cpe, hummingbirdPkgs); why == skipNone {
+				// One build that is not affected says nothing of the others.
+				if k, evr, why := resolveProduct(id, false, cpe, hummingbirdPkgs); why == skipNone && evr == "" {
 					notAffected[k] = true
 				}
 			}
@@ -1077,19 +1094,42 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 	// C2: the settled statuses of the whole document have been read, so what
 	// is left under investigation is a package Red Hat has said nothing else
 	// of. "git-lfs" and "git-lfs.src" are one key.
+	//
+	// A subpackage is stored under its own name only where the document
+	// settles no package of the same release. Which source it is built from
+	// is not stated, and the matcher reads one entry of a record, the
+	// package's own name first: CVE-2026-68118 has kernel-rt.src affected and
+	// kernel-rt-core under investigation, and an entry for kernel-rt-core hid
+	// its source's. It is still reached through its source where that one is
+	// under investigation too, as 692 of the 694 lists measured have it.
+	type release struct{ eco, stream string }
+	settles := map[release]bool{}
+	if len(investigated) > 0 {
+		for k := range fixed {
+			settles[release{k.eco, k.stream}] = true
+		}
+		for k := range unfixed {
+			settles[release{k.eco, k.stream}] = true
+		}
+		for k := range channelFixed {
+			settles[release{k.eco, k.stream}] = true
+		}
+	}
+	judged := map[productKey]bool{}
 	for _, k := range investigated {
-		if pending[k] {
+		if judged[k] {
 			continue
 		}
-		if len(fixed[k]) > 0 || unfixed[k] || notAffected[k] {
-			if !settledCounted[k] {
-				settledCounted[k] = true
-				st.InvestigationSettled++
-			}
-			continue
+		judged[k] = true
+		switch {
+		case len(fixed[k]) > 0 || unfixed[k] || notAffected[k]:
+			st.InvestigationSettled++
+		case !sources[k] && settles[release{k.eco, k.stream}]:
+			st.InvestigationNoOwner++
+		default:
+			note(k)
+			pending[k] = true
 		}
-		note(k)
-		pending[k] = true
 	}
 	if len(order) == 0 {
 		return advisory.Advisory{}, false
@@ -1173,9 +1213,18 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 			// D188: neither "affected, no fix yet" nor "not affected", but
 			// Red Hat's statement that it does not know. Reported and
 			// counted, and passed over by --fail-on <band> alone.
+			//
+			// It ends at the lowest build a support channel lists as fixed.
+			// From there up a build may hold that fix, and which channel a
+			// host is on cannot be read from it (D47), so nothing is said.
+			events := []advisory.Event{{Introduced: "0"}}
+			if low := lowestBuild(channelFixed[k]); low != "" {
+				events = append(events, advisory.Event{Limit: low})
+				st.InvestigationBounded++
+			}
 			a.Ranges = append(a.Ranges, advisory.Range{
 				Type:     advisory.RangeEcosystem,
-				Events:   []advisory.Event{{Introduced: "0"}},
+				Events:   events,
 				FixState: advisory.FixStateUndetermined,
 			})
 			st.UnderInvestigation++
@@ -1203,7 +1252,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 // nothing of the package's others (no id of the 2026-12-27 archive is one).
 // A product this store does not key, a flatpak or an image digest is counted
 // apart: that is no doubt about which product is meant.
-func investigatedKeys(ids []string, cpe map[string]string, hummingbirdPkgs map[string]packageInfo, st *stats) []productKey {
+//
+// sources is given the packages the list names as a source, "kernel-rt.src".
+func investigatedKeys(ids []string, cpe map[string]string, hummingbirdPkgs map[string]packageInfo, sources map[productKey]bool, st *stats) []productKey {
 	var out []productKey
 	for _, id := range ids {
 		k, evr, why := resolveProduct(id, false, cpe, hummingbirdPkgs)
@@ -1214,6 +1265,9 @@ func investigatedKeys(ids []string, cpe map[string]string, hummingbirdPkgs map[s
 			st.InvestigationUnclear++
 		default:
 			out = append(out, k)
+			if comp, _ := splitContext(id); strings.HasSuffix(comp, ".src") {
+				sources[k] = true
+			}
 		}
 	}
 	return out
