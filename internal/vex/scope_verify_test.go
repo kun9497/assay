@@ -81,7 +81,7 @@ func TestAnImageProductThatCannotBeHeldIsNotBroughtBack(t *testing.T) {
 		{"an @id that does not parse, alone, with a hash of this build",
 			Product{ID: "ghcr.io/org/app@sha256:truncated", Hashes: hashTwo}, "could not be parsed"},
 		{"two spellings of sha-256 that differ",
-			Product{ID: "ghcr.io/org/app@" + digestTwo, Hashes: normHashes(map[string]string{"sha-256": hashTwo["sha256"], "sha256": strings.Repeat("3", 64)})}, "two different sha-256"},
+			Product{ID: "ghcr.io/org/app@" + digestTwo, Hashes: normHashes(map[string]string{"sha-256": hashTwo["sha256"], "sha256": strings.Repeat("3", 64)})}, "two different values for its sha256"},
 	} {
 		tc.p.Subcomponents = []Product{productFor("pkg:apk/alpine/libssl3")}
 		var c collector
@@ -177,12 +177,12 @@ func TestNormHashesTwoSpellingsThatDifferAreNoValue(t *testing.T) {
 	}
 	// On a package product such hashes agree with no package, whatever
 	// another algorithm says.
-	want := map[string]string{"sha256": contradictoryHash, "sha512": "cc"}
-	if hashesAgree(want, map[string]string{"sha512": "cc"}) {
+	want := map[string]string{"sha256": contradictoryHash, "sha512": strings.Repeat("c", 128)}
+	if ok, _ := hashesAgree(want, map[string]string{"sha512": want["sha512"]}); ok {
 		t.Error("contradictory sha-256 beside a matching sha-512 agreed with a package")
 	}
-	if !hashesAgree(map[string]string{"sha512": "cc"}, map[string]string{"sha512": "cc"}) {
-		t.Error("control: one matching algorithm did not agree")
+	if ok, _ := hashesAgree(map[string]string{"sha256": "cc"}, map[string]string{"sha256": "cc", "md5": "dd"}); !ok {
+		t.Error("control: the one stated algorithm did not agree")
 	}
 	var c collector
 	if _, ok := buildLiveProduct(Product{PURLAttr: "pkg:apk/alpine/libssl3", Hashes: want}, c.warn); !ok || len(c.msgs) != 1 ||
@@ -222,10 +222,14 @@ func TestPlatformScopeReadsAVariantAsTheScanRecordsIt(t *testing.T) {
 		// in: they are compared before the scan's reading lowers either.
 		{map[string]string{"platform": "linux/arm/v7", "variant": "V7"}, "linux/arm/v7", true},
 		{map[string]string{"platform": "linux/arm/v7", "variant": "V6"}, "linux/arm/v7", false},
-		// As they are written, and that is the limit D121's revision states:
-		// two spellings of one variant in one product contradict.
-		{map[string]string{"platform": "linux/arm/v7", "variant": "7"}, "linux/arm/v7", false},
-		{map[string]string{"arch": "armhf", "variant": "7"}, "linux/arm/v7", false},
+		// Two spellings of one variant are one (2026-12-28; they contradicted
+		// while they were compared as written).
+		{map[string]string{"platform": "linux/arm/v7", "variant": "7"}, "linux/arm/v7", true},
+		{map[string]string{"arch": "armhf", "variant": "7"}, "linux/arm/v7", true},
+		// v8 stated in the platform is no less stated than in its own field.
+		{map[string]string{"platform": "linux/arm64/v8"}, "linux/arm64/v9", false},
+		{map[string]string{"platform": "linux/arm64/v8", "variant": "v9"}, "linux/arm64/v9", false},
+		{map[string]string{"platform": "linux"}, "linux/arm64/v9", true},
 		// One statement of it, in the platform's own field, is read like any.
 		{map[string]string{"platform": "linux/arm/7"}, "linux/arm/v7", true},
 		// A variant the scan's reading refuses equals nothing recorded.
@@ -287,14 +291,18 @@ func TestOnlyAnUnmistakableIDScopesAPackageProduct(t *testing.T) {
 		"openssl@sha-abc:1":                              false,
 		"OCI:product-line":                               false,
 		"oci:/srv/layout":                                false,
-		"libssl3@SHA256:" + hex64:                        false,
+		"libssl3@SHA256:" + hex64:                        true,
 		"myproduct:release":                              false,
 		"ghcr.io/org/app:1.0":                            false,
 		"libssl3@1:3.1.4-r5":                             false,
 		"pkg:apk/alpine/openssl":                         false,
 		"https://example.com/products/app@sha1:" + hex40: false,
-		// An IRI is no image reference, whatever it ends in.
-		"https://example.com/products/app@sha256:" + hex64: false,
+		// An IRI is a page's address unless it pins an image as a registry
+		// does (B4, 2026-12-28).
+		"https://example.com/products/app@sha256:" + hex64: true,
+		"docker-image://ghcr.io/org/app:1.0":               true,
+		"https://example.com/products/app":                 false,
+		"urn:example:app@sha256:" + hex64:                  false,
 	} {
 		lp, ok := buildLiveProduct(Product{ID: id, PURLAttr: "pkg:apk/alpine/libssl3"}, func(string) {})
 		if !ok {

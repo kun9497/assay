@@ -2,6 +2,7 @@ package vex
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -29,6 +30,10 @@ type Target struct {
 	// the index it was listed in (D119's ImageRecord). Either identifies the
 	// image; a digest the reference was typed with is always one of them.
 	Digests []string
+	// ContentHashes is, for each of Digests whose bytes the scan read, their
+	// hashes under every algorithm it computes, keyed by the digest: what a
+	// product's other hashes are held to.
+	ContentHashes map[string]map[string]string
 	// Platform is the platform of the manifest that was scanned, as D119's
 	// ImageRecord spells it ("linux/arm64", "linux/arm/v6"), "" when the
 	// image declared none. An index digest names every platform it lists,
@@ -88,6 +93,9 @@ type imageRef struct {
 	// digest, and a statement whose hash named another build waived this one
 	// (the branch's verification, 2026-12-25).
 	hashDigest string
+	// hashOther is the product's other hashes, by the order of otherHashes,
+	// "" for one it does not state. They are of the bytes hashDigest names.
+	hashOther [len(otherHashes)]string
 	// alsoTag is the same for two different tags where neither identifier
 	// carries a digest. A target is typed with one tag, so none holds both.
 	alsoTag string
@@ -102,6 +110,9 @@ type imageRef struct {
 	// identifier folded in gave the product a digest again.
 	never bool
 }
+
+// otherHashes are the algorithms a scan computes beside SHA-256.
+var otherHashes = [...]string{"md5", "sha1", "sha512"}
 
 func (r imageRef) matches(t Target) bool {
 	if !t.Image || r.never {
@@ -118,7 +129,7 @@ func (r imageRef) matches(t Target) bool {
 				return false
 			}
 		}
-		return true
+		return r.contradicted(t) == ""
 	}
 	if r.repository == "" || t.Repository == "" || r.repository != t.Repository {
 		return false
@@ -127,6 +138,33 @@ func (r imageRef) matches(t Target) bool {
 		return r.tag == t.Tag && (r.alsoTag == "" || r.alsoTag == t.Tag)
 	}
 	return true
+}
+
+// contradicted says why the target, whose digest is the SHA-256 the product's
+// hashes state, is not the image those hashes name: another of them is not
+// of the same bytes, or the scan did not have the bytes to tell. "" when they
+// agree, or the SHA-256 is another image's. The manifest and the index it was
+// listed in are both the image's, and each has hashes of its own: one file's
+// SHA-256 beside the other's SHA-512 names neither.
+func (r imageRef) contradicted(t Target) string {
+	if !t.Image || r.hashDigest == "" || !holdsDigest(t, r.hashDigest) {
+		return ""
+	}
+	want := map[string]string{"sha256": strings.TrimPrefix(r.hashDigest, "sha256:")}
+	for i, algo := range otherHashes {
+		if r.hashOther[i] != "" {
+			want[algo] = r.hashOther[i]
+		}
+	}
+	if len(want) == 1 {
+		return ""
+	}
+	have := t.ContentHashes[r.hashDigest]
+	if have == nil {
+		return "the scan did not keep the bytes its sha256 names, so its other hashes cannot be checked"
+	}
+	_, why := hashesAgree(want, have)
+	return why
 }
 
 func holdsDigest(t Target, want string) bool {
@@ -140,16 +178,43 @@ func holdsDigest(t Target, want string) bool {
 
 // platformScope is a product's statement about the platform of its image:
 // the os, architecture and variant its qualifiers named, each "" when not
-// named. contradictory is set when two of them disagree (arch=arm64 beside
-// platform=linux/amd64, or two identifiers of one product naming different
-// architectures), and then no target matches.
+// named. contradictory is set when two of them name different systems or
+// architectures (arch=arm64 beside platform=linux/amd64, or two identifiers
+// of one product), malformed when a platform is not os/arch[/variant]; then
+// no target matches.
+//
+// variants holds every variant that was stated, one to a line, as it was
+// written. What one means depends on the architecture, which another
+// qualifier or the product's other identifier may name, and whether one was
+// stated matters whatever it means: v8 is the variant an arm64 image has when
+// it writes none, and read as none it no longer kept the statement from the
+// v9 image of the same index (the crosscheck of 2026-12-28).
 type platformScope struct {
-	os, arch, variant string
-	contradictory     bool
+	os, arch, variants       string
+	contradictory, malformed bool
 }
 
 func (p platformScope) named() bool {
-	return p.contradictory || p.os != "" || p.arch != "" || p.variant != ""
+	return p != platformScope{}
+}
+
+// problem says why no image can be on the platform stated, "" when one can.
+func (p platformScope) problem() string {
+	switch {
+	case p.malformed:
+		return "states a platform that is not os/arch[/variant]"
+	case p.contradictory:
+		return "states platforms that contradict each other"
+	case p.variants != "" && p.arch != "":
+		seen := map[string]bool{}
+		for _, v := range strings.Split(p.variants, "\n") {
+			seen[canonVariant(p.arch, v)] = true
+		}
+		if len(seen) > 1 {
+			return "states variants of " + p.arch + " that contradict each other"
+		}
+	}
+	return ""
 }
 
 // matches holds the target's scanned platform to what the product named.
@@ -160,26 +225,25 @@ func (p platformScope) matches(scanned string) bool {
 	if !p.named() {
 		return true
 	}
-	// scanned == "" is the rule stated, not a branch that decides: with
-	// nothing recorded every field of got is "", and a named scope has a
-	// non-empty field, so the comparison below refuses it too. Mutating the
-	// check away survives for that reason (verified 2026-12-03).
-	if p.contradictory || scanned == "" {
+	if p.problem() != "" || scanned == "" {
 		return false
 	}
 	got := parsePlatformScope(scanned)
 	if p.os != "" && p.os != got.os || p.arch != "" && p.arch != got.arch {
 		return false
 	}
-	if p.variant == "" {
+	if p.variants == "" {
 		return true
 	}
-	// A variant named with no architecture is of the scanned one.
-	arch := p.arch
-	if arch == "" {
-		arch = got.arch
+	// Every variant stated must be the scanned image's, so two that differ
+	// match nothing with no rule of their own, whether or not the
+	// architecture they are of was named.
+	for _, v := range strings.Split(p.variants, "\n") {
+		if canonVariant(got.arch, v) != canonVariant(got.arch, got.variants) {
+			return false
+		}
 	}
-	return canonVariant(arch, p.variant) == got.variant
+	return true
 }
 
 // canonVariant spells a variant of arch the way the scan records one, by the
@@ -198,8 +262,8 @@ func canonVariant(arch, variant string) string {
 	return p.Variant
 }
 
-// with folds a second statement about the same image into p: a field both
-// name must agree, or the scope is contradictory.
+// with folds a second statement about the same image into p: a system and an
+// architecture both name must agree, and the variants of both are kept.
 func (p platformScope) with(q platformScope) platformScope {
 	merge := func(a, b string) string {
 		if a == "" {
@@ -212,8 +276,12 @@ func (p platformScope) with(q platformScope) platformScope {
 	}
 	p.os = merge(p.os, q.os)
 	p.arch = merge(p.arch, q.arch)
-	p.variant = merge(p.variant, q.variant)
+	if p.variants != "" && q.variants != "" {
+		p.variants += "\n"
+	}
+	p.variants += q.variants
 	p.contradictory = p.contradictory || q.contradictory
+	p.malformed = p.malformed || q.malformed
 	return p
 }
 
@@ -236,31 +304,32 @@ func platformFromQualifiers(q map[string]string) platformScope {
 	}
 	if v := q["arch"]; v != "" {
 		arch, variant := normalizeArch(v)
-		p = p.with(platformScope{arch: arch, variant: variant})
+		p = p.with(platformScope{arch: arch, variants: variant})
 	}
 	if v := q["variant"]; v != "" {
-		// Kept as written: what it means depends on the architecture, which
-		// may be named by the product's other identifier or not at all
-		// (matches, canonVariant).
-		p = p.with(platformScope{variant: strings.ToLower(v)})
+		p = p.with(platformScope{variants: strings.ToLower(v)})
 	}
 	return p
 }
 
+// parsePlatformScope reads os/arch[/variant], or a system alone ("linux").
+// Anything past a variant, and a part left empty, is no platform: read
+// without it, "linux/arm64/" and "linux/arm64/v9/x" were every arm64 image
+// and every v9 one.
 func parsePlatformScope(s string) platformScope {
 	parts := strings.Split(strings.ToLower(s), "/")
 	var p platformScope
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+		p.malformed = p.malformed || parts[i] == ""
+	}
+	p.malformed = p.malformed || len(parts) > 3
 	p.os = parts[0]
 	if len(parts) > 1 {
-		p.arch, p.variant = normalizeArch(parts[1])
+		p.arch, p.variants = normalizeArch(parts[1])
 	}
 	if len(parts) > 2 {
-		p = p.with(platformScope{variant: parts[2]})
-	}
-	if p.arch == "arm64" && p.variant == "v8" {
-		// containerd's normalisation, which D119's recorded platform
-		// already went through: arm64 is v8 unless it says otherwise.
-		p.variant = ""
+		p = p.with(platformScope{variants: parts[2]})
 	}
 	return p
 }
@@ -379,8 +448,8 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 			path = p.Namespace + "/" + p.Name
 		}
 		r.repository = normalizeRepository(host + "/" + path)
-		if isDigest(p.Version) {
-			r.digest = p.Version
+		if d, ok := asDigest(p.Version); ok {
+			r.digest = d
 		} else {
 			r.tag = p.Version
 		}
@@ -390,8 +459,8 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 		if repo := p.Qualifiers["repository_url"]; repo != "" {
 			r.repository = normalizeRepository(stripScheme(repo))
 		}
-		if isDigest(p.Version) {
-			r.digest = p.Version
+		if d, ok := asDigest(p.Version); ok {
+			r.digest = d
 		} else if p.Version != "" {
 			// Not the spec's shape, but a tag here is the only reading it
 			// has; it can match only with a repository_url beside it.
@@ -433,6 +502,10 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 // -> 0 on an unrelated image). The error says why, so the caller can warn
 // rather than drop the statement silently.
 //
+// A URL that pins an image is read as that image (pinnedURL): every digest a
+// statement names is asked of the target, however it was written down (the
+// crosscheck of 2026-12-28).
+//
 // "name@version" with no "algo:" after the "@" is not image-shaped at all —
 // it is npm's, Go's and Python's spelling of a package — so it stays a plain
 // identifier. The first D124 cut read it as a misspelled image and unscoped
@@ -469,6 +542,14 @@ func imageFromReference(s string) (imageRef, bool, error) {
 	if isImagePURLType(s) {
 		return imageRef{}, true, nil
 	}
+	if digest, ok := pinnedURL(s); ok {
+		// The digest alone: the address may be a page about the image, and is
+		// not held to what a registry accepts as a repository.
+		if !isSHA256(digest) {
+			return imageRef{}, true, fmt.Errorf("%q is not a sha256 digest", digest)
+		}
+		return imageRef{digest: digest}, true, nil
+	}
 	if s == "" || strings.ContainsAny(s, " \t\n") || strings.Contains(s, "://") ||
 		!strings.ContainsAny(s, "/:@") {
 		return imageRef{}, false, nil
@@ -478,6 +559,10 @@ func imageFromReference(s string) (imageRef, bool, error) {
 			return imageRef{}, false, nil
 		}
 	}
+	if strings.HasSuffix(s, ":") || strings.HasSuffix(s, "@") {
+		// The tag or the digest was left out, not left unsaid.
+		return imageRef{}, true, fmt.Errorf("nothing follows its last %q", s[len(s)-1:])
+	}
 	if repo, digest, ok := strings.Cut(s, "@"); ok {
 		if !strings.Contains(digest, ":") {
 			// "name@version" — lodash@4.17.21, github.com/org/mod@v1.2.0 —
@@ -486,7 +571,8 @@ func imageFromReference(s string) (imageRef, bool, error) {
 			// "algo:hex". Not an image, and not a misspelled one either.
 			return imageRef{}, false, nil
 		}
-		if !isDigest(digest) {
+		digest, ok := asDigest(digest)
+		if !ok {
 			return imageRef{}, true, fmt.Errorf("%q is not a digest", digest)
 		}
 		ref, err := name.NewDigest(repo + "@" + digest)
@@ -514,7 +600,8 @@ func imageFromReference(s string) (imageRef, bool, error) {
 // by a file or directory, which no scan target's digest or name can be
 // compared against. Both are lower case, compared case-insensitively.
 var (
-	referenceTransports = []string{"docker://", "oci://", "docker-daemon:"}
+	// docker-image:// is BuildKit's, docker-pullable:// Kubernetes' imageID.
+	referenceTransports = []string{"docker://", "oci://", "docker-daemon:", "docker-image://", "docker-pullable://"}
 	fileTransports      = []string{"docker-archive:", "oci-archive:", "oci-dir:", "oci:"}
 )
 
@@ -581,7 +668,41 @@ func stripScheme(s string) string {
 	return s
 }
 
-func isDigest(s string) bool {
+// asDigest reads s as a digest, "sha256:<hex>", in lower case. Registries
+// write no other, and a digest copied in capitals names the same image: it
+// was compared so in a purl and refused, or not seen at all, elsewhere.
+func asDigest(s string) (string, bool) {
+	s = strings.ToLower(s)
 	algo, hex, ok := strings.Cut(s, ":")
-	return ok && algo != "" && hex != "" && strings.HasPrefix(algo, "sha")
+	return s, ok && algo != "" && hex != "" && strings.HasPrefix(algo, "sha")
+}
+
+func isSHA256(digest string) bool {
+	hex, ok := strings.CutPrefix(digest, "sha256:")
+	return ok && len(hex) == 64 && strings.Trim(hex, "0123456789abcdef") == ""
+}
+
+// pinnedURL is what follows "@sha256:" in a URL's path, the algorithm with
+// it, in lower case: "https://ghcr.io/org/app@sha256:<hex>" is an image
+// pinned as a registry pins one. ok is false for every other URL -- an @id is
+// an IRI, and most are a page's address -- and for what is no URL. What is
+// returned need not be a digest; an address that goes on past it, or stops
+// short, names an image that cannot be read.
+func pinnedURL(s string) (digest string, ok bool) {
+	_, rest, isURL := strings.Cut(s, "://")
+	if !isURL {
+		return "", false
+	}
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	if u, err := url.PathUnescape(rest); err == nil {
+		rest = u
+	}
+	rest = strings.ToLower(rest)
+	i := strings.LastIndex(rest, "@sha256:")
+	if i < 0 {
+		return "", false
+	}
+	return rest[i+1:], true
 }

@@ -759,9 +759,8 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// image is D119's record of which platform an image scan read; nil
 		// for every other kind, which the JSON then omits.
 		image *report.ImageRecord
-		// outerIndexes are the indexes above image's IndexDigest that the
-		// image was reached through, for VEX scope only.
-		outerIndexes []string
+		// imageChoice is what that record was made from, for VEX scope only.
+		imageChoice source.PlatformChoice
 	)
 
 	kind, path, err := source.Classify(target)
@@ -810,7 +809,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// image-loader syntax, not a stripped prefix), so it keeps getting target.
 	switch kind {
 	case source.TargetImage:
-		t, stats, sc, rec, outer, creds, unresolved, err := catalogImage(ctx, target, opts.Platform, stderr)
+		t, stats, sc, rec, choice, creds, unresolved, err := catalogImage(ctx, target, opts.Platform, stderr)
 		// D118's source name, never a value; only a registry pull has one.
 		if source.IsRegistryReference(target) {
 			prov.Target.RegistryCredentials = credentialName(creds)
@@ -833,7 +832,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 2
 		}
-		inventory, cat, scope, image, outerIndexes = t, stats, &sc, rec, outer
+		inventory, cat, scope, image, imageChoice = t, stats, &sc, rec, choice
 		for _, a := range sc.ApplicationScope {
 			unidentified = append(unidentified, a.UnidentifiedList...)
 		}
@@ -1113,7 +1112,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// no VEX document re-evaluates it — one suppression, one reason, and
 	// whichever mechanism ran first wins, rather than a finding silently
 	// carrying two waivers or the second one overwriting the first's reason.
-	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, outerIndexes, inventory), stderr, &prov.Waivers); code != 0 {
+	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, imageChoice, inventory), stderr, &prov.Waivers); code != 0 {
 		return code
 	}
 	// The ignore file's word about a notice that waived nothing, asked of
@@ -1596,7 +1595,7 @@ func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.
 // An SBOM's own component graph goes with it (QA 2026-12-03 K2): a statement
 // scoped to a product inside the SBOM is held to the relationships the SBOM
 // states.
-func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, outer []string, inventory pkgmeta.Target) vex.Target {
+func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, choice source.PlatformChoice, inventory pkgmeta.Target) vex.Target {
 	d := inventory.Distro
 	t := vex.Target{Components: inventory.Components}
 	if d != nil && d.ID == "ubuntu" {
@@ -1619,7 +1618,8 @@ func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord,
 		// Every index on the path to the image, not only the one that listed
 		// it: a statement naming the outer index of a nested one was skipped
 		// (QA 2026-10-30).
-		t.Digests = append([]string{image.ManifestDigest, image.IndexDigest}, outer...)
+		t.Digests = append([]string{image.ManifestDigest, image.IndexDigest}, choice.OuterIndexDigests...)
+		t.ContentHashes = choice.ContentHashes
 		// The platform the scan selected, so an index digest beside an arch
 		// qualifier names one of the index's images, not all (QA B1).
 		t.Platform = image.Platform
@@ -1824,13 +1824,14 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 //
 // The credential source is returned too, for the provenance record (D120).
 //
-// outer is every index above the one that listed the image, for VEX scope
-// alone: the report's ImageRecord stays as D119 wrote it.
+// The platform choice is returned beside its record for VEX scope alone:
+// every index above the one that listed the image, and the hashes of each
+// one's bytes. The report's ImageRecord stays as D119 wrote it.
 //
 // unresolved is every path the walk gave up on behind a link chain (audit
 // 2026-10-22 P4), read after every pass catalogFromImage made, for Run to
 // disclose as incompleteness.
-func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, _ *report.ImageRecord, outer []string, _ source.CredentialSource, unresolved []source.Unresolved, _ error) {
+func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, _ *report.ImageRecord, _ source.PlatformChoice, _ source.CredentialSource, unresolved []source.Unresolved, _ error) {
 	img, err := source.Open(ctx, ref, platform)
 	if err != nil {
 		// A 401 or 403 on the manifest is still the D118 source that was
@@ -1841,7 +1842,7 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 		if errors.As(err, &ae) {
 			creds = ae.Source
 		}
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, nil, creds, nil, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, source.PlatformChoice{}, creds, nil, err
 	}
 	// Every pass over the image is made below, inside catalogFromImage.
 	defer img.Close()
@@ -1856,7 +1857,7 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 	if note := bareRecordsNote(bare); note != "" {
 		fmt.Fprintln(stderr, note)
 	}
-	return t, stats, scope, rec, img.Platform.OuterIndexDigests, img.Credentials.Source, img.Unresolved(), err
+	return t, stats, scope, rec, img.Platform, img.Credentials.Source, img.Unresolved(), err
 }
 
 // maxBareRecordNames bounds how many versionless records bareRecordsNote
