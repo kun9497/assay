@@ -887,6 +887,11 @@ func describe(v string, ev Evidence, limit string) string {
 		return fmt.Sprintf("%s is %s %s and below the fix %s", v, at, lower, ev.Fixed)
 	case ev.LastAffected != "":
 		return fmt.Sprintf("%s is %s %s and at or below %s", v, at, lower, ev.LastAffected)
+	case limit != "" && ev.FixState == advisory.FixStateUndetermined:
+		// Not "the range the advisory states as affected": for this range
+		// nothing is stated, which is what the state says (review of
+		// 2026-12-28; the bounds are the ones the build was compared with).
+		return fmt.Sprintf("%s is %s %s and below %s, the builds for which it is not determined whether the package is affected", v, at, lower, limit)
 	case limit != "":
 		return fmt.Sprintf("%s is %s %s and below %s, where the range the advisory states as affected ends, with no fixed version recorded", v, at, lower, limit)
 	default:

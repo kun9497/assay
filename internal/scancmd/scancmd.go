@@ -1393,7 +1393,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// code": another gate the caller named may count the same finding
 		// (branch review).
 		fmt.Fprintf(stderr, "note: %d finding(s) at or above --fail-on %s are not counted by it: "+
-			"the distribution has not determined whether the package is affected (fixState undetermined, D188)\n",
+			"whether the package is affected has not been determined (fixState undetermined, D188)\n",
 			n, *opts.FailOn)
 	}
 	return verdict(opts, sum, res.Findings, eolStatus)

@@ -55,7 +55,7 @@ func TestRun_ExplainStatesTheFixState(t *testing.T) {
 		"GHSA-state-wontfix":  "fix:      wont-fix: the vendor has said this will not be fixed\n",
 		"GHSA-state-notfixed": "fix:      not-fixed: affected, with no fix published yet\n",
 		"GHSA-state-unknown":  "fix:      unknown: no source records a version that fixes this\n",
-		"GHSA-state-undet":    "fix:      undetermined: the distribution has not determined whether the package is affected\n",
+		"GHSA-state-undet":    "fix:      undetermined: whether the package is affected has not been determined\n",
 	} {
 		out.Reset()
 		errOut.Reset()

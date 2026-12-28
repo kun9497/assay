@@ -841,7 +841,7 @@ var noFixFootnotes = map[advisory.FixState]string{
 		"watch the advisory",
 	advisory.FixStateWontFix: "the vendor has said this will not be fixed; " +
 		"mitigating or removing the package is the only remedy",
-	advisory.FixStateUndetermined: "the distribution has not determined whether the package is affected; " +
+	advisory.FixStateUndetermined: "whether the package is affected has not been determined; " +
 		"reported, and not counted by --fail-on",
 }
 

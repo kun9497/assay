@@ -332,6 +332,13 @@
 
 ### Changed
 
+- **미정(undetermined) finding은 배포판이 아직 판단 중이라고 말하지 않고, 정해지지 않은 것이
+  무엇인지 말합니다.** 표의 각주, `--explain`, stderr 안내, SARIF가 "the distribution has not
+  determined whether the package is affected"라고 했는데, 이는 Debian의 경우에만 맞습니다. 릴리스
+  라인을 데이터로 알 수 없는 Photon·Oracle 빌드에 대해 벤더가 그런 말을 한 적은 없습니다. 이제
+  "whether the package is affected has not been determined"라고 하고, 그런 finding의
+  `evidence.reason`은 그 경계를 더 이상 "the range the advisory states as affected"라고 부르지
+  않습니다. 판정과 exit code는 바뀌지 않습니다.
 - **표가 수정이 없는 Ubuntu finding을 소스 패키지와 fix state마다 한 줄로 출력합니다(D53 개정). 바뀌는 것은 표뿐입니다.**
   한 줄에 건수, 가장 높은 심각도, 가장 심한 advisory 열 개를 싣습니다. kavita 0.8.0의 그런 finding 7,358개가 50줄이
   됩니다. `--fail-on` 옵션이 세는 finding, 수정이 있는 finding, 등급이 없는 finding은 자기 행을 유지합니다. 표에서

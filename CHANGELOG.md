@@ -380,6 +380,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **An undetermined finding says what is not determined, not that the distribution is still
+  judging.** The table footnote, `--explain`, the stderr note and SARIF said "the distribution has
+  not determined whether the package is affected", which is Debian's case alone. For a Photon or
+  Oracle build whose release line the data does not identify nothing of the kind was said by
+  the vendor. They now say "whether the package is affected has not been determined", and
+  `evidence.reason` of such a finding no longer calls its bounds "the range the advisory states
+  as affected". Verdicts and exit codes are unchanged.
 - **The table prints Ubuntu findings with no fix as one line per source package and fix state
   (D53 revised). The table alone changes.** A line gives the count, the highest severity and
   the ten worst advisories; kavita 0.8.0's 7,358 such findings take 50 lines. A finding that a
