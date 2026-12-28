@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/kun9497/assay/internal/source/credtest"
@@ -31,10 +34,19 @@ func TestRun_ARegistrysSecretsAreNotPrinted(t *testing.T) {
 	for _, leak := range credtest.Leaks(t) {
 		// Every request, then only those after the manifest: the config is
 		// read inside the pull and a layer after it has returned.
-		for _, part := range []string{"/", "/blobs/"} {
-			t.Run(leak.Name+" "+part, func(t *testing.T) {
+		for _, what := range []string{"all", "config", "layer"} {
+			t.Run(leak.Name+"/"+what, func(t *testing.T) {
 				dc := credtest.Isolate(t)
 				reg, ref := scanRegistry(t)
+				img, err := remote.Image(mustRef(t, ref))
+				if err != nil {
+					t.Fatal(err)
+				}
+				m, err := img.Manifest()
+				if err != nil {
+					t.Fatal(err)
+				}
+				part := map[string]string{"all": "/", "config": m.Config.Digest.String(), "layer": m.Layers[0].Digest.String()}[what]
 				reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
 					return (r.URL.Path == "/v2/" || strings.Contains(r.URL.Path, part)) && leak.Gate(w, r)
 				})
@@ -46,6 +58,37 @@ func TestRun_ARegistrysSecretsAreNotPrinted(t *testing.T) {
 				credtest.NoneLeaked(t, got)
 			})
 		}
+	}
+}
+
+// An index entry that could not be read is a note inside the platform miss,
+// which is passed on as written: the address in it has to go as well.
+func TestRun_ARegistrysSecretsAreNotPrintedInAPlatformMiss(t *testing.T) {
+	for _, leak := range credtest.Leaks(t) {
+		t.Run(leak.Name, func(t *testing.T) {
+			dc := credtest.Isolate(t)
+			reg := credtest.New(t)
+			ref := reg.Host + "/team/app:1"
+			unread := imageForArch(t, "riscv64")
+			config, err := unread.ConfigName()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.WriteIndex(mustRef(t, ref), mutate.AppendManifests(empty.Index,
+				mutate.IndexAddendum{Add: imageForArch(t, "s390x"), Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: "linux", Architecture: "s390x"}}},
+				mutate.IndexAddendum{Add: unread})); err != nil {
+				t.Fatal(err)
+			}
+			reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
+				return (r.URL.Path == "/v2/" || strings.HasSuffix(r.URL.Path, config.String())) && leak.Gate(w, r)
+			})
+			credtest.WriteConfig(t, dc, credtest.Auths(reg.Host, credtest.User, credtest.Pass))
+			got, code := scanStreams(t, ref)
+			if code != 2 || !strings.Contains(got["stderr"], "could not be read: ") && !strings.Contains(got["stderr"], "answered 403 Forbidden") {
+				t.Errorf("Run = %d, want 2 with the entry that was not read:\n%s", code, got["stderr"])
+			}
+			credtest.NoneLeaked(t, got)
+		})
 	}
 }
 

@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
+	"github.com/kun9497/assay/internal/dbcmd/trust"
 	"github.com/kun9497/assay/internal/source/credtest"
 	"github.com/kun9497/assay/internal/store"
 )
@@ -192,11 +194,15 @@ func TestRegistryCommands_ARegistrysSecretsAreNotPrinted(t *testing.T) {
 // failures that arrive after the first request.
 func TestRegistryCommands_ALaterRequestsSecretsAreNotPrinted(t *testing.T) {
 	for _, leak := range credtest.Leaks(t) {
-		for _, part := range []string{".sig", "/blobs/"} {
+		for _, what := range []string{"signature", "signature's payload", "database"} {
 			for _, cmd := range registryCommands()[:2] {
-				t.Run(leak.Name+"/"+strings.Trim(part, "/.")+"/"+cmd.name, func(t *testing.T) {
+				t.Run(leak.Name+"/"+what+"/"+cmd.name, func(t *testing.T) {
 					dc := credtest.Isolate(t)
 					reg, ref := signedRegistry(t)
+					r, d := hashOf(t, ref)
+					sig := trust.SigTag(d)
+					part := map[string]string{"signature": sig,
+						"signature's payload": firstLayer(t, r.Context().Tag(sig)), "database": firstLayer(t, r)}[what]
 					reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
 						return (r.URL.Path == "/v2/" || strings.Contains(r.URL.Path, part)) && leak.Gate(w, r)
 					})
@@ -210,6 +216,20 @@ func TestRegistryCommands_ALaterRequestsSecretsAreNotPrinted(t *testing.T) {
 			}
 		}
 	}
+}
+
+// firstLayer is the digest of the only blob the pull of r reads.
+func firstLayer(t *testing.T, r name.Reference) string {
+	t.Helper()
+	img, err := remote.Image(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := img.Manifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m.Layers[0].Digest.String()
 }
 
 // Decision B6. A variable that does not parse is warned of without its value
