@@ -109,6 +109,23 @@ func TestRun_VEXADamagedRetractionStillWithdrawsTheOlderWaiver(t *testing.T) {
 			}
 		}
 	}
+
+	// An SBOM's packages have no bytes to compare. A SHA-256 that can be read
+	// is about one build, which this is not known to be, whatever is damaged
+	// beside it; one that cannot be read excludes nothing.
+	alpine := alpineVEXDB(t)
+	sbom := writeAlpineSBOM(t, "pkg:apk/alpine/libssl3@3.1.4-r5?distro=alpine-3.19.1&upstream=openssl")
+	for hashes, withdrawn := range map[string]bool{
+		`"sha256":"` + s256 + `"`:                          false,
+		`"sha256":"` + s256 + `","blake3":"` + f(64) + `"`: false,
+		`"sha256":""`: true,
+	} {
+		doc := writeVEX(t, waivedThen("CVE-2031-9002", `{"@id":"pkg:apk/alpine/libssl3"}`, "affected", `{"@id":"pkg:apk/alpine/libssl3","hashes":{`+hashes+`}}`)...)
+		got, stderr, _ := runVEX(t, alpine, sbom, Options{VEXFiles: []string{doc}})
+		if (len(got.Findings) == 1) != withdrawn || (len(got.Suppressed) == 1) == withdrawn {
+			t.Errorf("{%s} on an SBOM: %d active, %d suppressed; want withdrawn %v\nstderr: %s", hashes, len(got.Findings), len(got.Suppressed), withdrawn, stderr)
+		}
+	}
 }
 
 // The same of the image a retraction names.
@@ -140,6 +157,7 @@ func TestRun_VEXADamagedImageScopeStillWithdrawsTheOlderWaiver(t *testing.T) {
 		{"v8 and v9", on("pkg:oci/qa@"+index+esc("linux/arm64/v8")+"&variant=v9", ""), []string{arm8, arm9}},
 		{"two architectures", on("pkg:oci/qa@"+index+esc("linux/arm64")+"&arch=amd64", ""), every},
 		{"an empty hash", on("pkg:oci/qa@"+index, `"hashes":{"sha256":""},`), every},
+		{"an empty hash and nothing else", on("pkg:oci/qa", `"hashes":{"sha256":""},`), every},
 		{"a digest cut short", on("pkg:oci/qa@sha256:abc", ""), every},
 		{"a reference cut short", on("ghcr.io/org/qa@sha256:abc", ""), every},
 		{"a purl that does not parse", on("pkg:oci/qa@"+index+"?arch=a&arch=b", ""), every},
