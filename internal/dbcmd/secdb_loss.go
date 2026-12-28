@@ -25,8 +25,8 @@ const secdbSupplementPrefix = "ALPINE-SECDB-"
 // A row OSV's own archive has taken over is held, by its record. A row
 // secdb withdrew, or whose version it turned into "0", is not, and is told
 // from a loss by number alone (secdbRowsRegression). Between the files of
-// 2026-12-14 and of 2026-12-28 no row of any of the 47 left secdb, and 118
-// of the supplement's 761 went over to OSV.
+// 2026-12-14 and of 2026-12-28 no row of any of the 47 left secdb, and 123
+// of the supplement's 722 went over to OSV.
 //
 // Only for a provider that read secdb this run: a build with it off is
 // refused by the files it did not read.
