@@ -616,6 +616,8 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 	if parent.Hex != "" {
 		// The capacity is cut so a sibling's append copies, and what a
 		// candidate kept of the path stays its own.
+		// Left on the path, a sibling index would add hashes under a digest
+		// this image does not have, which nothing asks for: no verdict moves.
 		at := len(w.path)
 		w.path = append(w.path[:at:at], walkedIndex{parent, idx})
 		defer func() { w.path = w.path[:at] }()
