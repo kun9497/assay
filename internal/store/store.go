@@ -439,7 +439,10 @@ type Provenance struct {
 	// BuildEpochs is the fixes whose epoch this build took from a second
 	// record of the same build, by "<package>-<version as the feed wrote
 	// it>": why a stored fix differs from the published one, and what the
-	// next seeded build falls back on when the record does not answer.
+	// next seeded build falls back on when the record does not answer. An
+	// epoch of 0 is a build the record holds without one, as the feed says:
+	// kept because the package's other fixes state one, which would be put
+	// on this build on a night the record is not there to answer.
 	BuildEpochs map[string]BuildEpoch `json:"build_epochs,omitempty"`
 	// WithdrawnArches is the withdrawn records of a per-architecture feed
 	// whose vulnerability another architecture's record still states. A
@@ -674,6 +677,22 @@ type Provenance struct {
 	// its seed, for the `db push` of that build, so like Withdrawn it is
 	// never carried into a later one. Additive Meta JSON with no schema bump.
 	SecDBRowsLost map[string]SecDBRowsLost `json:"secdb_rows_lost,omitempty"`
+	// SecDBPackages is what the secdb files read this run say of each
+	// package, handed in memory only to the comparison SecDBRowsLost comes
+	// from, which tells by it a fix secdb took back from one a file lost.
+	SecDBPackages map[SecDBPackageKey]SecDBPackage `json:"-"`
+}
+
+// SecDBPackageKey is one package of one Alpine key.
+type SecDBPackageKey struct{ Ecosystem, Name string }
+
+// SecDBPackage is what secdb's files say of one package.
+type SecDBPackage struct {
+	// Newest is the highest version that reads and names a CVE fix, "" when
+	// there is none.
+	Newest string
+	// NotAffected is the CVEs listed under the version "0".
+	NotAffected map[string]bool
 }
 
 // SecDBRowsLost counts (package, CVE) rows of one Alpine key.

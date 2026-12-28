@@ -345,6 +345,8 @@ type alpineSecDBStats struct {
 	// 2026-12-16 and 2026-12-28): the record
 	// Provenance.SecDBFixBearing carries to `db push`.
 	fixBearing map[string]int
+	// packages is Provenance.SecDBPackages.
+	packages map[store.SecDBPackageKey]store.SecDBPackage
 }
 
 // supplementAlpine reads secdb for every release key the archive covered and
@@ -354,13 +356,16 @@ type alpineSecDBStats struct {
 // comma is not part of one. Only CVE identifiers are taken: an XSA or a
 // GHSA written beside a CVE names the same fix, and one written alone has
 // nothing to join a rating or a VEX statement on. The pseudo-version "0",
-// secdb's "not affected", is D179's second step and is not read here.
+// secdb's "not affected", is D179's second step: no record is made of it. Its
+// CVEs are only noted (SecDBPackages), so that a fix secdb moved there is not
+// taken for one the file lost.
 //
 // A fixed version the apk comparer cannot read is counted and not stored
 // (D9): stored, every scan of the package would carry an incomplete check
 // for a bound nobody can evaluate.
 func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, covered map[string]struct{}, emit func(advisory.Advisory) error, st *stats) (alpineSecDBStats, error) {
-	s := alpineSecDBStats{perFile: map[string]int{}, fixBearing: map[string]int{}}
+	s := alpineSecDBStats{perFile: map[string]int{}, fixBearing: map[string]int{},
+		packages: map[store.SecDBPackageKey]store.SecDBPackage{}}
 	base := p.alpineSecDBURL
 	if base == "" {
 		base = DefaultAlpineSecDBURL
@@ -459,8 +464,18 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 			for _, pk := range *f.Packages {
 				// readAlpineSecDB has held every element to a pkg with a
 				// name and a non-empty secfixes object.
+				pkey := store.SecDBPackageKey{Ecosystem: key, Name: pk.Pkg.Name}
+				said := s.packages[pkey]
 				for fixed, rows := range *pk.Pkg.Secfixes {
 					if fixed == "0" {
+						for _, tok := range strings.Fields(strings.Join(rows, " ")) {
+							if id := strings.TrimRight(tok, ","); alpineCVERe.MatchString(id) {
+								if said.NotAffected == nil {
+									said.NotAffected = map[string]bool{}
+								}
+								said.NotAffected[id] = true
+							}
+						}
 						continue
 					}
 					_, err := cmp.Compare(fixed, fixed)
@@ -482,6 +497,9 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 							fixes++
 							if readable {
 								bearing[pk.Pkg.Name] = true
+								if c, err := cmp.Compare(fixed, said.Newest); said.Newest == "" || (err == nil && c > 0) {
+									said.Newest = fixed
+								}
 							} else {
 								unreadable++
 								if ex := pk.Pkg.Name + " " + fixed; example == "" || ex < example {
@@ -509,6 +527,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 						}
 					}
 				}
+				s.packages[pkey] = said
 			}
 			// A few versions of secdb's own do not read (`4.8.0.-r1`,
 			// `2.4.4-40`): counted, and the build goes on. A file in which
