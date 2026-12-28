@@ -133,7 +133,7 @@ type assayAdvisory struct {
 	Upstream []string `json:"upstream"`
 	// Related (schema 20, D164) is read for CVE tuples only. bridgeBareIDs
 	// does not read it: a CGA record's related ids would bridge grype's
-	// GHSA tuples into the ASSAY column, which maxFindings judges, and
+	// GHSA tuples into the ASSAY column, which minFindings judges, and
 	// whether to widen the bridge is a floors decision, not this one.
 	Related []string `json:"related"`
 }
@@ -549,7 +549,7 @@ func assayOnlyFixed(adoc assayDocument, gSet map[tuple]struct{}) int {
 // The two returned counts are how many tuples the bridge ADDED into aSet
 // (intoAssay) and into gSet (intoGrype); a tuple both sets already held is
 // not counted, since the bridge did not add it. run prints them as the
-// table's A_BRIDGED and G_BRIDGED columns so a maxFindings breach on a
+// table's A_BRIDGED and G_BRIDGED columns so a count over maxFindings on a
 // bridged target can be read as native growth or bridged growth without a
 // hand count: measured 2026-10-13 on wolfi, ASSAY rose 46 -> 74 while
 // assay's own tuples fell 45 -> 41, because 33 grype tuples were bridged

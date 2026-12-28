@@ -54,9 +54,9 @@ Usage:
   -regressions-only (either mode) is the nightly publish gate's mode (D114):
       it also skips the ceilings that count a disagreement,
       maxGrypeOnlyApp (D117) and maxAssayOnlyFixed (D146), and prints any
-      that would have breached as an "info:" line instead. A ceiling
-      measures upstream growth, which must never stop a new database from
-      shipping; every other floor, and every ERROR, is judged exactly as
+      that would have breached as an "info:" line instead. A disagreement
+      moves with an upstream's timing, which must never stop a new database
+      from shipping, and the weekly run judges it; every other floor, and every ERROR, is judged exactly as
       without it -- minApplicationPackages (D167) included, since losing
       a probe's packages is what a broken candidate does.
 

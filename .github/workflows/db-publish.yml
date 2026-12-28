@@ -249,9 +249,9 @@ jobs:
       # floors, so a database whose matches moved while its counts held --
       # the D90 shape, which the #135 coverage guard in `db push` cannot see
       # -- fails here instead of reaching the tag. -regressions-only skips
-      # the ceilings: a ceiling measures upstream growth, which a human
-      # re-bands on Monday and which must never stop new advisories from
-      # shipping. An assay scan that exits 2 is retried once inside
+      # the disagreement ceilings, which the weekly run judges and which must
+      # never stop new advisories from shipping; the growth ceilings are
+      # information in every mode (D177). An assay scan that exits 2 is retried once inside
       # scandiff (the 2026-10-06 revision, after a mirror.gcr.io
       # BLOB_UNKNOWN transient refused a sound candidate). A target that
       # fails twice, or any breach, still stops the publish with no further
@@ -271,14 +271,22 @@ jobs:
           # databases and 30 image pulls. Printed so the first gated run
           # records the number instead of a human guessing it.
           df -h . | tail -1
-          ./bin/scandiff -regressions-only \
-            -targets .github/scanner-diff-targets.json \
-            -assay ./bin/assay \
-            -grype ./bin/grype \
-            -trivy ./bin/trivy \
-            -capture ./scanner-diff-capture \
-            > ./scanner-diff-capture/report.txt
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          {
+            ./bin/scandiff -regressions-only \
+              -targets .github/scanner-diff-targets.json \
+              -assay ./bin/assay \
+              -grype ./bin/grype \
+              -trivy ./bin/trivy \
+              -capture ./scanner-diff-capture \
+              > ./scanner-diff-capture/report.txt
+            echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee ./scanner-diff-capture/messages.txt
+          # A total over its growth ceiling fails no run (D177). It is said
+          # on the run's page, so a jump is seen without reading the log.
+          if growth=$(grep 'not judged: growth, D177' ./scanner-diff-capture/messages.txt); then
+            echo "::warning title=finding totals over their growth ceiling::$(printf '%s\n' "$growth" | wc -l | tr -d ' ') total(s), listed in the job summary; information, not a breach (D177)"
+            { echo '## finding totals over their growth ceiling (information, D177)'; echo '```'; printf '%s\n' "$growth"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       # Uploaded whether the gate held or not, the way the weekly run does:
       # a breach is re-judged locally with
       # `scandiff -targets ... -offline <capture> -regressions-only`.

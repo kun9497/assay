@@ -35,11 +35,12 @@ func (b breach) String() string {
 	return fmt.Sprintf("breach: target=%s floor=%s want=%s got=%d", b.Target, b.Floor, b.Want, b.Got)
 }
 
-// infoString is the stderr line for a ceiling that -regressions-only did not
-// judge. It names the same target/want/got a breach would, so the Monday
-// reviewer reading a nightly log sees the number the weekly run will judge,
-// but it never says "breach:" -- a grep for breaches in the gate's log must
-// find only what actually failed it.
+// infoString is the stderr line for a ceiling that was not judged: a growth
+// ceiling, which no mode judges (D177), or a disagreement ceiling under
+// -regressions-only, whose number the weekly run will judge. It names the
+// same target/want/got a breach would, and never says "breach:" -- a grep
+// for breaches must find only what failed the run. Both workflows turn the
+// growth lines into a warning on the run's page.
 func (b breach) infoString() string {
 	why := "-regressions-only"
 	if b.Growth {
@@ -49,21 +50,23 @@ func (b breach) infoString() string {
 }
 
 // demoteCeilings splits a target's breaches into those that are judged and
-// those only reported as information. A growth ceiling is information in
-// every mode (D177); without regressionsOnly every other breach is judged --
-// the weekly differential's behaviour.
+// those only reported as information. There are three kinds:
 //
-// With it (D114's publish gate), ceilings and only ceilings are demoted. A
-// floor on the low side (minAgree, minFindings, minComponents, a trivy
-// minimum) or on not-evaluated growth trips when the CANDIDATE lost
-// something, which is exactly what the gate exists to stop before a push. A
-// ceiling trips when upstream published more than the floors file expected:
-// every such breach so far (wolfi, photon5, 2026-09-28) was benign growth a
-// human re-banded on Monday, and letting it block the nightly would stop the
-// database updating until someone edited a JSON file -- a review signal
-// turned into an outage. The weekly run still judges ceilings, so the FP
-// explosion maxFindings guards against is still caught, a week later at
-// most, by a human.
+//   - A growth ceiling (maxFindings, trivy.maxFindings) counts every finding
+//     and is information in every mode, the weekly run included (D177). It
+//     trips when upstreams publish fixes for a pinned image, which is what
+//     feeds do, so no run fails on it and nothing here stops an explosion of
+//     false positives by total count.
+//   - A disagreement ceiling (maxGrypeOnlyApp D117, maxAssayOnlyFixed D146)
+//     counts findings one scanner has and the other does not. The weekly run
+//     judges it, and it is the one that catches false positives in bulk.
+//     Under regressionsOnly (D114's publish gate) it is information: it moves
+//     with an upstream's timing, and blocking the nightly on it would stop
+//     the database updating until someone edited a JSON file.
+//   - Everything else is a regression floor -- a minimum, or a maximum on
+//     what could not be evaluated -- and is judged in both modes: it trips
+//     when the CANDIDATE lost something, which is what the gate exists to
+//     stop before a push.
 func demoteCeilings(bs []breach, regressionsOnly bool) (judged, info []breach) {
 	for _, b := range bs {
 		if b.Growth || (regressionsOnly && b.Ceiling) {
@@ -122,7 +125,7 @@ func judgeIncomplete(t Target, s assaySummary) []breach {
 }
 
 // judgeAssayOnlyFixed is D146's ceiling on assayOnlyFixed's count. A
-// ceiling (Ceiling true) for maxFindings' reason: the count grows when an
+// disagreement ceiling (Ceiling true, Growth false): the count grows when an
 // upstream publishes advisories grype has not picked up yet (alpaquita and
 // liberica21's BELL batch, az2023's ALAS batch, 2026-10), which the candidate
 // database cannot cause, so -regressions-only demotes it and the weekly run
@@ -267,7 +270,8 @@ func judgeTrivy(t Target, agree, findings int) []breach {
 // trip on its first tuple rather than borrow another type's headroom. A
 // ceiling, not a floor: the count grows when grype's database learns an
 // advisory for a package assay does not inventory, which the candidate
-// database cannot move, so -regressions-only demotes it like maxFindings.
+// database cannot move, so -regressions-only demotes it, as it does
+// maxAssayOnlyFixed. The weekly run judges it.
 //
 // Types are judged in sorted order so the stderr lines are byte-stable
 // across runs of the same capture. The empty type (see grypeOnlyAppCounts)
