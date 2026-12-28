@@ -356,6 +356,20 @@ func buildAdvisories(byMajor []majorResult, majorEco []string, st *stats) []advi
 	// an ordering a Comparer should be involved in.
 	sort.Strings(cveOrder)
 
+	// Every fix stated for a package on a release, whatever the CVE
+	// (uncertainBuilds).
+	known := map[affectedKey]map[string]bool{}
+	for _, byAff := range merged {
+		for k, versions := range byAff {
+			if known[k] == nil {
+				known[k] = map[string]bool{}
+			}
+			for v := range versions {
+				known[k][v] = true
+			}
+		}
+	}
+
 	out := make([]advisory.Advisory, 0, len(cveOrder))
 	for _, cve := range cveOrder {
 		byAff := merged[cve]
@@ -372,12 +386,15 @@ func buildAdvisories(byMajor []majorResult, majorEco []string, st *stats) []advi
 
 		affected := make([]advisory.Affected, 0, len(keys))
 		for _, k := range keys {
-			ranges, lines, read := rangesFor(sortedStrings(byAff[k]))
+			ranges, lines, read := rangesFor(sortedStrings(byAff[k]), sortedStrings(known[k]))
 			switch {
 			case lines:
 				st.LineKeys++
 			case !read:
 				st.UnreadLineKeys++
+			}
+			if ranges[len(ranges)-1].FixState == advisory.FixStateUndetermined {
+				st.UndeterminedKeys++
 			}
 			affected = append(affected, advisory.Affected{
 				Ecosystem: k.Ecosystem,
@@ -463,6 +480,9 @@ type stats struct {
 	// fixes and a version no line can be read from, left to the highest.
 	LineKeys       int
 	UnreadLineKeys int
+	// UndeterminedKeys is the keys with a sub-release fix below another
+	// line's, whose later sub-release builds are stored as undetermined.
+	UndeterminedKeys int
 	// UntaggedFixed is the Fixed rows checkDistTags could not hold to a
 	// major because their res_ver ends in no ".phN" (4 measured).
 	UntaggedFixed int
@@ -477,10 +497,11 @@ func (s stats) String() string {
 			"%d row(s) carried a status other than Fixed/Not Affected; "+
 			"%d (cve,pkg,major) key(s) carried both Fixed and Not-Affected rows (Fixed won); "+
 			"%d key(s) carried more than one distinct fixed version, "+
-			"%d of them held to each fix's own build line, %d with a version no line could be read from; "+
+			"%d of them held to each fix's own build line, %d with a version no line could be read from, "+
+			"%d with sub-release builds stored as undetermined (D96); "+
 			"%d Fixed row(s) carried no .phN dist tag, so their file's major could not be checked against them",
 		s.Records, s.Advisories, s.FixedRows, s.NotAffectedRows,
 		s.BDSADropped, s.SentinelDropped, s.SkippedNoPackage, s.SkippedUnusableFixed,
 		s.UnrecognizedStatus, s.FixedWinsConflicts, s.MultiFixedVersionKeys,
-		s.LineKeys, s.UnreadLineKeys, s.UntaggedFixed)
+		s.LineKeys, s.UnreadLineKeys, s.UndeterminedKeys, s.UntaggedFixed)
 }
