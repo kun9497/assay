@@ -286,7 +286,10 @@ func namedBelow(defs []resolvedDef, history map[lineKey]map[int]*epochFixes, flo
 // line's fixes until 2026-12-24 and clean of them after, `qemu-common`
 // 2:2.0.0 of Oracle 7's developer_EPEL is of a line no definition speaks of:
 // whether the fix concerns it is what the archive does not say (D188).
-func unnamedBuilds(floor int, named map[int]bool) []advisory.Range {
+//
+// named always holds the epoch just under the floor, which is where the
+// floor comes from, so the last named epoch ends the last range.
+func unnamedBuilds(named map[int]bool) []advisory.Range {
 	var out []advisory.Range
 	span := func(from, to int) { // the epochs from..to-1
 		if from >= to {
@@ -307,7 +310,6 @@ func unnamedBuilds(floor int, named map[int]bool) []advisory.Range {
 		span(from, e)
 		from = e + 1
 	}
-	span(from, floor)
 	return out
 }
 

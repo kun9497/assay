@@ -160,6 +160,8 @@ func TestScan_UnderInvestigationYieldsToASettledStatus(t *testing.T) {
 		// Outside what the store keys: another product, a flatpak, an image.
 		"8.json": statusDoc(t, "CVE-2026-1008", map[string]any{"under_investigation": []string{
 			"X:pkg", "R9:pkg::pkg:flatpak", "R9:pkg@sha256:00"}}),
+		// What is settled cannot be read: nothing is called unsettled.
+		"9.json": statusDoc(t, "CVE-2026-1009", map[string]any{"under_investigation": []string{"R9:pkg"}, "known_not_affected": "R9:pkg"}),
 	})
 	rc, got := scanRHEL(t, db, "9", "pkg", "1.0-1.el9")
 	want := []string{
@@ -178,7 +180,7 @@ func TestScan_UnderInvestigationYieldsToASettledStatus(t *testing.T) {
 	for _, w := range []string{
 		"4 package entries under investigation stored as undetermined (D188)",
 		"3 left to a settled status of the same package",
-		"5 ids under investigation that name no package clearly",
+		"6 ids under investigation that name no package clearly",
 		"3 of products outside this store",
 	} {
 		if !strings.Contains(progress, w) {

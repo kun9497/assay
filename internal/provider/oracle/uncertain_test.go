@@ -114,6 +114,57 @@ func scanOracle7(t *testing.T, doc, pkg, evr string) (int, []string) {
 	return rc, got
 }
 
+// The epochs under a floor the archive does name are the package's own and
+// those of one built beside it, on its own architecture: qemu-kvm is fixed at
+// 16 on x86_64 alone, so aarch64's entry leaves 16 undetermined and is not
+// joined with x86_64's, whose windows are the same.
+func TestBuildLines_TheUnnamedEpochsAreEachArchitecturesOwn(t *testing.T) {
+	const hi, lo, old = "30:6.1.1-4.el9", "17:7.0.0-13.el9", "16:5.0.0-1.el9"
+	o := &ovalBuilder{}
+	def := func(id, issued, cpe, cve, crit string) string {
+		return strings.Replace(definitionXML(id, "elsa", "qemu", []cveFixture{{cve, ""}}, "LOW", crit), `</advisory>`, fmt.Sprintf(
+			`<issued date=%q/><affected_cpe_list><cpe>cpe:/a:oracle:linux:%s</cpe></affected_cpe_list></advisory>`, issued, cpe), 1)
+	}
+	both := func(evr string, pkgs ...string) string {
+		var branch []string
+		for _, arch := range []string{"x86_64", "aarch64"} {
+			c := o.archCriterion(arch)
+			for _, p := range pkgs {
+				c += o.fixCriterion(p, evr)
+			}
+			branch = append(branch, c)
+		}
+		return o.platformCriterion(9) + orBranches(branch...)
+	}
+	advs, st := normalized(t, o.doc(
+		def("ELSA-2026-8400", "2022-01-01", appstream, "CVE-2026-5400",
+			o.platformCriterion(9)+o.archCriterion("x86_64")+o.fixCriterion("qemu-kvm", old)),
+		def("ELSA-2026-8401", "2022-10-10", kvmUtils, "CVE-2026-5401", both(hi, "qemu-kvm", "qemu-img")),
+		def("ELSA-2026-8402", "2022-11-22", appstream, "CVE-2026-5402", both(lo, "qemu-img"))))
+	a, _ := findAdvisory(advs, "ELSA-2026-8401")
+	var got []string
+	for _, aff := range a.Affected {
+		s := aff.Name + " " + strings.Join(aff.Arches, ",") + " from " + aff.Ranges[0].Events[0].Introduced
+		for _, r := range aff.Ranges[1:] {
+			s += fmt.Sprintf(" %s [%s, %s)", r.FixState, r.Events[0].Introduced, r.Events[1].Limit)
+		}
+		got = append(got, s)
+	}
+	slices.Sort(got)
+	want := []string{
+		"qemu-img aarch64,x86_64 from 18:0 undetermined [0, 17:0)",
+		"qemu-kvm aarch64 from 18:0 undetermined [0, 17:0)",
+		"qemu-kvm x86_64 from 18:0 undetermined [0, 16:0)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q\nwant %q", got, want)
+	}
+	// A fix is counted once, whatever its architectures.
+	if st.LineFixes != 2 || st.UnnamedLineFixes != 2 {
+		t.Errorf("LineFixes %d, UnnamedLineFixes %d, want 2 and 2", st.LineFixes, st.UnnamedLineFixes)
+	}
+}
+
 // Decision B7 (2026-12-28). A build at an epoch no definition names, below the
 // KVM stack's line -- qemu 2:2.0.0 of Oracle 7's developer_EPEL -- went from
 // 50 findings to none when the stack's fixes stopped judging the main line's

@@ -1155,7 +1155,7 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 					// branches twice (the final review, 2026-12-25).
 					if at := opensAtFloor(got, floor); len(at) > 0 {
 						for _, e := range at {
-							for _, r := range unnamedBuilds(floor[e], named[lineKey{major, pkg, stream}][e]) {
+							for _, r := range unnamedBuilds(named[lineKey{major, pkg, stream}][e]) {
 								if !slices.ContainsFunc(unnamed[dk], func(o advisory.Range) bool { return sameRange(o, r) }) {
 									unnamed[dk] = append(unnamed[dk], r)
 								}
