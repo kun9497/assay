@@ -93,8 +93,15 @@ type Package struct {
 	// Source is the source package an advisory may be keyed on (D8). Distro
 	// advisories target source packages while installed packages are binary
 	// packages; without this the miss is a false negative, which is silent.
-	Source    *SourcePackage
-	Locations []Location
+	Source *SourcePackage
+	// SourceEpoch is the epoch the document's own entry for an rpm's source
+	// package states ("0" included), "" where none does: SPDX's arch=src
+	// package at the other end of a GENERATES edge. An SRPM file name has
+	// none, and Source.Version of an image's package is the binary's until
+	// rpmdb.ResolveSourceVersions, its one reader, has run, so neither says
+	// whether an epoch was stated.
+	SourceEpoch string `json:"-"`
+	Locations   []Location
 	// Provides is the bare package names this package's apk `p:` (provides)
 	// clause declares (D95) — e.g. a BellSoft Alpaquita "liberica26-lite" apk
 	// package provides "openjdk26-lite", the name BellSoft's own Alpaquita
@@ -324,7 +331,9 @@ func ParseRPMSource(raw string) (src SourcePackage, srpm string, ok bool) {
 	if NoSourceRPM(raw) {
 		return SourcePackage{}, "", true
 	}
-	if name := SourceRPMName(raw); name != "" {
+	// SourceRPMName only cuts: what it leaves of " openssl-1.1.1k-1.el8.src.rpm"
+	// or "x/openssl-..." is no name, and the file name is then refused below.
+	if name := SourceRPMName(raw); IsSourceName(name) {
 		return SourcePackage{Name: name, Version: SourceRPMVersion(raw)}, raw, true
 	}
 	if !IsSourceName(raw) || strings.HasSuffix(raw, ".rpm") || endsInVersionRelease(raw) {

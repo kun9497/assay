@@ -4391,8 +4391,8 @@ Trivy's `Src*` properties, cdxgen's `cdx:deb:source` and `cdx:rpm:sourceRpm`, an
 (`pkgmeta.MergeSources`). A field that is silent contradicts nothing, and what one leaves out
 another supplies: a version, or an rpm epoch. Versions are compared as the package's own
 format orders them, so `0:3.0.9-1` is `3.0.9-1` for a deb. Two that differ, a name no package
-can have, or a version the format's comparer cannot read leave the package not evaluated, with
-the fields named. Every occurrence of a property a verdict turns on is read, in any order.
+can have (what is left of an SRPM file name included), or a version the format's comparer
+cannot read leave the package not evaluated, with the fields named. Every occurrence of a property a verdict turns on is read, in any order.
 
 Two readings are choices. Inside one repeated `cdx:deb:source`, a bare name states that the
 source has the binary's own version, as dpkg writes it, and contradicts a versioned one;
@@ -4529,8 +4529,9 @@ Trivy's `sourceInfo` and the purl's `upstream` qualifier are statements of one s
 agree, by D83's revision of the same date. Two purls of one package that spell one source
 version two ways (`3.0.8-1` and `0:3.0.8-1`) are one statement; they had been called a
 contradiction. `versionInfo` is still not read, so a contradiction between it and the purl is
-not seen. Only Trivy's exact `sourceInfo` sentence is read: a damaged one states nothing, and
-the package is judged under its own name.
+not seen. Only Trivy's exact `sourceInfo` sentence is read: any other wording states nothing,
+and the package is judged under its own name. A sentence whose source can be no package's name
+leaves the package not evaluated, as Trivy's `SrcName` does in CycloneDX.
 
 ---
 
@@ -9316,7 +9317,9 @@ cannot be confused.
 
 **Revised (2026-12-28, Codex cross-check, policy A).** The `upstream` qualifier no longer wins
 over the edge: the two must agree, by D83's revision of the same date, and a version one of
-them leaves out is taken from the other.
+them leaves out is taken from the other. An epoch the edge's `arch=src` package states, 0
+included, is the source's in place of D153's guesses; where the document lists the main package
+of that build at another epoch, the binary is not evaluated.
 
 ---
 

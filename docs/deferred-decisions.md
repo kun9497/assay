@@ -3850,16 +3850,20 @@ can be reported undetermined through the source's name. And the one build a
 matcher reads a record's other lookup names after an undetermined hit; the provider's rule can
 go then. Whether Debian, Oracle or Photon records have this shape was not checked.
 
-**An OS package's source can still be read wrong in five shapes (D83, D153 and D166, revised
+**An OS package's source can still be read wrong in seven shapes (D83, D153 and D166, revised
 2026-12-28).** A document that contradicts itself is reported not evaluated; these say too
 little to contradict. A subpackage with an Epoch of its own whose main package the document
 does not list is judged at its own epoch. An rpm source given as a bare name is compared at
 the binary's version, which is wrong where the two are versioned apart. A bare name in one
 field beside a version in another takes that version (`upstream=openssl` beside `openssl
 (300.0.1)`: 59 findings became 7, evaluated and unremarked). Where only `component.version`
-states an epoch, the purl's version is judged without it. And a Trivy SPDX `sourceInfo` that
-is not exactly Trivy's sentence states nothing. **Revisit when** a real tool's SBOM is found
-in one of these shapes.
+states an epoch, the purl's version is judged without it. A Trivy SPDX `sourceInfo` that
+is not exactly Trivy's sentence states nothing. An SPDX `arch=src` package that states no epoch
+leaves it to D153's steps where the binary's purl has an `upstream` qualifier too, and those
+can end at the binary's own: mod_ssl has 11 findings with the edge alone and 1 with both. And
+an image's rpm database is not checked for a SOURCERPM whose name part can be no package's; an
+SBOM's is. **Revisit when** a real tool's SBOM, or a real image, is found in one of these
+shapes.
 
 **A lockfile entry can still be read under a name the lockfile does not support (D200 revised
 2026-12-28).** npm's stated name is held to the root project's own requirements and not to

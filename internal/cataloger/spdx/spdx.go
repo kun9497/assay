@@ -383,8 +383,11 @@ func sourceRPMOf(doc document) map[string]relSource {
 	for bin, r := range out {
 		// Compared, an epoch of 0 is written as the matcher's other versions
 		// are, without it.
-		if e, vr, ok := strings.Cut(r.source.Version, ":"); ok && strings.Trim(e, "0") == "" {
-			r.source.Version = vr
+		if e, vr, ok := strings.Cut(r.source.Version, ":"); ok {
+			r.epoch = e
+			if strings.Trim(e, "0") == "" {
+				r.source.Version = vr
+			}
 			out[bin] = r
 		}
 	}
@@ -395,7 +398,9 @@ func sourceRPMOf(doc document) map[string]relSource {
 // one binary's source rpm: the source, or, when two edges disagree, why it
 // has none.
 type relSource struct {
-	source   pkgmeta.SourcePackage
+	source pkgmeta.SourcePackage
+	// epoch is the epoch stated, "0" too, which source.Version leaves out.
+	epoch    string
 	conflict string
 }
 
@@ -534,9 +539,9 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 // with a qualifier, none has an edge as well (2026-12-28).
 //
 // The edge is an rpm's (sourceRPMOf). A purl's own source keeps its SRPM
-// file name, whose epoch rpmdb.ResolveSourceVersions places from the
-// document's other packages (D153, run on SBOM input by scancmd's
-// decodeSBOM).
+// file name, whose epoch rpmdb.ResolveSourceVersions places (D153, run on
+// SBOM input by scancmd's decodeSBOM): from the edge where that states one,
+// which SourceEpoch carries there, else from the document's other packages.
 func stateSource(c *pkgmeta.Package, rel relSource, sourceInfo string) {
 	if c.Unevaluable != "" {
 		return
@@ -551,6 +556,7 @@ func stateSource(c *pkgmeta.Package, rel relSource, sourceInfo string) {
 			return
 		}
 		stated = append(stated, pkgmeta.SourceStatement{From: "the SBOM's relationships", Source: rel.source})
+		c.SourceEpoch = rel.epoch
 	}
 	stated = append(stated, trivySourceInfo(sourceInfo, c.Type))
 	c.Source, c.Upstream, c.Unevaluable = pkgmeta.MergeSources(c.Type, c.Name, c.Version, stated)

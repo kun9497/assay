@@ -507,6 +507,14 @@ func isPubkey(h header) bool {
 //     two builds would otherwise lend the new build the old one's epoch;
 //  4. else the binary's own, as before A4.
 //
+// An SPDX document can state the epoch itself, on the arch=src package a
+// GENERATES edge names (pkgmeta.Package.SourceEpoch). That stands in for
+// steps 2 to 4, which are guesses: mod_ssl's own epoch 1 was read as its
+// httpd's although the edge said 0, and 10 of 11 findings went (review of
+// 2026-12-28). A main package that states another one contradicts it, and
+// the borrower is Unevaluable. An edge that states no epoch says nothing
+// here, and the steps run.
+//
 // Azure Linux (CBL-Mariner's keys included) and Photon write no usable
 // epoch in their fixed versions -- Azure always 0:, Photon none -- so for
 // their keys the source version carries none at all: perl's 4 would sort
@@ -619,10 +627,16 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 			if e, ok = epochOfBuild[b]; ok {
 				if other, two := otherOfBuild[b]; two {
 					disputed(e, other)
+				} else if p.SourceEpoch != "" && !sameEpoch(e, p.SourceEpoch) {
+					disputed(e, p.SourceEpoch)
 				}
 			}
 		}
 		settled, sameBuild := ok, false
+		if !ok && p.SourceEpoch != "" {
+			// As evr spells it, and still held to an unjudged main package.
+			e, ok, sameBuild = plainEpoch(p.SourceEpoch), true, true
+		}
 		if !ok {
 			e, ok = mostCommonEpoch(siblings[named{scope(*p), p.Upstream}])
 			sameBuild = ok
