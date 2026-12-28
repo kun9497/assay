@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
@@ -249,9 +248,9 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 		return img, loaded{choice: choice}, nil
 
 	default:
-		r, err := name.ParseReference(ref)
+		r, err := ParseReference(ref)
 		if err != nil {
-			return nil, loaded{}, fmt.Errorf("parse reference %q: %w", ref, err)
+			return nil, loaded{}, fmt.Errorf("parse reference: %w", err)
 		}
 		// Built before any request, so a half-set ASSAY_REGISTRY_AUTH_*
 		// stops the scan without the registry ever being contacted (D118).
@@ -267,9 +266,11 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 		fail := func(err error) (v1.Image, loaded, error) {
 			var pe *platformError
 			if errors.As(err, &pe) {
-				return nil, loaded{}, err
+				// Its note of an entry that could not be read quotes the
+				// library's error.
+				return nil, loaded{}, kc.safe(err)
 			}
-			err = withoutTokenAnswer(err)
+			err = kc.safe(err)
 			// Decided by refusal, never by comparing asAuthError's result
 			// with err: an error interface can hold a type == panics on,
 			// and the library's transport.multierrs (a slice, returned when
@@ -286,10 +287,7 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 		// variant-less arm64, never descends into a nested index and returns
 		// a single image for any platform asked (D119). The descriptor is
 		// resolved here, by the same selector the layout path uses.
-		desc, err := remote.Get(r,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(kc),
-		)
+		desc, err := remote.Get(r, kc.options(ctx, remote.DefaultTransport)...)
 		if err != nil {
 			return fail(err)
 		}

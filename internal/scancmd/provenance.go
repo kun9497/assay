@@ -274,9 +274,23 @@ func outputName(opts Options) string {
 // error on stderr, and the sidecar written when --provenance asked for it, so
 // that no exit after argument parsing goes unrecorded.
 func Refuse(target string, opts Options, err error, stderr io.Writer) int {
-	r := newRecorder("", target, opts, io.Discard, stderr)
+	r := newRecorder("", shownTarget(target), opts, io.Discard, stderr)
 	fmt.Fprintf(r.stderr, "error: %v\n", err)
 	return r.finish(2)
+}
+
+// shownTarget is the target as it may be printed and recorded: what was
+// typed, less a login or a query in text that is neither a file nor an image
+// reference (source.ShownReference).
+func shownTarget(target string) string {
+	shown := source.ShownReference(target)
+	if shown == target || !source.IsRegistryReference(target) {
+		return target
+	}
+	if kind, _, err := source.Classify(target); err != nil || kind != source.TargetImage {
+		return target
+	}
+	return shown
 }
 
 // hashingWriter passes writes through and hashes what was written.

@@ -720,8 +720,13 @@ func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stder
 			opts.ProvenanceFile, in)
 		return 2
 	}
-	r := newRecorder(dbPath, target, opts, stdout, stderr)
+	shown := shownTarget(target)
+	r := newRecorder(dbPath, shown, opts, stdout, stderr)
 	defer func() { code = r.finish(code) }()
+	if shown != target {
+		fmt.Fprintf(r.stderr, "error: %q is not a valid reference: %v\n", shown, source.ErrReferenceHoldsMore)
+		return 2
+	}
 	return runStages(ctx, dbPath, target, opts, r.stdout, r.stderr, r)
 }
 
@@ -1845,11 +1850,8 @@ func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (
 	}
 	// Every pass over the image is made below, inside catalogFromImage.
 	defer img.Close()
-	if c := img.Credentials; c.Source != source.CredentialsNone {
-		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
-	}
-	if v := img.Credentials.VariablePassedOver; v != "" {
-		fmt.Fprintf(stderr, "warning: %s\n", v)
+	for _, line := range img.Credentials.Notes() {
+		fmt.Fprintln(stderr, line)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
 	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img)
