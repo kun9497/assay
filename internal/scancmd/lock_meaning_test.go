@@ -175,6 +175,39 @@ func TestRun_ALockfileNameItsEcosystemCannotHoldIsNotEvaluated(t *testing.T) {
 	})
 }
 
+// Item 4, the review of its fix. The root's own specs say which package each
+// node_modules entry of its dependencies is, and npm lets no override change
+// one (EOVERRIDE, npm 11.16.0, run 2026-12-28). An entry that says it is
+// another has an identity the file contradicts.
+func TestRun_AnNpmNameTheRootContradictsIsNotEvaluated(t *testing.T) {
+	const contradicts = "so the package it is cannot be told"
+	lock := func(root, key, name string) string {
+		if name != "" {
+			name = `"name":"` + name + `",`
+		}
+		return `{"lockfileVersion":3,"packages":{"":{` + root + `},"` + key + `":{` + name + `"version":"1.0.0"}}}`
+	}
+	const at = "node_modules/lodash"
+	runLockCases(t, []lockCase{
+		{"no name", "package-lock.json", lock(`"dependencies":{"lodash":"^1"}`, at, ""), 1, "lodash@1.0.0", 0, false, ""},
+		{"its own name", "package-lock.json", lock(`"dependencies":{"lodash":"^1"}`, at, "lodash"), 1, "lodash@1.0.0", 0, false, ""},
+		{"another name", "package-lock.json", lock(`"dependencies":{"lodash":"^1"}`, at, "left-pad"), 2, "", 1, false, contradicts},
+		{"another case", "package-lock.json", lock(`"dependencies":{"lodash":"^1"}`, at, "Lodash"), 2, "", 1, false, contradicts},
+		{"another name, dev", "package-lock.json", lock(`"devDependencies":{"lodash":"^1"}`, at, "left-pad"), 2, "", 1, false, contradicts},
+		{"another name, optional", "package-lock.json", lock(`"optionalDependencies":{"lodash":"^1"}`, at, "left-pad"), 2, "", 1, false, contradicts},
+		{"alias", "package-lock.json", lock(`"dependencies":{"util":"npm:lodash@^1"}`, "node_modules/util", "lodash"), 1, "lodash@1.0.0", 0, false, ""},
+		{"alias, no version", "package-lock.json", lock(`"dependencies":{"util":"npm:@qa/scoped"}`, "node_modules/util", "@qa/scoped"), 1, "@qa/scoped@1.0.0", 0, false, ""},
+		{"alias in capitals, which npm reads", "package-lock.json", lock(`"dependencies":{"util":"NPM:lodash@^1"}`, "node_modules/util", "lodash"), 1, "lodash@1.0.0", 0, false, ""},
+		{"alias of another package", "package-lock.json", lock(`"dependencies":{"util":"npm:lodash@^1"}`, "node_modules/util", "left-pad"), 2, "", 1, false, contradicts},
+		{"alias whose entry lost its name", "package-lock.json", lock(`"dependencies":{"util":"npm:lodash@^1"}`, "node_modules/util", ""), 2, "", 1, false, contradicts},
+		{"alias in dev beside a peer range", "package-lock.json", lock(`"devDependencies":{"util":"npm:lodash@^1"},"peerDependencies":{"util":"^1"}`, "node_modules/util", "lodash"), 1, "lodash@1.0.0", 0, false, ""},
+		// An override may alias what is not the root's own, and the lock does
+		// not record overrides (both generated with npm 11.16.0).
+		{"overridden under a package", "package-lock.json", `{"lockfileVersion":3,"packages":{"":{"dependencies":{"a":"1"}},"node_modules/a":{"version":"1.0.0","dependencies":{"util":"1"}},"node_modules/util":{"name":"lodash","version":"1.0.0"}}}`, 1, "lodash@1.0.0", 0, false, ""},
+		{"overridden under a member", "package-lock.json", `{"lockfileVersion":3,"packages":{"":{"workspaces":["p"]},"p":{"version":"1.0.0","dependencies":{"util":"1"}},"node_modules/util":{"name":"lodash","version":"1.0.0"}}}`, 1, "lodash@1.0.0", 0, false, ""},
+	})
+}
+
 // Item 5. npm writes an entry for every dependency of the project and of
 // its workspace members, whatever --omit left out of node_modules (npm
 // 11.16.0). One the project requires and the lockfile does not resolve is a
@@ -191,6 +224,13 @@ func TestRun_ARequiredNpmDependencyWithNoEntryIsNotEvaluated(t *testing.T) {
 		{"in both lists, counted once", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"devDependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"a member's missing", "package-lock.json", lock(`"workspaces":["w"]`, `,"node_modules/w":{"resolved":"w","link":true},"w":{"version":"1.0.0","dependencies":{"lodash":"1"}}`), 2, "", 2, false, missing},
 		{"a member's nested", "package-lock.json", lock(`"workspaces":["w"]`, `,"w":{"version":"1.0.0","dependencies":{"lodash":"1","minimist":"1"}},"w/node_modules/lodash":{"version":"1.0.0"}`), 1, "lodash@1.0.0", 0, false, ""},
+		// npm 11.16.0 lists what a file: directory bundles on the directory's
+		// entry and gives it none of its own; the root's bundled ones have
+		// theirs (run 2026-12-28).
+		{"a file: directory's bundled", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":["lodash"],"dependencies":{"lodash":"1"},"devDependencies":{"minimist":"1"}}`), 0, "", 0, false, ""},
+		{"a file: directory's, another bundled", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":["minimist"],"dependencies":{"lodash":"1"}}`), 2, "", 1, false, missing},
+		{"a file: directory's, bundling a word", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":"lodash","dependencies":{"lodash":"1"}}`), 2, "", 1, false, missing},
+		{"the root's bundled", "package-lock.json", lock(`"bundleDependencies":["lodash"],"dependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"optional", "package-lock.json", lock(`"optionalDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
 		{"optional, listed in both", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"optionalDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
 		{"peer", "package-lock.json", lock(`"peerDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
@@ -230,6 +270,10 @@ func TestRun_ATOMLLockfileIsJudgedByItsMeaning(t *testing.T) {
 		"[[\"pack\\u0061ge\"]]\n"+nv+meta,
 		"[metadata]\nlock-version = '2.1'\n[[package]]\n"+nv,
 		poetry(nv+"source = { type = \"legacy\", url = \"https://x.invalid/simple\" }\n"),
+		// Poetry 1.0.0 to 1.0.5 wrote a named index with no type, and every
+		// Poetry since reads an empty one the same way.
+		poetry(nv+"[package.source]\nreference = \"corp\"\nurl = \"https://x.invalid/simple\"\n"),
+		poetry(nv+"[package.source]\nreference = \"corp\"\ntype = \"\"\nurl = \"https://x.invalid/simple\"\n"),
 	)
 	// A git source, however it is written.
 	add("poetry.lock", 2, "", 1, false, "git",
@@ -248,6 +292,10 @@ func TestRun_ATOMLLockfileIsJudgedByItsMeaning(t *testing.T) {
 		poetry(nv+"[package.source]\ntype = \"hg\"\n"),
 		poetry(nv+"[package.source]\ntype = 1\n"),
 		poetry(nv+"[package.source]\nurl = \"https://x.invalid/a.git\"\n"),
+		poetry(nv+"[package.source]\nreference = \"corp\"\n"),
+		poetry(nv+"[package.source]\nreference = 1\nurl = \"https://x.invalid/simple\"\n"),
+		poetry(nv+"[package.source]\nreference = \"corp\"\ntype = false\nurl = \"https://x.invalid/simple\"\n"),
+		poetry(nv+"[package.source]\nreference = \"main\"\nresolved_reference = \"abc\"\nurl = \"https://x.invalid/a.git\"\n"),
 		poetry(nv+"source = \"git\"\n"),
 	)
 	// The project itself, never a PyPI release.
@@ -266,6 +314,14 @@ func TestRun_ATOMLLockfileIsJudgedByItsMeaning(t *testing.T) {
 		"version = 0x1\n[[package]]\n"+nv+"[package.source]\n'registry' = 'https://pypi.org/simple'\n",
 		uvHead+"[[package]]\nname = \"qa\\u002dreq\"\nversion = \"1.0.0\"\nsource.registry = \"https://pypi.org/simple\"\n",
 	)
+	// uv reads "distribution" as the older name of "package" (0.9.26, run
+	// 2026-12-28), and refuses a lock with both.
+	add("uv.lock", 1, "qa-req@1.0.0", 0, false, "",
+		uvHead+"[[distribution]]\n"+nv+"source = { registry = \"https://pypi.org/simple\" }\n[[distribution]]\nname = \"p\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n[distribution.metadata]\nx = 1\n",
+	)
+	add("uv.lock", 0, "", 0, false, "", uvHead+"distribution = []\n")
+	add("uv.lock", 2, "", 0, true, "",
+		uvHead+"[[package]]\n"+nv+"[[distribution]]\n"+nv, uvHead+"package = []\n[[distribution]]\n"+nv, uvHead+"[distribution]\n"+nv)
 	add("uv.lock", 2, "", 1, false, "source",
 		uvHead+"[[package]]\n"+nv+"[package.source]\ngit = \"https://x.invalid/a.git\"\n",
 		uvHead+"[[package]]\n"+nv+"source = { url = \"https://x.invalid/a.zip\", subdirectory = \"a\" }\n",
