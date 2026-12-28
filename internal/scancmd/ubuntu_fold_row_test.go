@@ -124,6 +124,15 @@ func TestRun_TableFoldsOneSourceVersionPerLine(t *testing.T) {
 	}
 }
 
+// Binaries numbered apart from the one source build they came from are one
+// line, at the source's version, which is the one a deb is judged on.
+func TestRun_TableFoldsBinariesNumberedApart(t *testing.T) {
+	out, _ := foldScanSBOM(t, foldRowDB(t), foldSBOM(t, "ubuntu-20.04", [][3]string{{"libalpha1", "1", "alpha@3"}, {"libalpha2", "2", "alpha@3"}}), Options{})
+	if rows := tableLines(out); len(rows) != 1 || !strings.HasPrefix(rows[0], "libalpha1 and 1 more (alpha) | 3 | none | Ubuntu:20.04:LTS @ | 4 findings + |") {
+		t.Errorf("want one line of 4 findings at version 3:\n%s", out)
+	}
+}
+
 // A folded line leaves out installed packages and advisories, so the table
 // says that it cannot be searched for one, and where to look.
 func TestRun_TableSaysAFoldedLineOmitsNames(t *testing.T) {
