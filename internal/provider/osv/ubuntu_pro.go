@@ -12,13 +12,13 @@
 // The mainline key gets an entry of its own, open from where the Pro entry
 // opens and naming no fix, because no mainline build carries one. What the
 // Pro entry says about ESM builds is still not stored: an installed +esmN
-// build stays not evaluated.
+// build stays not evaluated. Where the fix is an ESM build versioned as a
+// mainline one is, the entry names the listed builds and nothing else.
 package osv
 
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -110,7 +110,7 @@ func (t *ubuntuTracker) addProStanzas(cve string, stanzas []ubuntuStanza) {
 // stand for, and reports whether it appended any. A pair of release and
 // source package that has a mainline entry is left to it.
 //
-// Three things are left as they were, dropped and counted, because the data
+// Two things are left as they were, dropped and counted, because the data
 // does not support a mainline finding:
 //
 //   - The tracker's mainline line does not call the package affected
@@ -123,15 +123,24 @@ func (t *ubuntuTracker) addProStanzas(cve string, stanzas []ubuntuStanza) {
 //     the ESM build.
 //   - The Pro entry's list names no mainline build. The list is where the
 //     record says a mainline build is affected at all.
-//   - The Pro range ends at a build no marker tells from a mainline one.
-//     Canonical's ESM kernels and openjdk builds are versioned as mainline
-//     ones are (5.4.0-216.236), so a scan judges them on the mainline key,
-//     and an open range there would report a system at the fix as vulnerable.
+//
+// A Pro range that ends at a build no marker tells from a mainline one gets
+// no open range. Canonical's ESM kernels and openjdk builds are versioned as
+// mainline ones are (5.4.0-218.238), so a scan judges them on the mainline
+// key, and an open range there would report a system at the fix as
+// vulnerable. The entry holds the builds the record lists instead, and no
+// range: each listed build is reported, and a build between two of them, or
+// after the last, is not, because the record does not name it (2026-12-28).
+// It states no fix state, which has its place on a range; and the tracker's
+// "ignored" on the mainline line would be read as "will not be fixed" on the
+// one key where the build that fixes it is judged.
 //
 // The range carries no reason beyond its state: advisory.Range has no place
 // for one (ubuntuFixState), so that the fix is in Ubuntu Pro is not said.
-// The versions list is not copied. The open range holds every build in it,
-// and the lists are most of the 6 GB D53 declined to store.
+// Beside an open range the versions list is not copied. The range holds
+// every build in it, and the lists are most of the 6 GB D53 declined to
+// store; the lists copied here are 150 MB of it (6.45 million builds over
+// 82,112 pairs, archive of 2026-12-24).
 func addUbuntuProOnly(out *advisory.Advisory, raw []rawAffected, perEntry bool, cve string, tracker *ubuntuTracker, st *stats) bool {
 	// USN: a notice is folded into the findings of its CVEs (D172), and the
 	// CVEs' own records are what this reads.
@@ -192,7 +201,7 @@ func addUbuntuProOnly(out *advisory.Advisory, raw []rawAffected, perEntry bool, 
 			st.refuseUbuntuPro("not affected before support ended")
 			continue
 		}
-		ranges, why := openedForMainline(pro[p], state)
+		ranges, listed, why := openedForMainline(pro[p], state)
 		if why != "" {
 			st.refuseUbuntuPro(why)
 			continue
@@ -204,32 +213,42 @@ func addUbuntuProOnly(out *advisory.Advisory, raw []rawAffected, perEntry bool, 
 			Ecosystem: p.key,
 			Name:      p.name,
 			Ranges:    ranges,
+			Versions:  listed,
 		})
 		added = true
+		if len(listed) > 0 {
+			state = advisory.FixStateUnknown // what the scan reads from a list
+			st.countUbuntuProListed(len(listed))
+		}
 		st.countUbuntuPro(state)
 	}
 	return added
 }
 
 // openedForMainline is the Pro entries' ranges with their starts kept and
-// their ends taken off, or why they cannot be read that way.
-func openedForMainline(entries []rawAffected, state advisory.FixState) ([]advisory.Range, string) {
-	var ranges []advisory.Range
-	// A set, because the events are the record's to number.
+// their ends taken off; or, when one of them ends at a build without an ESM
+// marker, the builds without one that the entries list, each once and in the
+// record's order; or why they can be read neither way.
+func openedForMainline(entries []rawAffected, state advisory.FixState) (ranges []advisory.Range, listed []string, why string) {
+	// Sets, because the events and the builds are the record's to number.
 	type opening struct {
 		typ   advisory.RangeType
 		event advisory.Event
 	}
 	seen := map[opening]bool{}
-	names := false
+	named := map[string]bool{}
+	unmarkedEnd := false
 	for _, ra := range entries {
-		names = names || slices.ContainsFunc(ra.Versions, func(v string) bool { return !ubuntuLineageBuild.MatchString(v) })
+		for _, v := range ra.Versions {
+			if v != "" && !named[v] && !ubuntuLineageBuild.MatchString(v) {
+				named[v] = true
+				listed = append(listed, v)
+			}
+		}
 		for _, rr := range ra.Ranges {
 			for _, ev := range rr.Events {
 				for _, end := range []string{ev.Fixed, ev.LastAffected, ev.Limit} {
-					if end != "" && !ubuntuLineageBuild.MatchString(end) {
-						return nil, "range ends at a build without an ESM marker"
-					}
+					unmarkedEnd = unmarkedEnd || end != "" && !ubuntuLineageBuild.MatchString(end)
 				}
 				if ev.Introduced == "" {
 					continue
@@ -246,13 +265,16 @@ func openedForMainline(entries []rawAffected, state advisory.FixState) ([]adviso
 			}
 		}
 	}
-	if !names || len(ranges) == 0 {
-		return nil, "no mainline build named as affected"
+	switch {
+	case len(listed) == 0 || len(ranges) == 0:
+		return nil, nil, "no mainline build named as affected"
+	case unmarkedEnd:
+		return nil, listed, ""
 	}
-	return ranges, ""
+	return ranges, nil, ""
 }
 
-// countUbuntuPro and refuseUbuntuPro are nil-safe like countWithdrawn: a
+// countUbuntuPro and the two below it are nil-safe like countWithdrawn: a
 // withdrawn record is converted again with no stats.
 func (s *stats) countUbuntuPro(state advisory.FixState) {
 	if s == nil {
@@ -262,6 +284,15 @@ func (s *stats) countUbuntuPro(state advisory.FixState) {
 		s.UbuntuProMade = map[string]int{}
 	}
 	s.UbuntuProMade[state.String()]++
+}
+
+// countUbuntuProListed counts an entry that names builds and has no range.
+func (s *stats) countUbuntuProListed(builds int) {
+	if s == nil {
+		return
+	}
+	s.UbuntuProListed++
+	s.UbuntuProBuilds += builds
 }
 
 func (s *stats) refuseUbuntuPro(why string) {
@@ -276,9 +307,14 @@ func (s *stats) refuseUbuntuPro(why string) {
 
 // ubuntuProLine is the build log's account of both.
 func (s stats) ubuntuProLine() string {
-	return fmt.Sprintf("ubuntu pro-only CVEs (D53 revised): %d mainline entr(y/ies) made with no fixed version, by fix state: %s; "+
+	listed := ""
+	if s.UbuntuProListed > 0 {
+		listed = fmt.Sprintf("%d of them name(s) only the %d build(s) the record lists, the Pro range ending at a build without an ESM marker; ",
+			s.UbuntuProListed, s.UbuntuProBuilds)
+	}
+	return fmt.Sprintf("ubuntu pro-only CVEs (D53 revised): %d mainline entr(y/ies) made with no fixed version, by fix state: %s; %s"+
 		"%d pair(s) of release and package refused, by reason: %s",
-		sumCounts(s.UbuntuProMade), countSummary(s.UbuntuProMade),
+		sumCounts(s.UbuntuProMade), countSummary(s.UbuntuProMade), listed,
 		sumCounts(s.UbuntuProRefused), countSummary(s.UbuntuProRefused))
 }
 
