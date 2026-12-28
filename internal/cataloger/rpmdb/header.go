@@ -628,7 +628,19 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 				if other, two := otherOfBuild[b]; two {
 					disputed(e, other)
 				} else if p.SourceEpoch != "" && !sameEpoch(e, p.SourceEpoch) {
-					disputed(e, p.SourceEpoch)
+					// A main package listed with no epoch states none
+					// (policy A: what is left out is no statement), so the
+					// edge's stands. Read as epoch 0 it "contradicted" the
+					// edge and the subpackage was not evaluated. A listing
+					// that writes epoch 0 reads the same here and is taken
+					// the same way: the two cannot be told apart at this
+					// point, and a stated 0 against a stated N is the one
+					// contradiction this gives up.
+					if e == "" {
+						e = plainEpoch(p.SourceEpoch)
+					} else {
+						disputed(e, p.SourceEpoch)
+					}
 				}
 			}
 		}
