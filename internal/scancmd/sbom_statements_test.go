@@ -125,6 +125,7 @@ func TestRun_DebianSourceFieldIsReadAlikeInImageAndSBOM(t *testing.T) {
 		{"at the fix", "openssl\t(3.0.13-1)", nil, false},
 		{"a bare name", "openssl", nil, false}, // the binary's own version
 		{"an open parenthesis", "openssl (", nil, true},
+		{"a parenthesis never closed", "openssl (3.0.11-1", nil, true},
 		{"nothing in the parentheses", "openssl ()", nil, true},
 		{"no separator", "openssl(3.0.11-1)", nil, true},
 		{"no parentheses", "openssl 3.0.11-1", nil, true},
