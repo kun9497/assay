@@ -245,6 +245,7 @@ func TestRun_PomPropertiesShareOneBudget(t *testing.T) {
 			entries[n] = b
 		}
 		entries[lastAt] = last
+		targets := map[string]string{}
 		for name, layer := range map[string][]probeLayerEntry{
 			"plain files":    append(srv, probeLayerEntry{name: "srv/" + lastAt, body: last}),
 			"sizes behind":   {{name: "srv/app.jar", body: jarOf(t, entries)}},
@@ -252,9 +253,22 @@ func TestRun_PomPropertiesShareOneBudget(t *testing.T) {
 		} {
 			tarPath := filepath.Join(t.TempDir(), "image.tar")
 			writeLayeredProbeImage(t, tarPath, alpineLayer(), layer)
-			_, doc, _, _ := scanPoms(t, "docker-archive:"+tarPath, Options{})
+			targets[name] = "docker-archive:" + tarPath
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "app.jar"), sizedJar(t, entries), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		targets["a directory"] = "dir:" + dir
+		for name, target := range targets {
+			_, doc, _, spent := scanPoms(t, target, Options{})
 			if len(doc.maven()) != 1 || doc.Summary.NotEvaluated != files {
 				t.Errorf("%s: packages %v, summary %+v; want the last file's, %d not evaluated", name, doc.maven(), doc.Summary, files)
+			}
+			// Nor read, where a header in front says what they hold: as far
+			// as the limit, each would cost some megabytes.
+			if name != "sizes behind" && spent > files<<20 {
+				t.Errorf("%s: allocated %d MiB for files it had only to pass over", name, spent>>20)
 			}
 		}
 	})
