@@ -219,6 +219,7 @@ type stats struct {
 	ConflictingWindows    int // entries whose CVE groups gave different windows, kept at their own fix (D144)
 	SupersededFixes       int // entries whose every fix has a lower fix of the same train in another definition (D144)
 	LineFixes             int // fixes (definition, major, package, module stream) judging from their own build line's first epoch instead of 0 (lines.go)
+	UnnamedLineFixes      int // of LineFixes, those stored with undetermined ranges for epochs no definition names (B7)
 	LineNames             int // distinct (major, package) among LineFixes
 	Advisories            int // advisory.Advisory records emitted
 	Affected              int // Affected entries emitted across all of them
@@ -242,7 +243,8 @@ func (s stats) String() string {
 			"%d affected entr(y/ies) dropped for it; "+
 			"D144: %d multi-fix group(s) windowed by train, %d entr(y/ies) superseded by a lower fix "+
 			"of the same train, %d kept at their own fix because their groups disagreed; "+
-			"build lines: %d fix(es) of %d (major, package) name(s) held to their own epoch line; "+
+			"build lines: %d fix(es) of %d (major, package) name(s) held to their own epoch line, "+
+			"%d of them undetermined for the epochs below that no definition names; "+
 			"module streams (D81): %d gated fix(es) kept across %d distinct stream(s), "+
 			"%d module-tagged fixed version(s) stored stream-less for lack of a resolvable gate, "+
 			"%d gate(s) where comment and structural extraction disagreed (structural kept), "+
@@ -252,7 +254,7 @@ func (s stats) String() string {
 		s.SkippedLineageFixes,
 		s.AmbiguousGroups, s.SkippedAmbiguousFixes,
 		s.WindowedGroups, s.SupersededFixes, s.ConflictingWindows,
-		s.LineFixes, s.LineNames,
+		s.LineFixes, s.LineNames, s.UnnamedLineFixes,
 		s.ModuleGatedFixesKept, s.DistinctModuleStreams,
 		s.UngatedModuleFixes, s.ModuleGateExtractionDisagreements, s.ModuleGateUnresolved)
 }
@@ -585,11 +587,11 @@ type scopedEntry struct {
 
 // mergeArch adds aff, the entry for one architecture (arch, or "" for a fix
 // no architecture gated), to entries: into an entry of the same stream and
-// the same events by naming arch too, or as a new entry.
+// the same ranges by naming arch too, or as a new entry.
 func mergeArch(entries []scopedEntry, aff advisory.Affected, arch string) []scopedEntry {
 	for i := range entries {
 		e := &entries[i]
-		if e.aff.ModuleStream != aff.ModuleStream || !sameEvents(e.aff.Ranges[0].Events, aff.Ranges[0].Events) {
+		if e.aff.ModuleStream != aff.ModuleStream || !slices.EqualFunc(e.aff.Ranges, aff.Ranges, sameRange) {
 			continue
 		}
 		if arch == "" {
@@ -1024,7 +1026,11 @@ func joinKeysFor(d resolvedDef) []string {
 // belongs to (lineFloors). The two rules answer different questions and
 // compose: the line says which builds a fix speaks of at all, and D144's
 // trains divide one CVE's fixes within it.
-func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey][]advisory.Event) {
+//
+// The third result is the undetermined ranges an entry carries beside its
+// windows: the builds under its line's floor that are of no line the archive
+// names (unnamedBuilds).
+func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey][]advisory.Event, map[dropKey][]advisory.Range) {
 	evrsOf := map[ambKey]map[string]bool{}
 	for _, d := range defs {
 		for _, join := range joinKeysFor(d) {
@@ -1100,7 +1106,8 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 		}
 	}
 
-	floors := lineFloors(defs)
+	floors, named := lineFloors(defs)
+	unnamed := map[dropKey][]advisory.Range{}
 	lineNames := map[lineKey]bool{}
 	// A fix is a definition's, of one package in one module stream: its
 	// architecture branches are one fix, as they are one entry where their
@@ -1146,11 +1153,21 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 					// and once: a fix of the line that opens at its own train
 					// was counted, and one fix under two architecture
 					// branches twice (the final review, 2026-12-25).
-					if opensAtFloor(got, floor) {
+					if at := opensAtFloor(got, floor); len(at) > 0 {
+						for _, e := range at {
+							for _, r := range unnamedBuilds(floor[e], named[lineKey{major, pkg, stream}][e]) {
+								if !slices.ContainsFunc(unnamed[dk], func(o advisory.Range) bool { return sameRange(o, r) }) {
+									unnamed[dk] = append(unnamed[dk], r)
+								}
+							}
+						}
 						ms, _ := splitScope(stream)
 						if f := (lineFix{di, major, pkg, ms}); !lineFixes[f] {
 							lineFixes[f] = true
 							st.LineFixes++
+							if len(unnamed[dk]) > 0 {
+								st.UnnamedLineFixes++
+							}
 						}
 						lineNames[lineKey{major: major, pkg: pkg}] = true
 					}
@@ -1159,7 +1176,7 @@ func dropAmbiguous(defs []resolvedDef, st *stats) (map[dropKey]bool, map[dropKey
 		}
 	}
 	st.LineNames = len(lineNames)
-	return dropped, events
+	return dropped, events, unnamed
 }
 
 // kernelSource names the packages outside the kernel* prefix that Oracle
@@ -1313,16 +1330,17 @@ func windowsFor(own, group map[string]bool, floor map[int]int) []advisory.Event 
 	return events
 }
 
-// opensAtFloor reports whether one of an entry's windows opens at the floor
-// of the line its fix is on: the windows are pairs of an introduced and a
-// fixed event, as windowsFor writes them.
-func opensAtFloor(events []advisory.Event, floor map[int]int) bool {
+// opensAtFloor is the epochs of the fixes whose window opens at the floor of
+// the line the fix is on: the windows are pairs of an introduced and a fixed
+// event, as windowsFor writes them.
+func opensAtFloor(events []advisory.Event, floor map[int]int) (epochs []int) {
 	for i := 0; i+1 < len(events); i += 2 {
-		if f := floor[epochOf(events[i+1].Fixed)]; f > 0 && events[i].Introduced == strconv.Itoa(f)+":0" {
-			return true
+		e := epochOf(events[i+1].Fixed)
+		if f := floor[e]; f > 0 && events[i].Introduced == strconv.Itoa(f)+":0" {
+			epochs = append(epochs, e)
 		}
 	}
-	return false
+	return epochs
 }
 
 // inOrder is evrs in rpm's order, equal ones by their spelling, so that
@@ -1351,6 +1369,10 @@ func rpmLess(a, b string) bool {
 func rpmSame(a, b string) bool {
 	c, err := (version.RPM{}).Compare(a, b)
 	return err == nil && c == 0
+}
+
+func sameRange(a, b advisory.Range) bool {
+	return a.Type == b.Type && a.FixState == b.FixState && sameEvents(a.Events, b.Events)
 }
 
 func sameEvents(a, b []advisory.Event) bool {
@@ -1386,7 +1408,7 @@ func sameEvents(a, b []advisory.Event) bool {
 // measured mixing that way) -- each carries its own ModuleStream, the shape
 // Red Hat's csaf.go already emits for the identical reason (D80).
 func normalize(defs []resolvedDef, st *stats) []advisory.Advisory {
-	dropped, eventsOf := dropAmbiguous(defs, st)
+	dropped, eventsOf, unnamed := dropAmbiguous(defs, st)
 	streamsSeen := map[string]bool{}
 
 	var out []advisory.Advisory
@@ -1442,10 +1464,10 @@ func normalize(defs []resolvedDef, st *stats) []advisory.Advisory {
 						Ecosystem:    "Oracle Linux:" + strconv.Itoa(major),
 						Name:         name,
 						ModuleStream: stream,
-						Ranges: []advisory.Range{{
+						Ranges: append([]advisory.Range{{
 							Type:   advisory.RangeEcosystem,
 							Events: events,
-						}},
+						}}, unnamed[dropKey{di, major, name, key}]...),
 					}, arch)
 				}
 				for _, aff := range entriesOf(scoped) {

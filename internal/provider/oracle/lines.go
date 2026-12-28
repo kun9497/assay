@@ -1,10 +1,14 @@
 package oracle
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kun9497/assay/internal/advisory"
 )
 
 // Oracle builds one package name for more than one repository. Its KVM stack
@@ -127,7 +131,10 @@ func epochOf(evr string) int {
 // share it. Several have no history of their own to read it from: OL9's
 // python3-libvirt has been fixed for the KVM stack only, and AppStream's
 // libvirt-lock-sanlock has had no fix since the stack appeared.
-func lineFloors(defs []resolvedDef) map[lineKey]map[int]int {
+//
+// The second result is, for each fix with a floor, the epochs under it that
+// the archive states a fix at (namedBelow).
+func lineFloors(defs []resolvedDef) (floors map[lineKey]map[int]int, named map[lineKey]map[int]map[int]bool) {
 	history := map[lineKey]map[int]*epochFixes{}
 	for _, d := range defs {
 		for major, pkgs := range d.perMajor {
@@ -146,6 +153,7 @@ func lineFloors(defs []resolvedDef) map[lineKey]map[int]int {
 	}
 
 	direct := map[lineKey]map[int]int{}
+	shown := map[lineKey]map[int]bool{} // the epochs whose floor the package's own history shows
 	for k, epochs := range history {
 		for e := range epochs {
 			if f := floorOf(epochs, e); f > 0 {
@@ -153,6 +161,10 @@ func lineFloors(defs []resolvedDef) map[lineKey]map[int]int {
 					direct[k] = map[int]int{}
 				}
 				direct[k][e] = f
+				if shown[k] == nil {
+					shown[k] = map[int]bool{}
+				}
+				shown[k][e] = true
 			}
 		}
 	}
@@ -208,7 +220,95 @@ func lineFloors(defs []resolvedDef) map[lineKey]map[int]int {
 			direct[k][e] = f
 		}
 	}
-	return direct
+	return direct, namedBelow(defs, history, direct, shown)
+}
+
+// namedBelow is, for each fix with a floor, the epochs under the floor the
+// archive states a fix at: for the package itself, or for one built beside it
+// whose own history shows the line (shown). Those are the lines the floor was
+// opened above, and the fix says nothing of their builds. An epoch under the
+// floor that is not among them is of a line the archive never speaks of.
+func namedBelow(defs []resolvedDef, history map[lineKey]map[int]*epochFixes, floors map[lineKey]map[int]int,
+	shown map[lineKey]map[int]bool) map[lineKey]map[int]map[int]bool {
+	named := map[lineKey]map[int]map[int]bool{}
+	add := func(k lineKey, e int, from map[int]*epochFixes) {
+		if named[k] == nil {
+			named[k] = map[int]map[int]bool{}
+		}
+		if named[k][e] == nil {
+			named[k][e] = map[int]bool{}
+		}
+		for lo := range from {
+			if lo < floors[k][e] {
+				named[k][e][lo] = true
+			}
+		}
+	}
+	for k, byEpoch := range floors {
+		for e := range byEpoch {
+			add(k, e, history[k])
+		}
+	}
+	for _, d := range defs {
+		for major, pkgs := range d.perMajor {
+			type build struct{ scope, evr string }
+			beside := map[build][]lineKey{}
+			for pkg, scopes := range pkgs {
+				k := lineKey{major: major, pkg: pkg}
+				for scope, evrs := range scopes {
+					k.scope = scope
+					for evr := range evrs {
+						if shown[k][epochOf(evr)] {
+							beside[build{scope, evr}] = append(beside[build{scope, evr}], k)
+						}
+					}
+				}
+			}
+			for b, siblings := range beside {
+				e := epochOf(b.evr)
+				for pkg, scopes := range pkgs {
+					k := lineKey{major, pkg, b.scope}
+					if !scopes[b.scope][b.evr] || floors[k][e] == 0 {
+						continue
+					}
+					for _, s := range siblings {
+						add(k, e, history[s])
+					}
+				}
+			}
+		}
+	}
+	return named
+}
+
+// unnamedBuilds is the builds under a line's floor whose epoch no fix names,
+// as undetermined ranges (owner's decision B7, 2026-12-28). Held to the
+// line's fixes until 2026-12-24 and clean of them after, `qemu-common`
+// 2:2.0.0 of Oracle 7's developer_EPEL is of a line no definition speaks of:
+// whether the fix concerns it is what the archive does not say (D188).
+func unnamedBuilds(floor int, named map[int]bool) []advisory.Range {
+	var out []advisory.Range
+	span := func(from, to int) { // the epochs from..to-1
+		if from >= to {
+			return
+		}
+		start := "0"
+		if from > 0 {
+			start = strconv.Itoa(from) + ":0"
+		}
+		out = append(out, advisory.Range{
+			Type:     advisory.RangeEcosystem,
+			Events:   []advisory.Event{{Introduced: start}, {Limit: strconv.Itoa(to) + ":0"}},
+			FixState: advisory.FixStateUndetermined,
+		})
+	}
+	from := 0
+	for _, e := range slices.Sorted(maps.Keys(named)) {
+		span(from, e)
+		from = e + 1
+	}
+	span(from, floor)
+	return out
 }
 
 // with adds one fix to an epoch's, which may not exist yet.
