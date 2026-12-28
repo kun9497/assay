@@ -788,6 +788,9 @@ type stats struct {
 	// themselves and are what D157's check reads.
 	UbuntuProMade    map[string]int
 	UbuntuProRefused map[string]int
+	// Of the entries made, those that name the record's listed builds and
+	// no range, and how many builds they name.
+	UbuntuProListed, UbuntuProBuilds int
 
 	// D188: Debian's tracker. Fix-less Debian ranges seen, those whose tuple
 	// the tracker names as not resolved, and those stamped undetermined.

@@ -305,6 +305,9 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 		// has the range and upgrade lines above, and gains nothing here.
 		lines = append(lines, fmt.Sprintf("fix:      %s: %s", f.FixState().String(), fixSentence(f)))
 	}
+	if proFixUnsaid(f) {
+		lines = append(lines, "scope:    the fix state is that of the release without Ubuntu Pro: "+proFixStatement)
+	}
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"

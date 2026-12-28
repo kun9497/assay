@@ -1262,7 +1262,8 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			return 2
 		}
 	default:
-		sum, err = report.Table(stdout, res, cat, manifests.Unread, eolStatus, cov, opts.Colorize)
+		sum, err = report.TableGated(stdout, res, cat, manifests.Unread, eolStatus, cov, opts.Colorize,
+			func(f matcher.Finding) bool { return gatesFinding(opts, f) })
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
 			return 2
@@ -1745,6 +1746,30 @@ func verdict(opts Options, sum report.Summary, findings []matcher.Finding, eol r
 		}
 	}
 	return 0
+}
+
+// gatesFinding reports whether a --fail-on option that is about findings
+// counts f: verdict's rules, asked of one finding, for the table, which
+// gives such a finding a row of its own. TestGatesFinding_AgreesWithVerdict
+// holds the two together. --fail-on-eol and --fail-on-incomplete are about
+// the target and are not here.
+func gatesFinding(opts Options, f matcher.Finding) bool {
+	if opts.FailOnUnknown && f.Severity == severity.Unknown ||
+		opts.FailOnUnfixable && f.Unfixable() ||
+		opts.FailOnUnfixableWontFix && f.FixState() == advisory.FixStateWontFix {
+		return true
+	}
+	if opts.FailOnKEV {
+		if _, ok := f.KnownExploited(); ok {
+			return true
+		}
+	}
+	if opts.FailOnEPSS != nil {
+		if v, ok := f.MaxEPSS(); ok && v >= *opts.FailOnEPSS {
+			return true
+		}
+	}
+	return opts.FailOn != nil && f.Severity.AtOrAbove(*opts.FailOn) && f.FixState() != advisory.FixStateUndetermined
 }
 
 // undeterminedAtOrAbove counts the findings verdict passed over for D188:
