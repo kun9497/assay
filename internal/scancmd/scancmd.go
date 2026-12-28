@@ -740,8 +740,13 @@ func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stder
 	if refuseSidecar(dbPath, target, opts, stderr) {
 		return 2
 	}
-	r := newRecorder(dbPath, target, opts, stdout, stderr)
+	shown := shownTarget(target)
+	r := newRecorder(dbPath, shown, opts, stdout, stderr)
 	defer func() { code = r.finish(code) }()
+	if shown != target {
+		fmt.Fprintf(r.stderr, "error: %q is not a valid reference: %v\n", shown, source.ErrReferenceHoldsMore)
+		return 2
+	}
 	return runStages(ctx, dbPath, target, opts, r.stdout, r.stderr, r)
 }
 
@@ -1860,8 +1865,9 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 // has no stderr, and a multi-tenant service that gives each job its own login
 // can only check the isolation held if the scan names which login answered.
 // The source's name, never a value — and nothing at all when anonymous. A
-// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan; a
-// refused pull says it in its own error instead.
+// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan,
+// whether the pull succeeded or not; a refused one says it in its own error
+// instead.
 //
 // And where the platform choice is said (D119), for the same reason: one
 // record line naming the platform scanned and its digests, a warning when a
@@ -1880,23 +1886,21 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 func catalogImage(ctx context.Context, ref, platform string, hashes []string, stderr io.Writer) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, _ *report.ImageRecord, _ source.PlatformChoice, _ source.CredentialSource, unresolved []source.Unresolved, _ error) {
 	img, err := source.Open(ctx, ref, platform)
 	if err != nil {
-		// A 401 or 403 on the manifest is still the D118 source that was
-		// offered, and the error says which; D120's record must agree with
-		// it rather than read "none" for a credential that was sent.
-		creds := source.CredentialsNone
-		var ae *source.AuthError
-		if errors.As(err, &ae) {
-			creds = ae.Source
+		// A pull that failed was still offered a D118 source, and D120's
+		// record must name it rather than read "none" for a credential that
+		// was sent.
+		creds, said := source.CredentialsOf(err)
+		if !said {
+			for _, line := range creds.Notes() {
+				fmt.Fprintln(stderr, line)
+			}
 		}
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, source.PlatformChoice{}, creds, nil, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, source.PlatformChoice{}, creds.Source, nil, err
 	}
 	// Every pass over the image is made below, inside catalogFromImage.
 	defer img.Close()
-	if c := img.Credentials; c.Source != source.CredentialsNone {
-		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
-	}
-	if v := img.Credentials.VariablePassedOver; v != "" {
-		fmt.Fprintf(stderr, "warning: %s\n", v)
+	for _, line := range img.Credentials.Notes() {
+		fmt.Fprintln(stderr, line)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
 	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img, hashes...)

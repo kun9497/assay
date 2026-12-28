@@ -25,13 +25,12 @@ import (
 	"os"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/authn"
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 
 	"github.com/kun9497/assay/internal/dbartifact"
 	"github.com/kun9497/assay/internal/dbcmd"
 	"github.com/kun9497/assay/internal/dbcmd/trust"
+	"github.com/kun9497/assay/internal/source"
 )
 
 // Status is status.json. Fields are only ever added; a consumer keyed on
@@ -146,9 +145,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	a, err := describe(context.Background(), *ref, at)
+	a, err := describe(context.Background(), *ref, at, stderr)
 	if err != nil {
-		fmt.Fprintf(stderr, "warning: could not read %s: %v (keeping the previous description)\n", *ref, err)
+		fmt.Fprintf(stderr, "warning: could not read %s: %v (keeping the previous description)\n", source.ShownReference(*ref), err)
 		s.PublishedError = err.Error()
 	} else {
 		s.Published = a
@@ -171,23 +170,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 // describe reads the tag's manifest and signature. A missing or invalid
 // signature is part of the description, not an error: the artifact was
 // read, and "unsigned" is what there is to say about it.
-func describe(ctx context.Context, ref string, at time.Time) (*Artifact, error) {
-	r, err := name.ParseReference(ref)
+//
+// The errors go into status.json, which is published, so each is worded by
+// the credential chain's own Error (D118).
+func describe(ctx context.Context, ref string, at time.Time, stderr io.Writer) (*Artifact, error) {
+	r, err := source.ParseReference(ref)
 	if err != nil {
 		return nil, err
 	}
-	opts := []remote.Option{remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain)}
+	auth, err := dbcmd.RegistryAuth(r)
+	if err != nil {
+		return nil, err
+	}
+	words := func(err error) error { return auth.Error("pull", r.String(), err) }
+	opts := auth.Options(ctx, remote.DefaultTransport)
 	img, err := remote.Image(r, opts...)
 	if err != nil {
-		return nil, err
+		return nil, auth.Fail(stderr, "pull", r.String(), err)
 	}
+	auth.Say(stderr)
 	d, err := img.Digest()
 	if err != nil {
-		return nil, err
+		return nil, words(err)
 	}
 	m, err := dbartifact.MetaOf(img)
 	if err != nil {
-		return nil, err
+		return nil, words(err)
 	}
 	a := &Artifact{
 		Reference: r.String(), Digest: d.String(), SchemaVersion: m.SchemaVersion,
@@ -199,13 +207,13 @@ func describe(ctx context.Context, ref string, at time.Time) (*Artifact, error) 
 		a.Signed, a.SignedBy = true, keyID
 	case errors.Is(err, trust.ErrNotSigned), errors.Is(err, trust.ErrNoKeyVerifies):
 		// A finding about the artifact: published as signed:false.
-		a.SignatureError = err.Error()
+		a.SignatureError = words(err).Error()
 	default:
 		// The signature could not be fetched (a 403, a 5xx after retries).
 		// That says nothing about whether the artifact is signed, and
 		// signed:false is the outage signal, so the read as a whole fails
 		// and the previous description is kept beside the error.
-		return nil, fmt.Errorf("read signature: %w", err)
+		return nil, fmt.Errorf("read signature: %w", words(err))
 	}
 	return a, nil
 }
