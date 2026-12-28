@@ -37,8 +37,8 @@ import (
 	"github.com/kun9497/assay/internal/dbcmd/trust"
 )
 
-// Status is status.json. Fields are only ever added; a consumer keyed on
-// schemaVersion 1 keeps working.
+// Status is status.json. Fields are only ever added, so a consumer of an
+// earlier schemaVersion keeps working.
 type Status struct {
 	SchemaVersion int       `json:"schemaVersion"`
 	GeneratedAt   time.Time `json:"generatedAt"`
@@ -89,8 +89,8 @@ type Held struct {
 }
 
 // statusSchemaVersion is status.json's contract version; docs/compatibility.md
-// states what a bump means.
-const statusSchemaVersion = 1
+// states what a bump means. 2 added published.held.
+const statusSchemaVersion = 2
 
 // publishWorkflow is the one workflow whose runs set lastRun/lastSuccess.
 const publishWorkflow = "db-publish"
