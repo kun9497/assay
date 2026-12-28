@@ -126,7 +126,7 @@ func TestRangesFor(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		in          []string
-		want        string // "start fix; ..."
+		want        string // "start fix; ...", "start fix <limit" and, undetermined, "start ? <limit"
 		lines, read bool
 	}{
 		{"one fix", []string{"1.2-3.ph5"}, "0 1.2-3.ph5", false, true},
@@ -154,17 +154,24 @@ func TestRangesFor(t *testing.T) {
 		{"one branch, fixed twice", []string{"2.90-4.1.ph5", "2.90-4.2.ph5"},
 			"0 2.90-4.1.ph5; 0 2.90-4.2.ph5", false, true},
 		{"a branch alone, then another series", []string{"8.21.0-0.0.1.ph5", "8.22.0-1.ph5"},
-			"0 8.21.0-0.0.1.ph5; 8.21.0-1 8.22.0-1.ph5", true, true},
+			"0 8.21.0-0.0.1.ph5; 8.21.0-1 8.22.0-1.ph5 <8.22.0-0; 8.22.0-1 8.22.0-1.ph5; 8.22.0-0 ? <8.22.0-1", true, true},
 		// The branch is of an older version of the series: main builds of it
-		// are still held to the series' own higher fix.
+		// are still held to the series' own higher fix, and its sub-release
+		// builds from their own fix on to neither.
 		{"a branch of an earlier version of one series", []string{"3.5.7-0.1.ph5", "3.5.8-1.ph5"},
-			"0 3.5.7-0.1.ph5; 0 3.5.8-1.ph5", false, true},
+			"0 3.5.7-0.1.ph5; 0 3.5.8-1.ph5 <3.5.7-0.1.ph5; 3.5.7-1 3.5.8-1.ph5 <3.5.8-0; 3.5.8-1 3.5.8-1.ph5; " +
+				"3.5.7-0.1.ph5 ? <3.5.7-1; 3.5.8-0 ? <3.5.8-1", false, true},
 		{"a branch of an earlier version, cut later than the main fix", []string{"3.5.7-4.1.ph5", "3.5.8-1.ph5"},
 			"0 3.5.7-4.1.ph5; 0 3.5.8-1.ph5", false, true},
+		{"an untagged main fix above a sub-release one", []string{"8.21.0-0.0.1.ph5", "8.22.0-1"},
+			"0 8.21.0-0.0.1.ph5; 8.21.0-1 8.22.0-1 <8.22.0-0; 8.22.0-0 ? <8.22.0-1", true, true},
+		{"the sub-release line fixed last", []string{"3.5.7-2.ph5", "3.6.1-0.1.ph5"},
+			"0 3.5.7-2.ph5; 3.6 3.6.1-0.1.ph5", true, true},
 		{"one second number under two first ones", []string{"3.5.7-2.ph5", "4.5.1-1.ph5"},
 			"0 3.5.7-2.ph5; 3.6 4.5.1-1.ph5", true, true},
 		{"a main fix, then a branch of a later version", []string{"3.5.7-2.ph5", "3.5.8-0.1.ph5", "4.0-1.ph5"},
-			"0 3.5.7-2.ph5; 0 3.5.8-0.1.ph5; 3.5.8-1 4.0-1.ph5", true, true},
+			"0 3.5.7-2.ph5; 0 3.5.8-0.1.ph5; 3.5.8-1 4.0-1.ph5 <3.5.8.0; 4 4.0-1.ph5 <4.0-0; 4.0-1 4.0-1.ph5; " +
+				"3.5.8.0 ? <4; 4.0-0 ? <4.0-1", true, true},
 		{"one with an epoch: no line is read", []string{"1:3.0.18-2.ph5", "1:3.5.7-2.ph5"},
 			"0 1:3.0.18-2.ph5; 0 1:3.5.7-2.ph5", false, false},
 		{"one with a date for a version", []string{"3.0.18-2.ph5", "20231122-1.ph5"},
@@ -199,10 +206,24 @@ func TestRangesFor(t *testing.T) {
 			"0 3.5.7-2.ph5; 3.6 3.6.0~rc1-1.ph5", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ranges, lines, read := rangesFor(tc.in)
+			ranges, lines, read := rangesFor(tc.in, tc.in)
 			var got []string
 			for _, r := range ranges {
-				if r.Type != advisory.RangeEcosystem || len(r.Events) != 2 {
+				if r.Type != advisory.RangeEcosystem {
+					t.Fatalf("range %+v", r)
+				}
+				if r.FixState == advisory.FixStateUndetermined {
+					if len(r.Events) != 2 || r.Events[1].Fixed != "" {
+						t.Fatalf("undetermined range %+v", r)
+					}
+					got = append(got, r.Events[0].Introduced+" ? <"+r.Events[1].Limit)
+					continue
+				}
+				if len(r.Events) == 3 && r.Events[2].Limit != "" {
+					got = append(got, r.Events[0].Introduced+" "+r.Events[1].Fixed+" <"+r.Events[2].Limit)
+					continue
+				}
+				if len(r.Events) != 2 {
 					t.Fatalf("range %+v", r)
 				}
 				got = append(got, r.Events[0].Introduced+" "+r.Events[1].Fixed)

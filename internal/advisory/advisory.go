@@ -219,7 +219,11 @@ const (
 	// says it is not known whether the package is affected. It is not
 	// "affected, no fix yet" and not "not affected"; it is the absence of
 	// either statement, from a vendor that publishes both. Requires positive
-	// evidence, as wont-fix does -- the tracker's own word.
+	// evidence, as wont-fix does: the tracker's own word, Red Hat's
+	// under_investigation status, or builds a provider can show the feed's
+	// fixes do not decide -- Photon's sub-release line above its last stated
+	// fix (D96), an Oracle epoch no definition names below another line's
+	// fix (D144). Those two close their range with a limit.
 	FixStateUndetermined FixState = "undetermined"
 	// FixStateFixed is never stored; it is what a range with a `fixed` event
 	// resolves to at query time. It exists so the five states a report can show
