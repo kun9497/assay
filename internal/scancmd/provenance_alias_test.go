@@ -36,7 +36,7 @@ func TestSidecarOverwritesInput_Inputs(t *testing.T) {
 		{"a sidecar named none under --config none", "x", Options{ProvenanceFile: abs("none"), IgnoreFile: IgnoreNone}, ""},
 		{"a --vex document", "x", Options{ProvenanceFile: abs("rules.yaml"), IgnoreFile: IgnoreNone, VEXFiles: []string{"s.json", "rules.yaml"}}, "rules.yaml"},
 	} {
-		if got := sidecarOverwritesInput(tc.target, tc.opts); got != tc.want {
+		if got := sidecarOverwritesInput("", tc.target, tc.opts); got != tc.want {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}

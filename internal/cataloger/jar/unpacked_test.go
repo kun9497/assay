@@ -18,7 +18,7 @@ func TestReadUnpacked_CountsOneComponent(t *testing.T) {
 		"groupId=g\nartifactId=a\nversion=1\n": {Components: 1, Cataloged: 1},
 		"groupId=g\nartifactId=a\n":            {Components: 1, SkippedNoVersion: 1},
 	} {
-		res := ReadUnpacked(strings.NewReader(body), "x/META-INF/maven/g/a/pom.properties")
+		res := NewScan().ReadUnpacked(strings.NewReader(body), "x/META-INF/maven/g/a/pom.properties")
 		if !reflect.DeepEqual(res.Stats, want) || len(res.Packages) != want.Cataloged || len(res.Unidentified) != want.SkippedNoVersion || res.Unreadable != "" {
 			t.Errorf("%q: %+v, want %+v and as many packages and named skips", body, res, want)
 		}
@@ -32,7 +32,7 @@ func TestReadUnpacked_AFailedReadIsUnreadable(t *testing.T) {
 	r := io.MultiReader(strings.NewReader("groupId=g\nartifactId=a\nversion=1\n"), iotest.ErrReader(errors.New("gone")))
 	want := StreamResult{Stats: cyclonedx.Stats{Components: 1, SkippedNoVersion: 1},
 		Unidentified: []Unidentified{{Path: at, Reason: ReasonPomUnreadable}}}
-	if got := ReadUnpacked(r, at); !reflect.DeepEqual(got, want) {
+	if got := NewScan().ReadUnpacked(r, at); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v, want %+v", got, want)
 	}
 }

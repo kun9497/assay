@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kun9497/assay/internal/cataloger/jar"
 	"github.com/kun9497/assay/internal/severity"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -354,7 +355,7 @@ func TestProbes_AnUnpackedApplicationCarriesNoHash(t *testing.T) {
 		t.Errorf("packages %+v, err %v; want one with no digest", pkgs, err)
 	}
 	// A file the reader is offered by name alone, as the pass offers it.
-	if f := probeDigest(nil)("a/"+name, &tar.Header{Typeflag: tar.TypeReg}); f == nil {
+	if f := probeDigest(jar.NewScan(), nil)("a/"+name, &tar.Header{Typeflag: tar.TypeReg}); f == nil {
 		t.Error("the pass would hold the file whole")
 	}
 }

@@ -199,6 +199,11 @@ func (r *Result) behind(path string, prev FileOwner, now filedigest.Digest) {
 	r.earlier[path] = kept
 }
 
+// WALHoldsChanges reports whether a sibling -wal file of this size, or
+// WALAbsent, holds anything the database file may not. Two databases whose
+// files are equal are one only when neither log does.
+func WALHoldsChanges(walSize int64) bool { return walSize > walHeaderLen }
+
 // ReadSQLite reads an rpmdb.sqlite and returns the packages it holds.
 //
 // walSize is the size in bytes of the sibling rpmdb.sqlite-wal file, or
@@ -221,7 +226,7 @@ func ReadSQLite(db []byte, walSize int64, ecosystem, path string) (Result, error
 	if walSize < WALAbsent {
 		return Result{}, ErrWALNotChecked
 	}
-	if walSize > walHeaderLen {
+	if WALHoldsChanges(walSize) {
 		// Refused, not replayed. Replaying the log would be the better answer
 		// and is recorded as deferred; refusing is the answer that cannot be
 		// quietly wrong, and this path has never been observed on a real image.

@@ -30,7 +30,7 @@ func TestUnidentifiedArchiveLines(t *testing.T) {
 	}
 	words := map[string]bool{}
 	for _, r := range []string{"no-pom-properties", "pom-properties-unreadable", "pom-properties-invalid", "pom-properties-incomplete", "nested-archive-unreadable", "nested-archive-too-deep"} {
-		w := unidentifiedReasonText(r)
+		w := unidentifiedReasonText(r, "")
 		if w == r || words[w] {
 			t.Errorf("reason %q is worded %q", r, w)
 		}

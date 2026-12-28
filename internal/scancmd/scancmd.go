@@ -451,8 +451,8 @@ type foundRPMDB struct {
 // beside a second that did, were both passed over without a word, exit 0
 // under --fail-on-incomplete. Two are left out because neither is a second
 // inventory: one that reads and lists no package (oraclelinux:9's), and
-// one whose bytes are the chosen one's -- the same file reached through
-// the var/lib/rpm link every relocated image has.
+// the same database under a second name (sameRPMDB), as every relocated
+// image has it through the var/lib/rpm link.
 func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
@@ -472,11 +472,14 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, 
 		return cands[0], nil, true
 	}
 	var others []dbNotRead
+	named := []foundRPMDB{cands[chosen]}
 	for i, c := range cands {
-		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
+		if i == chosen || slices.ContainsFunc(named, func(o foundRPMDB) bool { return sameRPMDB(files, o, c) }) {
 			continue
 		}
-		others = append(others, secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err)...)
+		if o := secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err); len(o) > 0 {
+			others, named = append(others, o...), append(named, c)
+		}
 	}
 	return cands[chosen], others, true
 }
@@ -512,7 +515,10 @@ func (db foundRPMDB) path() string {
 
 // rpmDBCandidates is every rpm database among the probed files, in the
 // order of preference: SQLite before the older backends, the relocated
-// directory before /var/lib/rpm.
+// directory before /var/lib/rpm. One reached under two names is there twice,
+// and is told for one only once each has been read (findRPMDB): the reader is
+// chosen by the name, so of two names for the same bytes one may read and the
+// other not.
 func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 	var out []foundRPMDB
 	for _, d := range rpmDBDirs {
@@ -535,6 +541,22 @@ func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 		}
 	}
 	return out
+}
+
+// sameRPMDB reports whether two candidates are one database: the same bytes
+// and, for SQLite, the same write-ahead log. The log is part of the database
+// (D45). Compared without it, a database whose log held a package its file
+// did not was dropped as a copy of the one beside it, and the package was in
+// no inventory and no list (crosscheck of 2026-12-28, item 3). A log that
+// holds no frame is no difference.
+func sameRPMDB(files map[string]source.FileFromLayer, a, b foundRPMDB) bool {
+	if !bytes.Equal(files[a.path()].Data, files[b.path()].Data) {
+		return false
+	}
+	if !rpmdb.WALHoldsChanges(a.walSize) && !rpmdb.WALHoldsChanges(b.walSize) {
+		return true
+	}
+	return bytes.Equal(files[a.path()+"-wal"].Data, files[b.path()+"-wal"].Data)
 }
 
 // holdsAPackage reads a candidate database and reports how many package
@@ -715,9 +737,7 @@ func secondOf(format, p, read string, records int, err error) []dbNotRead {
 func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stderr io.Writer) (code int) {
 	// QA 2026-12-02 B4: refused before the deferred finish is armed, so the
 	// refusal itself writes no sidecar over the input it protects.
-	if in := sidecarOverwritesInput(target, opts); in != "" {
-		fmt.Fprintf(stderr, "error: --provenance %s is the same file as the scan input %s: the sidecar would overwrite it\n",
-			opts.ProvenanceFile, in)
+	if refuseSidecar(dbPath, target, opts, stderr) {
 		return 2
 	}
 	r := newRecorder(dbPath, target, opts, stdout, stderr)
@@ -914,7 +934,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		prov.Target.SHA256 = a.SHA256
 		for _, u := range a.Unidentified {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
 		inventory, cat = pkgmeta.Target{Packages: a.Packages}, a.Stats
@@ -931,7 +951,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		inventory, cat, manifests = t, stats, mf
 		for _, u := range mf.UnidentifiedArchives {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail})
 		}
 		for _, m := range mf.Read {
 			prov.Target.Manifests = append(prov.Target.Manifests,

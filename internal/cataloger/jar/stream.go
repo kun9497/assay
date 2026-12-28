@@ -150,12 +150,15 @@ func unreadable(format string, args ...any) error {
 	return &errUnreadable{fmt.Sprintf(format, args...)}
 }
 
+// ReadStream reads r as a scan of its own (Scan.ReadStream).
+func ReadStream(r io.Reader, path string) StreamResult { return NewScan().ReadStream(r, path) }
+
 // ReadStream reads the Java archive r, located at path, forward. path names
 // the archive in every package's location, as Parse's argument does.
 //
 // hashes are the algorithms Hashes holds beside SHA-256.
-func ReadStream(r io.Reader, path string, hashes ...string) StreamResult {
-	p := newParser(path)
+func (s *Scan) ReadStream(r io.Reader, path string, hashes ...string) StreamResult {
+	p := s.newParser(path)
 	sum := filedigest.NewContent(hashes...)
 	entries, err := p.walk(&countReader{r: bufio.NewReaderSize(io.TeeReader(r, sum), 64<<10)}, path)
 	if err != nil {
@@ -312,7 +315,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 		case k.pom:
 			p.stats.Components++
 			if readErr != nil {
-				p.skip(below(nil, name), ReasonPomUnreadable)
+				p.skipPom(below(nil, name), limitDetail(readErr))
 			} else {
 				p.componentFrom(data, path, nil, below(nil, name))
 			}
@@ -353,11 +356,15 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 			// is counted as archive/zip, which reads it the same way, has
 			// Parse count it.
 			switch {
+			case usize > p.limit(k.pom):
+				// readEntry's first check: what the header states is
+				// enough to refuse it, and none of it is read.
+				readErr = p.overLimit(name, usize, k.pom)
 			case method == methodStored:
-				data, _, readErr = p.readBounded(lr, name, path)
+				data, _, readErr = p.readBounded(lr, name, path, k.pom)
 			case method == methodDeflate:
 				fr := flate.NewReader(lr)
-				data, _, readErr = p.readBounded(fr, name, path)
+				data, _, readErr = p.readBounded(fr, name, path, k.pom)
 				fr.Close()
 			default:
 				readErr = fmt.Errorf("%s is compressed by method %d", name, method)
@@ -389,7 +396,7 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 	var taken int64
 	var readErr error
 	if wanted {
-		data, taken, readErr = p.readBounded(fr, name, path)
+		data, taken, readErr = p.readBounded(fr, name, path, k.pom)
 	}
 	// Whatever was not taken is inflated and dropped, under the archive's
 	// budget: this is where a small entry that inflates without end stops.
@@ -416,10 +423,10 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 }
 
 // readBounded is readEntry for a reader: the whole content, refused past the
-// per-file cap, charged to the archive's budget. The count is what was read
-// of r, returned or not.
-func (p *parser) readBounded(r io.Reader, name, location string) ([]byte, int64, error) {
-	limit := source.MaxFileBytes
+// cap an entry of its kind has, charged to the archive's budget. The count is
+// what was read of r, returned or not.
+func (p *parser) readBounded(r io.Reader, name, location string, pom bool) ([]byte, int64, error) {
+	limit := p.limit(pom)
 	bound := min(limit, p.budget)
 	data, err := io.ReadAll(io.LimitReader(r, bound+1))
 	n := int64(len(data))
@@ -431,7 +438,7 @@ func (p *parser) readBounded(r io.Reader, name, location string) ([]byte, int64,
 		return nil, n, &budgetError{source.ArchiveLimitError(p.path, name)}
 	}
 	if n > limit {
-		return nil, n, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", name, limit)
+		return nil, n, p.overLimit(name, n, pom)
 	}
 	return data, n, nil
 }
