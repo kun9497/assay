@@ -5563,6 +5563,11 @@ key. Leaving the key out still means the rule is meant without it, so the packag
 stays, and so does a file with no rules in it. **Gives up:** a config that held such a line
 scanned before and stops the scan now.
 
+**Revised (2026-12-28, review of the integrated branch).** A condition that arrives empty
+through a YAML merge key (`<<: {vulnerability: }`) is the rule's own key to the YAML reader and
+left the same package-wide waiver; the check reads a merge key's mappings as the rule's keys
+now, and refuses it the same way.
+
 ### D103 — pnpm and yarn berry: the two lockfiles refused by name are read
 
 **Decision.** `pnpm-lock.yaml` (lockfileVersion 5.4, 6.0 and 9.0, dispatched by RANGE on
@@ -12260,6 +12265,20 @@ breaking for a consumer that reads it as one. **Gives up:** the finding keeps th
 record and its severity when the waived record was the one that set them, as it already does
 for a waived CVE, so a finding whose high record is waived still gates at high until the other
 is waived too.
+
+**Revised (2026-12-28, review of the integrated branch).** Three things the first form of that
+rule got wrong, each found by an independent read and held by a test now. A later VEX statement
+that waives nothing, `affected` or `under_investigation`, about one sibling record did not
+withdraw an older waiver of the report that covers it, nor one about the whole an older waiver
+of the siblings: "latest statement wins" was decided once for the finding's own names and once
+per sibling, and the two never met, where main had kept the finding in both. A waiver of the
+whole now yields to a later such statement about any sibling, and a waiver of a sibling to a
+later one about the whole; at the same instant the finding is kept. A third advisory of the
+same database that is a single CVE was a name of the whole finding, so naming it waived the
+other two: every record of a database that gave the finding two or more closed records is a
+sibling now. And the finding is suppressed when every sibling is waived, asked before the rule
+that holds a finding to a waiver of a CVE it carries as its own name. Statements about bundled
+CVEs stay independent of one another, as D171 has them.
 
 ### D172 — A distributor notice whose every CVE is reported is not a second finding
 

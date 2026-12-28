@@ -23,17 +23,20 @@ func TestRun_IgnoreRuleWithAnEmptyConditionIsRefusedNotWidened(t *testing.T) {
 		return p
 	}
 	for name, rule := range map[string]string{
-		"vulnerability key alone":   "  - vulnerability:\n    package: openssl\n    reason: one advisory\n",
-		"vulnerability null":        "  - vulnerability: null\n    package: openssl\n    reason: one advisory\n",
-		"vulnerability tilde":       "  - vulnerability: ~\n    package: openssl\n    reason: one advisory\n",
-		"vulnerability empty":       "  - vulnerability: \"\"\n    package: openssl\n    reason: one advisory\n",
-		"vulnerability blanks":      "  - vulnerability: \"   \"\n    package: openssl\n    reason: one advisory\n",
-		"package empty":             "  - vulnerability: " + erratumID + "\n    package: \"\"\n    reason: one advisory\n",
-		"ecosystem null":            "  - package: openssl\n    ecosystem: null\n    reason: one distro\n",
-		"expires key alone":         "  - package: openssl\n    reason: until fixed\n    expires:\n",
-		"expires empty":             "  - package: openssl\n    reason: until fixed\n    expires: \"\"\n",
-		"a list where a value goes": "  - vulnerability: [" + erratumID + "]\n    package: openssl\n    reason: one advisory\n",
-		"the same key twice":        "  - package: zlib\n    package: openssl\n    reason: twice\n",
+		"vulnerability key alone": "  - vulnerability:\n    package: openssl\n    reason: one advisory\n",
+		"vulnerability null":      "  - vulnerability: null\n    package: openssl\n    reason: one advisory\n",
+		"vulnerability tilde":     "  - vulnerability: ~\n    package: openssl\n    reason: one advisory\n",
+		"vulnerability empty":     "  - vulnerability: \"\"\n    package: openssl\n    reason: one advisory\n",
+		"vulnerability blanks":    "  - vulnerability: \"   \"\n    package: openssl\n    reason: one advisory\n",
+		"package empty":           "  - vulnerability: " + erratumID + "\n    package: \"\"\n    reason: one advisory\n",
+		"ecosystem null":          "  - package: openssl\n    ecosystem: null\n    reason: one distro\n",
+		"expires key alone":       "  - package: openssl\n    reason: until fixed\n    expires:\n",
+		"expires empty":           "  - package: openssl\n    reason: until fixed\n    expires: \"\"\n",
+		// The value arrives through a merge key, and is as empty there.
+		"vulnerability empty in a merged map": "  - <<: {vulnerability: }\n    package: openssl\n    reason: one advisory\n",
+		"expires empty in a merged list":      "  - <<: [{package: openssl}, {expires: \"\"}]\n    reason: until fixed\n",
+		"a list where a value goes":           "  - vulnerability: [" + erratumID + "]\n    package: openssl\n    reason: one advisory\n",
+		"the same key twice":                  "  - package: zlib\n    package: openssl\n    reason: twice\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := runBundledRaw(t, db, Options{IgnoreFile: write("ignore:\n" + rule)})

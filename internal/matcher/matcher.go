@@ -169,10 +169,10 @@ type Finding struct {
 	aliases []string
 	aliasOf map[string]string
 	// members is, while records join, the database and id of each joined
-	// record that names more than one CVE as what it is (bundlesCVEs):
-	// database, id, database, id. siblings is the ids among them whose
-	// database gave the finding two or more such records, sorted, set once
-	// the finding is whole (C1, 2026-12-28). OSV exports aliases as a
+	// record and whether it names more than one CVE as what it is
+	// (noteMember). siblings is the ids of every record of a database that
+	// gave the finding two or more such records (siblingsOf), sorted, set
+	// once the finding is whole (C1, 2026-12-28). OSV exports aliases as a
 	// closure, so two GitHub advisories one Go report covers name each other
 	// and both CVEs and join into one finding; each is still its own
 	// advisory, and a waiver naming one says nothing of the other. Read by
@@ -2338,14 +2338,16 @@ func (f Finding) IsWaived(cve string) bool {
 // the bundle): that CVE is not in Bundled, no bundled waiver speaks for it,
 // and only a waiver naming it, which suppresses the finding outright, does.
 func (f Finding) FullyWaived() bool {
-	if len(f.Bundled) == 0 {
-		return false
-	}
-	// Every advisory a database gave the finding waived by its own id is
-	// everything that database says of it (siblings), whatever CVE spelling
-	// is left unnamed.
+	// Every advisory of a database that gave the finding several, each
+	// waived by its own id, is everything that database says of it
+	// (siblings), whatever CVE spelling is left unnamed. Asked first: a
+	// sibling that is one CVE makes that CVE a name of the finding, and the
+	// rule below would hold the finding to a waiver naming it.
 	if len(f.siblings) > 0 && !slices.ContainsFunc(f.siblings, func(s string) bool { return !f.IsWaived(s) }) {
 		return true
+	}
+	if len(f.Bundled) == 0 {
+		return false
 	}
 	for _, id := range f.Identifiers {
 		if _, bundled := f.BundledCVE(id); !bundled && strings.HasPrefix(strings.ToUpper(id), "CVE-") {

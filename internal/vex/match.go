@@ -3,6 +3,7 @@ package vex
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +107,16 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 	for _, f := range findings {
 		// The finding's own names first: a statement about the errata id, or
 		// about a record that IS one vulnerability, exonerates the finding.
-		if st, ok := resolve(live, f, ownIdentifiers(f), target, ix, matched, missed); ok {
+		own := ownIdentifiers(f)
+		parts := f.WaivableParts()
+		// A finding with sibling records is said things about as a whole and
+		// record by record, and a later statement that waives nothing, about
+		// either, withdraws an older waiver of the other (retractedSince):
+		// decided apart, a vendor's newer "affected" for one advisory left
+		// the older waiver of the report covering it standing.
+		siblings := siblingNames(f, parts)
+		if st, ok := resolve(live, f, own, target, ix, matched, missed); ok &&
+			!retractedSince(live, f, siblings, st.at, target, ix, matched, missed) {
 			suppressed = append(suppressed, matcher.Suppressed{
 				Finding: f,
 				Reason:  st.reason,
@@ -125,11 +135,14 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 		// "latest statement wins" is a contest between statements about ONE
 		// vulnerability -- resolved across the lot, not_affected for one CVE
 		// and affected for its sibling beat each other by document order.
-		for _, cve := range f.WaivableParts() {
+		for _, cve := range parts {
 			if f.IsWaived(cve) {
 				continue
 			}
 			if st, ok := resolve(live, f, f.BundledNames(cve), target, ix, matched, missed); ok {
+				if slices.Contains(siblings, cve) && retractedSince(live, f, own, st.at, target, ix, matched, missed) {
+					continue
+				}
 				f = f.WithWaived(matcher.Waived{CVE: cve, Reason: st.reason, Source: "vex"})
 				stats[st.doc].Waived++
 				waived[st.doc]++
@@ -1302,6 +1315,56 @@ func (d *Document) liveStatements(target Target, ix *componentIndex, warn func(s
 // statement matched otherwise.
 func resolve(live []liveStatement, f matcher.Finding, identifiers []string, target Target, ix *componentIndex, matched []bool,
 	missed func(liveStatement, string, scopeMiss)) (result, bool) {
+	best, bestVL, bestVia, bestIn, haveBest := latestStatement(live, f, identifiers, target, ix, matched, missed, false)
+	// The winning statement may be a valid "affected"/"under_investigation"
+	// one that out-dated an earlier suppressing statement (rows 25-27) — it
+	// won the contest, but liveStatement.suppresses says it never exonerates
+	// anything, so the finding is reported normally rather than through a
+	// stale suppression.
+	if !haveBest || !best.suppresses {
+		return result{}, false
+	}
+	reason := reasonFor(best, bestVL, bestVia)
+	if bestIn != "" {
+		// K2: the evidence that held the statement to its product.
+		reason += " (inside " + bestIn + " per this SBOM's component relationships)"
+	}
+	return result{reason: reason, doc: best.doc, at: best.timestamp}, true
+}
+
+// siblingNames is the parts of f that are sibling records, not bundled
+// CVEs: a statement about one CVE of a bundle says nothing of the others
+// (D171), while a sibling record and the report covering it speak of one
+// thing.
+func siblingNames(f matcher.Finding, parts []string) []string {
+	var out []string
+	for _, p := range parts {
+		if !slices.Contains(f.Bundled, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// retractedSince reports whether a statement that waives nothing, about one
+// of identifiers and applying to f's package, is dated at or after at. At
+// the same instant the retraction holds: an equal date between two contests
+// has no document order to settle it, and keeping the finding widens
+// nothing.
+func retractedSince(live []liveStatement, f matcher.Finding, identifiers []string, at time.Time, target Target, ix *componentIndex, matched []bool,
+	missed func(liveStatement, string, scopeMiss)) bool {
+	if len(identifiers) == 0 {
+		return false
+	}
+	st, _, _, _, ok := latestStatement(live, f, identifiers, target, ix, matched, missed, true)
+	return ok && !st.timestamp.Before(at)
+}
+
+// latestStatement is the statement that wins "latest statement wins" among
+// those naming one of identifiers and applying to f's package; with
+// retractionsOnly, among those of them that waive nothing.
+func latestStatement(live []liveStatement, f matcher.Finding, identifiers []string, target Target, ix *componentIndex, matched []bool,
+	missed func(liveStatement, string, scopeMiss), retractionsOnly bool) (liveStatement, bool, string, string, bool) {
 	pkgPURL := f.Package.PURL
 	// Strict on this side too: a package purl repeating a qualifier key
 	// answers to neither of its values rather than to whichever came first.
@@ -1325,7 +1388,7 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 		haveBest bool
 	)
 	for _, ls := range live {
-		if !vulnerabilityMatches(ls.stmt.Vulnerability, identifiers) {
+		if !vulnerabilityMatches(ls.stmt.Vulnerability, identifiers) || (retractionsOnly && ls.suppresses) {
 			continue
 		}
 		var (
@@ -1358,20 +1421,7 @@ func resolve(live []liveStatement, f matcher.Finding, identifiers []string, targ
 			best, bestVL, bestVia, bestIn, haveBest = ls, versionless, via, in, true
 		}
 	}
-	// The winning statement may be a valid "affected"/"under_investigation"
-	// one that out-dated an earlier suppressing statement (rows 25-27) — it
-	// won the contest, but liveStatement.suppresses says it never exonerates
-	// anything, so the finding is reported normally rather than through a
-	// stale suppression.
-	if !haveBest || !best.suppresses {
-		return result{}, false
-	}
-	reason := reasonFor(best, bestVL, bestVia)
-	if bestIn != "" {
-		// K2: the evidence that held the statement to its product.
-		reason += " (inside " + bestIn + " per this SBOM's component relationships)"
-	}
-	return result{reason: reason, doc: best.doc}, true
+	return best, bestVL, bestVia, bestIn, haveBest
 }
 
 // inventoryPURLVersion is the version a version-less package purl stands
@@ -1408,6 +1458,8 @@ func inventoryPURLVersion(pkg pkgmeta.Package, purl pkgmeta.PURL) string {
 type result struct {
 	reason string
 	doc    int
+	// at is the winning statement's date, for retractedSince.
+	at time.Time
 }
 
 // statementLabel names a statement for a warning message: its vulnerability
