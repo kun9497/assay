@@ -451,8 +451,8 @@ type foundRPMDB struct {
 // beside a second that did, were both passed over without a word, exit 0
 // under --fail-on-incomplete. Two are left out because neither is a second
 // inventory: one that reads and lists no package (oraclelinux:9's), and
-// one whose bytes are the chosen one's -- the same file reached through
-// the var/lib/rpm link every relocated image has.
+// the same database under a second name (sameRPMDB), as every relocated
+// image has it through the var/lib/rpm link.
 func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
@@ -473,7 +473,7 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, 
 	}
 	var others []dbNotRead
 	for i, c := range cands {
-		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
+		if i == chosen {
 			continue
 		}
 		others = append(others, secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err)...)
@@ -512,9 +512,15 @@ func (db foundRPMDB) path() string {
 
 // rpmDBCandidates is every rpm database among the probed files, in the
 // order of preference: SQLite before the older backends, the relocated
-// directory before /var/lib/rpm.
+// directory before /var/lib/rpm. A database reached under two names is one
+// candidate, at the preferred name.
 func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 	var out []foundRPMDB
+	add := func(db foundRPMDB) {
+		if !slices.ContainsFunc(out, func(o foundRPMDB) bool { return sameRPMDB(files, o, db) }) {
+			out = append(out, db)
+		}
+	}
 	for _, d := range rpmDBDirs {
 		p := d + "/rpmdb.sqlite"
 		if files[p].Data == nil {
@@ -524,17 +530,33 @@ func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 		if w, ok := files[p+"-wal"]; ok && w.Data != nil {
 			db.walSize = int64(len(w.Data))
 		}
-		out = append(out, db)
+		add(db)
 	}
 	for _, d := range rpmDBDirs {
 		if files[d+"/Packages"].Data != nil {
-			out = append(out, foundRPMDB{bdbPath: d + "/Packages"})
+			add(foundRPMDB{bdbPath: d + "/Packages"})
 		}
 		if files[d+"/Packages.db"].Data != nil {
-			out = append(out, foundRPMDB{ndbPath: d + "/Packages.db"})
+			add(foundRPMDB{ndbPath: d + "/Packages.db"})
 		}
 	}
 	return out
+}
+
+// sameRPMDB reports whether two candidates are one database: the same bytes
+// and, for SQLite, the same write-ahead log. The log is part of the database
+// (D45). Compared without it, a database whose log held a package its file
+// did not was dropped as a copy of the one beside it, and the package was in
+// no inventory and no list (crosscheck of 2026-12-28, item 3). A log that
+// holds no frame is no difference.
+func sameRPMDB(files map[string]source.FileFromLayer, a, b foundRPMDB) bool {
+	if !bytes.Equal(files[a.path()].Data, files[b.path()].Data) {
+		return false
+	}
+	if !rpmdb.WALHoldsChanges(a.walSize) && !rpmdb.WALHoldsChanges(b.walSize) {
+		return true
+	}
+	return bytes.Equal(files[a.path()+"-wal"].Data, files[b.path()+"-wal"].Data)
 }
 
 // holdsAPackage reads a candidate database and reports how many package
