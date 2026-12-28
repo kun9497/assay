@@ -232,7 +232,7 @@ func (c *Config) Apply(findings []matcher.Finding, now time.Time, warn func(stri
 		// left. A rule is counted once per finding it touched, however many
 		// of its CVEs it named.
 		counted := map[int]bool{}
-		for _, cve := range f.Bundled {
+		for _, cve := range f.WaivableParts() {
 			if f.IsWaived(cve) {
 				continue
 			}

@@ -125,7 +125,7 @@ func ApplyAll(docs []*Document, findings []matcher.Finding, target Target, warn 
 		// "latest statement wins" is a contest between statements about ONE
 		// vulnerability -- resolved across the lot, not_affected for one CVE
 		// and affected for its sibling beat each other by document order.
-		for _, cve := range f.Bundled {
+		for _, cve := range f.WaivableParts() {
 			if f.IsWaived(cve) {
 				continue
 			}
