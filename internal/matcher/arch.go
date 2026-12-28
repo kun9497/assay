@@ -6,6 +6,7 @@ import (
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/pkgmeta"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // Architecture scope (QA 2026-12-03 L4). An advisory entry may name the
@@ -204,6 +205,19 @@ func archCovered(covered map[string]bool, cands []advisory.Advisory, key, wantNa
 	}
 }
 
+// withdrawnArchesOf is every provider's withdrawn per-architecture statements,
+// by ecosystem key and normalized package name.
+func withdrawnArchesOf(meta store.Meta) map[string][]store.WithdrawnArch {
+	out := map[string][]store.WithdrawnArch{}
+	for _, p := range meta.Providers {
+		for _, w := range p.WithdrawnArches {
+			k := w.Ecosystem + "\x00" + pkgmeta.NormalizeName(w.Ecosystem, w.Name)
+			out[k] = append(out[k], w)
+		}
+	}
+	return out
+}
+
 // loneArchRecord reports whether a record written for another architecture
 // than the package's is the only statement there is about its vulnerability
 // (D184, revised 2026-12-24). covered is archCovered's set, nil outside a
@@ -226,11 +240,12 @@ func archCovered(covered map[string]bool, cands []advisory.Advisory, key, wantNa
 // architecture.
 //
 // A record that names no vulnerability cannot be shown to have no
-// counterpart and stays with its architecture. A counterpart that was
-// withdrawn is not seen, because withdrawn records are not stored (D16):
-// 32 records of the two archives have one, on four packages. That is why
-// the caller reads only a record that states where its vulnerability ends
-// (statesAnEnd).
+// counterpart and stays with its architecture. Nor is one alone whose
+// counterpart the vendor withdrew: the withdrawn record is not stored (D16),
+// but that there was one is (store.Provenance.WithdrawnArches, since
+// 2026-12-28), and covered holds its names too. A database built before that
+// says nothing of it. The caller reads only a record that states where its
+// vulnerability ends (statesAnEnd).
 func loneArchRecord(a advisory.Advisory, covered map[string]bool) bool {
 	if covered == nil {
 		return false
@@ -271,19 +286,15 @@ func systemArchOf(pkgArch, sysArch string) string {
 // fix, a last affected version, or a limit. A record written for another
 // architecture is read for the package only then (D184 revised).
 //
-// A record with no end, wrongly read, is a finding no upgrade clears. And
-// the wrong reading is there: where the vendor withdrew one architecture's
-// record and left the other's standing with no fix, nothing stored says so,
-// and kubectl-1.27-default and kubectl-1.28-default would gain 20 findings
-// on aarch64 at their newest builds, which the withdrawn records had called
-// fixed (found by the branch's verification, 2026-12-25). A record that
-// states a fix and is wrongly read ends at that fix.
-//
-// What this leaves: an unfixed vulnerability recorded for one architecture
-// alone is still not reported on the other (34 records with no end in
-// Wolfi's archive, 20 of them those two packages' and rightly unread; 948 in
-// Chainguard's among packages that have records for both, 849 of them
-// kernel records).
+// A record with no end, wrongly read, is a finding no upgrade clears, and
+// that no counterpart exists is not evidence enough for one: the feed says
+// nothing of the other architecture, where a fix is at least a version of
+// the source both are built from. A record that states a fix and is wrongly
+// read ends at that fix. So an open-ended range stays with its architecture
+// whether its counterpart was withdrawn (kubectl-1.27-default and
+// kubectl-1.28-default on aarch64) or never written, and an unfixed
+// vulnerability recorded for one architecture alone is not reported on the
+// other.
 func statesAnEnd(aff advisory.Affected) bool {
 	for _, r := range aff.Ranges {
 		for _, e := range r.Events {

@@ -462,6 +462,16 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	// of a withdrawn advisory is never restored under a key the upstream
 	// stopped serving.
 	prov.Withdrawals, prov.WithdrawalsReported = st.withdrawals, true
+	if slices.Contains(p.ecosystems, "Chainguard") {
+		prov.WithdrawnArches = st.arches.counterparts()
+		n := 0
+		for _, w := range prov.WithdrawnArches {
+			n += len(w.Vulnerabilities)
+		}
+		fmt.Fprintf(p.progress, "osv: records per architecture (D184): %d statement(s) of a package, a vulnerability and an architecture withdrawn; "+
+			"%d of them, on %d package(s) and architecture(s), leave a standing record for another architecture that is not read in their place\n",
+			len(st.arches.withdrawn), n, len(prov.WithdrawnArches))
+	}
 	fmt.Fprintln(p.progress, "osv: "+st.String())
 	fmt.Fprintln(p.progress, "osv: "+st.knownAffectedLine())
 	if tracker != nil {
@@ -577,6 +587,7 @@ func (p *Provider) fetchOne(ctx context.Context, u, ecosystem string, emit func(
 		if !ok {
 			continue
 		}
+		st.arches.observe(a, false)
 		// D188, on the converted record and before it is emitted: nil for
 		// every build that is not fetching Debian with the tracker on.
 		stampDebianUndetermined(&a, debian, st)
