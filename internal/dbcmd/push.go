@@ -479,6 +479,7 @@ func refuseCoverageRegression(ctx context.Context, auth *source.RegistryAuth, ta
 	whys = appendIf(whys, eolReleaseRegression(cur, incoming))
 	whys = appendIf(whys, secdbFileRegression(cur, incoming))
 	whys = appendIf(whys, secdbFixRegression(cur, incoming))
+	whys = appendIf(whys, secdbRowsRegression(incoming))
 	whys = appendIf(whys, ratingsUntilRegression(cur, incoming))
 	whys = appendIf(whys, ratingsSinceRegression(cur, incoming))
 	if len(whys) == 0 {
@@ -754,7 +755,7 @@ func secdbFixRegression(cur, incoming dbartifact.Meta) string {
 	}
 	return fmt.Sprintf("Alpine secdb files the published artifact's build read name fewer packages that name a CVE fix here, "+
 		"beyond a 5%% tolerance, while still naming their packages (CVE rows rewritten into other identifiers, or fixed versions "+
-		"turned into \"0\"): %s; --force publishes it if secdb's change is real (a build with ALPINE_SECDB_ENABLE=0 is no way "+
+		"turned into \"0\" or into something that is no version): %s; --force publishes it if secdb's change is real (a build with ALPINE_SECDB_ENABLE=0 is no way "+
 		"past this: its files are refused as not read)", strings.Join(fell, ", "))
 }
 
@@ -843,6 +844,7 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		}
 	}
 	var secdbFiles, secdbFixBearing map[string]int
+	secdbRowsLost := map[string]dbartifact.SecDBRowsLost{}
 	for _, name := range sortedKeys(m.Providers) {
 		for file, n := range m.Providers[name].SecDBFiles {
 			if secdbFiles == nil {
@@ -855,6 +857,17 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 				secdbFixBearing = map[string]int{}
 			}
 			secdbFixBearing[file] = n
+		}
+		for key, l := range m.Providers[name].SecDBRowsLost {
+			secdbRowsLost[key] = dbartifact.SecDBRowsLost(l)
+		}
+	}
+	held := map[string]time.Time{}
+	for _, p := range m.Providers {
+		for key, b := range p.FrozenBasis {
+			if b.Held {
+				held[key] = p.Frozen[key]
+			}
 		}
 	}
 	renamed, err := renamedKeys(m.Providers)
@@ -880,6 +893,8 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		EOLReleases:       eolReleases(m.EOL),
 		SecDBFiles:        secdbFiles,
 		SecDBFixBearing:   secdbFixBearing,
+		SecDBRowsLost:     secdbRowsLost,
+		Held:              held,
 	}, nil
 }
 

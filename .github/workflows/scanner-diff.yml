@@ -104,14 +104,22 @@ jobs:
           # The shell opens the report redirect before scandiff's own
           # MkdirAll ever runs, so the directory must exist first.
           mkdir -p ./scanner-diff-capture
-          ./bin/scandiff \
-            -targets .github/scanner-diff-targets.json \
-            -assay ./bin/assay \
-            -grype ./bin/grype \
-            -trivy ./bin/trivy \
-            -capture ./scanner-diff-capture \
-            > ./scanner-diff-capture/report.txt
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          {
+            ./bin/scandiff \
+              -targets .github/scanner-diff-targets.json \
+              -assay ./bin/assay \
+              -grype ./bin/grype \
+              -trivy ./bin/trivy \
+              -capture ./scanner-diff-capture \
+              > ./scanner-diff-capture/report.txt
+            echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee ./scanner-diff-capture/messages.txt
+          # A total over its growth ceiling fails no run (D177). It is said
+          # on the run's page, so a jump is seen without reading the log.
+          if growth=$(grep 'not judged: growth, D177' ./scanner-diff-capture/messages.txt); then
+            echo "::warning title=finding totals over their growth ceiling::$(printf '%s\n' "$growth" | wc -l | tr -d ' ') total(s), listed in the job summary; information, not a breach (D177)"
+            { echo '## finding totals over their growth ceiling (information, D177)'; echo '```'; printf '%s\n' "$growth"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # D161: the ground-truth half the differential is not. Every label in
       # testdata/groundtruth/labels.json is scanned through the SBOM path

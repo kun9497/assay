@@ -123,8 +123,8 @@ func TestRun_DescribesASignedArtifactAfterASuccessfulRun(t *testing.T) {
 	ref, digest := publish(t, key)
 
 	s, _ := runStatus(t, "-ref", ref, "-workflow", "db-publish", "-result", "success", "-run-url", "https://example.test/runs/1")
-	if s.SchemaVersion != 1 {
-		t.Errorf("schemaVersion = %d, want 1", s.SchemaVersion)
+	if s.SchemaVersion != 2 {
+		t.Errorf("schemaVersion = %d, want 2", s.SchemaVersion)
 	}
 	p := s.Published
 	if p == nil {

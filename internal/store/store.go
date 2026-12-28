@@ -383,6 +383,12 @@ type FreezeBasis struct {
 	// provider does not report withdrawals, or a record vanished from a key
 	// its provider still serves with no withdrawal to say why.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Held is set when the key was carried because its provider's feed was
+	// not found at all this build (Provenance.HeldFromSeed, D110 revised
+	// 2026-12-28), and not because the upstream stopped serving the key: a
+	// state meant to end, which the published artifact names
+	// (dbartifact.AnnotationHeld) so an alert can stay open until it does.
+	Held bool `json:"held,omitempty"`
 	// Withdrawn are the seed's advisories under the key that the upstream
 	// explicitly withdrew: left out of the carried data, kept here as the
 	// evidence, and carried into the next seeded build's basis.
@@ -615,7 +621,8 @@ type Provenance struct {
 	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
 	// SecDBFixBearing is, per secdb file recorded in SecDBFiles, how many of
 	// the packages it named hold at least one CVE fix: a CVE identifier
-	// under a version other than "0" (D190, revised 2026-12-16). The
+	// under a version other than "0" that the apk comparer reads (D190,
+	// revised 2026-12-16 and 2026-12-28). The
 	// package count does not move when a file keeps its packages and loses
 	// their fixes -- CVE rows rewritten into other identifiers, versions
 	// turned into "0" -- and this does; a trimmed history that leaves each
@@ -628,6 +635,20 @@ type Provenance struct {
 	// Meta JSON with no schema bump; nil on a database built before the
 	// field, which the push guard reads as nothing to compare.
 	SecDBFixBearing map[string]int `json:"secdb_fix_bearing,omitempty"`
+	// SecDBRowsLost is, per Alpine key, what became of the rows the seed's
+	// secdb supplement held (D190, revised 2026-12-28): present only where
+	// some are in no record of this build. It describes one build against
+	// its seed, for the `db push` of that build, so like Withdrawn it is
+	// never carried into a later one. Additive Meta JSON with no schema bump.
+	SecDBRowsLost map[string]SecDBRowsLost `json:"secdb_rows_lost,omitempty"`
+}
+
+// SecDBRowsLost counts (package, CVE) rows of one Alpine key.
+type SecDBRowsLost struct {
+	Held     int    `json:"held"`     // rows the seed's supplement held
+	Gone     int    `json:"gone"`     // of those, the ones no record here names
+	Packages int    `json:"packages"` // distinct packages among the gone
+	First    string `json:"first"`    // one of them, for the message
 }
 
 // CountFell reports whether a count that is expected to hold or grow from

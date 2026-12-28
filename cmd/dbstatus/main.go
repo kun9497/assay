@@ -16,6 +16,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -33,8 +36,8 @@ import (
 	"github.com/kun9497/assay/internal/source"
 )
 
-// Status is status.json. Fields are only ever added; a consumer keyed on
-// schemaVersion 1 keeps working.
+// Status is status.json. Fields are only ever added, so a consumer of an
+// earlier schemaVersion keeps working.
 type Status struct {
 	SchemaVersion int       `json:"schemaVersion"`
 	GeneratedAt   time.Time `json:"generatedAt"`
@@ -71,11 +74,22 @@ type Artifact struct {
 	SignedBy       string    `json:"signedBy,omitempty"`
 	SignatureError string    `json:"signatureError,omitempty"`
 	ObservedAt     time.Time `json:"observedAt"`
+	// Held is each ecosystem key whose feed was not found when the artifact
+	// was built and whose advisories are an earlier build's (D110 revised
+	// 2026-12-28), oldest data first. Never omitted: null is an artifact that
+	// does not say, [] one that holds nothing.
+	Held []Held `json:"held"`
+}
+
+// Held is one held key and the date its data was last current.
+type Held struct {
+	Key   string    `json:"key"`
+	Since time.Time `json:"since"`
 }
 
 // statusSchemaVersion is status.json's contract version; docs/compatibility.md
-// states what a bump means.
-const statusSchemaVersion = 1
+// states what a bump means. 2 added published.held.
+const statusSchemaVersion = 2
 
 // publishWorkflow is the one workflow whose runs set lastRun/lastSuccess.
 const publishWorkflow = "db-publish"
@@ -98,6 +112,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	workflow := fs.String("workflow", "", "the workflow reporting (db-publish, db-sign, db-backfill)")
 	result := fs.String("result", "", "the run's result: success, failure or cancelled")
 	runURL := fs.String("run-url", "", "the run's URL")
+	heldOut := fs.String("held-out", "", "also write the published artifact's held keys here, for scripts/held-alert.sh")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -163,8 +178,51 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: write %s: %v\n", *out, err)
 		return 1
 	}
+	if *heldOut != "" {
+		if err := os.WriteFile(*heldOut, []byte(heldLines(s.Published, at)), 0o644); err != nil {
+			fmt.Fprintf(stderr, "error: write %s: %v\n", *heldOut, err)
+			return 1
+		}
+	}
 	fmt.Fprintf(stdout, "%s\n", b)
 	return 0
+}
+
+// heldLines is what scripts/held-alert.sh reads: "unknown" when the artifact
+// does not say what it holds, "none", or "held" and one line per key -- the
+// days its data is old as of at, the date it was last current and the key,
+// tab-separated, oldest first. The days are counted from the data's date and
+// not from the first held night: what a user is owed is the age of the data.
+// They are counted from the published artifact, kept from an earlier status
+// when the tag could not be read, so they go on through failed nights.
+func heldLines(a *Artifact, at time.Time) string {
+	switch {
+	case a == nil || a.Held == nil:
+		return "unknown\n"
+	case len(a.Held) == 0:
+		return "none\n"
+	}
+	var b strings.Builder
+	b.WriteString("held\n")
+	for _, h := range a.Held {
+		fmt.Fprintf(&b, "%d\t%s\t%s\n", int(at.Sub(h.Since)/(24*time.Hour)), h.Since.UTC().Format("2006-01-02"), h.Key)
+	}
+	return b.String()
+}
+
+// heldKeys is held as a list, oldest data first; nil stays nil.
+func heldKeys(held map[string]time.Time) []Held {
+	if held == nil {
+		return nil
+	}
+	out := []Held{}
+	for key, since := range held {
+		out = append(out, Held{Key: key, Since: since})
+	}
+	slices.SortFunc(out, func(a, b Held) int {
+		return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.Key, b.Key))
+	})
+	return out
 }
 
 // describe reads the tag's manifest and signature. A missing or invalid
@@ -200,6 +258,7 @@ func describe(ctx context.Context, ref string, at time.Time, stderr io.Writer) (
 	a := &Artifact{
 		Reference: r.String(), Digest: d.String(), SchemaVersion: m.SchemaVersion,
 		BuiltAt: m.BuiltAt, DataAsOf: m.DataAsOf, DataAsOfSource: m.DataAsOfSource, ObservedAt: at,
+		Held: heldKeys(m.Held),
 	}
 	keyID, err := trust.Verify(ctx, r.Context(), d, trustedKeys(), opts...)
 	switch {

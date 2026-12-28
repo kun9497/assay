@@ -13,8 +13,9 @@
 // run and would very quickly stop being read. A floor only trips when a
 // number gets WORSE than the worst it has ever been asked to tolerate --
 // agreement with grype (or trivy) collapses, assay's own finding count
-// drops or explodes, or packages start going unevaluated that did not
-// before. It is silent otherwise, on purpose: the tools are expected to
+// drops, findings with a fix that grype does not report pile up, or packages
+// start going unevaluated that did not before. A finding count that grows is
+// printed and not judged (D177). It is silent otherwise, on purpose: the tools are expected to
 // diverge (their data sources differ), and report-only would have been
 // exactly as silent as no check at all the day D90 happened, because nobody
 // was reading it.
@@ -27,9 +28,9 @@
 //
 // It is a separate `package main` under cmd/, not shipped by `make build`:
 // CI builds it ad hoc (`go build ./cmd/scandiff`) the same way it builds
-// ./cmd/assay, and it is stdlib-only -- the three-direct-dependency rule
-// (see CLAUDE.md's Conventions) is a real constraint on the module as a
-// whole, and this tool needs none of the three to do its job.
+// ./cmd/assay. Its one dependency outside the standard library is
+// golang.org/x/net/idna, for the host of a source URL (adjudicated.go); the
+// assay binary does not import it.
 package main
 
 import (

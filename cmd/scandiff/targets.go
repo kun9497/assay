@@ -37,9 +37,11 @@ type Target struct {
 	// a source dropping out of the database can shrink this while agree
 	// stays in range (the pairs that remain still agree).
 	MinFindings int `json:"minFindings"`
-	// MaxFindings catches the inverse failure: an FP explosion. A regression
-	// that makes assay report everything as vulnerable would pass minAgree
-	// and minFindings both.
+	// MaxFindings is the count above which the total is printed as
+	// information (D177): it grows as feeds publish, so no mode judges it. A
+	// regression that makes assay report everything as vulnerable passes
+	// minAgree and minFindings both. MaxAssayOnlyFixed catches the part of it
+	// that states a fix; findings with none leave this line and no breach.
 	MaxFindings int `json:"maxFindings"`
 	// MaxNotEvaluated floors assay's summary.notEvaluated count. Omitted
 	// (zero value) means "must be exactly 0" for most targets; a nonzero
