@@ -3,7 +3,6 @@ package pkgmeta
 import (
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/kun9497/assay/internal/version"
 )
@@ -65,7 +64,8 @@ func MergeSources(purlType, pkgName, pkgVersion string, stated []SourceStatement
 			continue
 		}
 		if !ReadableVersion(purlType, v) {
-			return nil, "", UnreadableSourceReason(src.Name+" "+v, s.From, pkgName, pkgVersion)
+			return nil, "", fmt.Sprintf("the version of %s, the source package of %s %s, is stated as %q in %s, which is no version this build can read; it was compared with no advisory",
+				src.Name, pkgName, pkgVersion, v, s.From)
 		}
 		if src.Version == "" {
 			src.Version, ver = v, s
@@ -192,13 +192,13 @@ func ParseDebSource(raw string) (src SourcePackage, ok bool) {
 }
 
 // IsSourceName reports whether s can be a source package's name at all: one
-// word, with none of the parentheses a version is written in. It is not the
-// distributions' own rule, which third-party packages do not all follow; it
-// refuses what no advisory can be filed under because it is a field read
-// wrong.
+// word of the letters, digits and marks deb, rpm, apk and pacman names are
+// written in between them. It is looser than any one distribution's own rule,
+// which third-party packages do not all follow; it refuses what no advisory
+// can be filed under because it is a field read wrong, "openssl/3.0.9-1".
 func IsSourceName(s string) bool {
 	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-		return r == '(' || r == ')' || r == unicode.ReplacementChar || unicode.IsSpace(r) || unicode.IsControl(r)
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("+-._~^%@", r))
 	})
 }
 

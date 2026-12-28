@@ -129,6 +129,7 @@ func TestRun_DebianSourceFieldIsReadAlikeInImageAndSBOM(t *testing.T) {
 		{"nothing in the parentheses", "openssl ()", nil, true},
 		{"no separator", "openssl(3.0.11-1)", nil, true},
 		{"no parentheses", "openssl 3.0.11-1", nil, true},
+		{"a slash for a separator", "openssl/3.0.11-1", nil, true},
 		{"two versions", "openssl (3.0.11-1) (3.0.12-1)", nil, true},
 		{"no name", "(3.0.11-1)", nil, true},
 		{"another space", "openssl\u00a0(3.0.11-1)", nil, true},
