@@ -3826,6 +3826,13 @@ it named, five failures in a row or ten minutes end the asking
 (`internal/provider/buildepoch`), and the log says how many requests were not answered. A
 build's epoch does not change, which is why what the seed learned can stand in.
 
+A build Koji holds without an epoch, as Bodhi says, is learned too, at epoch 0, where Bodhi or
+Koji gives another fix of the package one. At first only a changed fix was learned, so on a
+night Koji was down the rule above put the other fix's epoch on a build Koji had cleared of
+it, and an installed package went from clean to affected until Koji was back. Where no fix of
+the package has an epoch, which is nearly all of the feed, nothing is kept: a first epoch that
+appears in the feed while Koji is down is read by the rule above.
+
 **Gives up, stated.** A build neither Koji nor the seed knows stays as Bodhi states it. A
 build made with no seed while Koji is down has the old gap until the next build. The epoch is
 the source package's; a subpackage with an epoch of its own is not handled, as before.
@@ -5225,6 +5232,10 @@ no file of 3.27.2-1. samba's AVG-2892 is settled.
 does not answer costs what D75's revision of the same date says of Koji. While one repository
 database cannot be read, a package missing from the other two is not taken for a removed one,
 so its fix is not asked about that night unless something else gives it an epoch.
+
+What the archive confirms is learned as well: a fix the tracker states without an epoch, whose
+only archived build has none, is kept in `build_epochs` at 0. Neither an outage nor the archive
+dropping that file then gives it an earlier group's epoch or makes it `undetermined`.
 
 **Gives up, stated.** A fix neither source knows stays as published. If the archive prunes one
 of two builds of a version, the build that is left decides alone. Arch's historical uploads on
@@ -13989,7 +14000,8 @@ Alpine fetch with it took 29 seconds.
 5. *A version the comparer cannot read is counted, not stored* (D9): `7.6.4.-r0`,
    `2021-03-27-r5`. Stored, every scan of the package would carry an incomplete check for a
    bound nobody can evaluate.
-6. *secdb's "0" is not read.* It is "not affected", which is D179's second step.
+6. *secdb's "0" makes no record.* It is "not affected", which is D179's second step. Since
+   2026-12-28 its CVEs are noted while building, for the push guard alone (last revision below).
 7. *One CVE fixed at two versions of a package is one range with both fixes,* in version
    order, as OSV writes the same row (462 such triples in its archive), so a build at or past
    the first fix is clear.
@@ -14201,9 +14213,19 @@ real files: two weeks of real change publishes; `main.json` or `community.json` 
 newest versions, and a two-week-old secdb beside today's OSV archive, are refused. `--force`
 publishes a change that is real.
 
+A row secdb took back is not a lost one, and is counted apart in the build log. It is taken for
+that on either of two statements in the files read: the CVE is listed for the package under
+"0", or the files still name a CVE fix of the package at the row's version or later. A file cut
+short, or an old copy, ends before what it lost: in the replays above no lost row met either.
+Without this, three fixes in 40 that secdb moved to "0" stopped the nightly as a damaged file.
+
 **Gives up, stated.** A loss under one package alone, whatever its share, because secdb trims
 one package's history on its own, and a loss within the 5% are a line in the build log and no
-more. A build with no seed compares no rows.
+more. A build with no seed compares no rows. A withdrawal that takes a package's newest fix
+away and says nothing looks like a file cut short, and is refused as one. The other way round,
+a file damaged so that identifiers go and their versions stay, or one version of a package
+becomes "0", reads as fixes taken back; the per-file count of packages that name a CVE fix is
+what is left against it.
 
 ### D191 — an image scan names the language runtimes no OS package installed
 

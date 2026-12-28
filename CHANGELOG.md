@@ -504,7 +504,8 @@ All notable changes to this project are documented here. The format follows
 - **Alpine fixes that vanish from secdb are not published as a clean result (D190 revised).**
   `db build` refuses a secdb file whose fixed versions stopped reading, and `db push` a
   candidate that lost more than 5% of the fixes secdb gave one release, over two packages or
-  more.
+  more. A fix secdb marks not affected, or takes out of a package it still names a fix of at that version or
+  later, is not counted as lost.
 
 - **A provider held from the seed is held to what was carried (D110 revised). No release is
   affected.** A build that declared keys and carried no advisory under them said they were

@@ -657,8 +657,8 @@ answered. A scan asks neither.
 **What secdb's supplement is held to (2026-12-28).** `db build` refuses an Alpine secdb file
 in which 10 or more fixes, and over 5%, are under versions that do not read. `db push` refuses
 a candidate that lost more than 5% of the fixes secdb gave the seed under one release, over
-two packages or more, not counting those OSV has taken over (D190). A smaller loss is a line
-in the build log.
+two packages or more, not counting those OSV has taken over or secdb's files show it took back
+(D190). A smaller loss is a line in the build log.
 
 ### When published data is held from an earlier build
 
