@@ -296,7 +296,7 @@ func TestRun_VEXAnEmptyVersionIsNotEveryVersion(t *testing.T) {
 		if suppressedPairs(got)[want] != tc.waived || pairsOf(got.Findings)[want] == tc.waived {
 			t.Errorf("%s: want waived %v\nstderr: %s", tc.name, tc.waived, stderr)
 		}
-		if said := strings.Contains(stderr, `ends its name with "@" and states no version`); said == tc.waived {
+		if said := strings.Contains(stderr, `its name ends with "@" and it states no version`); said == tc.waived {
 			t.Errorf("%s: says why %v\nstderr: %s", tc.name, said, stderr)
 		}
 	}
@@ -345,12 +345,29 @@ func TestRun_VEXAPinnedImageIsHeldHoweverItIsSpelled(t *testing.T) {
 		{"all of the digest in capitals", repo + "@" + strings.ToUpper(digestB), onB, false},
 		{"a purl's digest in capitals", "pkg:oci/pinned@SHA256:" + strings.ToUpper(hexB), onB, false},
 
+		{"the dashed algorithm", repo + "@sha-256:" + hexB, onB, false},
+		{"the dashed algorithm in a URL", "https://" + repo + "@SHA-256:" + hexB, onB, false},
+		{"the dashed algorithm in a purl", "pkg:oci/pinned@sha-256:" + hexB, onB, false},
+		{"a reference escaped as a purl is", repo + "%40sha256%3A" + hexB, onB, false},
+		{"a leading space", " " + repo + "@" + digestB, onB, false},
+		{"a trailing newline", repo + "@" + digestB + `\n`, onB, false},
+		{"a leading space before a URL", " https://" + repo + "@" + digestB, onB, false},
+		{"a leading space before a transport", " docker-image://" + repo + "@" + digestB, onB, false},
+		{"a leading space before a purl", " pkg:oci/pinned@" + digestB, onB, false},
+
 		{"a URL cut short", "https://" + repo + "@sha256:abc", none, true},
 		{"a URL past its digest", "https://" + repo + "@" + digestB + "/sbom.json", none, true},
 		{"a purl's digest cut short", "pkg:oci/pinned@sha256:abc", none, true},
 		{"a digest that is no hex", repo + "@SHA256:" + strings.Repeat("z", 64), none, true},
 		{"docker-image cut short", "docker-image://" + repo + "@sha256:abc", none, true},
 		{"docker-image naming nothing", "docker-image://", none, true},
+		{"a sha-512 pin", repo + "@sha512:" + strings.Repeat("ab", 64), none, true},
+		{"a URL with a sha-512 pin", "https://" + repo + "@SHA-512:" + strings.Repeat("ab", 64), none, true},
+		{"two pins in a URL", "https://" + repo + "@sha256:" + strings.Repeat("ab", 32) + "@" + digestB, none, true},
+		{"two pins in a reference", repo + "@sha256:" + strings.Repeat("ab", 32) + "@" + digestB, none, true},
+		{"two pins in a purl", "pkg:oci/pinned@sha256:" + strings.Repeat("ab", 32) + "@" + digestB, none, true},
+		{"white space inside the pin", repo + "@sha256: " + hexB, none, true},
+		{"a purl whose digest is empty", "pkg:oci/pinned@?repository_url=" + repo, none, true},
 
 		{"a page", "https://example.com/products/libssl3", all, false},
 		{"a page with an at sign", "https://example.com/@org/libssl3", all, false},
@@ -384,6 +401,11 @@ func TestRun_VEXAPinnedImageIsHeldHoweverItIsSpelled(t *testing.T) {
 	for _, products := range []string{
 		product("https://"+repo+"@"+digestB) + "," + product("pkg:apk/alpine/libssl3"),
 		product("https://"+repo+"@"+digestB, "pkg:apk/alpine/libssl3"),
+		// White space around an identifier takes nothing from what it pins.
+		product(" "+repo+"@"+digestB) + "," + product("pkg:apk/alpine/libssl3"),
+		product(" pkg:oci/pinned@"+digestB) + "," + product("pkg:apk/alpine/libssl3"),
+		`{"@id":" ` + repo + `@` + digestB + `","identifiers":{"purl":"pkg:oci/pinned?repository_url=` + repo +
+			`"},"subcomponents":[{"@id":"pkg:apk/alpine/libssl3"}]}`,
 		// Beside an image purl naming the whole repository it is one more
 		// digest the image must hold.
 		`{"@id":"https://` + repo + `@` + digestB + `","identifiers":{"purl":"pkg:oci/pinned?repository_url=` + repo +

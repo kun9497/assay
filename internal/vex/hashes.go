@@ -81,7 +81,7 @@ func normHashes(in map[string]string) map[string]string {
 	}
 	out := make(map[string]string, len(in))
 	for k, v := range in {
-		algo := strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(k)))
+		algo := hashAlgorithm(k)
 		if v = strings.ToLower(strings.TrimSpace(v)); v == "" {
 			v = noHashValue
 		}
@@ -90,6 +90,36 @@ func normHashes(in map[string]string) map[string]string {
 		}
 		out[algo] = v
 	}
+	return out
+}
+
+func hashAlgorithm(s string) string {
+	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(s)))
+}
+
+// StatedHashes is every algorithm a product of docs states a hash under, for
+// the scan to compute beside SHA-256.
+func StatedHashes(docs []*Document) []string {
+	var out []string
+	seen := map[string]bool{}
+	var add func([]Product)
+	add = func(ps []Product) {
+		for _, p := range ps {
+			for a := range p.Hashes {
+				if !seen[a] {
+					seen[a] = true
+					out = append(out, a)
+				}
+			}
+			add(p.Subcomponents)
+		}
+	}
+	for _, d := range docs {
+		for _, s := range d.Statements {
+			add(s.Products)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -118,7 +148,7 @@ func hashProblems(hashes map[string]string) []string {
 			out = append(out, "states two different values for its "+a+" hash")
 		case size == 0:
 			out = append(out, "states a "+a+" hash, which a scan does not compute, so it cannot be checked")
-		case len(v) != size || strings.Trim(v, "0123456789abcdef") != "":
+		case !isHash(a, v):
 			out = append(out, fmt.Sprintf("states a %s hash that is not %d hex digits", a, size))
 		}
 	}
@@ -126,6 +156,28 @@ func hashProblems(hashes map[string]string) []string {
 		out = append(out, "states no sha256 hash, which is what a scan identifies a build by")
 	}
 	return out
+}
+
+func isHash(algo, v string) bool {
+	return v != "" && len(v) == filedigest.ContentHashSize(algo) && strings.Trim(v, "0123456789abcdef") == ""
+}
+
+// hashesMayAgree reports whether what can be read of want leaves have open,
+// for a statement that withdraws a waiver (reading): one stated hash is this
+// content's, or none that can be read is another's and the SHA-256, which
+// would have decided, is not among them.
+func hashesMayAgree(want, have map[string]string) bool {
+	another := false
+	for a, v := range want {
+		if have[a] == "" || !isHash(a, v) {
+			continue
+		}
+		if have[a] == v {
+			return true
+		}
+		another = true
+	}
+	return !another && !isHash("sha256", want["sha256"])
 }
 
 // hashesAgree reports whether have, the hashes of one content, identify the

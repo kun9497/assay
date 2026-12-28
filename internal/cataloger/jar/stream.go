@@ -49,8 +49,8 @@ type StreamResult struct {
 	Unreadable   string
 	// SHA256 is the archive's own hash, in hex, when it was read.
 	SHA256 string
-	// Hashes is every hash of the archive the scan computes, SHA256's
-	// included (filedigest.Content).
+	// Hashes is every hash of the archive that was asked for, SHA256's
+	// included.
 	Hashes map[string]string
 }
 
@@ -152,9 +152,11 @@ func unreadable(format string, args ...any) error {
 
 // ReadStream reads the Java archive r, located at path, forward. path names
 // the archive in every package's location, as Parse's argument does.
-func ReadStream(r io.Reader, path string) StreamResult {
+//
+// hashes are the algorithms Hashes holds beside SHA-256.
+func ReadStream(r io.Reader, path string, hashes ...string) StreamResult {
 	p := newParser(path)
-	sum := filedigest.NewContent()
+	sum := filedigest.NewContent(hashes...)
 	entries, err := p.walk(&countReader{r: bufio.NewReaderSize(io.TeeReader(r, sum), 64<<10)}, path)
 	if err != nil {
 		return StreamResult{Unreadable: err.Error()}
@@ -176,8 +178,8 @@ func ReadStream(r io.Reader, path string) StreamResult {
 	}
 	sortPackages(p.pkgs)
 	// The walk ends at the stream's end, so the hash is the whole file's.
-	hashes := sum.Sums()
-	res := StreamResult{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: hashes["sha256"], Hashes: hashes}
+	sums := sum.Sums()
+	res := StreamResult{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sums["sha256"], Hashes: sums}
 	res.Stamp(path)
 	return res
 }

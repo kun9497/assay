@@ -3,6 +3,7 @@ package vex
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
@@ -109,10 +110,45 @@ type imageRef struct {
 	// A field, because "names nothing" was once the zero value, and the next
 	// identifier folded in gave the product a digest again.
 	never bool
+	// unread is set beside never where what is lost is which image was meant:
+	// an identifier or a hash that cannot be read. couldBe alone asks.
+	unread bool
 }
 
+// unreadImage is an image whose identifier could not be read.
+var unreadImage = imageRef{never: true, unread: true}
+
 // otherHashes are the algorithms a scan computes beside SHA-256.
-var otherHashes = [...]string{"md5", "sha1", "sha512"}
+var otherHashes = [...]string{"md5", "sha1", "sha3256", "sha3384", "sha3512", "sha384", "sha512"}
+
+// covers is matches for a statement that waives, and for one that withdraws a
+// waiver also the images it may have meant (reading).
+func (r imageRef) covers(t Target, retracts bool) bool {
+	return r.matches(t) || retracts && r.couldBe(t)
+}
+
+// couldBe reports whether what can be read of r leaves the target open: a
+// digest that is whole, else the name, unless what was lost is what would
+// have decided. Two that contradict each other each leave open what they name.
+func (r imageRef) couldBe(t Target) bool {
+	if !t.Image || !r.platform.couldBe(t.Platform) {
+		return false
+	}
+	named := false
+	for _, d := range []string{r.digest, r.alsoDigest, r.hashDigest} {
+		if isSHA256(d) {
+			if holdsDigest(t, d) {
+				return true
+			}
+			named = true
+		}
+	}
+	if named || r.unread {
+		return !named
+	}
+	return r.repository != "" && r.repository == t.Repository &&
+		(r.tag == "" || r.tag == t.Tag || r.alsoTag != "" && r.alsoTag == t.Tag)
+}
 
 func (r imageRef) matches(t Target) bool {
 	if !t.Image || r.never {
@@ -244,6 +280,30 @@ func (p platformScope) matches(scanned string) bool {
 		}
 	}
 	return true
+}
+
+// couldBe is matches without what cannot be read: of two systems or
+// architectures neither, and of several variants any.
+func (p platformScope) couldBe(scanned string) bool {
+	if !p.named() {
+		return true
+	}
+	if scanned == "" {
+		return false
+	}
+	got := parsePlatformScope(scanned)
+	if !p.contradictory && (p.os != "" && p.os != got.os || p.arch != "" && p.arch != got.arch) {
+		return false
+	}
+	if p.variants == "" {
+		return true
+	}
+	for _, v := range strings.Split(p.variants, "\n") {
+		if canonVariant(got.arch, v) == canonVariant(got.arch, got.variants) {
+			return true
+		}
+	}
+	return false
 }
 
 // canonVariant spells a variant of arch the way the scan records one, by the
@@ -448,7 +508,7 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 			path = p.Namespace + "/" + p.Name
 		}
 		r.repository = normalizeRepository(host + "/" + path)
-		if d, ok := asDigest(p.Version); ok {
+		if d, ok := asDigest(purlVersion(p)); ok {
 			r.digest = d
 		} else {
 			r.tag = p.Version
@@ -459,7 +519,7 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 		if repo := p.Qualifiers["repository_url"]; repo != "" {
 			r.repository = normalizeRepository(stripScheme(repo))
 		}
-		if d, ok := asDigest(p.Version); ok {
+		if d, ok := asDigest(purlVersion(p)); ok {
 			r.digest = d
 		} else if p.Version != "" {
 			// Not the spec's shape, but a tag here is the only reading it
@@ -472,6 +532,16 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 		return r, true
 	}
 	return imageRef{}, false
+}
+
+// purlVersion is all that p's writer put after the image's name. A purl's
+// version is what follows the last "@", so with two the first pin was read as
+// part of the name, and restricted nothing.
+func purlVersion(p pkgmeta.PURL) string {
+	if _, first, ok := strings.Cut(p.Name, "@"); ok {
+		return first + "@" + p.Version
+	}
+	return p.Version
 }
 
 // imageFromReference reads a product @id that is not a purl as an image
@@ -502,7 +572,7 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 // -> 0 on an unrelated image). The error says why, so the caller can warn
 // rather than drop the statement silently.
 //
-// A URL that pins an image is read as that image (pinnedURL): every digest a
+// A URL that pins an image is read as that image (imagePin): every digest a
 // statement names is asked of the target, however it was written down (the
 // crosscheck of 2026-12-28).
 //
@@ -511,6 +581,7 @@ func imageFromPURLName(p pkgmeta.PURL) (imageRef, bool) {
 // identifier. The first D124 cut read it as a misspelled image and unscoped
 // the subcomponents it grouped.
 func imageFromReference(s string) (imageRef, bool, error) {
+	s = strings.TrimSpace(s)
 	lower := strings.ToLower(s)
 	for _, tr := range referenceTransports {
 		if strings.HasPrefix(lower, tr) {
@@ -542,13 +613,20 @@ func imageFromReference(s string) (imageRef, bool, error) {
 	if isImagePURLType(s) {
 		return imageRef{}, true, nil
 	}
-	if digest, ok := pinnedURL(s); ok {
-		// The digest alone: the address may be a page about the image, and is
-		// not held to what a registry accepts as a repository.
-		if !isSHA256(digest) {
-			return imageRef{}, true, fmt.Errorf("%q is not a sha256 digest", digest)
+	if pin, ok := imagePin(s); ok {
+		if !isSHA256(pin.digest) {
+			return imageRef{}, true, fmt.Errorf("%q is not a sha256 digest", pin.digest)
 		}
-		return imageRef{digest: digest}, true, nil
+		if pin.isURL {
+			// The digest alone: the address may be a page about the image, and
+			// is not held to what a registry accepts as a repository.
+			return imageRef{digest: pin.digest}, true, nil
+		}
+		ref, err := name.NewDigest(pin.repo + "@" + pin.digest)
+		if err != nil {
+			return imageRef{}, true, err
+		}
+		return imageRef{repository: ref.Context().Name(), digest: ref.DigestStr()}, true, nil
 	}
 	if s == "" || strings.ContainsAny(s, " \t\n") || strings.Contains(s, "://") ||
 		!strings.ContainsAny(s, "/:@") {
@@ -617,7 +695,7 @@ func isBareName(s string) bool {
 // the scheme are skipped as ParsePURL skips them (ECMA-427 §5.6.1), so
 // "pkg://oci/app" is an image product here too (QA 2026-12-02 E5).
 func isImagePURLType(s string) bool {
-	lower := strings.ToLower(s)
+	lower := strings.ToLower(strings.TrimSpace(s))
 	rest, ok := strings.CutPrefix(lower, "pkg:")
 	if !ok {
 		return false
@@ -670,11 +748,15 @@ func stripScheme(s string) string {
 
 // asDigest reads s as a digest, "sha256:<hex>", in lower case. Registries
 // write no other, and a digest copied in capitals names the same image: it
-// was compared so in a purl and refused, or not seen at all, elsewhere.
+// was compared so in a purl and refused, or not seen at all, elsewhere. So
+// does one whose algorithm has the dash the hashes field writes.
 func asDigest(s string) (string, bool) {
 	s = strings.ToLower(s)
 	algo, hex, ok := strings.Cut(s, ":")
-	return s, ok && algo != "" && hex != "" && strings.HasPrefix(algo, "sha")
+	if !ok || hex == "" || !strings.HasPrefix(algo, "sha") {
+		return s, false
+	}
+	return hashAlgorithm(algo) + ":" + hex, true
 }
 
 func isSHA256(digest string) bool {
@@ -682,27 +764,53 @@ func isSHA256(digest string) bool {
 	return ok && len(hex) == 64 && strings.Trim(hex, "0123456789abcdef") == ""
 }
 
-// pinnedURL is what follows "@sha256:" in a URL's path, the algorithm with
-// it, in lower case: "https://ghcr.io/org/app@sha256:<hex>" is an image
-// pinned as a registry pins one. ok is false for every other URL -- an @id is
-// an IRI, and most are a page's address -- and for what is no URL. What is
-// returned need not be a digest; an address that goes on past it, or stops
-// short, names an image that cannot be read.
-func pinnedURL(s string) (digest string, ok bool) {
-	// A purl may be written "pkg://...", and may carry a URL in a qualifier.
-	scheme, rest, isURL := strings.Cut(strings.ToLower(s), "://")
-	if !isURL || scheme == "pkg" || strings.Trim(scheme, "abcdefghijklmnopqrstuvwxyz0123456789+-.") != "" {
-		return "", false
+var pinSpelling = regexp.MustCompile(`(?i)@sha[-_]?(256|512):`)
+
+// pinnedAs is an identifier that pins an image: what precedes the pin's "@",
+// and the digest after it, in the spelling registries write.
+type pinnedAs struct {
+	repo, digest string
+	isURL        bool
+}
+
+// imagePin reads s as an image pinned by its digest: an "@sha256:" in a
+// reference or in a URL's path, in any case, with the dash the hashes field
+// writes ("sha-256"), or escaped as a purl escapes it. "@sha512:" is one after
+// a registry's path; after a bare name it may be a file's hash. An @id is an
+// IRI, and most URLs are a page's address: one that pins nothing is no image,
+// nor is a purl, a CPE or a URN, whatever a part of it holds.
+//
+// The digest is all that follows the first pin, so it need not be one: an
+// address that goes on past it, stops short, or states a second pin names an
+// image that cannot be read. Read from the last pin, the first restricted
+// nothing (the review of 2026-12-28).
+func imagePin(s string) (pinnedAs, bool) {
+	s = strings.TrimSpace(s)
+	lower := strings.ToLower(s)
+	for _, scheme := range []string{"cpe:", "urn:", "pkg:"} {
+		if strings.HasPrefix(lower, scheme) {
+			return pinnedAs{}, false
+		}
 	}
-	if i := strings.IndexAny(rest, "?#"); i >= 0 {
-		rest = rest[:i]
+	scheme, rest, isURL := strings.Cut(s, "://")
+	if !isURL {
+		rest = s
+	} else {
+		if strings.Trim(strings.ToLower(scheme), "abcdefghijklmnopqrstuvwxyz0123456789+-.") != "" {
+			return pinnedAs{}, false
+		}
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			rest = rest[:i]
+		}
 	}
 	if u, err := url.PathUnescape(rest); err == nil {
 		rest = u
 	}
-	i := strings.LastIndex(rest, "@sha256:")
-	if i < 0 {
-		return "", false
+	for _, at := range pinSpelling.FindAllStringSubmatchIndex(rest, -1) {
+		repo, size := rest[:at[0]], rest[at[2]:at[3]]
+		if size == "256" || strings.Contains(repo, "/") {
+			return pinnedAs{repo: repo, digest: "sha" + size + ":" + strings.ToLower(rest[at[1]:]), isURL: isURL}, true
+		}
 	}
-	return rest[i+1:], true
+	return pinnedAs{}, false
 }

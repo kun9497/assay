@@ -139,7 +139,7 @@ func TestTwoContradictoryHashAlgorithmsAreToldInOneOrder(t *testing.T) {
 	var first string
 	for i := 0; i < 200; i++ {
 		var c collector
-		if _, ok := buildLiveProduct(p, c.warn); !ok {
+		if _, ok := buildLiveProduct(false, p, c.warn); !ok {
 			t.Fatal("the product was dropped")
 		}
 		got := strings.Join(c.msgs, "\n")
@@ -185,7 +185,7 @@ func TestNormHashesTwoSpellingsThatDifferAreNoValue(t *testing.T) {
 		t.Error("control: the one stated algorithm did not agree")
 	}
 	var c collector
-	if _, ok := buildLiveProduct(Product{PURLAttr: "pkg:apk/alpine/libssl3", Hashes: want}, c.warn); !ok || len(c.msgs) != 1 ||
+	if _, ok := buildLiveProduct(false, Product{PURLAttr: "pkg:apk/alpine/libssl3", Hashes: want}, c.warn); !ok || len(c.msgs) != 1 ||
 		!strings.Contains(c.msgs[0], "two different values for its sha256 hash") {
 		t.Errorf("a package product with contradictory hashes: warnings %q, want one naming the algorithm", c.msgs)
 	}
@@ -308,7 +308,7 @@ func TestOnlyAnUnmistakableIDScopesAPackageProduct(t *testing.T) {
 		"pkg://generic/app@sha256:" + hex64:                                  false,
 		"pkg:golang/x/y?vcs_url=git%2Bhttps://example.com/x@sha256:" + hex64: false,
 	} {
-		lp, ok := buildLiveProduct(Product{ID: id, PURLAttr: "pkg:apk/alpine/libssl3"}, func(string) {})
+		lp, ok := buildLiveProduct(false, Product{ID: id, PURLAttr: "pkg:apk/alpine/libssl3"}, func(string) {})
 		if !ok {
 			t.Fatalf("%q: the product was dropped", id)
 		}

@@ -140,7 +140,7 @@ func TestImageFromReference_TransportPrefix(t *testing.T) {
 		{"docker-archive:/srv/app.tar", imageRef{never: true}},
 		{"oci-dir:./layout", imageRef{never: true}},
 	} {
-		lp, ok := buildLiveProduct(Product{ID: tt.id}, func(m string) { t.Errorf("%s: warned %s", tt.id, m) })
+		lp, ok := buildLiveProduct(false, Product{ID: tt.id}, func(m string) { t.Errorf("%s: warned %s", tt.id, m) })
 		if !ok || lp.image == nil {
 			t.Errorf("%s: not an image product", tt.id)
 			continue

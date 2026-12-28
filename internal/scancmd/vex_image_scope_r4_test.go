@@ -271,7 +271,7 @@ func TestRun_VEXAnImageProductsHashIsHeldToTheImage(t *testing.T) {
 			`{"@id":"PKG:oci/hashed@` + strings.Replace(digestB, ":", "%3A", 1) + `?repository_url=` + repo +
 				`","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
 		{"an image purl in capitals that does not parse, alone, beside A's hash",
-			`{"@id":"PKG:oci/hashed?arch=a&arch=b","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
+			`{"@id":"PKG:oci/hashed?arch=a&arch=b","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, "could not be parsed"},
 		{"an image in a file beside A's hash",
 			`{"@id":"docker-archive:/srv/hashed.tar","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
 		// One of the two used to win by chance.
