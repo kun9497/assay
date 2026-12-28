@@ -788,10 +788,9 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		switch {
 		case running[name].HeldFromSeed && frozenForGood(seedMeta.Providers[name], key):
 			// It was not waiting for this feed: its reason stays the one it
-			// was frozen for, and its old date is not the hold's.
-			was := seedMeta.Providers[name].FrozenBasis[key]
-			basis.Reason, basis.Uncertain = was.Reason, was.Uncertain
-			if basis.Reason == "" {
+			// was frozen for (setFrozen carries the seed's), and its old date
+			// is not the hold's.
+			if seedMeta.Providers[name].FrozenBasis[key].Reason == "" {
 				basis.Reason, basis.Uncertain = "frozen by an earlier build, which recorded no reason", true
 			}
 		case running[name].HeldFromSeed:
