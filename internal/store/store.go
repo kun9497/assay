@@ -409,6 +409,11 @@ type Provenance struct {
 	// all (OSV does). Without it, a key that vanished cannot be told from a
 	// retracted one, and its freeze is marked uncertain.
 	WithdrawalsReported bool `json:"-"`
+	// HeldFromSeed says the provider did not run to the end this build: its
+	// feed was not found and its keys are carried from the seed instead
+	// (D110 revised 2026-12-28). In memory only, for carry-forward's reason
+	// line; what is stored is the freeze itself.
+	HeldFromSeed bool `json:"-"`
 	// FrozenBasis is why each key in Frozen was frozen (QA I4).
 	FrozenBasis map[string]FreezeBasis `json:"frozen_basis,omitempty"`
 	// Retired names keys the seed covered whose every advisory the upstream

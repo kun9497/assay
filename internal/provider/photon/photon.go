@@ -73,6 +73,7 @@ package photon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -81,6 +82,7 @@ import (
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/provider"
 	"github.com/kun9497/assay/internal/store"
 )
 
@@ -140,12 +142,30 @@ type Options struct {
 	// Progress is where the per-major Last-Modified warning (if any) and the
 	// fetch summary go, or nil for io.Discard.
 	Progress io.Writer
+	// HoldWhenMissing makes Fetch return an error wrapping
+	// provider.ErrHoldFromSeed when EVERY major's file answered "404 Not
+	// Found" to every one of its requests, which a seeded `db build` answers
+	// by carrying Photon's keys from the seed, frozen, instead of failing
+	// (D110 revised 2026-12-28; PHOTON_HOLD_MISSING). Off by default:
+	// without it, and for every other failure with it, the build fails as
+	// before. Broadcom took the whole metadata folder away on 2026-12-23 and
+	// the nightly publish failed for five nights, every other distribution's
+	// data standing still behind three keys.
+	//
+	// All of them, on every request, and nothing less: every major is still
+	// asked after one is found missing, so a file that answers and is broken
+	// fails the build whatever its place in the list, and one file missing
+	// while another answers fails it too -- holding all three keys there
+	// would freeze a release whose feed is live, with no night on which the
+	// hold would end.
+	HoldWhenMissing bool
 }
 
 type Provider struct {
 	majors   []Major
 	baseURL  string
 	progress io.Writer
+	hold     bool
 	client   *http.Client
 }
 
@@ -166,6 +186,7 @@ func New(opts Options) *Provider {
 		majors:   majors,
 		baseURL:  baseURL,
 		progress: progress,
+		hold:     opts.HoldWhenMissing,
 		// Generous but bounded: three files, ~31.6 MB combined measured
 		// 2026-08-26 -- a per-request timeout (http.Client's own semantics),
 		// nowhere near Red Hat's 262 MB archive or NVD's seven hours.
@@ -183,6 +204,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	majorEco := make([]string, len(p.majors))
 	sources := make([]string, 0, len(p.majors))
 	var asOf time.Time
+	var missing []error
 
 	for i, maj := range p.majors {
 		if err := ctx.Err(); err != nil {
@@ -191,6 +213,14 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		url := p.baseURL + "cve_data_photon" + maj.Version + ".json"
 		rows, when, haveHeader, err := p.fetchMajor(ctx, url)
 		if err != nil {
+			// A file that was not found is noted and the next one asked
+			// (Options.HoldWhenMissing): whether the feed is gone is a
+			// statement about all of them.
+			var nf *notFoundError
+			if p.hold && errors.As(err, &nf) {
+				missing = append(missing, fmt.Errorf("photon: %s: %w", maj.Ecosystem, err))
+				continue
+			}
 			return store.Provenance{}, fmt.Errorf("photon: %s: %w", maj.Ecosystem, err)
 		}
 		if !haveHeader {
@@ -215,6 +245,16 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		if asOf.IsZero() || when.Before(asOf) {
 			asOf = when
 		}
+	}
+
+	switch {
+	case len(missing) == len(p.majors) && len(missing) > 0:
+		// Nothing has been emitted -- emit runs below -- which is what lets
+		// the build hold the seed's data.
+		return store.Provenance{}, fmt.Errorf("%w: %w", errors.Join(missing...), provider.ErrHoldFromSeed)
+	case len(missing) > 0:
+		return store.Provenance{}, fmt.Errorf("%w\nphoton: %d of %d file(s) not found while the rest answered; not held, because a hold would freeze the releases whose files are there",
+			errors.Join(missing...), len(missing), len(p.majors))
 	}
 
 	advisories := buildAdvisories(byMajor, majorEco, &st)
@@ -298,6 +338,7 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 // rescued build as well as a failed one.
 func (p *Provider) fetchMajor(ctx context.Context, url string) (rows []row, when time.Time, haveHeader bool, err error) {
 	var lastErr error
+	notFound := 0
 	for attempt := 1; attempt <= fetchAttempts; attempt++ {
 		if attempt > 1 {
 			if err := sleepOrDone(ctx, fetchBackoff(attempt-1)); err != nil {
@@ -310,12 +351,27 @@ func (p *Provider) fetchMajor(ctx context.Context, url string) (rows []row, when
 			return rows, when, haveHeader, nil
 		}
 		lastErr = err
+		if status == http.StatusNotFound {
+			notFound++
+		}
 		if !retryable(err, status) {
 			return nil, time.Time{}, false, err
 		}
 	}
+	if notFound == fetchAttempts {
+		lastErr = &notFoundError{lastErr}
+	}
 	return nil, time.Time{}, false, fmt.Errorf("after %d attempts: %w", fetchAttempts, lastErr)
 }
+
+// notFoundError marks a file the server called "not found" on every one of
+// fetchAttempts requests: the one answer that says the file is absent, where
+// a 5xx, a cut body or a decode error -- on any attempt -- says the server
+// or the file is broken.
+type notFoundError struct{ err error }
+
+func (e *notFoundError) Error() string { return e.err.Error() }
+func (e *notFoundError) Unwrap() error { return e.err }
 
 // fetchMajorOnce is one attempt at one major's file. It returns the HTTP
 // status alongside the error so fetchMajor can classify without parsing a

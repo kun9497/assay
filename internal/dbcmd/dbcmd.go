@@ -7,6 +7,7 @@ package dbcmd
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -298,6 +299,7 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 	// D66: providers do not run at all in a ratings-only build — the seed's
 	// advisories, already sitting in tmp from the file copy above, are what
 	// this build carries forward.
+	var heldProviders []heldProvider
 	if !ratingsOnly {
 		for _, p := range providers {
 			fmt.Fprintf(stderr, "fetching %s…\n", p.Name())
@@ -341,7 +343,9 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 				batch = batch[:0]
 				return err
 			}
+			emitted := 0
 			prov, err := p.Fetch(ctx, func(a advisory.Advisory) error {
+				emitted++
 				batch = append(batch, a)
 				// A mutation of this flush SURVIVES the suite, and that is a true
 				// equivalent rather than a gap: the tail flush below stores every
@@ -363,15 +367,38 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 			if ferr := flush(); ferr != nil && err == nil {
 				err = ferr
 			}
+			// D110 revised 2026-12-28. A feed that is not there is the one
+			// failure a provider may ask to have held (provider.ErrHoldFromSeed),
+			// and only where holding is sound: with a seed to hold from, and
+			// with nothing of tonight's already written. Whether the seed
+			// holds a key of this provider is asked once its metadata has
+			// been read, below; until then the provider is only noted.
+			hold := err != nil && errors.Is(err, provider.ErrHoldFromSeed)
+			var refused string
+			switch {
+			case !hold:
+			case seedPath == "":
+				refused = "there is no seed to hold its data from"
+			case emitted > 0:
+				refused = fmt.Sprintf("it had already emitted %d record(s), and what a half-read feed left cannot be told from the seed's", emitted)
+			}
+			held := hold && refused == ""
 			timings = append(timings, stageTiming{
 				Kind: "provider", Name: p.Name(), Elapsed: time.Since(started),
-				Records: prov.Records, Stored: stored, Failed: err != nil})
-			if err != nil {
+				Records: prov.Records, Stored: stored, Failed: err != nil && !held, Held: held})
+			if err != nil && !held {
 				w.Close()
 				os.Remove(tmp)
 				fmt.Fprintf(stderr, "error: provider %s: %v\n", p.Name(), err)
+				if refused != "" {
+					fmt.Fprintf(stderr, "error: provider %s is not held from the seed: %s\n", p.Name(), refused)
+				}
 				reportTimings(stderr, timings, buildStarted)
 				return 2
+			}
+			if held {
+				heldProviders = append(heldProviders, heldProvider{name: p.Name(), err: err})
+				continue
 			}
 			meta.Providers[p.Name()] = prov
 		}
@@ -653,6 +680,33 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 	// a failing one aborted the build (R1) -- and the shared-key refusal has
 	// already run.
 	var carry carryResult
+	// D110 revised 2026-12-28: a provider whose feed was not found enters
+	// carry-forward as one that ran and declared nothing, which is what the
+	// whole-key rule already carries and freezes. Its dates are the seed's:
+	// nothing was fetched tonight (D12).
+	for _, h := range heldProviders {
+		seedProv, ok := seedMeta.Providers[h.name]
+		if !ok || len(seedProv.Ecosystems) == 0 {
+			w.Close()
+			os.Remove(tmp)
+			fmt.Fprintf(stderr, "error: provider %s: %v\n", h.name, h.err)
+			fmt.Fprintf(stderr, "error: provider %s is not held from the seed: seed %s holds no key of it\n", h.name, label)
+			// The row was written before the seed could be asked.
+			for i := range timings {
+				if timings[i].Kind == "provider" && timings[i].Name == h.name {
+					timings[i].Held, timings[i].Failed = false, true
+				}
+			}
+			reportTimings(stderr, timings, buildStarted)
+			return 2
+		}
+		fmt.Fprintf(stderr, "warning: %s: feed not found; holding the seed's %d key(s) frozen instead of failing the build (%s): %v\n",
+			h.name, len(seedProv.Ecosystems), strings.Join(seedProv.Ecosystems, ", "), h.err)
+		// Records stays 0, as it is for any key carry-forward restores: it
+		// is what the provider fetched this run, and `db status` lists the
+		// held keys as frozen beside it.
+		meta.Providers[h.name] = store.Provenance{Source: seedProv.Source, DataAsOf: seedProv.DataAsOf, HeldFromSeed: true}
+	}
 	if seedPath != "" && !ratingsOnly {
 		var err error
 		carry, err = carryForward(seedPath, label, w, meta.Providers, seedMeta, meta.EOL, stderr)

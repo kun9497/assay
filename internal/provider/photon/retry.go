@@ -10,7 +10,9 @@ import (
 )
 
 // fetchAttempts is how many times one major's file is fetched before the
-// build fails. Three, the same figure fedora.pageAttempts and D58's redhat
+// provider gives up on it -- which fails the build, unless every file was
+// "not found" every time and the operator asked for the seed's data to be
+// held then (Options.HoldWhenMissing, D110 revised 2026-12-28). Three, the same figure fedora.pageAttempts and D58's redhat
 // document fetch chose, for the same reason: a file that has genuinely gone
 // away must fail loudly rather than be retried forever against a feed that
 // is not coming back. Until 2026-10-17 this provider made exactly one
@@ -38,7 +40,8 @@ var fetchBackoff = func(attempt int) time.Duration {
 // 404 for one of them can only be the file's actual removal or a CDN front
 // momentarily not having it -- and the second was observed once
 // (2026-10-17, the nightly publish; the file was back the next night). A
-// file that is really gone still fails after fetchAttempts requests, now
+// file that is really gone still fails after fetchAttempts requests (see
+// fetchAttempts for the one hold), now
 // with the attempt count in the error, so the cost of the deviation is two
 // extra requests and 1.5 seconds on a real removal.
 //

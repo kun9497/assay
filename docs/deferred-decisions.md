@@ -2880,6 +2880,20 @@ RHEL 8, 9 or 10 package turns out to affect it and a scan in between said nothin
 
 Not deferred decisions — traps to handle when the relevant code is written.
 
+**While Photon's feed is not found, its keys are held at the last published night
+(D110 revised 2026-12-28).** `photon_cve_metadata/` left Broadcom's host on 2026-12-23. The
+nightly sets `PHOTON_HOLD_MISSING=1`, so while all three files answer `404 Not Found` to every
+request the seed's `Photon OS:3`, `:4` and `:5` keys are carried forward, frozen, and the
+publish goes on. If only some of the files come back, the build fails again until a person
+decides.
+What Photon fixes or withdraws meanwhile is not in the database, and a Photon scan shows only
+the frozen date. Nothing reopens the failure issue while the hold lasts: the run page carries a
+warning annotation and `db status` lists the frozen keys. The hold is for "not found" alone and
+ends by itself the night all the files answer. Revisit: if the files are not back, read Photon's
+advisories from another source (`photon_oval_definitions/` on the same host had not been
+written since 2026-10-30 when this was recorded), or retire the three keys so a Photon scan
+reads not evaluated instead of an ageing answer.
+
 **A layer packed on Windows has another digest than the same database packed on Linux.**
 bbolt on Windows extends the file to the size of its memory map, so the compacted database
 ends in zeros the Linux file does not have (938 MB of them on the 2026-12-17 database). The

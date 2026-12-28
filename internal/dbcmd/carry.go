@@ -217,6 +217,10 @@ func keyFreezeDate(p store.Provenance, key string) time.Time {
 //     provider that did not run, or whose fetch failed (that aborted the
 //     build before this, R1), carries nothing: the publish guard's refusal
 //     is the right answer to a broken run.
+//     The one exception (revised 2026-12-28): a provider whose feed was not
+//     found, and that the operator asked to have held, arrives here as one
+//     that ran and declared nothing (Provenance.HeldFromSeed, set by Update),
+//     so every key the seed holds for it is carried and frozen by this rule.
 //
 //   - Entry-level, past EOL and flat only. For a key this run's provider
 //     still declares whose release is past EOLFrom in THIS build's D87
@@ -759,6 +763,9 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		running[name] = prov
 		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key]), Vanished: sortedIDs(wholeWithdrawn[key])}
 		switch {
+		case running[name].HeldFromSeed:
+			basis.Reason = fmt.Sprintf("%s's feed was not found, so the seed's advisories are held; what the upstream withdrew or fixed since is not in them", name)
+			basis.Uncertain = true
 		case !running[name].WithdrawalsReported:
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
 			basis.Uncertain = true
