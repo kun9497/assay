@@ -18,6 +18,7 @@
 package vex
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -60,7 +61,11 @@ type Document struct {
 	HasVersion     bool
 	LastUpdated    time.Time
 	HasLastUpdated bool
-	Statements     []Statement
+	// UnreadUpdate is true when last_updated states something that is no
+	// date: when this revision was made is then not known, and the issue
+	// timestamp does not stand in for it.
+	UnreadUpdate bool
+	Statements   []Statement
 }
 
 // Statement is one normalized OpenVEX statement. Order is the statement's
@@ -195,6 +200,8 @@ func Load(path string) (*Document, error) {
 	}
 	if ts, ok := parseTimestamp(raw.LastUpdated); ok {
 		doc.LastUpdated, doc.HasLastUpdated = ts, true
+	} else if raw.LastUpdated != "" {
+		doc.UnreadUpdate = true
 	}
 	doc.Version, doc.HasVersion = parseVersion(raw.Version)
 
@@ -305,9 +312,12 @@ func parseTimestamp(s string) (time.Time, bool) {
 }
 
 // parseVersion reads a document's "version", an integer in v0.2.0 and a
-// string holding one in v0.0.1. ok is false for anything else.
+// string holding one in v0.0.1. ok is false for anything else, null
+// included: null decodes into an int without an error and leaves it 0, and
+// read as version 0 a later revision that retracts a waiver lost to the
+// version 1 it replaces.
 func parseVersion(raw json.RawMessage) (int, bool) {
-	if len(raw) == 0 {
+	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
 		return 0, false
 	}
 	var n int
