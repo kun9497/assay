@@ -42,6 +42,10 @@ type carryResult struct {
 	// printKeyCounts' line in place of the count line that would otherwise
 	// read as the key losing everything.
 	renamed map[string]renamedKey
+	// heldRecords is, per provider held from the seed, how many of the
+	// seed's records hold an entry under a key the seed declares for it,
+	// whoever serves the key now (confirmHold).
+	heldRecords map[string]int
 }
 
 // renamedKey is one applied D115 declaration: the successor, the provider
@@ -515,7 +519,14 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		return ""
 	}
 
-	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed}
+	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed, heldRecords: map[string]int{}}
+	// heldKeys is, per provider held from the seed, the keys declared for it.
+	heldKeys := map[string][]string{}
+	for name, prov := range running {
+		if prov.HeldFromSeed {
+			heldKeys[name] = seedMeta.Providers[name].Ecosystems
+		}
+	}
 	wholeN := map[string]int{}
 	// wholeWithdrawn are, per whole-key, the seed advisories that also left
 	// a key their provider still serves with no withdrawal to say why: read
@@ -588,6 +599,11 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		for _, aff := range a.Affected {
 			if !slices.Contains(keys, aff.Ecosystem) {
 				keys = append(keys, aff.Ecosystem)
+			}
+		}
+		for name, declared := range heldKeys {
+			if slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(declared, k) }) {
+				res.heldRecords[name]++
 			}
 		}
 		// cur is this run's record under a's ID, read at most once and only
@@ -773,6 +789,7 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		case running[name].HeldFromSeed:
 			basis.Reason = fmt.Sprintf("%s's feed was not found, so the seed's advisories are held; what the upstream withdrew or fixed since is not in them", name)
 			basis.Uncertain = true
+			basis.Held = true
 		case !running[name].WithdrawalsReported:
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
 			basis.Uncertain = true

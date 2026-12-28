@@ -690,24 +690,25 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 	// carry-forward as one that ran and declared nothing, which is what the
 	// whole-key rule already carries and freezes. Its dates are the seed's:
 	// nothing was fetched tonight (D12).
+	refuseHold := func(h heldProvider, why string) int {
+		w.Close()
+		os.Remove(tmp)
+		fmt.Fprintf(stderr, "error: provider %s: %v\n", h.name, h.err)
+		fmt.Fprintf(stderr, "error: provider %s is not held from the seed: %s\n", h.name, why)
+		// The row was written before the seed could be asked.
+		for i := range timings {
+			if timings[i].Kind == "provider" && timings[i].Name == h.name {
+				timings[i].Held, timings[i].Failed = false, true
+			}
+		}
+		reportTimings(stderr, timings, buildStarted)
+		return 2
+	}
 	for _, h := range heldProviders {
 		seedProv, ok := seedMeta.Providers[h.name]
 		if !ok || len(seedProv.Ecosystems) == 0 {
-			w.Close()
-			os.Remove(tmp)
-			fmt.Fprintf(stderr, "error: provider %s: %v\n", h.name, h.err)
-			fmt.Fprintf(stderr, "error: provider %s is not held from the seed: seed %s holds no key of it\n", h.name, label)
-			// The row was written before the seed could be asked.
-			for i := range timings {
-				if timings[i].Kind == "provider" && timings[i].Name == h.name {
-					timings[i].Held, timings[i].Failed = false, true
-				}
-			}
-			reportTimings(stderr, timings, buildStarted)
-			return 2
+			return refuseHold(h, fmt.Sprintf("seed %s holds no key of it", label))
 		}
-		fmt.Fprintf(stderr, "warning: %s: feed not found; holding the seed's %d key(s) frozen instead of failing the build (%s): %v\n",
-			h.name, len(seedProv.Ecosystems), strings.Join(seedProv.Ecosystems, ", "), h.err)
 		// Records stays 0, as it is for any key carry-forward restores: it
 		// is what the provider fetched this run, and `db status` lists the
 		// held keys as frozen beside it.
@@ -722,6 +723,16 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 			fmt.Fprintf(stderr, "error: carry forward from seed %s: %v\n", label, err)
 			reportTimings(stderr, timings, buildStarted)
 			return 2
+		}
+		// After the carry, not before it: what is held is what is there.
+		for _, h := range heldProviders {
+			why, err := confirmHold(w, h, seedMeta.Providers[h.name], carry, meta.Providers, stderr)
+			if err != nil {
+				why = err.Error()
+			}
+			if why != "" {
+				return refuseHold(h, why)
+			}
 		}
 		if carry.records == 0 {
 			fmt.Fprintf(stderr, "seeded %d rating(s) from %s; advisories rebuilt from source, none carried\n", seeded, label)

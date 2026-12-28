@@ -201,3 +201,108 @@ func TestHold_RefusedWhereThereIsNothingSoundToHold(t *testing.T) {
 		})
 	}
 }
+
+// Cross-check of 2026-12-28, additional item 3. The seed's metadata says
+// which keys it covers and not what is under them, and the hold's warning
+// counted the metadata: a seed declaring two keys with nothing stored built
+// and said two were held. What is held is counted from the database now, and
+// a key that is not is explained or the build fails.
+func TestHold_WhatIsHeldIsCountedFromTheRecords(t *testing.T) {
+	gone := func(n int, recs ...advisory.Advisory) func(*testing.T) string {
+		return func(t *testing.T) string {
+			return carrySeed(t, map[string]store.Provenance{
+				"osv":  {Ecosystems: []string{"Go"}, DataAsOf: seedFreezeTime},
+				"gone": {Ecosystems: []string{"Held-A", "Held-B"}, DataAsOf: seedFreezeTime, Records: n},
+			}, append(nineGo(), recs...)...)
+		}
+	}
+	a1, a2 := adv("GONE-1", affects("Held-A", "delta")), adv("GONE-2", affects("Held-A", "delta"), affects("Held-B", "epsilon"))
+	b1 := adv("GONE-3", affects("Held-B", "epsilon"))
+	taking := func(keys []string, recs ...advisory.Advisory) fakeProvider {
+		p := osvNine()
+		p.covers = append(p.covers, keys...)
+		p.advs = append(p.advs, recs...)
+		return p
+	}
+	newA := []advisory.Advisory{adv("NEW-1", affects("Held-A", "delta")), adv("NEW-2", affects("Held-A", "delta"))}
+	newB := adv("NEW-3", affects("Held-B", "epsilon"))
+	for _, tc := range []struct {
+		name  string
+		seed  func(*testing.T) string
+		other fakeProvider
+		// refuse is what a refused build says; "" builds, and held is then
+		// each held key's records.
+		refuse string
+		held   map[string][]string
+		say    []string
+	}{
+		{"both keys whole", gone(3, a1, a2, b1), osvNine(), "",
+			map[string][]string{"Held-A": {"GONE-1", "GONE-2"}, "Held-B": {"GONE-2", "GONE-3"}},
+			[]string{"holding the seed's 2 key(s) frozen instead of failing the build (Held-A: 2 advisories, Held-B: 2 advisories)"}},
+		{"the seed declares both and holds nothing", gone(0), osvNine(),
+			"the seed declares Held-A and holds no advisory under it; the seed declares Held-B and holds no advisory under it", nil, nil},
+		{"the seed holds one of the two", gone(0, a1), osvNine(),
+			"the seed declares Held-B and holds no advisory under it", nil, nil},
+		{"the seed holds fewer than its build recorded", gone(3, a1, b1), osvNine(),
+			"the seed's build recorded 3 advisories and the seed holds 2", nil, nil},
+		{"one key moved to a provider that serves it", gone(3, a1, a2, b1), taking([]string{"Held-A"}, newA...), "",
+			map[string][]string{"Held-B": {"GONE-2", "GONE-3"}},
+			[]string{"holding the seed's 1 key(s) frozen instead of failing the build (Held-B: 2 advisories)",
+				"warning: gone: Held-A is not held: osv declares it this run with 2 advisories (the seed held 2)"}},
+		{"one key claimed by a provider with nothing under it", gone(3, a1, a2, b1), taking([]string{"Held-A"}),
+			"osv declares Held-A this run and stored no advisory under it, where the seed held 2", nil, nil},
+		{"every key moved", gone(3, a1, a2, b1), taking([]string{"Held-A", "Held-B"}, append(newA, newB)...),
+			"nothing is left to hold: every key the seed declares for it is another provider's this run", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst, code, logs := build(t, tc.seed(t), tc.other, goneProvider{name: "gone", err: heldErr()})
+			if tc.refuse != "" {
+				if code != 2 || !strings.Contains(logs, "error: provider gone is not held from the seed: "+tc.refuse+"\n") {
+					t.Errorf("Update = %d, want 2 saying %q:\n%s", code, tc.refuse, logs)
+				}
+				if !strings.Contains(logs, "404 Not Found") {
+					t.Errorf("stderr does not keep the feed's own error:\n%s", logs)
+				}
+				if strings.Contains(logs, "holding the seed's") || strings.Contains(logs, "held from seed)") || !strings.Contains(logs, " (failed)\n") {
+					t.Errorf("stderr claims a hold on a refused build:\n%s", logs)
+				}
+				if _, err := os.Stat(dst); !os.IsNotExist(err) {
+					t.Errorf("a refused build left a database at %s (stat err=%v)", dst, err)
+				}
+				return
+			}
+			if code != 0 {
+				t.Fatalf("Update = %d, want 0:\n%s", code, logs)
+			}
+			for _, want := range tc.say {
+				if !strings.Contains(logs, want) {
+					t.Errorf("stderr does not say %q:\n%s", want, logs)
+				}
+			}
+			db, m := openOut(t, dst)
+			p := m.Providers["gone"]
+			for _, key := range []string{"Held-A", "Held-B"} {
+				want, held := tc.held[key]
+				if _, frozen := p.Frozen[key]; frozen != held || slices.Contains(p.Ecosystems, key) != held || p.FrozenBasis[key].Held != held {
+					t.Errorf("%s: frozen %v, declared %v, basis held %v; want %v for each", key, frozen, slices.Contains(p.Ecosystems, key), p.FrozenBasis[key].Held, held)
+				}
+				pkg := map[string]string{"Held-A": "delta", "Held-B": "epsilon"}[key]
+				if !held {
+					want = []string{"NEW-1", "NEW-2"}
+				}
+				if got := lookupIDs(t, db, key, pkg); !slices.Equal(got, want) {
+					t.Errorf("Lookup(%s) = %v, want %v", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// A key an ordinary carry-forward freezes is not one held from the seed.
+func TestHold_AnOrdinaryFreezeIsNotAHold(t *testing.T) {
+	_, m := openOut(t, mustBuild(t, t1Seed(t), goOnly()))
+	b, ok := m.Providers["osv"].FrozenBasis["Retired-Eco"]
+	if !ok || b.Held {
+		t.Errorf("FrozenBasis[Retired-Eco] = %+v, %v; want a basis that is not a hold", b, ok)
+	}
+}

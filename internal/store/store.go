@@ -383,6 +383,12 @@ type FreezeBasis struct {
 	// provider does not report withdrawals, or a record vanished from a key
 	// its provider still serves with no withdrawal to say why.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Held is set when the key was carried because its provider's feed was
+	// not found at all this build (Provenance.HeldFromSeed, D110 revised
+	// 2026-12-28), and not because the upstream stopped serving the key: a
+	// state meant to end, which the published artifact names
+	// (dbartifact.AnnotationHeld) so an alert can stay open until it does.
+	Held bool `json:"held,omitempty"`
 	// Withdrawn are the seed's advisories under the key that the upstream
 	// explicitly withdrew: left out of the carried data, kept here as the
 	// evidence, and carried into the next seeded build's basis.
