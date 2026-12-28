@@ -418,14 +418,14 @@ func (p *parser) localEntry(cr *countReader, path string, seed maphash.Seed) (k 
 }
 
 // readBounded is readEntry for a reader: the whole content, refused past the
-// cap an entry of its kind has, charged to its budgets. The count is what was
-// read of r, returned or not.
+// cap an entry of its kind has, charged to the archive's budget. The count is
+// what was read of r, returned or not.
 func (p *parser) readBounded(r io.Reader, name, location string, pom bool) ([]byte, int64, error) {
 	limit := p.limit(pom)
 	bound := min(limit, p.budget)
 	data, err := io.ReadAll(io.LimitReader(r, bound+1))
 	n := int64(len(data))
-	p.charge(pom, n)
+	p.budget -= n
 	if err != nil {
 		return nil, n, fmt.Errorf("read %s: %w", name, err)
 	}

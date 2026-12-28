@@ -19,7 +19,7 @@ func (e *endless) Read(p []byte) (int, error) {
 }
 
 // The read is bounded by itself, whatever a size in front of it said: one
-// byte past the limit is where it stops, and the budget is charged for it.
+// byte past the limit is where it stops. What was refused is not charged.
 func TestScan_TheReadIsBounded(t *testing.T) {
 	const at = "x/META-INF/maven/g/a/pom.properties"
 	s, e := NewScan(), &endless{}
@@ -29,12 +29,12 @@ func TestScan_TheReadIsBounded(t *testing.T) {
 	if e.n > 2*MaxPomBytes {
 		t.Errorf("%d bytes taken, want the limit's %d and a buffer", e.n, MaxPomBytes)
 	}
-	if left := MaxPomScanBytes - s.PomsLeft(); left != MaxPomBytes+1 {
-		t.Errorf("charged %d, want the %d read", left, MaxPomBytes+1)
+	if s.PomsLeft() != MaxPomScanBytes {
+		t.Errorf("charged %d for a file that was refused", MaxPomScanBytes-s.PomsLeft())
 	}
-	// Spent to nothing, never below, and an empty file is still a file.
+	// Spent to nothing, and an empty file is still a file.
 	s = &Scan{poms: 10}
-	s.ReadUnpacked(io.LimitReader(&endless{}, 100), at)
+	s.ReadUnpacked(io.LimitReader(&endless{}, 10), at)
 	if s.PomsLeft() != 0 || s.PomLimit() != 0 {
 		t.Errorf("left %d, limit %d; want 0, 0", s.PomsLeft(), s.PomLimit())
 	}

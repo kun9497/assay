@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/kun9497/assay/internal/source"
 )
 
 // Crosscheck of 2026-12-28, B9. A pom.properties is a few lines, and was
@@ -214,6 +216,48 @@ func TestRun_PomPropertiesShareOneBudget(t *testing.T) {
 			}
 		})
 	}
+	// The files behind hardlinks come back together, before any is parsed,
+	// and are held to the budget there too: 90 of them are more than this
+	// scan may hold, which would fail it with the system's verdict.
+	t.Run("more hardlinks than a scan may hold", func(t *testing.T) {
+		lowerLimit(t, &source.MaxScanBytes, 80<<20)
+		var layer []probeLayerEntry
+		for i := range 90 {
+			n, b := pomOf(fmt.Sprintf("c%02d", i), "1", pomLimit)
+			layer = append(layer, probeLayerEntry{name: fmt.Sprintf("store/%02d", i), body: b},
+				probeLayerEntry{name: "srv/" + n, link: fmt.Sprintf("store/%02d", i), hard: true})
+		}
+		tarPath := filepath.Join(t.TempDir(), "image.tar")
+		writeLayeredProbeImage(t, tarPath, alpineLayer(), layer)
+		_, doc, _, _ := scanPoms(t, "docker-archive:"+tarPath, Options{})
+		if len(doc.maven()) != 64 || doc.Summary.NotEvaluated != 26 || doc.Summary.Components != 91 {
+			t.Errorf("%d packages, summary %+v; want 64, 26 not evaluated of 91", len(doc.maven()), doc.Summary)
+		}
+	})
+	// A file past the limit on one takes nothing from the others.
+	t.Run("refused files are not charged", func(t *testing.T) {
+		lastAt, last := pomOf("last", "1", 200)
+		var srv []probeLayerEntry
+		entries := map[string][]byte{}
+		for i := range files {
+			n, b := pomOf(fmt.Sprintf("big%02d", i), "1", pomLimit+1)
+			srv = append(srv, probeLayerEntry{name: "srv/" + n, body: b})
+			entries[n] = b
+		}
+		entries[lastAt] = last
+		for name, layer := range map[string][]probeLayerEntry{
+			"plain files":    append(srv, probeLayerEntry{name: "srv/" + lastAt, body: last}),
+			"sizes behind":   {{name: "srv/app.jar", body: jarOf(t, entries)}},
+			"sizes in front": {{name: "srv/app.jar", body: sizedJar(t, entries)}},
+		} {
+			tarPath := filepath.Join(t.TempDir(), "image.tar")
+			writeLayeredProbeImage(t, tarPath, alpineLayer(), layer)
+			_, doc, _, _ := scanPoms(t, "docker-archive:"+tarPath, Options{})
+			if len(doc.maven()) != 1 || doc.Summary.NotEvaluated != files {
+				t.Errorf("%s: packages %v, summary %+v; want the last file's, %d not evaluated", name, doc.maven(), doc.Summary, files)
+			}
+		}
+	})
 	t.Run("a directory", func(t *testing.T) {
 		dir := t.TempDir()
 		for _, j := range jars {

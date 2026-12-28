@@ -16,7 +16,7 @@ var (
 	// three coordinates and a comment or two, 100 to 200 bytes; a mebibyte
 	// is thousands of times that, and costs about 20 MB while it is parsed.
 	MaxPomBytes int64 = 1 << 20
-	// MaxPomScanBytes is what one scan reads of them together. The limit on
+	// MaxPomScanBytes is what one scan parses of them together. The limit on
 	// one bounds the memory of a parse and not the number of parses, nor
 	// what their names add up to in the inventory, and a mebibyte of
 	// padding is a kilobyte in a layer. 64 MiB is over 300,000 files of the
@@ -45,7 +45,8 @@ func (s *Scan) PomLimit() int64 {
 // several files before it reads any.
 func (s *Scan) PomsLeft() int64 { return s.poms }
 
-// charge takes what was read of a pom.properties from the scan's budget. The
-// one byte a read goes past its limit to learn that it did can be a byte
-// more than was left.
-func (s *Scan) charge(n int64) { s.poms = max(0, s.poms-n) }
+// charge takes a pom.properties about to be parsed from the scan's budget. One
+// that was refused costs it nothing, whether a header gave its size away or
+// it was read as far as its limit to learn it: were the second charged, a
+// few dozen of them would leave the ordinary files after them unread.
+func (s *Scan) charge(n int64) { s.poms -= n }

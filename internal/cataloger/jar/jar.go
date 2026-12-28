@@ -483,6 +483,7 @@ func (p *parser) addComponent(f *zip.File, location string, levels []string) err
 // nil for a pom.properties that is a file of its own (ReadUnpacked). Shared
 // with the stream reader (D193).
 func (p *parser) componentFrom(data []byte, location string, levels, unit []string) {
+	p.scan.charge(int64(len(data)))
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -541,8 +542,7 @@ func noIdentity(value string) bool {
 // small compressed entry can claim, or actually inflate to, an enormous
 // decompressed size (a "zip bomb").
 //
-// A pom.properties is held to PomLimit instead, on both checks below, and is
-// charged to the scan's budget for them as well as to the parse's.
+// A pom.properties is held to PomLimit instead, on both checks below.
 //
 // The cap is the same variable the archive is checked against in Parse, not
 // a constant of equal value (D112's revision): it was 512 MiB here since D61
@@ -564,8 +564,7 @@ func noIdentity(value string) bool {
 // learn it is over. location is only for the error, which names the entry
 // relative to the archive so the path is said once.
 func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
-	pom := isPomProperties(f.Name)
-	limit := p.limit(pom)
+	limit := p.limit(isPomProperties(f.Name))
 	if f.UncompressedSize64 > uint64(limit) {
 		return nil, fmt.Errorf("%s: declared decompressed size %d exceeds the %d byte cap",
 			f.Name, f.UncompressedSize64, limit)
@@ -591,7 +590,7 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 	// mid-stream (a header that lies about its size) inflated everything up
 	// to the failure, and an entry refused on its declared size above
 	// inflated nothing, which is why that check costs nothing here.
-	p.charge(pom, int64(len(data)))
+	p.budget -= int64(len(data))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)
 	}
@@ -605,21 +604,12 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 	return data, nil
 }
 
-// limit is the most one entry may inflate to, and charge takes what was read
-// of one from the budgets it counts against: every entry from the archive's,
-// and a pom.properties from the scan's too.
+// limit is the most one entry may inflate to.
 func (p *parser) limit(pom bool) int64 {
 	if pom {
 		return p.scan.PomLimit()
 	}
 	return source.MaxFileBytes
-}
-
-func (p *parser) charge(pom bool, n int64) {
-	p.budget -= n
-	if pom {
-		p.scan.charge(n)
-	}
 }
 
 // isPomProperties reports whether name is a Maven identity file: exactly the
