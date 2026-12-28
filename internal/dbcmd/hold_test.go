@@ -320,6 +320,60 @@ func TestHold_WhatIsHeldIsCountedFromTheRecords(t *testing.T) {
 	}
 }
 
+// A key frozen before the feed went is carried through the hold and is not
+// one of the keys held: its reason and its date are its own, and the date is
+// what would put the alert at its last stage on the first night. A seed
+// written by the first hold, before the Held field, says so in its reason.
+func TestHold_AKeyFrozenEarlierIsNotHeld(t *testing.T) {
+	old := seedFreezeTime.AddDate(-1, 0, 0)
+	const served = "the upstream stopped serving the key and withdrew none of the advisories carried"
+	for _, tc := range []struct {
+		name  string
+		basis map[string]store.FreezeBasis
+		held  bool
+	}{
+		{"stopped upstream", map[string]store.FreezeBasis{"Held-B": {Reason: served}}, false},
+		{"no reason recorded", nil, false},
+		{"held by a build without the field", map[string]store.FreezeBasis{"Held-B": {Uncertain: true,
+			Reason: "gone's feed was not found, so the seed's advisories are held; what the upstream withdrew or fixed since is not in them"}}, true},
+		{"held", map[string]store.FreezeBasis{"Held-B": {Uncertain: true, Held: true, Reason: "x"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := carrySeed(t, map[string]store.Provenance{
+				"osv": {Ecosystems: []string{"Go"}, DataAsOf: seedFreezeTime},
+				"gone": {Ecosystems: []string{"Held-A", "Held-B"}, DataAsOf: seedFreezeTime,
+					Frozen: map[string]time.Time{"Held-B": old}, FrozenBasis: tc.basis},
+			}, append(nineGo(), adv("GONE-1", affects("Held-A", "delta")), adv("GONE-3", affects("Held-B", "epsilon")))...)
+			want := map[string]time.Time{"Held-A": seedFreezeTime}
+			if tc.held {
+				want["Held-B"] = old
+			}
+			ref := liveRegistry(t)
+			// Two nights: the second reads what the first wrote.
+			for night := 1; night <= 2; night++ {
+				dst = mustBuild(t, dst, osvNine(), goneProvider{name: "gone", err: heldErr()})
+				if code, errOut := pushTo(t, dst, ref, false); code != 0 {
+					t.Fatalf("night %d: Push = %d\n%s", night, code, errOut)
+				}
+				if got := publishedMeta(t, ref).Held; !maps.EqualFunc(got, want, time.Time.Equal) {
+					t.Errorf("night %d: published Held = %v, want %v", night, got, want)
+				}
+				db, m := openOut(t, dst)
+				p := m.Providers["gone"]
+				if got := lookupIDs(t, db, "Held-B", "epsilon"); !slices.Equal(got, []string{"GONE-3"}) || !p.Frozen["Held-B"].Equal(old) {
+					t.Errorf("night %d: Held-B holds %v since %v, want GONE-3 since %v", night, got, p.Frozen["Held-B"], old)
+				}
+				if r := p.FrozenBasis["Held-B"].Reason; strings.Contains(r, "feed was not found") != tc.held {
+					t.Errorf("night %d: Held-B's reason is %q", night, r)
+				}
+				if tc.name == "stopped upstream" && (p.FrozenBasis["Held-B"].Reason != served || p.FrozenBasis["Held-B"].Uncertain) {
+					t.Errorf("night %d: Held-B's basis is %+v, want the seed's own", night, p.FrozenBasis["Held-B"])
+				}
+			}
+		})
+	}
+}
+
 // A key an ordinary carry-forward freezes is not one held from the seed.
 func TestHold_AnOrdinaryFreezeIsNotAHold(t *testing.T) {
 	_, m := openOut(t, mustBuild(t, t1Seed(t), goOnly()))

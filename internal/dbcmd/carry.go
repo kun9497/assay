@@ -786,8 +786,16 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		running[name] = prov
 		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key]), Vanished: sortedIDs(wholeWithdrawn[key])}
 		switch {
+		case running[name].HeldFromSeed && frozenForGood(seedMeta.Providers[name], key):
+			// It was not waiting for this feed: its reason stays the one it
+			// was frozen for, and its old date is not the hold's.
+			was := seedMeta.Providers[name].FrozenBasis[key]
+			basis.Reason, basis.Uncertain = was.Reason, was.Uncertain
+			if basis.Reason == "" {
+				basis.Reason, basis.Uncertain = "frozen by an earlier build, which recorded no reason", true
+			}
 		case running[name].HeldFromSeed:
-			basis.Reason = fmt.Sprintf("%s's feed was not found, so the seed's advisories are held; what the upstream withdrew or fixed since is not in them", name)
+			basis.Reason = fmt.Sprintf("%s%s; what the upstream withdrew or fixed since is not in them", name, heldReason)
 			basis.Uncertain = true
 			basis.Held = true
 		case !running[name].WithdrawalsReported:
@@ -910,6 +918,25 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		fmt.Fprintf(stderr, "%s (past EOL since %s, %s): %s\n", key, entry[key], why, strings.Join(parts, "; "))
 	}
 	return res, nil
+}
+
+// heldReason is in the basis of every key held because its feed was not found.
+const heldReason = "'s feed was not found, so the seed's advisories are held"
+
+// frozenForGood reports whether p, a seed's provider, already held key frozen
+// for a reason other than a missing feed: an upstream that stopped serving
+// the key, or a release past its end of life. Such a key is carried through a
+// hold like any other and is not one of the held keys the alert follows.
+//
+// The reason's text is read beside Held for one kind of seed: a build between
+// 2026-12-28's first hold and the Held field, whose keys were held and say so
+// in the text alone.
+func frozenForGood(p store.Provenance, key string) bool {
+	if _, frozen := p.Frozen[key]; !frozen {
+		return false
+	}
+	b := p.FrozenBasis[key]
+	return !b.Held && !strings.Contains(b.Reason, heldReason)
 }
 
 // eosBulkWithdrawals is the fewest explicit withdrawals under one past-EOL
