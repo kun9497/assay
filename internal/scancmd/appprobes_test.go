@@ -275,7 +275,7 @@ func TestRun_D160_NpmTreeUnderTheGlobalRootIsRead(t *testing.T) {
 	if state, _, ok := doc.scopeOf("crates.io"); !ok || state != "not-read" {
 		t.Errorf("applicationScope crates.io = %q (present %v), want not-read", state, ok)
 	}
-	if doc.SchemaVersion != 44 {
+	if doc.SchemaVersion != 45 {
 		t.Errorf("schemaVersion = %d, want 44", doc.SchemaVersion)
 	}
 }

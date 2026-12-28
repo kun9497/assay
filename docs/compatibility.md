@@ -9,9 +9,9 @@ with a version bump, a **Breaking** entry in the [changelog](../CHANGELOG.md), a
 
 | Contract | What it is | Version field | Current |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 44 |
+| `report` | `assay scan --output json` | `schemaVersion` | 45 |
 | `provenance sidecar` | the file `--provenance <path>` writes (D120) | `schemaVersion` | 2 |
-| `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 1 |
+| `status.json` | the published database's status, on the `status` branch (D138) | `schemaVersion` | 2 |
 | `db status` | `assay db status --output json` (D147) | `schemaVersion` | 2 |
 | `truthset labels` | `testdata/groundtruth/labels.json`, the ground-truth labels `cmd/truthset` reads (D161) | `schemaVersion` | 1 |
 | `truthset report` | the file `truthset -out <path>` writes (D161) | `schemaVersion` | 4 |
@@ -28,9 +28,9 @@ A bump is one of two kinds, and the changelog says which:
 
 - **Additive**: fields are added, and every existing field keeps its name, type and meaning.
   Every bump so far has been of this kind, with the exceptions noted below (schemas 12, 17,
-  18, 22, 29, 31, 34, 37, 43 and 44).
+  18, 22, 29, 31, 34, 37, 43, 44 and 45).
 - **Breaking**: a field is removed or renamed, changes type, or changes meaning. So far: schemas
-  12, 17, 37 and 44 changed what a field means, schemas 18, 22, 31, 34 and 43 added one or two
+  12, 17, 37, 44 and 45 changed what a field means, schemas 18, 22, 31, 34 and 43 added one or two
   values to a field a consumer may switch on, and schema 29 removed `roots` from two records of
   `inventoryScope.applicationScope[]` and changed what `roots` means on the npm record. No field
   has been renamed.
@@ -200,7 +200,9 @@ it relied on:
 - Schema 34 (breaking for a reader that switches on `fixState`): a fifth value,
   `undetermined` (D188), on `findings[].fixState` and `findings[].ratings[].fixState`, and in
   `suppressed[]` and `notApplicable[]`, which carry a finding's fields. It is a finding the
-  distribution has recorded against the package without saying whether it is affected;
+  distribution has recorded against the package without saying whether it is affected (Debian's
+  tracker and, since 2026-12-28, Red Hat's `under_investigation`), or, since 2026-12-28, one
+  whose data does not decide it for this build (Photon OS, Oracle Linux, Fedora and Arch);
   `unfixable` is true for it, and it does not trip `--fail-on <band>`. `summary.undetermined`
   (additive) counts them and is present at zero.
 - Schema 35 (additive): `inventoryScope.unpackagedRuntimes[]` (D191), the Node.js, PHP and
@@ -257,6 +259,20 @@ it relied on:
   the credentials offered came from the `DOCKER_AUTH_CONFIG` variable. Until now they were
   reported as `docker-config`. The words `environment`, `docker-config`, `podman-auth-file` and
   `none` keep their meaning.
+
+  Migrating: a consumer that switches on the field needs one more case, and a default that
+  accepts a source it does not know.
+
+  ```
+  before: case "docker-config": usesStoredLogin()
+  after:  case "docker-config", "docker-auth-config-variable": usesStoredLogin()
+          default: unknownSource(value)
+  ```
+
+  To compare reports across the change, treat the two words as one value. No database rebuild
+  and no new scan is needed; a stored report of schema 42 or older keeps the old word. Since
+  2026-12-28 the field can also name a source for a pull that failed with something other than a
+  401 or 403, in the sidecar, where it read `none`.
 - Schema 44 (**breaking** for a consumer that takes a Maven location for an archive; no new
   field): an image scan reads the `pom.properties` of an application unpacked in the image
   (D193 revised), a plain file at `META-INF/maven/<groupId>/<artifactId>/pom.properties`. A
@@ -267,9 +283,47 @@ it relied on:
   `inventoryScope.applicationScope[]`, `unidentified` counts those files too, and `state` can
   be `read` with `archives` 0, because `archives` still counts archives only.
 
+  Migrating: do not open a Maven location as an archive without looking at its path.
+
+  ```
+  before: openJar(location.path)
+  after:  if location.path ends with "/pom.properties": readFile(location.path)
+          else: openJar(location.path), then follow location.entryPath
+  ```
+
+  Up to schema 43 a location was `{"path": "opt/shop.jar"}`. Since 44 it can also be
+  `{"path": "srv/shop/META-INF/maven/org.example/shop/pom.properties", "layerDigest": "sha256:..."}`.
+  The same test tells a plain file from an archive in `unidentifiedArchives[].path`. Do not
+  take `archives` 0 to mean that nothing was read: read `state`. No database rebuild is needed;
+  scan an image again to see the packages of its unpacked applications.
+- Schema 45 (**breaking** for a consumer that reads `findings[].waived[].cve` as a CVE; one new
+  field): `findings[].waived[].cve` can hold the id of an advisory that is not a CVE (D171
+  revised). Where one database gave the finding two or more records that each name more than
+  one CVE, such as two GitHub advisories one Go report covers, a waiver naming one of them
+  waives that record alone and its id is listed here. Until now such a waiver suppressed the
+  whole finding, so a finding can be back in `findings[]`. The member keeps its name. In
+  `suppressed[]` and `notApplicable[]` the field means the same.
+
+  Migrating: do not look the value up as a CVE without looking at its form.
+
+  ```
+  before: cves.add(waived.cve)
+  after:  if waived.cve starts with "CVE-": cves.add(waived.cve)
+          else: advisories.add(waived.cve)
+  ```
+
+  Up to schema 44: `{"cve": "CVE-2025-9230", "reason": "...", "source": "ignore-file"}`. Since 45
+  also: `{"cve": "GHSA-49w7-5r33-jm9m", "reason": "...", "source": "vex"}`.
+
+  Additive in the same schema: `unidentifiedArchives[].detail` (D196 revised), present with
+  the reason `pom-properties-unreadable` when the file was refused for its size and absent
+  when it was damaged. It names the limit, 1,048,576 bytes for one `pom.properties` or
+  67,108,864 for all those one scan reads together. It is text for a person; switch on
+  `reason`. No database rebuild is needed for either.
+
 ## The provenance sidecar, status.json and `db status`
 
-All three follow the report's rules with their own `schemaVersion`. Two notes:
+All three follow the report's rules with their own `schemaVersion`. Four notes:
 
 - The sidecar embeds the report's `provenance` object. That object changes under the
   report's `schemaVersion`, not the sidecar's. Since sidecar schema 2 the sidecar says which
@@ -281,6 +335,10 @@ All three follow the report's rules with their own `schemaVersion`. Two notes:
   third, unrelated number.
 - `status.json`'s `published.schemaVersion` is the database schema of the artifact on the
   tag, not the version of `status.json` itself.
+- `status.json` schema 2 (additive) added `published.held` (D110 revised 2026-12-28): each
+  ecosystem key whose feed was not found when the artifact was built, as `key` and `since`, the
+  date its data was last current, oldest first. `null` is an artifact that does not say (one
+  published before the field), `[]` one that holds nothing. The field is never omitted.
 - `db status` schema 2 (additive) added `providers[].frozen[].basis` and
   `providers[].retired[]` (QA I4). A freeze recorded before bases were kept has no `basis`. A
   basis counts `withdrawn` (explicit withdrawals, `kept` of them carried as end-of-support

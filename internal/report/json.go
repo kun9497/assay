@@ -90,7 +90,13 @@ import (
 // unidentifiedArchives[].path can be such a file (with no entry), and the
 // Maven record of inventoryScope.applicationScope[] can say `read` with
 // archives 0. Breaking for a consumer that takes those paths for archives.
-const schemaVersion = 44
+//
+// 45: findings[].waived[].cve can hold an advisory's own id and not a CVE,
+// where one database gave the finding two or more records and a waiver named
+// one of them (D171, revised 2026-12-28). Breaking for a consumer that reads
+// it as a CVE. UnidentifiedArchive gained `detail` (D196, revised
+// 2026-12-28), the size limit a pom.properties was over; additive.
+const schemaVersion = 45
 
 // SchemaVersion is schemaVersion for the provenance sidecar, which names the
 // report schema its embedded provenance object follows (QA 2026-12-03 K5).
@@ -260,8 +266,10 @@ type FindingRecord struct {
 	// Waived (schema 23, D171) is the CVEs among advisory.related that a
 	// waiver has exonerated on this finding. The finding is reported for the
 	// ones not listed: an errata is suppressed only when every CVE it
-	// bundles is waived, or when a waiver names the errata itself. omitempty:
-	// almost no finding carries one.
+	// bundles is waived, or when a waiver names the errata itself. Since
+	// schema 45 also the ids of records waived one at a time, where one
+	// database gave the finding two or more (C1). omitempty: almost no
+	// finding carries one.
 	Waived []WaivedRecord `json:"waived,omitempty"`
 	// Notices (schema 24, D172) is the distributor notices -- USN, DSA, DLA --
 	// whose every CVE is reported for this package, this finding's among
@@ -542,9 +550,10 @@ type EvidenceRecord struct {
 // full finding, inlined, plus the reason the waiver gave. Inlined rather
 // than nested so a consumer already reading FindingRecord fields finds them
 // in the same place here, with two extra keys.
-// WaivedRecord is one bundled CVE a waiver exonerated on a finding that is
-// still reported (D171). Source is "ignore-file" or "vex", as on
-// SuppressedRecord.
+// WaivedRecord is one part of a finding a waiver exonerated while the finding
+// is still reported (D171): a CVE it bundles or, since schema 45, the id of one
+// of two or more records one database gave it (matcher.Finding.WaivableParts).
+// CVE holds either. Source is "ignore-file" or "vex", as on SuppressedRecord.
 type WaivedRecord struct {
 	CVE    string `json:"cve"`
 	Reason string `json:"reason"`

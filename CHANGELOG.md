@@ -9,6 +9,89 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed (read before upgrading)
 
+- **An ignore rule that writes a condition with no value is refused (D102 revised). A scan can
+  newly exit 2.** `vulnerability`, `package`, `ecosystem` or `expires` written with nothing
+  after it (the key alone, `null`, `~`, `""`, blanks) was read as if the line were not there:
+  a rule meant for one CVE waived every finding of its package, and an empty `expires` never
+  expired. The scan now stops with exit 2 and names the rule and the key. Give the line a
+  value, or remove it if the rule is meant without it. Leaving a key out means what it did.
+
+- **A waiver naming one of two GitHub advisories in a finding waives that one alone (D171 and
+  D25 revised). Findings can reappear with no flag changed. JSON `schemaVersion` 45, breaking
+  for a consumer that reads `findings[].waived[].cve` as a CVE.** Where one Go report covers
+  two GitHub advisories, they are shown as one finding, and an ignore rule or a VEX statement
+  naming either suppressed both: a rule for GHSA-49w7-5r33-jm9m (moderate) hid
+  GHSA-xg75-q3q5-cqmv (high) in `github.com/swaggo/http-swagger` v1.2.5. The finding now
+  stays, with the waived advisory's id in `waived[]`, until each has been waived. It keeps the
+  severity it is shown with. Name both ids to waive both.
+
+- **Some VEX statements stop waiving (D104, D121 and D124 revised). Findings can reappear with
+  no flag changed.** Each refusal of a damaged or contradictory statement prints a warning.
+  - A product whose `hashes` hold an empty or repeated entry, no SHA-256, a value of the wrong
+    length, or one that is not of the same bytes as the SHA-256. An image with the right
+    SHA-256 beside a wrong SHA-512 had been waived. An algorithm a scan does not compute
+    (BLAKE2, BLAKE3) refuses the product too; MD5, SHA-1, SHA-2 and SHA-3 are checked.
+  - `pkg:type/name@`, with nothing after the `@`. Leave the `@` out to mean every version.
+  - `linux/arm64/v8` on a v9 image, and a platform that contradicts itself, ends in an empty
+    part or has a fourth part.
+  - A statement whose `@id` pins another image as a URL, as `docker-image://`, with `@SHA256:`
+    in capitals, or on a subcomponent. It had applied to every image that held the package.
+  - Revisions of one document of which none can be told to be the newest. The order of the
+    `--vex` flags had decided.
+  - An older waiver, where a newer `affected` statement for the same package has a damaged
+    version, hash, platform or image. The retraction had been dropped and the waiver stood.
+
+- **More lockfiles are reported as not read, and more entries as not evaluated (D200 revised).
+  `--fail-on-incomplete` can newly exit 2, and a file that is not read can lose its
+  findings.** `poetry.lock`, `uv.lock` and `Cargo.lock` are read as TOML in full.
+  - Not read: a file that is not valid TOML, a key written twice included, and one whose lock
+    version is not a version, even when it also lists packages.
+  - Not evaluated: a package whose source is stated in a form the reader does not know; a name
+    its ecosystem cannot hold, such as one with a space around it; a dependency the project's
+    `package.json` data in `package-lock.json` requires and no entry resolves; and an npm
+    entry that is another package than the one the project asks for there.
+  - Findings also move the other way: an escaped name (`dj\u0061ngo`) is matched as the
+    package it is, and a git source or a uv virtual project in an unusual spelling is no
+    longer taken for a PyPI release.
+
+- **An SBOM that contradicts itself about a package's source or epoch leaves that package not
+  evaluated (D83, D153 and D166 revised). `--fail-on-incomplete` can newly exit 2.** The
+  purl's `upstream` qualifier had won over every other field, and the first of a repeated
+  property over the second, so the order of the document could decide the verdict. Fields that
+  agree, or leave something out, are read together. The same holds for an rpm's module label,
+  for an epoch in `component.version` against the purl's, and for a dpkg `Source` field that
+  is damaged, in an image too. No document of 87 real ones changed.
+
+- **`--provenance` refuses to replace a file of the scanned project (D120 revised). Exit 2,
+  with no record written.** It replaced a lockfile inside a scanned directory, an `oci-dir:`
+  layout's `index.json`, or the vulnerability database, when its path named one. In a scanned
+  directory or layout it now replaces nothing but an earlier record it wrote. An existing file
+  there, an empty one made by `touch` or `mktemp` included, has to be removed first; a new
+  path works as before.
+
+- **`db update`, `db build --seed`, `db push` and the status publisher read registry
+  credentials as a scan does (D118 revised).** That is `ASSAY_REGISTRY_AUTH_*`, then
+  `DOCKER_AUTH_CONFIG`, then the docker login, then podman's file. A half-set
+  `ASSAY_REGISTRY_AUTH_*` is exit 2 for them, where it was ignored, and a login that is
+  refused is exit 2 and is not retried without one. A job that sets a login for its own
+  registry and runs `db update --from` another should set `ASSAY_REGISTRY_AUTH_AUTHORITY`;
+  without it the login is offered to the registry `--from` names, and never to assay's own
+  database repository.
+
+- **Red Hat, Oracle Linux, Photon OS, Fedora and Arch findings can be `undetermined` (D188
+  revised). Findings appear with no flag changed; needs a database built by this version.**
+  The state had been Debian's alone. It is shown and counted, and does not fail `--fail-on
+  <band>` alone.
+  - A package Red Hat lists as under investigation is reported. It had been counted as
+    evaluated and clean.
+  - `qemu` `2:2.0.0` from Oracle 7's `developer_EPEL` is reported again, 50 findings: no
+    advisory says which build line it is of.
+  - The newest builds of a Photon 5 sub-release line go from affected to `undetermined`: 26 of
+    83 findings on `postgresql16` 16.16-0.0.1.
+  - **v0.21.2 and older do not know the state and count these findings under `--fail-on`.**
+    With a database built this way, a RHEL scan on such a binary can newly fail. Upgrade the
+    binary with the database.
+
 - **An image scan reads an application unpacked in the image by its `pom.properties` (D193
   revised). Java images can gain findings with no flag changed. JSON `schemaVersion` 44,
   breaking for a consumer that takes every Maven location for an archive.** An application
@@ -158,8 +241,8 @@ All notable changes to this project are documented here. The format follows
   and D97 revised). Findings appear with no flag changed; needs a database built by this
   version.** A Rocky Linux `bind` or `dhcp` below its fix reported nothing, because the fix
   was stored at epoch 2 where the build has 32 or 12; the same held for `qemu-kvm`, `libpcap`,
-  `tcpdump` and `aspell`, for eight Fedora 45 updates (nginx, gimp, ImageMagick, OpenImageIO
-  and kstars) and for five Arch fixes (go, rust and lib32-openssl). A pipeline that passed on
+  `tcpdump` and `aspell`, for twenty-seven Fedora updates (nginx, ImageMagick and the Rails
+  gems among them) and for six Arch fixes (go, rust, lib32-openssl and samba). A pipeline that passed on
   such a package can fail.
 
 - **Red Hat's and SUSE's own severity word now counts toward the rating (D189). A finding's
@@ -178,7 +261,8 @@ All notable changes to this project are documented here. The format follows
   errata that only the KVM stack needed, and a Photon 5 package for the fix of another
   sub-release's build: 15 findings on current Oracle 9 packages, 25 on Oracle 7's qemu, 39 on
   `photon:5.0-20260214`. Those are gone. On Photon a build is sometimes read clean while the
-  newer build of the same package is still reported; the limits are in the two decisions.
+  newer build of the same package is reported, as `undetermined`; the limits are in the two
+  decisions.
 
 - **A mainline Ubuntu package is reported for a CVE that Canonical records only for Ubuntu Pro
   (D53 revised). Findings appear with no flag changed, many on a release past standard support;
@@ -193,6 +277,24 @@ All notable changes to this project are documented here. The format follows
   a CVE that has no fix in Ubuntu Pro either.
 
 ### Added
+
+- **The published database says which keys it holds from an earlier build (D110 revised).**
+  While a provider's feed is not found, `status.json` names each held key and the date its
+  data was last current (`published.held`; `status.json` `schemaVersion` 2, additive), and the
+  artifact carries `dev.assay.held`. A pinned issue in this repository stays open for as long
+  as a key is held, and asks for more at 7, 14 and 30 days of the data's age.
+- **The report says which size limit a `pom.properties` was over (D196 revised). JSON
+  `schemaVersion` 45, additive for this field.** `unidentifiedArchives[].detail` names the
+  limit where `pom-properties-unreadable` means a limit and not damage. The table and SARIF
+  print it.
+- **`db build` checks the epoch of Fedora's and Arch's fixes against their build records (D75
+  and D97 revised).** It asks `koji.fedoraproject.org` and `archive.archlinux.org`, both on by
+  default; `FEDORA_KOJI_ENABLE=0` and `ARCH_ARCHIVE_ENABLE=0` turn them off. A source that
+  does not answer costs a line in the build log and does not fail the build. A scan asks
+  neither.
+- **The table and `--explain` say that a fix published in Ubuntu Pro alone is not named (D53
+  revised).** `none` and `won't fix` on an Ubuntu package speak of the release without Ubuntu
+  Pro. Look the CVE up before removing a package.
 
 - **The report states each nesting level of an unidentified archive entry (D201). JSON
   `schemaVersion` 41, additive.** `unidentifiedArchives[].entryPath` is the entry one element
@@ -277,6 +379,19 @@ All notable changes to this project are documented here. The format follows
   crates are not read), and findings from an image scan can carry those three ecosystems.
 
 ### Changed
+
+- **The table prints Ubuntu findings with no fix as one line per source package and fix state
+  (D53 revised). The table alone changes.** A line gives the count, the highest severity and
+  the ten worst advisories; kavita 0.8.0's 7,358 such findings take 50 lines. A finding that a
+  `--fail-on` option counts, one with a fix and one with no rating keep their own rows. A
+  script that searches the table for a package or a CVE can miss it now: read `--output json`,
+  which lists every finding as before.
+- **A scan reads its `--vex` documents before the target.** One that does not parse still ends
+  the scan at exit 2 with the same message, before an image is pulled. A jar is hashed under
+  the algorithms those documents state and SHA-256.
+- The scanner differential's growth lines, a finding total over `maxFindings`, are a warning
+  on the workflow run's page and are listed in its summary (D177 revised). They still fail no
+  run.
 
 - **`db build --seed` can keep Photon OS's published data when its feed is not found
   (`PHOTON_HOLD_MISSING=1`, D110 revised). Off by default; the nightly publish turns it on.**
@@ -368,6 +483,38 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **A package held only in one copy of an image's rpm database is not lost without a word
+  (D170 revised). Affects every release.** Two rpm databases with equal main files were taken
+  for one, although the write-ahead log of the second held a package the first did not have.
+  The second is now listed as not read, and `--fail-on-incomplete` exits 2 on it.
+
+- **A contradictory rpm no longer lends its epoch to another package (D153 revised).** In an
+  SBOM that listed openssl with two epochs, openssl-libs took the first of them and went from
+  12 findings to 1.
+
+- **A dpkg source separated from its version by a tab is read (D8 revised). Affects every
+  release.** The tab and the version went into the source's name, and a package with 7
+  findings had none.
+
+- **A record withdrawn for one architecture is not read for it again (D184 revised). No
+  release is affected: the rule it corrects (Fixed, below) is new since v0.21.2. Needs a
+  database built by this version.** A Chainguard or Wolfi record left standing for the other
+  architecture was read in its place.
+
+- **Alpine fixes that vanish from secdb are not published as a clean result (D190 revised).**
+  `db build` refuses a secdb file whose fixed versions stopped reading, and `db push` a
+  candidate that lost more than 5% of the fixes secdb gave one release, over two packages or
+  more.
+
+- **A provider held from the seed is held to what was carried (D110 revised). No release is
+  affected.** A build that declared keys and carried no advisory under them said they were
+  held; it fails now.
+
+- **A small image layer can no longer make a scan allocate gigabytes through `pom.properties`
+  (D193 revised). No release is affected.** One file is read up to 1 MiB and one scan parses
+  64 MiB of them; one past either limit is counted not evaluated, and the packages beside it
+  keep their verdict.
+
 - **A Java application unpacked in an image is reported (D193 revised). No release is
   affected: reading Java in an image is new since v0.21.2.** The `pom.properties` of an
   unpacked WAR or of a buildpack's layout was neither read nor counted, while the library
@@ -382,13 +529,9 @@ All notable changes to this project are documented here. The format follows
   `REGISTRY_AUTH_FILE` or `DOCKER_CONFIG` that holds the JSON instead of a path; the key of a
   podman entry; and the whole answer, a refresh token included, of a token server that gives no
   token. An error now names the source and the kind of failure. If a CI log of such a failure
-  is kept, rotate the credential in it. Still printed: what a credential helper writes to its
-  own stderr, the body of a registry's refusal, the address a registry redirected a failed
-  manifest or token request to (a signed one with its signature), and the target as it was
-  typed, a credential written into it included. `db update` and `db push` resolve through
-  the docker library as before, and there docker's complaint about the variable and the output
-  of a helper that fails are still printed (D118 revised; `docs/operating-envelope.md`
-  section 4).
+  is kept, rotate the credential in it. What a registry's own answers could still print, and
+  the database commands, are under Security below (D118 revised;
+  `docs/operating-envelope.md` section 4).
 
 - **A modular RPM below a later rebuild of its own release is reported. Affects every
   release.** A module build's release ends in platform, build number and context hash, and a
@@ -420,8 +563,9 @@ All notable changes to this project are documented here. The format follows
   under the Pro lineage alone, naming the mainline builds as affected, and every lineage record
   was dropped. `db build` now gives the mainline release an entry with no fixed version and the
   tracker's fix state: 325,080 entries on the data of 2026-12-24, most on 14.04 to 20.04. Not
-  made, and counted on the build log: a pair the tracker calls not-affected, and 82,113 pairs
-  whose ESM fix carries no ESM marker (kernels and openjdk mostly), which stay clean.
+  made, and counted on the build log: a pair the tracker calls not-affected. For 82,112 pairs
+  whose ESM fix carries no ESM marker (kernels and openjdk mostly), exactly the builds
+  Canonical lists as affected are reported, and no build between them or after them.
 
 - **An Ubuntu ESM build spelled with no separator is not judged as a mainline build (D53
   revised). Affects every release.** python-apt `2.0.1ubuntu0.20.04.2esm2` is reported as not
@@ -443,16 +587,19 @@ All notable changes to this project are documented here. The format follows
   states for the same package, and the build log's `rocky epochs` line counts what was
   repaired and what could not be checked. All 533 agree with Rocky's own Apollo service.
 
-- **Eight Fedora fixes are stored with their epoch (D75 revised). Affects every release; needs
-  a database built by this version.** Bodhi answers epoch 0 for some builds that have one. A
-  fix at epoch 0 now takes the epoch another update of the package states. Nineteen fixes
-  stay without theirs (the Rails gems, rubygem-rack, rubygem-sinatra, s390utils and one vlc
-  build), and their updates are still not reported.
+- **Twenty-seven Fedora fixes are stored with their epoch (D75 revised). Affects every
+  release; needs a database built by this version.** Bodhi answers epoch 0 for some builds
+  that have one, and their updates were never reported: nginx, gimp, ImageMagick, OpenImageIO
+  and kstars in Fedora 45, the Rails gems, rubygem-rack, rubygem-sinatra, s390utils and one
+  vlc build. A fix now takes the epoch Koji records for the same build, and where Koji does
+  not answer the one another update of the package states.
 
-- **Five Arch Linux fixes are stored with their epoch (D97 revised). Affects every release;
+- **Six Arch Linux fixes are stored with their epoch (D97 revised). Affects every release;
   needs a database built by this version.** A tracker group that leaves the epoch out of its
-  fix takes the one an earlier group of the package states: go in three groups, rust and
-  lib32-openssl. samba's AVG-2892 and gnome-keyring's AVG-932 stay without theirs.
+  fix takes the one the Arch Linux Archive records for that build, or an earlier group of the
+  package states: go in three groups, rust, lib32-openssl and samba (AVG-2892).
+  gnome-keyring's AVG-932, which the archive contradicts and does not settle, is reported as
+  `undetermined`.
 
 - **A patched Rocky Linux kernel is not reported against a cloud-kernel advisory. Affects
   every release.** Rocky's RXSA records state their fix as the SIG/Cloud rebuild
@@ -468,8 +615,8 @@ All notable changes to this project are documented here. The format follows
   every AppStream build below it. A fix of that stack now opens just above the epoch of the
   line below it, and the lines are read from the issue dates and repositories the archive
   states: 54 package names on Oracle 7, 8 and 9. One
-  build line the archive never names is no longer reported for those fixes: qemu `2:2.0.0`
-  from Oracle 7's `developer_EPEL`.
+  build line the archive never names is reported as `undetermined` for those fixes: qemu
+  `2:2.0.0` from Oracle 7's `developer_EPEL`.
 
 - **A Photon 5 package is not reported for another build line's fix (D96 revised). Affects
   every release; needs a database built by this version.** Photon 5 builds some packages once
@@ -477,7 +624,7 @@ All notable changes to this project are documented here. The format follows
   decided: glibc 2.36 was held to 2.43's fix, and a 6.1 kernel to 6.12's. Each fix now opens
   where its own line starts. `photon:5.0-20260214` goes from 308 findings to 269 and kernel
   `6.1.177-1` loses about 600. Still reported where the feed cannot say: two fixes of one
-  line, and the newest builds of a sub-release line.
+  line, and, as `undetermined`, the newest builds of a sub-release line.
 
 - **A version an advisory names as last affected is reported. Affects every release.** A
   record that names each affected release as a `last_affected` after one `introduced` closed
@@ -500,12 +647,10 @@ All notable changes to this project are documented here. The format follows
   was written.
   - A package product whose `@id` is an image reference pinned by `@sha256:`, an image purl
     or a transport reference: the statement applied to every image that held the package.
-    An `@id` written as a URL (`https://...@sha256:<hex>`) is still not read so, and beside
-    it the package is waived in every image, as before.
+    An `@id` written as a URL (`https://...@sha256:<hex>`) is read so too.
   - An image purl with `variant`: `?arch=arm&variant=v7` waived the arm/v6 image of the same
-    index. The variant is compared as the scan records a platform, so `variant=7` is `v7`
-    (two statements of it in one product must be spelled alike), and `platform=linux/arm/7`,
-    which matched no image, now names arm/v7.
+    index. The variant is compared as the scan records a platform, so `variant=7` is `v7`,
+    and `platform=linux/arm/7`, which matched no image, now names arm/v7.
   - An image product with `hashes`: a tag beside the SHA-256 of another build waived whatever
     the tag held. Since v0.20.0 a digest beside its matching hash also kept the product's
     subcomponents from applying at all, which is fixed with it. The SHA-256 is one more
@@ -1130,6 +1275,17 @@ All notable changes to this project are documented here. The format follows
   a nested archive, and every fingerprint that had not collided, is unchanged.
 
 ### Security
+
+- **Registry errors no longer repeat a credential or a signed address (D118 revised). Affects
+  every release for `db update`, `db build --seed` and `db push`, and v0.9.0 and later for a
+  scan.** Those commands could print the output of a credential helper that failed, which can
+  be the login itself, a piece of a `DOCKER_AUTH_CONFIG`, and the address a registry
+  redirected a request to, its signature included; the status publisher wrote the same text
+  into the public `status.json`. A scan printed the address too, and a login typed into the
+  target. None of these is printed now, nor is a refusal body that is not in the registry's
+  own format: its status is shown. If a log of such a failure is kept, rotate the login in it.
+  Still shown: an address's path, and what a credential helper writes to its stderr on a
+  terminal.
 
 - `golang.org/x/net` 0.56.0 → 0.57.0 and `golang.org/x/text` 0.38.0 → 0.40.0, for GO-2026-5026
   (`x/net/idna` accepted ASCII-only Punycode labels it should reject) and an infinite loop on
