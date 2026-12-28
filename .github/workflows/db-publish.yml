@@ -184,6 +184,14 @@ jobs:
           # published -- db push would refuse it, but a refused daily publish
           # is a worse way to find out than a line in this file.
           REDHAT_ENABLE: "1"
+          # D110 revised 2026-12-28. Broadcom removed photon_cve_metadata/ on
+          # 2026-12-23 and five nightly publishes failed on it, every other
+          # distribution's data standing still behind three Photon keys. With
+          # this on, a Photon file that is "not found" after three requests
+          # holds the published Photon keys, frozen, and the build goes on;
+          # any other Photon failure still fails it, and the feed is asked
+          # again every night. The step below turns a hold into a warning.
+          PHOTON_HOLD_MISSING: "1"
           # The runner has ~15.7 GiB. memwatch measured the build at 14.4 and
           # 14.9 GiB peak RSS (2026-11-27, 11-28), with 200 MiB left and 3 GiB
           # swapped, during osv with the Ubuntu tracker loaded; three runners
@@ -225,6 +233,13 @@ jobs:
             exit 2
           fi
           grep '^memwatch: peak' /tmp/build.log >>"$GITHUB_STEP_SUMMARY" || true
+          # A held provider is a publish that succeeded on older data for
+          # those keys: said on the run page and in its summary, because the
+          # failure issue closes on a successful publish.
+          if held=$(grep -m1 "feed not found; holding the seed's" /tmp/build.log); then
+            echo "::warning title=provider held from the seed::$held"
+            printf '%s\n' "$held" >>"$GITHUB_STEP_SUMMARY"
+          fi
       # D114. The candidate the Build step just wrote is scanned through
       # scandiff against the weekly differential's targets and committed
       # floors, so a database whose matches moved while its counts held --

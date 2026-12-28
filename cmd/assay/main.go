@@ -354,6 +354,12 @@ Environment (db build only):
                         unscored KISA record already does.
                         Set this to 0 for a local build that does not scan
                         Photon OS.
+  PHOTON_HOLD_MISSING=1 With --seed: when a Photon feed file is still
+                        "404 Not Found" after three requests, keep the
+                        seed's Photon OS keys, marked frozen, instead of
+                        failing the build (D110). OFF BY DEFAULT. Any other
+                        failure still fails the build, and the keys are
+                        fetched again the first build the feed answers.
   ARCH_ENABLE=0         Skip Arch Linux's own security tracker feed
                         (security.archlinux.org's AVG groups). ON BY DEFAULT
                         (D97), for the same reason as every distro provider
@@ -1066,7 +1072,15 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 		// drop counts in Fetch's own summary line are exactly the "silently
 		// drops/narrows part of its input" case every other provider's
 		// Progress line exists for.
-		ps = append(ps, newPhotonProvider(photon.Options{Progress: stderr}))
+		//
+		// PHOTON_HOLD_MISSING is off by default and on in the nightly
+		// publish: a feed file that is not found then holds the seed's
+		// Photon keys, frozen, instead of failing the build (D110 revised
+		// 2026-12-28).
+		ps = append(ps, newPhotonProvider(photon.Options{
+			Progress:        stderr,
+			HoldWhenMissing: envFlag(stderr, "PHOTON_HOLD_MISSING", false),
+		}))
 	}
 	if envFlag(stderr, "ARCH_ENABLE", true) {
 		// Progress goes to stderr for the same reason: the dropped-row

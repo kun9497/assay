@@ -278,6 +278,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`db build --seed` can keep Photon OS's published data when its feed is not found
+  (`PHOTON_HOLD_MISSING=1`, D110 revised). Off by default; the nightly publish turns it on.**
+  Broadcom removed the Photon CVE metadata folder on 2026-12-23 and the nightly publish failed
+  for five nights, so no distribution's data moved. With the switch on, a Photon file that is
+  still `404 Not Found` after three requests no longer fails the build: the seed's Photon OS
+  keys are carried and marked frozen, and a scan of a Photon image says since when, as for any
+  frozen key. Every other failure still fails the build, and the feed is asked again on every
+  build. While the keys are held, a fix or a withdrawal Photon publishes is not in the
+  database.
 - **An image with nothing to read says so in full.** The exit-2 refusal named only the
   missing package database, from when that was all an image scan read. It now also says that
   none of the application packages an image scan reads was found, and what to scan instead.

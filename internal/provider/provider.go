@@ -7,6 +7,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/store"
@@ -19,6 +20,17 @@ type Provider interface {
 	// which is discarded, and holding it all in memory buys nothing.
 	Fetch(ctx context.Context, emit func(advisory.Advisory) error) (store.Provenance, error)
 }
+
+// ErrHoldFromSeed is what a Provider's Fetch wraps when its feed is not
+// there at all -- the server answered "not found" for a file the provider
+// knows by a fixed address -- AND the operator asked for the published data
+// to be held in that case (D110 revised 2026-12-28; Photon's
+// PHOTON_HOLD_MISSING is the one switch that makes a provider say it). The
+// build then carries that provider's keys from the seed, frozen, where any
+// other failure still aborts it. A provider must return it before emitting
+// anything, and never for a file that arrived and did not parse: a changed
+// shape is a finding, not an absence.
+var ErrHoldFromSeed = errors.New("feed not found; hold the seed's data")
 
 // Annotator is an upstream that says what a CVE is worth, rather than which
 // package is affected. NVD is the first; KISA is the reason the interface is

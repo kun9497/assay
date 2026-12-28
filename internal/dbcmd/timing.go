@@ -25,6 +25,10 @@ type stageTiming struct {
 	// since bolt permits one writer at a time.
 	Stored time.Duration
 	Failed bool
+	// Held marks a provider whose feed was not found and whose keys were
+	// carried from the seed instead (D110 revised 2026-12-28): not a failed
+	// stage, and not one that fetched nothing because there was nothing.
+	Held bool
 }
 
 // reportTimings prints where a build spent its time, slowest first.
@@ -63,6 +67,9 @@ func reportTimings(stderr io.Writer, ts []stageTiming, started time.Time) {
 		if s.Failed {
 			note = " (failed)"
 		}
+		if s.Held {
+			note = " (not found upstream; held from seed)"
+		}
 		share := ""
 		if total > 0 {
 			share = fmt.Sprintf(" %4.1f%%", 100*s.Elapsed.Seconds()/total.Seconds())
@@ -96,4 +103,11 @@ func roundDur(d time.Duration) string {
 		return d.Round(time.Second).String()
 	}
 	return d.Round(time.Millisecond).String()
+}
+
+// heldProvider is a provider whose feed was not found and whose keys this
+// build carries from the seed (D110 revised 2026-12-28).
+type heldProvider struct {
+	name string
+	err  error
 }

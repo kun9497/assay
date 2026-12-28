@@ -2456,6 +2456,43 @@ func TestDBUpdateProviders_PhotonOnByDefault(t *testing.T) {
 	}
 }
 
+// TestDBUpdateProviders_PhotonHoldMissingReachesTheProvider holds the one
+// switch that lets a build carry Photon's keys from the seed when the feed
+// is not found (D110 revised 2026-12-28): off unless PHOTON_HOLD_MISSING
+// says so, and the value reaches photon.Options.
+func TestDBUpdateProviders_PhotonHoldMissingReachesTheProvider(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want bool
+	}{{"", false}, {"0", false}, {"1", true}, {"true", true}} {
+		t.Run("PHOTON_HOLD_MISSING="+tc.env, func(t *testing.T) {
+			t.Setenv("PHOTON_HOLD_MISSING", tc.env)
+			t.Setenv("PHOTON_ENABLE", "")
+			t.Setenv("REDHAT_ENABLE", "0")
+			t.Setenv("AMAZON_ENABLE", "0")
+			t.Setenv("ORACLE_ENABLE", "0")
+			t.Setenv("FEDORA_ENABLE", "0")
+			t.Setenv("SUSE_ENABLE", "0")
+
+			orig := newPhotonProvider
+			var got *photon.Options
+			newPhotonProvider = func(opts photon.Options) *photon.Provider {
+				got = &opts
+				return orig(opts)
+			}
+			defer func() { newPhotonProvider = orig }()
+
+			dbUpdateProviders(io.Discard)
+			if got == nil {
+				t.Fatal("dbUpdateProviders never constructed the Photon OS provider")
+			}
+			if got.HoldWhenMissing != tc.want {
+				t.Errorf("photon.Options.HoldWhenMissing = %v, want %v", got.HoldWhenMissing, tc.want)
+			}
+		})
+	}
+}
+
 // TestDBUpdateProviders_PhotonDisabledViaEnv is the other half: an operator
 // who does not want to scan Photon OS must be able to turn the fetch off
 // entirely, exactly as REDHAT_ENABLE=0, AMAZON_ENABLE=0, ORACLE_ENABLE=0,
