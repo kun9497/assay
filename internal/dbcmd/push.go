@@ -143,15 +143,15 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 	// coverage disappears, nothing errors, and db status keeps reporting
 	// the narrower window truthfully -- it says what the artifact holds,
 	// not that it used to hold more.
-	if code := refuseCoverageRegression(ctx, target, incoming, force, stderr); code != 0 {
+	if code := refuseCoverageRegression(ctx, auth, target, incoming, force, stderr); code != 0 {
 		return code
 	}
 	fmt.Fprintf(stderr, "pushing to %s…\n", target)
 	if err := remote.Write(target, img, auth.Options(ctx, remote.DefaultTransport)...); err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", pushError(auth, target, err))
+		fmt.Fprintf(stderr, "error: %v\n", pushError(auth, target, err, stderr))
 		return 2
 	}
-	sayNotes(auth, stderr)
+	auth.Say(stderr)
 	digest, err := img.Digest()
 	if err != nil {
 		fmt.Fprintf(stderr, "error: read digest: %v\n", err)
@@ -166,8 +166,8 @@ func Push(ctx context.Context, dbPath, ref string, force bool, stdout, stderr io
 
 // pushError words a failed push. A refusal names the push itself
 // (source.AuthError); anything else is said to be one.
-func pushError(auth *source.RegistryAuth, target name.Reference, err error) error {
-	err = auth.Error("push", target.String(), err)
+func pushError(auth *source.RegistryAuth, target name.Reference, err error, stderr io.Writer) error {
+	err = auth.Fail(stderr, "push", target.String(), err)
 	var refused *source.AuthError
 	if errors.As(err, &refused) {
 		return err
@@ -360,15 +360,9 @@ func totalRatings(m store.Meta) int {
 // both exit 2 unless --force was given explicitly. The guard used to proceed on any lookup
 // error, which made a registry outage indistinguishable from a first publish
 // and let a push through with no check at all.
-func refuseCoverageRegression(ctx context.Context, target name.Reference, incoming dbartifact.Meta, force bool, stderr io.Writer) int {
-	auth, err := RegistryAuth(target)
-	if err != nil {
-		// Not a check --force can waive: the push would stop on it too.
-		fmt.Fprintf(stderr, "error: push: %v\n", err)
-		return 2
-	}
+func refuseCoverageRegression(ctx context.Context, auth *source.RegistryAuth, target name.Reference, incoming dbartifact.Meta, force bool, stderr io.Writer) int {
 	opts := auth.Options(ctx, remote.DefaultTransport)
-	words := func(err error) error { return auth.Error("pull", target.String(), err) }
+	words := func(err error) error { return auth.Fail(stderr, "pull", target.String(), err) }
 	published, err := remote.Image(target, opts...)
 	compared := target.String()
 	// sameTag is false only when the baseline is the previous schema's tag

@@ -24,12 +24,16 @@ func TestWithoutAddressSecrets(t *testing.T) {
 		{`GET https://cdn.example/b?sig=x: DENIED: no`, `GET https://cdn.example/b?[not shown]: DENIED: no`},
 		{`see https://u:p@h.example/x, or https://t@h.example.`, `see https://h.example/x, or https://h.example.`},
 		{`parsing realm "https://u:p/w@h.example/t": bad`, `parsing realm "https://h.example/t": bad`},
+		{`parsing realm "https://u:p?w@h.example/t": bad`, `parsing realm "https://h.example/t": bad`},
 		{`https://h.example/a@b/c#frag`, `https://h.example/a@b/c?[not shown]`},
 		{`GET https://h.example/v2/x/blobs/sha256:ab: unexpected status code 404`, `GET https://h.example/v2/x/blobs/sha256:ab: unexpected status code 404`},
 		{`pull h.example/x@sha256:ab: no such host`, `pull h.example/x@sha256:ab: no such host`},
 	} {
 		if got := withoutAddressSecrets(tt.in); got != tt.want {
 			t.Errorf("%s\n got %s\nwant %s", tt.in, got, tt.want)
+		}
+		if got := withoutAddressSecrets(tt.want); got != tt.want {
+			t.Errorf("a second pass over\n     %s\n got %s", tt.want, got)
 		}
 	}
 }
@@ -42,7 +46,27 @@ func TestShownReference(t *testing.T) {
 		{"https://u:p/w@h.example/x", "https://h.example/x"},
 		{"u:p@h.example/x:1", "h.example/x:1"},
 		{"u:p@q@h.example/x" + digest, "h.example/x" + digest},
+		// A password with a ? or a :// in it.
+		{"https://u:p?q@h.example/x:1?t=s", "https://h.example/x:1"},
+		{"u:p://q@h.example/x:1", "h.example/x:1"},
+		// A token alone, and a password with a separator or an @ in it.
+		{"token@h.example/x:1", "h.example/x:1"},
+		{"token@h.example:5000/x" + digest, "h.example:5000/x" + digest},
+		{"u:p/q@h.example/x:1", "h.example/x:1"},
+		{`u:p\q@h.example/x:1`, "h.example/x:1"},
+		{"u:p@q/r@h.example/x:1", "h.example/x:1"},
+		{"u:p@h.example/x@v1", "h.example/x@v1"},
+		// No repository, after user:password.
+		{"u:p@h.example", "h.example"},
+		{"u:p@localhost:5000", "localhost:5000"},
+		{"u:p@10.0.0.5", "10.0.0.5"},
 		// Printed as typed: no login is written this way.
+		{"alpine:3.19@latest", "alpine:3.19@latest"},
+		{"alpine:3.19@v1.2", "alpine:3.19@v1.2"},
+		{"alpine:3.19@3.20", "alpine:3.19@3.20"},
+		{"node_modules/.pnpm/a@1.2.3/b", "node_modules/.pnpm/a@1.2.3/b"},
+		{"C:/work@home/image.tar", "C:/work@home/image.tar"},
+		{"../a:b@c/d.tar", "../a:b@c/d.tar"},
 		{"alpine@3.19", "alpine@3.19"},
 		{"h.example:5000/x@v1", "h.example:5000/x@v1"},
 		{"alpine:3.19@sha256:short", "alpine:3.19@sha256:short"},

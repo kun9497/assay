@@ -185,9 +185,38 @@ func TestRun_RegistryDockerAuthConfigPassedOverToLaterLinks(t *testing.T) {
 	}
 }
 
-// Nothing is said of the variable where it decided nothing: a pull that failed
-// for another reason than a refusal, a pull ASSAY_REGISTRY_AUTH_* answered for,
-// and a target that is no registry's.
+// A pull that failed for another reason than a refusal warns of the variable
+// too, once (decision B6): a registry hides a private repository behind a 404,
+// and the login that was meant for it was never offered.
+func TestRun_DockerAuthConfigPassedOverIsSaidOfAnyFailedPull(t *testing.T) {
+	warned := func(t *testing.T, target, says string) {
+		t.Helper()
+		t.Setenv("DOCKER_AUTH_CONFIG", `{"credsStore":"ecr-login"}`)
+		got, code := scanStreams(t, target)
+		if code != 2 || !strings.Contains(got["stderr"], says) {
+			t.Errorf("Run = %d, want 2 with %q\nstderr: %s", code, says, got["stderr"])
+		}
+		if want := "warning: " + passedOver("it holds a key"); strings.Count(got["stderr"], want) != 1 {
+			t.Errorf("stderr does not say %q once:\n%s", want, got["stderr"])
+		}
+	}
+	t.Run("no such image", func(t *testing.T) {
+		isolateCredentials(t)
+		ar := newAuthRegistry(t, func(string) bool { return true })
+		ar.push(t)
+		warned(t, ar.host+"/private/alpine:absent", "MANIFEST_UNKNOWN")
+	})
+	t.Run("a broken docker config", func(t *testing.T) {
+		dc := isolateCredentials(t)
+		ar := newAuthRegistry(t, func(string) bool { return true })
+		ref := ar.push(t)
+		writeSecretFile(t, filepath.Join(dc, "config.json"), `{`)
+		warned(t, ref, "read docker config: ")
+	})
+}
+
+// Nothing is said of the variable where it was not asked: a pull
+// ASSAY_REGISTRY_AUTH_* answered for, and a target that is no registry's.
 func TestRun_DockerAuthConfigPassedOverIsNotMentioned(t *testing.T) {
 	const broken = `{"credsStore":"ecr-login"}`
 	silent := func(t *testing.T, target string, want int, says string) {
@@ -204,19 +233,6 @@ func TestRun_DockerAuthConfigPassedOverIsNotMentioned(t *testing.T) {
 		}
 	}
 
-	t.Run("no such image", func(t *testing.T) {
-		isolateCredentials(t)
-		ar := newAuthRegistry(t, func(string) bool { return true })
-		ar.push(t)
-		silent(t, ar.host+"/private/alpine:absent", 2, "MANIFEST_UNKNOWN")
-	})
-	t.Run("a broken docker config", func(t *testing.T) {
-		dc := isolateCredentials(t)
-		ar := newAuthRegistry(t, func(string) bool { return true })
-		ref := ar.push(t)
-		writeSecretFile(t, filepath.Join(dc, "config.json"), `{`)
-		silent(t, ref, 2, "read docker config: ")
-	})
 	t.Run("the environment answered and was refused", func(t *testing.T) {
 		isolateCredentials(t)
 		ar := newAuthRegistry(t, acceptBasic)

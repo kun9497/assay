@@ -193,6 +193,12 @@ func Leaks(t testing.TB) []Leak {
 		_, _ = io.WriteString(w, "<Error><StringToSign>"+Body+"</StringToSign></Error>")
 	}))
 	t.Cleanup(store.Close)
+	// The registry's own format, quoting the address it was asked for bare.
+	typed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, QuotesTheAddress(r))
+	}))
+	t.Cleanup(typed.Close)
 	signed := func(host string) string {
 		return "http://" + URLUser + ":" + URLPass + "@" + host + "/blob?X-Sig=" + Signature + "&scope=" + Signature + "#" + Signature
 	}
@@ -224,6 +230,7 @@ func Leaks(t testing.TB) []Leak {
 	return []Leak{
 		{"redirected to an address that does not answer", redirect(signed(deadHost))},
 		{"redirected to a store that refuses", redirect(signed(strings.TrimPrefix(store.URL, "http://")))},
+		{"redirected to a store that refuses in the registry's format", redirect(signed(strings.TrimPrefix(typed.URL, "http://")))},
 		{"redirected to no address", redirect("http://" + URLUser + ":" + URLPass + "/" + Signature + "@[::1/?s=" + Signature)},
 		{"refused in no registry's format", body(http.StatusForbidden, func(*http.Request) string { return Body })},
 		{"refused with the login echoed", body(http.StatusForbidden, func(r *http.Request) string {
@@ -233,6 +240,31 @@ func Leaks(t testing.TB) []Leak {
 		})},
 		{"failed in no registry's format", body(http.StatusNotImplemented, func(*http.Request) string { return Body })},
 	}
+}
+
+// QuotesTheAddress is a refusal in the registry's format that repeats the
+// signature it was sent and the address, with no scheme to know it by.
+func QuotesTheAddress(r *http.Request) string {
+	return fmt.Sprintf(`{"errors":[{"code":"DENIED","message":"signature %s expired","detail":%q}]}`,
+		Signature, r.URL.RequestURI())
+}
+
+// NotFound answers every request but the /v2/ ping as a registry answers for
+// a private repository it does not admit to: 404, not 401.
+func NotFound(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == "/v2/" {
+		return false
+	}
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, `{"errors":[{"code":"NAME_UNKNOWN","message":"repository name not known"}]}`)
+	return true
+}
+
+// OddLocation serves everything, with a Location no client is to follow and
+// that is no URL: host:port without a scheme. An upload's own replaces it.
+func OddLocation(w http.ResponseWriter, _ *http.Request) bool {
+	w.Header().Set("Location", "10.0.0.5:5000/v2/")
+	return false
 }
 
 // NoneLeaked fails the test when a stream holds a marker, or a login in its

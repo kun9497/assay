@@ -137,7 +137,12 @@ func TestRun_UserinfoInTheTargetIsNotRecorded(t *testing.T) {
 		{"https://" + secret + "registry.example/app:1?t=" + credtest.Signature, "https://registry.example/app:1"},
 		{secret + "registry.example/app:1", "registry.example/app:1"},
 		{secret + "registry.example/app@sha256:" + strings.Repeat("ab", 32), "registry.example/app@sha256:" + strings.Repeat("ab", 32)},
+		// A token as the user, and a password that holds a slash.
+		{credtest.URLPass + "@registry.example/app:1", "registry.example/app:1"},
+		{credtest.URLUser + ":a/" + credtest.URLPass + "@registry.example/app:1", "registry.example/app:1"},
 		{"registry.example/App:1", "registry.example/App:1"},
+		// A tag written after an @ is a slip, and no login.
+		{"alpine:3.19@latest", "alpine:3.19@latest"},
 		{"registry.example/app@sha256:short", "registry.example/app@sha256:short"},
 		{"https://registry.example/app:1", "https://registry.example/app:1"},
 	} {
@@ -172,5 +177,53 @@ func TestRun_AFileNamedLikeUserinfoIsStillAFile(t *testing.T) {
 	Run(context.Background(), testDB(t), file, Options{}, io.Discard, &errOut)
 	if !strings.Contains(errOut.String(), "scanned a@b as an sbom") {
 		t.Errorf("stderr:\n%s", errOut.String())
+	}
+}
+
+func TestRun_AnUnfollowedLocationIsIgnored(t *testing.T) {
+	credtest.Isolate(t)
+	reg, ref := scanRegistry(t)
+	reg.Lock(credtest.OddLocation)
+	if got, code := scanStreams(t, ref); code != 0 {
+		t.Errorf("Run = %d, want 0:\n%s", code, got["stderr"])
+	}
+}
+
+// Decision B6, when the pull then fails with something other than a refusal.
+func TestRun_ABrokenVariableIsSaidWhenThePullFails(t *testing.T) {
+	credtest.Isolate(t)
+	reg, ref := scanRegistry(t)
+	reg.Lock(credtest.NotFound)
+	t.Setenv("DOCKER_AUTH_CONFIG", "{"+credtest.Pass)
+	got, code := scanStreams(t, ref)
+	if code != 2 || !strings.Contains(got["stderr"], "NAME_UNKNOWN") {
+		t.Errorf("Run = %d, want 2 with the registry's code:\n%s", code, got["stderr"])
+	}
+	if n := strings.Count(got["stderr"], "warning: the DOCKER_AUTH_CONFIG variable was passed over"); n != 1 {
+		t.Errorf("%d warnings of the variable, want 1:\n%s", n, got["stderr"])
+	}
+	credtest.NoneLeaked(t, got)
+}
+
+// The address of a request behind a redirect is shown once, less its query.
+func TestRun_ARedirectedAddressReadsWhole(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
+		credtest.Isolate(t)
+		reg, ref := scanRegistry(t)
+		reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.URL.Path == "/v2/":
+				return false
+			case r.URL.Path == "/b":
+				w.WriteHeader(status)
+			default:
+				http.Redirect(w, r, "/b?X-Sig="+credtest.Signature, http.StatusTemporaryRedirect)
+			}
+			return true
+		})
+		got, _ := scanStreams(t, ref)
+		if want := "GET http://" + reg.Host + "/b?[not shown]: unexpected status code "; !strings.Contains(got["stderr"], want) {
+			t.Errorf("stderr lacks %q:\n%s", want, got["stderr"])
+		}
 	}
 }

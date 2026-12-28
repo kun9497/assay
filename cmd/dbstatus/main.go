@@ -186,11 +186,9 @@ func describe(ctx context.Context, ref string, at time.Time, stderr io.Writer) (
 	opts := auth.Options(ctx, remote.DefaultTransport)
 	img, err := remote.Image(r, opts...)
 	if err != nil {
-		return nil, words(err)
+		return nil, auth.Fail(stderr, "pull", r.String(), err)
 	}
-	for _, line := range auth.Notes() {
-		fmt.Fprintln(stderr, line)
-	}
+	auth.Say(stderr)
 	d, err := img.Digest()
 	if err != nil {
 		return nil, words(err)

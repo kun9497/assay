@@ -130,12 +130,16 @@ func TestBuildSafety_RegistryReadFailureMustBlockPush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	auth, err := RegistryAuth(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var logs bytes.Buffer
-	code := refuseCoverageRegression(context.Background(), ref, dbartifact.Meta{RatingCount: 0}, false, &logs)
+	code := refuseCoverageRegression(context.Background(), auth, ref, dbartifact.Meta{RatingCount: 0}, false, &logs)
 	if code == 0 {
 		t.Fatalf("guard allows publishing after registry 403: %s", logs.String())
 	}
-	if code := refuseCoverageRegression(context.Background(), ref, dbartifact.Meta{}, true, &logs); code != 0 || !strings.Contains(logs.String(), "--force") {
+	if code := refuseCoverageRegression(context.Background(), auth, ref, dbartifact.Meta{}, true, &logs); code != 0 || !strings.Contains(logs.String(), "--force") {
 		t.Fatalf("explicit override failed: %d %s", code, &logs)
 	}
 }

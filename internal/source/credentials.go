@@ -131,8 +131,9 @@ type keychain struct {
 	// asked about, so a job's credential is offered only where the job pointed.
 	target string
 
-	// unnamed is set when target is a registry the user did not name, and an
-	// unscoped environment credential is then not offered (NewRegistryAuth).
+	// unnamed is set for the repository a command asks without being told to,
+	// and an unscoped environment credential is then not offered
+	// (NewRegistryAuth).
 	unnamed bool
 
 	mu         sync.Mutex
@@ -438,7 +439,7 @@ func (k *keychain) envScope() string {
 }
 
 // heldBack reports an environment credential that names no registry in a
-// command whose registry the user did not name either.
+// command that asks its built-in repository.
 func (k *keychain) heldBack() bool {
 	return k.env.set() && k.env.authority == "" && k.unnamed
 }
@@ -605,7 +606,7 @@ type AuthError struct {
 	// "no credentials were offered" is true and baffling at once.
 	EnvScopedTo string
 	// EnvHeldBack is set when an environment credential names no registry and
-	// the refusing one is assay's default, which the user did not name.
+	// the repository is assay's built-in one.
 	EnvHeldBack bool
 	// VariablePassedOver is Credentials.VariablePassedOver: a login the job
 	// gave in DOCKER_AUTH_CONFIG and that was never offered.
@@ -629,8 +630,8 @@ func (e *AuthError) Error() string {
 				EnvRegistryAuthority, e.EnvScopedTo)
 		}
 		if e.EnvHeldBack {
-			what += fmt.Sprintf("; the environment credential is set without %s, so it was not offered to a registry "+
-				"the command did not name: set it to %s if the credential is for it", EnvRegistryAuthority, e.Registry)
+			what += fmt.Sprintf("; the environment credential is set without %s, so it was not offered for "+
+				"assay's own database repository: set it to %s if the credential is for that registry", EnvRegistryAuthority, e.Registry)
 		}
 	} else {
 		what = fmt.Sprintf("registry %s answered %s to the credentials offered from %s",

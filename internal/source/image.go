@@ -121,7 +121,7 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	}
 	img, creds, err := load(ctx, ref, want, explicit)
 	if err != nil {
-		return nil, err
+		return nil, withCredentials(err, creds.kc)
 	}
 	// The digest the report states (D120) and image-scoped VEX keys on
 	// (D121) is held to the manifest actually read, before anything below
@@ -148,14 +148,13 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	out, err := fromV1(img, sp)
 	if err != nil {
 		if creds.kc != nil {
-			err = asAuthError(err, ref, creds.kc)
+			err = withCredentials(asAuthError(err, ref, creds.kc), creds.kc)
 		}
 		return nil, err
 	}
 	out.Platform = creds.choice
 	if creds.kc != nil {
-		out.Credentials = Credentials{Registry: creds.kc.target, Source: creds.kc.source(),
-			VariablePassedOver: creds.kc.variablePassedOver()}
+		out.Credentials = creds.kc.credentials()
 		// A layer blob is fetched when the cataloger opens the layer, after
 		// this function has returned, and a registry can refuse that request
 		// as well (D118).
@@ -176,7 +175,8 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 // loaded carries what load learned besides the image: the registry path's
 // keychain, so Open can report which source answered — nil for a tarball or a
 // layout, which never build one and so cannot consult one (D14, D118) — and
-// the platform choice (D119), which every path makes.
+// the platform choice (D119), which every path makes. The keychain is there
+// for a pull that failed too.
 type loaded struct {
 	kc     *keychain
 	choice PlatformChoice
@@ -268,7 +268,7 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 			if errors.As(err, &pe) {
 				// Its note of an entry that could not be read quotes the
 				// library's error.
-				return nil, loaded{}, kc.safe(err)
+				return nil, loaded{kc: kc}, kc.safe(err)
 			}
 			err = kc.safe(err)
 			// Decided by refusal, never by comparing asAuthError's result
@@ -278,9 +278,9 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 			// fail) is one -- an unreachable internal registry crashed the
 			// scan instead of failing it.
 			if refusal(err) != nil {
-				return nil, loaded{}, asAuthError(err, ref, kc)
+				return nil, loaded{kc: kc}, asAuthError(err, ref, kc)
 			}
-			return nil, loaded{}, fmt.Errorf("pull %s: %w", ref, err)
+			return nil, loaded{kc: kc}, fmt.Errorf("pull %s: %w", ref, err)
 		}
 		// remote.Get, not remote.Image with WithPlatform: the library's own
 		// selection takes the first arm entry, misses arm64/v8 against a

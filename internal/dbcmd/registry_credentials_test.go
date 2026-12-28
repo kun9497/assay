@@ -291,6 +291,8 @@ func TestRegistryCommands_UserinfoInTheReference(t *testing.T) {
 		for _, ref := range []string{
 			"https://" + credtest.URLUser + ":" + credtest.URLPass + "@registry.example/assay-db:v9?t=" + credtest.Signature,
 			credtest.URLUser + ":" + credtest.URLPass + "@registry.example/assay-db:v9",
+			credtest.URLUser + ":a/" + credtest.URLPass + "@registry.example/assay-db:v9",
+			credtest.URLPass + "@registry.example/assay-db:v9",
 		} {
 			credtest.Isolate(t)
 			got, code := cmd.run(t, ref)
@@ -319,44 +321,136 @@ func (r *rerouted) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(out)
 }
 
-// `assay db update` with no --from asks the built-in reference's registry,
-// which the job never named: a credential the job set for the registry it
-// scans, without saying which that is, must not be sent there.
-func TestPull_UnscopedEnvironmentIsNotOfferedToTheDefaultRegistry(t *testing.T) {
+// The built-in repository is one the job never named: a credential the job set
+// for the registry it scans, without saying which that is, must not be sent
+// there. Any other repository, on the same registry too, was named by whoever
+// typed it, and is offered what a scan of it is offered.
+func TestRegistryCommands_TheUnscopedEnvironmentAndTheDefaultRepository(t *testing.T) {
 	for _, tt := range []struct {
-		name, authority string
-		offered         bool
+		name, ref, authority string
+		offered              bool
 	}{
-		{"no authority", "", false},
-		{"authority names it", "ghcr.io", true},
+		{"the default", Ref(DefaultRef), "", false},
+		{"the default, with the authority naming its registry", Ref(DefaultRef), "ghcr.io", true},
+		{"another repository of that registry", "ghcr.io/mycorp/mirror:v9", "", true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			credtest.Isolate(t)
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { credtest.Challenge(w) }))
-			t.Cleanup(srv.Close)
-			rt := &rerouted{srv: srv}
-			old := remote.DefaultTransport
-			remote.DefaultTransport = rt
-			t.Cleanup(func() { remote.DefaultTransport = old })
-			t.Setenv("ASSAY_REGISTRY_AUTH_USERNAME", credtest.User)
-			t.Setenv("ASSAY_REGISTRY_AUTH_PASSWORD", credtest.Pass)
-			t.Setenv("ASSAY_REGISTRY_AUTH_AUTHORITY", tt.authority)
+		for _, cmd := range registryCommands() {
+			t.Run(tt.name+"/"+cmd.name, func(t *testing.T) {
+				credtest.Isolate(t)
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { credtest.Challenge(w) }))
+				t.Cleanup(srv.Close)
+				rt := &rerouted{srv: srv}
+				old := remote.DefaultTransport
+				remote.DefaultTransport = rt
+				t.Cleanup(func() { remote.DefaultTransport = old })
+				t.Setenv("ASSAY_REGISTRY_AUTH_USERNAME", credtest.User)
+				t.Setenv("ASSAY_REGISTRY_AUTH_PASSWORD", credtest.Pass)
+				t.Setenv("ASSAY_REGISTRY_AUTH_AUTHORITY", tt.authority)
 
-			var errOut bytes.Buffer
-			if code := Pull(context.Background(), filepath.Join(t.TempDir(), "db"), Ref(DefaultRef), false, io.Discard, &errOut); code != 2 {
-				t.Fatalf("exit %d, want 2 from a registry that refuses everything", code)
+				got, code := cmd.run(t, tt.ref)
+				if code != 2 {
+					t.Fatalf("exit %d, want 2 from a registry that refuses everything", code)
+				}
+				offered := false
+				for _, a := range rt.auth {
+					offered = offered || a != ""
+				}
+				if len(rt.auth) == 0 || offered != tt.offered {
+					t.Errorf("%d requests, credential offered: %v, want %v\n%s", len(rt.auth), offered, tt.offered, got["stderr"])
+				}
+				if said := strings.Contains(got["stderr"], "without ASSAY_REGISTRY_AUTH_AUTHORITY"); said == tt.offered {
+					t.Errorf("stderr says the credential was held back: %v, want %v\n%s", said, !tt.offered, got["stderr"])
+				}
+				credtest.NoneLeaked(t, got)
+			})
+		}
+	}
+}
+
+// A Location on an answer nobody follows is not read.
+func TestRegistryCommands_AnUnfollowedLocationIsIgnored(t *testing.T) {
+	for _, cmd := range registryCommands() {
+		t.Run(cmd.name, func(t *testing.T) {
+			credtest.Isolate(t)
+			reg, ref := signedRegistry(t)
+			reg.Lock(credtest.OddLocation)
+			if got, code := cmd.run(t, ref); code != 0 {
+				t.Errorf("exit %d, want 0:\n%s", code, got["stderr"])
 			}
-			offered := false
-			for _, a := range rt.auth {
-				offered = offered || a != ""
-			}
-			if len(rt.auth) == 0 || offered != tt.offered {
-				t.Errorf("%d requests, credential offered: %v, want %v\n%s", len(rt.auth), offered, tt.offered, errOut.String())
-			}
-			if said := strings.Contains(errOut.String(), "without ASSAY_REGISTRY_AUTH_AUTHORITY"); said == tt.offered {
-				t.Errorf("stderr says the credential was held back: %v, want %v\n%s", said, !tt.offered, errOut.String())
-			}
-			credtest.NoneLeaked(t, map[string]string{"stderr": errOut.String()})
 		})
 	}
+}
+
+// Decision B6, when the command then fails with something other than a
+// refusal: the login the job meant to give was still passed over, and is what
+// the 404 is about.
+func TestRegistryCommands_ABrokenVariableIsSaidWhenThePullFails(t *testing.T) {
+	for _, cmd := range registryCommands() {
+		t.Run(cmd.name, func(t *testing.T) {
+			credtest.Isolate(t)
+			reg, ref := signedRegistry(t)
+			reg.Lock(credtest.NotFound)
+			t.Setenv("DOCKER_AUTH_CONFIG", "{"+credtest.Pass)
+			got, code := cmd.run(t, ref)
+			if code != 2 || !strings.Contains(got["stderr"], "NAME_UNKNOWN") {
+				t.Errorf("exit %d, want 2 with the registry's code:\n%s", code, got["stderr"])
+			}
+			if n := strings.Count(got["stderr"], "warning: the DOCKER_AUTH_CONFIG variable was passed over"); n != 1 {
+				t.Errorf("%d warnings of the variable, want 1:\n%s", n, got["stderr"])
+			}
+			credtest.NoneLeaked(t, got)
+		})
+	}
+}
+
+// An upload is sent to an address the registry gave in a Location, signed as
+// a redirect's is, and a refusal there can repeat it.
+func TestPush_AnUploadAddressIsNotPrinted(t *testing.T) {
+	for _, refuse := range []string{http.MethodPatch, http.MethodPut} {
+		t.Run(refuse, func(t *testing.T) {
+			credtest.Isolate(t)
+			reg := credtest.New(t)
+			reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
+				if !strings.Contains(r.URL.Path, "/blobs/uploads/") {
+					return false
+				}
+				if r.Method == refuse {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, credtest.QuotesTheAddress(r))
+					return true
+				}
+				w.Header().Set("Location", "/v2/team/assay-db/blobs/uploads/1?_state="+credtest.Signature)
+				w.WriteHeader(http.StatusAccepted)
+				return true
+			})
+			push := registryCommands()[2]
+			got, code := push.run(t, reg.Host+"/team/assay-db:v9")
+			if code != 2 || !strings.Contains(got["stderr"], "DENIED") {
+				t.Errorf("exit %d, want 2 with the registry's code:\n%s", code, got["stderr"])
+			}
+			credtest.NoneLeaked(t, got)
+		})
+	}
+}
+
+// The code of a refusal behind a redirect is still read: the first seed of a
+// schema, through a front that redirects, falls back to the previous tag.
+func TestPullSeed_FallsBackBehindARedirect(t *testing.T) {
+	credtest.Isolate(t)
+	back := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, strings.Replace(credtest.QuotesTheAddress(r), "DENIED", "MANIFEST_UNKNOWN", 1))
+	}))
+	t.Cleanup(back.Close)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, back.URL+r.URL.Path+"?X-Sig="+credtest.Signature, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(front.Close)
+	var errOut bytes.Buffer
+	ref := strings.TrimPrefix(front.URL, "http://") + "/team/assay-db:v" + itoa(store.SchemaVersion)
+	code := PullSeed(context.Background(), filepath.Join(t.TempDir(), "db"), ref, io.Discard, &errOut)
+	if code != 2 || !strings.Contains(errOut.String(), "does not exist yet; seeding from") {
+		t.Errorf("exit %d, want 2 after trying the previous schema:\n%s", code, errOut.String())
+	}
+	credtest.NoneLeaked(t, map[string]string{"stderr": errOut.String()})
 }

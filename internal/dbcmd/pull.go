@@ -74,12 +74,12 @@ func PullWith(ctx context.Context, dbPath, ref string, waive PullOptions, stdout
 	fmt.Fprintf(stderr, "fetching %s…\n", target)
 	img, err := remote.Image(target, opts...)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Error("pull", target.String(), err))
+		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Fail(stderr, "pull", target.String(), err))
 		fmt.Fprintln(stderr, "  to build the database yourself instead, run `assay db build`")
 		return 2
 	}
 
-	sayNotes(auth, stderr)
+	auth.Say(stderr)
 
 	// Checked before the layer is touched. remote.Image is lazy, so this
 	// costs a manifest fetch rather than the whole database -- which is the
@@ -318,12 +318,12 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 		}
 	}
 	if fetchErr != nil {
-		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Error("pull", target.String(), fetchErr))
+		fmt.Fprintf(stderr, "error: fetch %s: %v\n", target, auth.Fail(stderr, "pull", target.String(), fetchErr))
 		fmt.Fprintln(stderr, "  to build the database yourself instead, run `assay db build`")
 		return 2
 	}
 
-	sayNotes(auth, stderr)
+	auth.Say(stderr)
 
 	// Checked before the layer is touched, exactly as Pull does it and for
 	// the same reason: a schema mismatch is the ordinary state of an
@@ -414,22 +414,16 @@ func PullSeed(ctx context.Context, dbPath, ref string, stdout, stderr io.Writer)
 	return 0
 }
 
-// RegistryAuth is the credential chain for a request to target (D118). The
-// registry of DefaultRef counts as one nobody named, whether it was the
-// default or spelled out: the two are the same text.
+// RegistryAuth is the credential chain for a request to target (D118).
+// DefaultRef's repository counts as one nobody named, whether it was the
+// default or spelled out: the two are the same text. Another repository of
+// that registry was named by whoever typed it.
 func RegistryAuth(target name.Reference) (*source.RegistryAuth, error) {
 	def, err := name.NewRepository(DefaultRef)
 	if err != nil {
 		return nil, err
 	}
-	return source.NewRegistryAuth(target, target.Context().RegistryStr() != def.RegistryStr())
-}
-
-// sayNotes prints which source answered for the registry, in a scan's words.
-func sayNotes(auth *source.RegistryAuth, stderr io.Writer) {
-	for _, line := range auth.Notes() {
-		fmt.Fprintln(stderr, line)
-	}
+	return source.NewRegistryAuth(target, target.Context().Name() != def.Name())
 }
 
 // isSchemaTag reports whether ref is the tag this binary's schema version
