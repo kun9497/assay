@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -220,11 +221,11 @@ func TestScan_SPDXTwoSourceRPMEdgesContradict(t *testing.T) {
 	if v := qaScan(t, db, doc([]string{bin, nosrc}, edge("SPDXRef-ssl"))); v.exit != 1 || len(v.findings) != 1 || v.evaluated != 1 {
 		t.Errorf("nosrc source: exit %d findings %v evaluated %d; want the openssl advisory and the source package not judged, exit 1", v.exit, v.findings, v.evaluated)
 	}
-	// The purl's own upstream qualifier is the more specific statement and
-	// still wins over contradicting edges (D143).
+	// A purl's own upstream qualifier does not settle it: one of the edges
+	// contradicts the qualifier too (policy A, D143 revised).
 	pinned := pkgEntry("SPDXRef-bin", "qa-bin", "pkg:rpm/rocky/qa-bin@1.1.1k-1.el8?arch=x86_64&distro=rocky-8&upstream=openssl-1.1.1k-1.el8.src.rpm")
-	if v := qaScan(t, db, doc([]string{pinned, ssl, other}, edge("SPDXRef-other"), edge("SPDXRef-ssl"))); v.exit != 1 || len(v.findings) != 1 {
-		t.Errorf("upstream qualifier beside contradicting edges: exit %d findings %v reasons %v; want the qualifier's openssl, exit 1", v.exit, v.findings, v.reasons)
+	if v := qaScan(t, db, doc([]string{pinned, ssl, other}, edge("SPDXRef-other"), edge("SPDXRef-ssl"))); v.exit != 2 || len(v.findings) != 0 || !slices.Equal(v.reasons, reasons[:1]) {
+		t.Errorf("upstream qualifier beside contradicting edges: exit %d findings %v reasons %v; want not evaluated for %q, exit 2", v.exit, v.findings, v.reasons, reasons[0])
 	}
 }
 

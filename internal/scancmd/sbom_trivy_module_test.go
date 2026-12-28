@@ -82,9 +82,7 @@ func TestRun_TrivyModularityLabelIsTheModuleStream(t *testing.T) {
 		{"rpmmod against qualifier, beside syft's property for the qualifier's", "&rpmmod=" + a + "&modularitylabel=" + b, [][2]string{{syftProp, b}}, skipped, "not judged on either", false},
 		{"rpmmod against qualifier, beside syft's property for the rpmmod's", "&rpmmod=" + a + "&modularitylabel=" + b, [][2]string{{syftProp, a}}, skipped, "not judged on either", false},
 		{"rpmmod against qualifier, beside both properties", "&rpmmod=" + a + "&modularitylabel=" + b, [][2]string{{syftProp, b}, {trivyProp, b}}, skipped, "not judged on either", false},
-		// Kept as it was: syft's property stands for the label where the purl
-		// states an rpmmod alone. No producer writes both.
-		{"syft's property beside another rpmmod", "&rpmmod=" + a, [][2]string{{syftProp, b}}, "RHSA-STREAM-B", "", false},
+		{"syft's property against rpmmod", "&rpmmod=" + a, [][2]string{{syftProp, b}}, skipped, "not judged on either", false},
 		// No label, or half of one, is no stream.
 		{"no label", "", nil, skipped, "no module stream could be read", true},
 		{"half a label", "&modularitylabel=gadget:18", nil, skipped, "no module stream could be read", true},
