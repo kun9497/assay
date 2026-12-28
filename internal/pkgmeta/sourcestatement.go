@@ -24,7 +24,7 @@ type SourceStatement struct {
 
 // MergeSources is the one source the statements about a package describe,
 // nil when none names one, with the SRPM file name if any gives it; or, when
-// two of them contradict each other or a version is none, no source and why
+// two of them contradict each other or a name or a version is none, no source and why
 // the package is not judged (policy A, 2026-12-28).
 //
 // Until then the purl's qualifier won and the rest went unread, so a libssl3
@@ -43,6 +43,11 @@ func MergeSources(purlType, pkgName, pkgVersion string, stated []SourceStatement
 	for _, s := range stated {
 		if s.Source.Name == "" {
 			continue
+		}
+		// Here for every field a caller takes a name from without a check of
+		// its own: Trivy's sourceInfo had none where its SrcName had.
+		if !IsSourceName(s.Source.Name) {
+			return nil, "", UnreadableSourceReason(s.Source.Name, s.From, pkgName, pkgVersion)
 		}
 		if name.Source.Name == "" {
 			name = s

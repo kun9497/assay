@@ -1667,12 +1667,7 @@ func sourceOf(c component, p pkgmeta.PURL, res pkgmeta.DistroPURLResult, name, v
 	if conflict != "" {
 		return nil, "", pkgmeta.SourceConflictReason(conflict, name, version)
 	}
-	if trivy.Source.Name != "" {
-		if !pkgmeta.IsSourceName(trivy.Source.Name) {
-			return nil, "", pkgmeta.UnreadableSourceReason(trivy.Source.Name, trivy.From, name, version)
-		}
-		stated = append(stated, trivy)
-	}
+	stated = append(stated, trivy)
 	switch p.Type {
 	case "deb":
 		repeated := len(values(c, "cdx:deb:source")) > 1

@@ -60,7 +60,9 @@ All notable changes to this project are documented here. The format follows
   property over the second, so the order of the document could decide the verdict. Fields that
   agree, or leave something out, are read together. The same holds for an rpm's module label,
   for an epoch in `component.version` against the purl's, and for a dpkg `Source` field that
-  is damaged, in an image too. No document of 87 real ones changed.
+  is damaged, in an image too. A source whose name can be no package's, such as
+  `upstream=%20openssl-1.1.1k-1.el8.src.rpm`, is not evaluated either, where it was counted
+  clean. No document of 87 real ones changed.
 
 - **`--provenance` refuses to replace a file of the scanned project (D120 revised). Exit 2,
   with no record written.** It replaced a lockfile inside a scanned directory, an `oci-dir:`
