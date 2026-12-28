@@ -159,6 +159,44 @@ const depthReason = "past the directory walk's depth limit (6 levels below the s
 // Parse, which is what reaches both the "not read:" disclosure and the exit
 // code.
 func Walk(root string) ([]Manifest, []Unread, error) {
+	manifests, skipped, _, err := walk(root)
+	return manifests, skipped, err
+}
+
+// Inputs names, joined to root, the files a directory scan of root reads or
+// reports on: every recognized manifest, whether the scan reads it or says
+// why not, and every package.json, which decides what a lockfile above it
+// resolves. unlisted are the directories the walk could not list and would
+// have read from: what is in them is not known, where nothing in one it left
+// unvisited for its depth is ever read. An error is Walk's: root itself could
+// not be listed.
+func Inputs(root string) (files, unlisted []string, err error) {
+	manifests, skipped, packageJSONs, err := walk(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	add := func(rel string) { files = append(files, filepath.Join(root, filepath.FromSlash(rel))) }
+	for _, m := range manifests {
+		add(m.Path)
+	}
+	for _, p := range packageJSONs {
+		add(p)
+	}
+	for _, u := range skipped {
+		p := filepath.Join(root, filepath.FromSlash(u.Path))
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			if depth(filepath.FromSlash(u.Path)) < maxDepth {
+				unlisted = append(unlisted, p)
+			}
+			continue
+		}
+		files = append(files, p)
+	}
+	return files, unlisted, nil
+}
+
+// walk is Walk, which also returns every package.json it saw.
+func walk(root string) ([]Manifest, []Unread, []string, error) {
 	var manifests []Manifest
 	var skipped []Unread
 	// package.json files seen, and the directories holding an npm lockfile:
@@ -297,7 +335,7 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	for _, p := range packageJSONs {
@@ -333,7 +371,7 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 
 	sort.Slice(manifests, func(i, j int) bool { return manifests[i].Path < manifests[j].Path })
 	sort.Slice(skipped, func(i, j int) bool { return skipped[i].Path < skipped[j].Path })
-	return manifests, skipped, nil
+	return manifests, skipped, packageJSONs, nil
 }
 
 // relOrRaw is path relative to root, forward-slashed, falling back to path

@@ -737,9 +737,7 @@ func secondOf(format, p, read string, records int, err error) []dbNotRead {
 func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stderr io.Writer) (code int) {
 	// QA 2026-12-02 B4: refused before the deferred finish is armed, so the
 	// refusal itself writes no sidecar over the input it protects.
-	if in := sidecarOverwritesInput(target, opts); in != "" {
-		fmt.Fprintf(stderr, "error: --provenance %s is the same file as the scan input %s: the sidecar would overwrite it\n",
-			opts.ProvenanceFile, in)
+	if refuseSidecar(dbPath, target, opts, stderr) {
 		return 2
 	}
 	r := newRecorder(dbPath, target, opts, stdout, stderr)
