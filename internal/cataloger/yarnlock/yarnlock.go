@@ -144,6 +144,11 @@ func parseV1(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, []Sk
 			stats.SkippedNoVersion++
 			return
 		}
+		if !pkgmeta.ValidNPMName(name) {
+			stats.SkippedNoVersion++
+			skipped = append(skipped, Skipped{Name: name, Reason: npmlock.BadNameReason(name)})
+			return
+		}
 		stats.Cataloged++
 		pkgs = append(pkgs, pkgmeta.Package{
 			Name:    name,
@@ -417,6 +422,12 @@ func parseBerry(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 				stats.Components++
 				stats.SkippedNoVersion++
 				skipped = append(skipped, Skipped{Name: name, Reason: "resolves through npm but has no version: field"})
+				continue
+			}
+			if !pkgmeta.ValidNPMName(name) {
+				stats.Components++
+				stats.SkippedNoPURL++
+				skipped = append(skipped, Skipped{Name: name, Reason: npmlock.BadNameReason(name)})
 				continue
 			}
 			dedupeKey := name + "@" + version

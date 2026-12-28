@@ -347,9 +347,11 @@ var byteParsers = map[Kind]bytesParser{
 		})}, err
 	},
 	KindPipfileLock: func(full, rel string, data []byte) (parsed, error) {
-		pkgs, s, err := pipfilelock.ParseBytes(full, data)
+		pkgs, s, skipped, err := pipfilelock.ParseBytes(full, data)
 		relocate(pkgs, rel)
-		return parsed{pkgs: pkgs, stats: s}, err
+		return parsed{pkgs: pkgs, stats: s, unusable: skippedTo(rel, skipped, func(sk pipfilelock.Skipped) (string, string, string) {
+			return sk.Name, sk.Reason, ""
+		})}, err
 	},
 	KindUVLock: func(full, rel string, data []byte) (parsed, error) {
 		pkgs, s, skipped, err := uvlock.ParseBytes(full, data)

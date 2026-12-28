@@ -79,7 +79,7 @@ func TestParse_RangeIsCountedAndSkipped(t *testing.T) {
   }
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -102,7 +102,7 @@ func TestParse_PresentInBothSectionsIsOneComponent(t *testing.T) {
   "develop": {"shared-fixture": {"version": "==1.0.0"}}
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestParse_SameNameAtTwoVersionsIsTwoComponents(t *testing.T) {
   "develop": {"split-fixture": {"version": "==2.0.0"}}
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestParse_OrderIsDeterministic(t *testing.T) {
 
 	var first []string
 	for run := 0; run < 8; run++ {
-		pkgs, _, err := Parse(path)
+		pkgs, _, _, err := Parse(path)
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
@@ -173,7 +173,7 @@ func TestParse_OrderIsDeterministic(t *testing.T) {
 func TestParse_MalformedJSONNamesTheFile(t *testing.T) {
 	path := write(t, `{"default": `)
 
-	_, _, err := Parse(path)
+	_, _, _, err := Parse(path)
 	if err == nil {
 		t.Fatal("err = nil, want a parse error")
 	}
@@ -186,7 +186,7 @@ func TestParse_MalformedJSONNamesTheFile(t *testing.T) {
 }
 
 func TestParse_MissingFile(t *testing.T) {
-	_, _, err := Parse(filepath.Join(t.TempDir(), "absent.lock"))
+	_, _, _, err := Parse(filepath.Join(t.TempDir(), "absent.lock"))
 	if err == nil {
 		t.Fatal("err = nil, want a read error")
 	}
@@ -195,7 +195,7 @@ func TestParse_MissingFile(t *testing.T) {
 func TestParse_EmptySectionsAreNotAnError(t *testing.T) {
 	path := write(t, `{"_meta": {"hash": {"sha256": "abc"}}, "default": {}, "develop": {}}`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestParse_EveryCategoryIsRead(t *testing.T) {
   "docs": {"docs-fixture": {"version": "==3.0.0"}, "default-fixture": {"version": "==1.0.0"}}
 }`)
 
-	pkgs, stats, err := Parse(path)
+	pkgs, stats, _, err := Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -241,7 +241,7 @@ func TestParse_EveryCategoryIsRead(t *testing.T) {
 // file says so rather than returning a shorter inventory.
 func TestParse_ACategoryThatIsNotAnObjectIsRefused(t *testing.T) {
 	path := write(t, `{"default": {"a": {"version": "==1.0.0"}}, "extras": ["b"]}`)
-	_, _, err := Parse(path)
+	_, _, _, err := Parse(path)
 	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), `category "extras"`) {
 		t.Fatalf("err = %v, want it to name the file and the category", err)
 	}
@@ -259,7 +259,7 @@ func TestParse_EitherCategoryMakesALock(t *testing.T) {
 		`{"default":null,"develop":null}`: false,
 		`{"default":"x","develop":[]}`:    false,
 	} {
-		_, _, err := Parse(write(t, body))
+		_, _, _, err := Parse(write(t, body))
 		if (err == nil) != ok {
 			t.Errorf("%s: err = %v, want readable %v", body, err, ok)
 		}

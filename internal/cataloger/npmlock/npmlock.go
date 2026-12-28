@@ -146,6 +146,12 @@ func SkipReason(c SourceClass) string {
 	return "resolves to a git or non-registry URL; its version is the fork's own, not a registry release"
 }
 
+// BadNameReason is the disclosure for a name npm cannot have (pkgmeta's
+// ValidNPMName).
+func BadNameReason(name string) string {
+	return fmt.Sprintf("the name %q is not a name npm accepts, so the package it is cannot be told", name)
+}
+
 // utf8BOM is the UTF-8 byte order mark, spelled as bytes so no escape
 // sequence has to survive an editor or a tool argument (CLAUDE.md).
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -355,6 +361,15 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			name = e.Name
 			loc.Install = key
 		}
+		if bad, ok := firstBadName(nameFromInstallPath(key), name); ok {
+			// Both the stated name and the path it is installed under: npm
+			// installs neither from a name it refuses, and a stated name
+			// with a stray blank had replaced the path's sound one and been
+			// cataloged to match nothing.
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: bad, Reason: BadNameReason(bad)})
+			continue
+		}
 
 		// Read from resolved, not version: npm 7+ writes the fork's own
 		// package.json version into "version" for a git dependency and
@@ -383,6 +398,11 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			Locations: []pkgmeta.Location{loc},
 		})
 		stats.Cataloged++
+	}
+	for _, dep := range unresolved(entries) {
+		stats.Components++
+		stats.SkippedNoVersion++
+		*skipped = append(*skipped, Skipped{Name: dep, Reason: unresolvedReason})
 	}
 }
 
@@ -569,6 +589,7 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 		if vc == SourceRegistry {
 			vc = ClassifySource(e.Resolved, false)
 		}
+		bad, badName := firstBadName(key, name)
 
 		switch {
 		case strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "":
@@ -578,6 +599,9 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 		case vc != SourceRegistry:
 			stats.SkippedNoVersion++
 			*skipped = append(*skipped, Skipped{Name: name, Reason: SkipReason(vc)})
+		case badName:
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: bad, Reason: BadNameReason(bad)})
 		default:
 			*pkgs = append(*pkgs, pkgmeta.Package{
 				Name:      name,
@@ -594,6 +618,53 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 			catalogDependenciesUnder(install+"/", e.Dependencies, path, pkgs, stats, skipped)
 		}
 	}
+}
+
+// firstBadName returns the first of names npm cannot have, if any is one.
+func firstBadName(names ...string) (string, bool) {
+	for _, n := range names {
+		if !pkgmeta.ValidNPMName(n) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// unresolvedReason is the disclosure for a dependency the project requires
+// and the lockfile does not resolve.
+const unresolvedReason = "the project requires it and it has no entry in this lockfile, so the version installed is not known"
+
+// unresolved returns, in order, the dependencies the project itself requires
+// that no entry resolves. npm writes an entry for every one of them --
+// development ones too, and whatever --omit kept out of node_modules (npm
+// 11.16.0, run 2026-12-28) -- so one that is missing was lost from the file,
+// and the entries that are left had been a complete, clean inventory.
+//
+// The project is the "" root and the directories of this checkout the
+// lockfile keys (workspace members, file: directories). It is asked of
+// nothing else. An installed package's own dependencies are not asked: that
+// is npm's resolution, bundled and overridden copies included, and this
+// reader does not redo it. Nor are those of a directory outside the project
+// ("../shared"), which npm does not resolve. Optional and peer dependencies
+// may be absent from a sound lock.
+func unresolved(entries map[string]packageEntry) []string {
+	missing := map[string]bool{}
+	for from, e := range entries {
+		if isInstallPath(from) || from == ".." || strings.HasPrefix(from, "../") {
+			continue
+		}
+		for _, deps := range []map[string]string{e.Dependencies, e.DevDependencies} {
+			for dep := range deps {
+				if _, optional := e.OptionalDependencies[dep]; optional {
+					continue
+				}
+				if _, ok := resolveFrom(entries, from, dep); !ok {
+					missing[dep] = true
+				}
+			}
+		}
+	}
+	return sortedKeys(missing)
 }
 
 // nameFromInstallPath returns the segment after the LAST "node_modules/" in
