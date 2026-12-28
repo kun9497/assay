@@ -194,6 +194,17 @@ type Meta struct {
 	// Empty for a database that recorded none; nil only on an artifact
 	// published before the annotation existed, which compares nothing.
 	SecDBFixBearing map[string]int
+	// SecDBRowsLost is every provider's Provenance.SecDBRowsLost, merged.
+	// Like RatingWithdrawals it describes the candidate only: derived from
+	// the database and never written as an annotation.
+	SecDBRowsLost map[string]SecDBRowsLost
+}
+
+// SecDBRowsLost is store.SecDBRowsLost, restated because this package does
+// not know the store.
+type SecDBRowsLost struct {
+	Held, Gone, Packages int
+	First                string
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.

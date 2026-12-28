@@ -629,6 +629,20 @@ type Provenance struct {
 	// Meta JSON with no schema bump; nil on a database built before the
 	// field, which the push guard reads as nothing to compare.
 	SecDBFixBearing map[string]int `json:"secdb_fix_bearing,omitempty"`
+	// SecDBRowsLost is, per Alpine key, what became of the rows the seed's
+	// secdb supplement held (D190, revised 2026-12-28): present only where
+	// some are in no record of this build. It describes one build against
+	// its seed, for the `db push` of that build, so like Withdrawn it is
+	// never carried into a later one. Additive Meta JSON with no schema bump.
+	SecDBRowsLost map[string]SecDBRowsLost `json:"secdb_rows_lost,omitempty"`
+}
+
+// SecDBRowsLost counts (package, CVE) rows of one Alpine key.
+type SecDBRowsLost struct {
+	Held     int    `json:"held"`     // rows the seed's supplement held
+	Gone     int    `json:"gone"`     // of those, the ones no record here names
+	Packages int    `json:"packages"` // distinct packages among the gone
+	First    string `json:"first"`    // one of them, for the message
 }
 
 // CountFell reports whether a count that is expected to hold or grow from

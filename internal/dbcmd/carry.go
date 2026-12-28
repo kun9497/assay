@@ -577,7 +577,11 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		}
 	}
 
+	var supplement []advisory.Advisory
 	err = src.EachAdvisory(func(a advisory.Advisory) error {
+		if strings.HasPrefix(a.ID, secdbSupplementPrefix) {
+			supplement = append(supplement, a)
+		}
 		// The record's keys in first-appearance order, so the entries a merge
 		// appends land in the order the seed held them, not map order.
 		var keys []string
@@ -689,6 +693,9 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	})
 	if err == nil {
 		err = flush()
+	}
+	if err == nil {
+		err = recordSecDBRowsLost(w, supplement, owner, running, stderr)
 	}
 	if err != nil {
 		return res, err

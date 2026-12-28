@@ -232,6 +232,12 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		// must see the same coverage `db status` showed against the seed,
 		// not an empty one because no provider ran this time.
 		maps.Copy(meta.Providers, seedMeta.Providers)
+		for name, p := range meta.Providers {
+			// What the seed's own build lost against ITS seed (D190) is not
+			// this build's, as the seed's rating removals are not (D136).
+			p.SecDBRowsLost = nil
+			meta.Providers[name] = p
+		}
 		// And so must their age: BuiltAt is this run's, so a chain of
 		// ratings-only builds kept D139's stale warning quiet over
 		// advisories of any age (QA 2026-11-20).
