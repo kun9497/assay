@@ -849,6 +849,14 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 			secdbRowsLost[key] = dbartifact.SecDBRowsLost(l)
 		}
 	}
+	held := map[string]time.Time{}
+	for _, p := range m.Providers {
+		for key, b := range p.FrozenBasis {
+			if b.Held {
+				held[key] = p.Frozen[key]
+			}
+		}
+	}
 	renamed, err := renamedKeys(m.Providers)
 	if err != nil {
 		return dbartifact.Meta{}, err
@@ -873,6 +881,7 @@ func artifactMetaFromDB(path string) (dbartifact.Meta, error) {
 		SecDBFiles:        secdbFiles,
 		SecDBFixBearing:   secdbFixBearing,
 		SecDBRowsLost:     secdbRowsLost,
+		Held:              held,
 	}, nil
 }
 

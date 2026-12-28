@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
 	"github.com/kun9497/assay/internal/provider"
@@ -121,9 +123,29 @@ func TestHold_FeedNotFoundHoldsTheSeedsKeysAndPublishes(t *testing.T) {
 	if code := Push(context.Background(), seedPath, ref, false, &out, &errOut); code != 0 {
 		t.Fatalf("Push(seed) = %d, want 0:\n%s", code, errOut.String())
 	}
+	if got := publishedMeta(t, ref).Held; got == nil || len(got) != 0 {
+		t.Errorf("an artifact that holds nothing annotates %v, want {} (written, empty)", got)
+	}
 	errOut.Reset()
 	if code := Push(context.Background(), dst, ref, false, &out, &errOut); code != 0 {
 		t.Errorf("Push(held build) = %d, want 0:\n%s", code, errOut.String())
+	}
+	// What the alert that stays open reads, dated by the seed's data.
+	want := map[string]time.Time{"Held-A": seedFreezeTime, "Held-B": seedFreezeTime}
+	if got := publishedMeta(t, ref).Held; !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("published Held = %v, want %v", got, want)
+	}
+	// A second held night, and a ratings-only build of it, still say so.
+	second := mustBuild(t, dst, osvNine(), goneProvider{name: "gone", err: heldErr()})
+	ro, code, logs := buildRatingsOnly(t, second)
+	if code != 0 {
+		t.Fatalf("ratings-only build = %d\n%s", code, logs)
+	}
+	if code, errOut := pushTo(t, ro, ref, false); code != 0 {
+		t.Fatalf("Push(ratings-only) = %d\n%s", code, errOut)
+	}
+	if got := publishedMeta(t, ref).Held; !maps.EqualFunc(got, want, time.Time.Equal) {
+		t.Errorf("after a second night Held = %v, want %v", got, want)
 	}
 }
 
