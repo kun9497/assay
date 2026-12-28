@@ -353,6 +353,8 @@ func TestRun_VEXAPinnedImageIsHeldHoweverItIsSpelled(t *testing.T) {
 		{"a trailing newline", repo + "@" + digestB + `\n`, onB, false},
 		{"a leading space before a URL", " https://" + repo + "@" + digestB, onB, false},
 		{"a leading space before a transport", " docker-image://" + repo + "@" + digestB, onB, false},
+		{"a leading space before a transport and a tag", " docker-image://" + repo + ":b", onB, false},
+		{"a leading space before a purl with a tag", " pkg:oci/pinned?tag=b&repository_url=" + repo, onB, false},
 		{"a leading space before a purl", " pkg:oci/pinned@" + digestB, onB, false},
 
 		{"a URL cut short", "https://" + repo + "@sha256:abc", none, true},
@@ -394,6 +396,15 @@ func TestRun_VEXAPinnedImageIsHeldHoweverItIsSpelled(t *testing.T) {
 					t.Errorf("%s %s on :%s: says it could not be read %v, want %v\nstderr: %s", tc.name, shape, tag, said, tc.unreadable, stderr)
 				}
 			}
+		}
+	}
+	// identifiers.purl is a purl and nothing else, so one with white space
+	// before it cannot be read, and the image it names still scopes the rest.
+	for _, tag := range []string{"a", "b"} {
+		got, stderr, _ := runVEX(t, db, repo+":"+tag, Options{VEXFiles: []string{writeVEX(t, stmt("CVE-2031-9002",
+			`{"@id":"x","identifiers":{"purl":" pkg:oci/pinned@`+digestB+`"}}`, product("pkg:apk/alpine/libssl3")))}})
+		if suppressedPairs(got)[want] || !strings.Contains(stderr, "its statement applies to no target") {
+			t.Errorf("a purl with white space before it, on :%s: waived, or not said why\nstderr: %s", tag, stderr)
 		}
 	}
 	// Alone, a pinned URL is an image product: it scopes the bare one beside
