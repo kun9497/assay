@@ -1,0 +1,64 @@
+{
+  "name": "root",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "name": "root",
+      "version": "1.0.0",
+      "workspaces": [
+        "packages/*"
+      ]
+    },
+    "lib/f1": {
+      "version": "1.0.0",
+      "extraneous": true,
+      "dependencies": {
+        "wrappy": "1.0.2"
+      },
+      "devDependencies": {
+        "once": "1.4.0"
+      }
+    },
+    "node_modules/inherits": {
+      "version": "2.0.4",
+      "resolved": "https://registry.npmjs.org/inherits/-/inherits-2.0.4.tgz",
+      "integrity": "sha512-k/vGaX4/Yla3WzyMCvTQOXYeIHvqOKtnqBduzTHpzpQZzAskKMhZ2K+EnBiSM9zGSoIFeMpXKxa4dYeZIQqewQ=="
+    },
+    "node_modules/isarray": {
+      "version": "2.0.5",
+      "resolved": "https://registry.npmjs.org/isarray/-/isarray-2.0.5.tgz",
+      "integrity": "sha512-xHjhDr3cNBK0BzdUJSPXZntQUx/mwMS5Rw4A7lPJ90XGAO6ISP/ePDNuo0vhqOZU+UD5JoodwCAAoZQd3FeAKw==",
+      "dev": true
+    },
+    "node_modules/lodash": {
+      "version": "4.17.21",
+      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.21.tgz",
+      "integrity": "sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg=="
+    },
+    "node_modules/w1": {
+      "resolved": "packages/w1",
+      "link": true
+    },
+    "node_modules/w2": {
+      "resolved": "packages/w2",
+      "link": true
+    },
+    "packages/w1": {
+      "version": "1.0.0",
+      "dependencies": {
+        "lodash": "4.17.21"
+      },
+      "devDependencies": {
+        "isarray": "2.0.5"
+      }
+    },
+    "packages/w2": {
+      "version": "1.0.0",
+      "dependencies": {
+        "inherits": "2.0.4"
+      }
+    }
+  }
+}

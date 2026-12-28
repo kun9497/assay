@@ -208,10 +208,12 @@ func TestRun_AnNpmNameTheRootContradictsIsNotEvaluated(t *testing.T) {
 	})
 }
 
-// Item 5. npm writes an entry for every dependency of the project and of
-// its workspace members, whatever --omit left out of node_modules (npm
-// 11.16.0). One the project requires and the lockfile does not resolve is a
-// dependency nobody evaluated.
+// Item 5. npm writes an entry for every dependency of the root project,
+// whatever --omit left out of node_modules (npm 7.24.2, 8.19.4, 9.9.3 and
+// 11.16.0). One the root requires and the lockfile does not hold is a
+// dependency nobody evaluated. Nobody else's is asked for: a directory's
+// entry can outlive its dependencies in a lockfile npm wrote (see
+// TestRun_AnNpmLockWithAnExtraneousDirectoryIsComplete).
 func TestRun_ARequiredNpmDependencyWithNoEntryIsNotEvaluated(t *testing.T) {
 	const missing = "has no entry in this lockfile"
 	lock := func(root, rest string) string {
@@ -222,14 +224,9 @@ func TestRun_ARequiredNpmDependencyWithNoEntryIsNotEvaluated(t *testing.T) {
 		{"missing", "package-lock.json", lock(`"dependencies":{"lodash":"1","minimist":"1"}`, ""), 2, "", 1, false, missing},
 		{"dev missing", "package-lock.json", lock(`"devDependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"in both lists, counted once", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"devDependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
-		{"a member's missing", "package-lock.json", lock(`"workspaces":["w"]`, `,"node_modules/w":{"resolved":"w","link":true},"w":{"version":"1.0.0","dependencies":{"lodash":"1"}}`), 2, "", 2, false, missing},
+		{"a member's missing, not reported", "package-lock.json", lock(`"workspaces":["w"]`, `,"w":{"version":"1.0.0","dependencies":{"lodash":"1"}}`), 0, "", 0, false, ""},
+		{"resolved for a member alone", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"workspaces":["w"]`, `,"w":{"version":"1.0.0"},"w/node_modules/lodash":{"version":"2.0.0"}`), 2, "", 1, false, missing},
 		{"a member's nested", "package-lock.json", lock(`"workspaces":["w"]`, `,"w":{"version":"1.0.0","dependencies":{"lodash":"1","minimist":"1"}},"w/node_modules/lodash":{"version":"1.0.0"}`), 1, "lodash@1.0.0", 0, false, ""},
-		// npm 11.16.0 lists what a file: directory bundles on the directory's
-		// entry and gives it none of its own; the root's bundled ones have
-		// theirs (run 2026-12-28).
-		{"a file: directory's bundled", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":["lodash"],"dependencies":{"lodash":"1"},"devDependencies":{"minimist":"1"}}`), 0, "", 0, false, ""},
-		{"a file: directory's, another bundled", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":["minimist"],"dependencies":{"lodash":"1"}}`), 2, "", 1, false, missing},
-		{"a file: directory's, bundling a word", "package-lock.json", lock(``, `,"l":{"version":"1.0.0","bundleDependencies":"lodash","dependencies":{"lodash":"1"}}`), 2, "", 1, false, missing},
 		{"the root's bundled", "package-lock.json", lock(`"bundleDependencies":["lodash"],"dependencies":{"lodash":"1"}`, ""), 2, "", 1, false, missing},
 		{"optional", "package-lock.json", lock(`"optionalDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
 		{"optional, listed in both", "package-lock.json", lock(`"dependencies":{"lodash":"1"},"optionalDependencies":{"lodash":"1"}`, ""), 0, "", 0, false, ""},
@@ -242,6 +239,70 @@ func TestRun_ARequiredNpmDependencyWithNoEntryIsNotEvaluated(t *testing.T) {
 		{"v1", "package-lock.json", `{"lockfileVersion":1,"requires":true,"dependencies":{"minimist":{"version":"1.2.8","requires":{"lodash":"1"}}}}`, 0, "", 0, false, ""},
 		{"v2", "package-lock.json", `{"lockfileVersion":2,"packages":{"":{"dependencies":{"lodash":"1","minimist":"1"}},"node_modules/minimist":{"version":"1.2.8"}},"dependencies":{"minimist":{"version":"1.2.8"}}}`, 2, "", 1, false, missing},
 	})
+}
+
+// The review of item 5's fix. When a workspace member or a file: directory is
+// removed, npm 7, 8 and 9 take its dependencies out of the lockfile and keep
+// its own entry, marked extraneous. Each file here was written by the npm it
+// is named after, and `npm ci` installs from it: nothing is missing.
+func TestRun_AnNpmLockWithAnExtraneousDirectoryIsComplete(t *testing.T) {
+	files, err := filepath.Glob("testdata/npm-extraneous/*.json")
+	if err != nil || len(files) != 3 {
+		t.Fatalf("fixtures = %v, %v; want 3", files, err)
+	}
+	db := lockDB(t)
+	for _, file := range files {
+		t.Run(filepath.Base(file), func(t *testing.T) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var lock struct {
+				Packages map[string]struct{ Extraneous, Link bool }
+			}
+			if err := json.Unmarshal(data, &lock); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			write := func(name string, data []byte) {
+				path := filepath.Join(dir, filepath.FromSlash(name))
+				if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("package-lock.json", data)
+			installed, extraneous := 0, 0
+			for key, e := range lock.Packages {
+				switch {
+				case key == "" || e.Link:
+				case strings.Contains(key, "node_modules/"):
+					installed++
+				case e.Extraneous:
+					extraneous++ // its directory is gone from the checkout
+				default:
+					write(key+"/package.json", []byte("{}"))
+				}
+			}
+			if extraneous == 0 || installed == 0 {
+				t.Fatalf("fixture has %d extraneous directories and %d packages, want both", extraneous, installed)
+			}
+			high := severity.High
+			var out, errOut bytes.Buffer
+			code := Run(context.Background(), db, "dir:"+dir, Options{Output: "json", FailOn: &high, FailOnIncomplete: true}, &out, &errOut)
+			var r struct {
+				Summary struct{ Components, Evaluated, NotEvaluated int }
+			}
+			if err := json.Unmarshal(out.Bytes(), &r); err != nil {
+				t.Fatalf("decode: %v\nstderr: %s", err, errOut.String())
+			}
+			if s := r.Summary; code != 0 || s.NotEvaluated != 0 || s.Evaluated != installed || s.Components != installed {
+				t.Errorf("exit %d, summary %+v; want exit 0 and %d packages, all evaluated\nstderr: %s", code, s, installed, errOut.String())
+			}
+		})
+	}
 }
 
 // Items 9, 10 and 11: a TOML lockfile is judged by what it means, not by how

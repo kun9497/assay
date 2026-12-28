@@ -66,16 +66,6 @@ type packageEntry struct {
 	DevDependencies      map[string]string `json:"devDependencies"`
 	OptionalDependencies map[string]string `json:"optionalDependencies"`
 	PeerDependencies     map[string]string `json:"peerDependencies"`
-	// BundleDependencies names the dependencies the package carries inside
-	// itself. Kept raw: npm writes a list, and a package.json may say true,
-	// which must not make the whole lockfile unreadable.
-	BundleDependencies json.RawMessage `json:"bundleDependencies"`
-}
-
-// bundles reports whether the entry lists dep as bundled.
-func (e packageEntry) bundles(dep string) bool {
-	var names []string
-	return json.Unmarshal(e.BundleDependencies, &names) == nil && slices.Contains(names, dep)
 }
 
 // depEntry is one value in the v1 "dependencies" tree. Dependencies nests
@@ -674,38 +664,28 @@ func firstBadName(names ...string) (string, bool) {
 // and the lockfile does not resolve.
 const unresolvedReason = "the project requires it and it has no entry in this lockfile, so the version installed is not known"
 
-// unresolved returns, in order, the dependencies the project itself requires
-// that no entry resolves. npm writes an entry for every one of them --
-// development ones too, and whatever --omit kept out of node_modules (npm
-// 11.16.0, run 2026-12-28) -- so one that is missing was lost from the file,
-// and the entries that are left had been a complete, clean inventory.
+// unresolved returns, in order, the dependencies the root project itself
+// requires that have no entry. npm writes one for every dependency and
+// development dependency of the root, whatever --omit or prune kept out of
+// node_modules (npm 7.24.2, 8.19.4, 9.9.3 and 11.16.0, some forty shapes run
+// 2026-12-28), so one that is missing was lost from the file, and the entries
+// that are left had been a complete, clean inventory.
 //
-// The one exception is what a directory bundles: npm leaves that to the
-// directory of a file: dependency and names it there only. It does write an
-// entry for what the root or a workspace member bundles, but nothing on a
-// member's own entry says it is one, so only the root's are asked for.
-//
-// The project is the "" root and the directories of this checkout the
-// lockfile keys (workspace members, file: directories). It is asked of
-// nothing else. An installed package's own dependencies are not asked: that
-// is npm's resolution, bundled and overridden copies included, and this
-// reader does not redo it. Nor are those of a directory outside the project
-// ("../shared"), which npm does not resolve. Optional and peer dependencies
-// may be absent from a sound lock.
+// The root alone is asked, and that is the whole of the promise. A workspace
+// member's or a file: directory's dependencies are not: npm 7 to 9 keep the
+// entry of a removed directory, marked extraneous, after taking its
+// dependencies out, and what a directory bundles has no entry either, so an
+// entry missing there may be missing from a sound lockfile. An installed
+// package's own are npm's resolution, which this reader does not redo.
+// Optional and peer dependencies may be absent.
 func unresolved(entries map[string]packageEntry) []string {
+	root := entries[""]
 	missing := map[string]bool{}
-	for from, e := range entries {
-		if isInstallPath(from) || from == ".." || strings.HasPrefix(from, "../") {
-			continue
-		}
-		for _, deps := range []map[string]string{e.Dependencies, e.DevDependencies} {
-			for dep := range deps {
-				if _, optional := e.OptionalDependencies[dep]; optional || from != "" && e.bundles(dep) {
-					continue
-				}
-				if _, ok := resolveFrom(entries, from, dep); !ok {
-					missing[dep] = true
-				}
+	for _, deps := range []map[string]string{root.Dependencies, root.DevDependencies} {
+		for dep := range deps {
+			_, optional := root.OptionalDependencies[dep]
+			if _, ok := entries["node_modules/"+dep]; !ok && !optional {
+				missing[dep] = true
 			}
 		}
 	}
