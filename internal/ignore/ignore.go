@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/kun9497/assay/internal/matcher"
 	"gopkg.in/yaml.v3"
@@ -165,6 +166,9 @@ func Load(path string) (*Config, error) {
 	default:
 		return nil, fmt.Errorf("parse ignore config %s: holds more than one YAML document; the ignore file is a single document", path)
 	}
+	if err := refuseEmptyConditions(body, path); err != nil {
+		return nil, err
+	}
 	for i, r := range c.Ignore {
 		if strings.TrimSpace(r.Reason) == "" {
 			return nil, fmt.Errorf("%s: ignore rule %d has no reason — an unexplained waiver is refused", path, i+1)
@@ -182,6 +186,58 @@ func Load(path string) (*Config, error) {
 	c.SHA256 = hex.EncodeToString(sum[:])
 	return &c, nil
 }
+
+// refuseEmptyConditions refuses a rule in which a condition or the expiry is
+// written with nothing in it: the key alone, null, "", or blanks.
+//
+// Decoded into Rule, every one of those is the empty string, which is also
+// what a key left out is, and a key left out means "no such condition". So
+// `vulnerability:` with its value lost -- a templating variable that
+// expanded to nothing -- left a rule that named a package alone and waived
+// every finding of it (five where one was meant, QA 2026-12-23 item 21), and
+// `expires:` with no date was a waiver with no end. Leaving a key out is how
+// a condition is left out (D102's package-wide rule); writing it is a
+// promise of a value. reason is not asked here: an empty one is refused
+// either way, with its own message.
+//
+// Read from the document's nodes, the one place the two still differ. The
+// document has already decoded into Config, so it is one mapping at most and
+// every rule is a mapping of scalars.
+func refuseEmptyConditions(body, path string) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(body), &doc); err != nil || len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value != "ignore" {
+			continue
+		}
+		for n, rule := range root.Content[i+1].Content {
+			for k := 0; k+1 < len(rule.Content); k += 2 {
+				key, val := rule.Content[k].Value, rule.Content[k+1]
+				switch key {
+				case "vulnerability", "package", "ecosystem", "expires":
+				default:
+					continue
+				}
+				if val.Kind == yaml.AliasNode && val.Alias != nil {
+					val = val.Alias
+				}
+				if val.Tag == "!!null" || strings.TrimFunc(val.Value, yamlSpace) == "" {
+					return fmt.Errorf("%s: ignore rule %d writes %s with no value — a condition left empty is not a condition left out; "+
+						"give it a value, or remove the line if the rule is meant without it", path, n+1, key)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// yamlSpace is what an empty-looking value is made of: the YAML reader's
+// blanks and line ends, and Unicode's other spaces, which no identifier,
+// package name or date holds either.
+func yamlSpace(r rune) bool { return yamlBlank(r) || yamlBreak(r) || unicode.IsSpace(r) }
 
 // Apply partitions findings into those kept and those waived by the config's
 // rules, evaluated against now. A rule that has expired is skipped and

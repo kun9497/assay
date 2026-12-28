@@ -142,3 +142,18 @@ func TestRun_ARecordIdStillNamesAFindingWithNoSiblingRecord(t *testing.T) {
 		})
 	}
 }
+
+type rawRun struct {
+	code           int
+	stdout, stderr string
+}
+
+// runBundledRaw is runBundled without decoding: a refused config prints no
+// report to decode.
+func runBundledRaw(t *testing.T, db string, opts Options) rawRun {
+	t.Helper()
+	opts.Output, opts.FailOnUnknown = "json", true
+	var out, errOut bytes.Buffer
+	code := Run(context.Background(), db, bundledSBOM(t), opts, &out, &errOut)
+	return rawRun{code, out.String(), errOut.String()}
+}
