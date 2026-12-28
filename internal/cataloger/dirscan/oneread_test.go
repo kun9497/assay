@@ -236,7 +236,7 @@ func TestParse_AnArchiveWhoseListIsNotItsCountIsAFailedUnread(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeTree(t, map[string]string{"app/current.jar": string(jarWithUnnamed(t))})
 			prev := readJar
-			readJar = func(jar.File, string) (jar.Archive, error) { return tc.a, nil }
+			readJar = func(*jar.Scan, jar.File, string) (jar.Archive, error) { return tc.a, nil }
 			t.Cleanup(func() { readJar = prev })
 			_, stats, mf, err := Parse(root)
 			if err != nil {

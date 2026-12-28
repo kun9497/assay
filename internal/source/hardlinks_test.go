@@ -9,7 +9,7 @@ import (
 
 // hardlinked runs HardlinkedFiles over img for the given link name ->
 // (target, layer) and returns name -> body, with the declined names.
-func hardlinked(t *testing.T, img *Image, links map[string]Link, decline func(string) bool) (map[string]string, []string) {
+func hardlinked(t *testing.T, img *Image, links map[string]Link, decline func(string, int64) bool) (map[string]string, []string) {
 	t.Helper()
 	files, declined, err := img.HardlinkedFiles(context.Background(), links, decline)
 	if err != nil {
@@ -123,7 +123,7 @@ func TestHardlinkedFiles_Bounds(t *testing.T) {
 	if _, _, err := img().HardlinkedFiles(context.Background(), links, nil); err == nil || !strings.Contains(err.Error(), "store/big exceeds") {
 		t.Errorf("err = %v, want the per-file limit naming store/big", err)
 	}
-	got, declined := hardlinked(t, img(), links, func(string) bool { return true })
+	got, declined := hardlinked(t, img(), links, func(_ string, n int64) bool { return n > MaxFileBytes })
 	if !reflect.DeepEqual(got, map[string]string{"b/METADATA": "ok"}) || !reflect.DeepEqual(declined, []string{"a/METADATA"}) {
 		t.Errorf("files = %v declined = %v, want b alone and a declined", got, declined)
 	}
@@ -133,7 +133,7 @@ func TestHardlinkedFiles_Bounds(t *testing.T) {
 		"a/METADATA":     {Target: "store/big", Hard: true, DiffID: "sha256:l0"},
 		"a/package.json": {Target: "store/big", Hard: true, DiffID: "sha256:l0"},
 	}
-	if _, _, err := img().HardlinkedFiles(context.Background(), shared, func(n string) bool { return n == "a/METADATA" }); err == nil {
+	if _, _, err := img().HardlinkedFiles(context.Background(), shared, func(n string, _ int64) bool { return n == "a/METADATA" }); err == nil {
 		t.Error("an over-limit target one of its links does not decline was not an error")
 	}
 

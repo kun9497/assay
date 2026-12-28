@@ -115,7 +115,8 @@ const (
 	// ReasonNoPomProperties: the archive has no META-INF/maven/**/pom.properties.
 	ReasonNoPomProperties = "no-pom-properties"
 	// ReasonPomUnreadable: a pom.properties entry could not be read (its
-	// size or checksum is not what the archive states, or it is over a limit).
+	// size or checksum is not what the archive states), or was not, because it
+	// is over the limit on one or the scan's on all of them (MaxPomBytes).
 	ReasonPomUnreadable = "pom-properties-unreadable"
 	// ReasonPomInvalid: a pom.properties the JVM itself refuses to load.
 	ReasonPomInvalid = "pom-properties-invalid"
@@ -187,7 +188,8 @@ func (e *ChangedError) Error() string {
 	return fmt.Sprintf("%s changed while it was being read", e.Path)
 }
 
-// ReadArchive opens path and reads it once with ReadOpen.
+// ReadArchive opens path and reads it once with ReadOpen, as a scan of its
+// own.
 func ReadArchive(path string) (Archive, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -197,6 +199,9 @@ func ReadArchive(path string) (Archive, error) {
 	return ReadOpen(f, path)
 }
 
+// ReadOpen reads the archive f holds as a scan of its own (Scan.ReadOpen).
+func ReadOpen(f File, path string) (Archive, error) { return NewScan().ReadOpen(f, path) }
+
 // ReadOpen reads the archive f holds; path is what it is called in every
 // location and error. The parse reads the central directory and the entries
 // at their offsets, so it does not pass over every byte, and the hash is a
@@ -205,7 +210,7 @@ func ReadArchive(path string) (Archive, error) {
 // before the first and after the second, and a change between them is a
 // ChangedError -- the one change this cannot see is a rewrite that keeps both,
 // which no filesystem write does short of resetting the time on purpose.
-func ReadOpen(f File, path string) (Archive, error) {
+func (s *Scan) ReadOpen(f File, path string) (Archive, error) {
 	before, err := f.Stat()
 	if err != nil {
 		return Archive{}, fmt.Errorf("open %s: %w", path, err)
@@ -223,7 +228,7 @@ func ReadOpen(f File, path string) (Archive, error) {
 		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
 
-	p := newParser(path)
+	p := s.newParser(path)
 	if err := p.parseArchive(zr, path, nil, 0); err != nil {
 		// The budget ran out. Nothing of what was read is returned: a
 		// partial inventory of an archive is the silent-partial shape every
@@ -312,10 +317,15 @@ type parser struct {
 	// a skip: the entries after it were not looked at, so the inventory is
 	// not the archive's.
 	budget int64
+	// scan holds the budget of pom.properties, which is the scan's and not
+	// this archive's.
+	scan *Scan
 }
 
-func newParser(path string) *parser {
-	return &parser{path: path, budget: source.MaxScanBytes}
+func newParser(path string) *parser { return NewScan().newParser(path) }
+
+func (s *Scan) newParser(path string) *parser {
+	return &parser{path: path, budget: source.MaxScanBytes, scan: s}
 }
 
 // budgetError marks the one readEntry failure that ends the parse rather than
@@ -531,6 +541,9 @@ func noIdentity(value string) bool {
 // small compressed entry can claim, or actually inflate to, an enormous
 // decompressed size (a "zip bomb").
 //
+// A pom.properties is held to PomLimit instead, on both checks below, and is
+// charged to the scan's budget for them as well as to the parse's.
+//
 // The cap is the same variable the archive is checked against in Parse, not
 // a constant of equal value (D112's revision): it was 512 MiB here since D61
 // and D112 adopted that number for every file a scan reads, so two spellings
@@ -551,7 +564,8 @@ func noIdentity(value string) bool {
 // learn it is over. location is only for the error, which names the entry
 // relative to the archive so the path is said once.
 func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
-	limit := source.MaxFileBytes
+	pom := isPomProperties(f.Name)
+	limit := p.limit(pom)
 	if f.UncompressedSize64 > uint64(limit) {
 		return nil, fmt.Errorf("%s: declared decompressed size %d exceeds the %d byte cap",
 			f.Name, f.UncompressedSize64, limit)
@@ -577,7 +591,7 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 	// mid-stream (a header that lies about its size) inflated everything up
 	// to the failure, and an entry refused on its declared size above
 	// inflated nothing, which is why that check costs nothing here.
-	p.budget -= int64(len(data))
+	p.charge(pom, int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", f.Name, err)
 	}
@@ -589,6 +603,23 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", f.Name, limit)
 	}
 	return data, nil
+}
+
+// limit is the most one entry may inflate to, and charge takes what was read
+// of one from the budgets it counts against: every entry from the archive's,
+// and a pom.properties from the scan's too.
+func (p *parser) limit(pom bool) int64 {
+	if pom {
+		return p.scan.PomLimit()
+	}
+	return source.MaxFileBytes
+}
+
+func (p *parser) charge(pom bool, n int64) {
+	p.budget -= n
+	if pom {
+		p.scan.charge(n)
+	}
 }
 
 // isPomProperties reports whether name is a Maven identity file: exactly the

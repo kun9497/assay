@@ -39,9 +39,9 @@ func IsUnpackedPom(name string) bool {
 // the file, a skip names the file with no entry, and no hash is given: a hash
 // of these few lines is not one of the application a VEX statement could be
 // scoped to.
-func ReadUnpacked(r io.Reader, path string) StreamResult {
-	p := newParser(path)
-	data, _, err := p.readBounded(r, path, path)
+func (s *Scan) ReadUnpacked(r io.Reader, path string) StreamResult {
+	p := s.newParser(path)
+	data, _, err := p.readBounded(r, path, path, true)
 	if err != nil {
 		return UnreadUnpacked(path)
 	}
@@ -52,8 +52,8 @@ func ReadUnpacked(r io.Reader, path string) StreamResult {
 
 // UnreadUnpacked is what ReadUnpacked gives for a file it cannot read, for a
 // caller that knows so without reading it: an image's layer states a file's
-// size in front of it, and reading one up to the per-file limit to learn
-// that it is over the limit cost a gigabyte for a layer of a few kilobytes.
+// size in front of it, and one past PomLimit need not be read to learn that
+// it is.
 func UnreadUnpacked(path string) StreamResult {
 	p := newParser(path)
 	p.stats.Components++

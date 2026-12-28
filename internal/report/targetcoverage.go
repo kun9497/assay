@@ -399,7 +399,7 @@ func unidentifiedReasonText(reason string) string {
 	case "no-pom-properties":
 		return "no pom.properties, so the archive does not say which Maven package it is"
 	case "pom-properties-unreadable":
-		return "its pom.properties could not be read"
+		return "its pom.properties could not be read: it is damaged, or over the limit on how much of one, or of all of them together, a scan reads"
 	case "pom-properties-invalid":
 		return "its pom.properties is not a properties file a JVM loads"
 	case "pom-properties-incomplete":

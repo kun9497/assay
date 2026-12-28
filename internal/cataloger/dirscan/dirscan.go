@@ -220,8 +220,11 @@ func Parse(root string) (pkgmeta.Target, cyclonedx.Stats, Manifests, error) {
 	// two deterministic lists keeps the output deterministic.
 	found.Unread = append(found.Unread, skipped...)
 
+	// One for the directory: its archives share the limit on what is read of
+	// their pom.properties.
+	jars := jar.NewScan()
 	for _, m := range manifests {
-		r, u := parseManifest(root, m)
+		r, u := parseManifest(jars, root, m)
 		if u != nil {
 			found.Unread = append(found.Unread, *u)
 			continue
@@ -276,7 +279,7 @@ var (
 		}
 		return f, nil
 	}
-	readJar = jar.ReadOpen
+	readJar = (*jar.Scan).ReadOpen
 )
 
 // bytesParser parses one manifest kind from the bytes parseManifest read and
@@ -429,7 +432,7 @@ func openError(k Kind, full string, err error) error {
 // silently - no packages, no Unread, no error - which is exactly the class of
 // silent false negative this whole slice exists to remove, reproduced inside
 // the slice's own dispatch code.
-func parseManifest(root string, m Manifest) (parsed, *Unread) {
+func parseManifest(jars *jar.Scan, root string, m Manifest) (parsed, *Unread) {
 	full := filepath.Join(root, filepath.FromSlash(m.Path))
 	fail := func(err error) (parsed, *Unread) {
 		return parsed{}, &Unread{Path: m.Path, Reason: err.Error(), Failed: true}
@@ -456,7 +459,7 @@ func parseManifest(root string, m Manifest) (parsed, *Unread) {
 	defer f.Close()
 
 	if m.Kind == KindJarArchive {
-		a, err := readJar(f, full)
+		a, err := readJar(jars, f, full)
 		if err != nil {
 			// jar's own errors name the path; a ChangedError among them is an
 			// archive replaced while it was read, unread like any other.
