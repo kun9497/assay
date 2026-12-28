@@ -290,7 +290,8 @@ func TestRun_OBOMRPMIsJudgedThroughItsSourceProperty(t *testing.T) {
 		{"source below the fix", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm"), 1, 1, 1},
 		{"source at the fix", obomPkg(libs("2.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-2.el9.src.rpm"), 0, 1, 0},
 		{"no source stated: its own name", obomPkg(libs("1.el9")), 0, 1, 0},
-		{"a value that is no source rpm", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl"), 2, 0, 0},
+		{"a bare name leaves the version out", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl"), 1, 1, 1},
+		{"a value that is no source rpm", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9"), 2, 0, 0},
 		{"the purl's upstream differs", obomPkg(libs("1.el9")+"&upstream=zlib-1.2.11-40.el9.src.rpm", "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm"), 2, 0, 0},
 		{"two different sources", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm", "cdx:rpm:sourceRpm", "zlib-1.2.11-40.el9.src.rpm"), 2, 0, 0},
 	} {

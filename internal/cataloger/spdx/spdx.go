@@ -299,7 +299,8 @@ func describedPackageIDs(doc document) map[string]bool {
 // guard is what keeps its epoch qualifier from becoming a bare "1:"
 // (TestParse_ASourceWithNoVersionGivesNoEVR).
 func sourceRPMOf(doc document) map[string]relSource {
-	type rpmID struct{ name, evr, release string }
+	// evr has the epoch where the purl states one, 0 included.
+	type rpmID struct{ name, evr, release, conflict string }
 	srcs := make(map[string]rpmID)
 	bins := make(map[string]string) // SPDXID -> release of its first binary rpm purl
 	for _, p := range doc.Packages {
@@ -312,7 +313,8 @@ func sourceRPMOf(doc document) map[string]relSource {
 				continue
 			}
 			if pkgmeta.IsSourceRPMArch(parsed.Qualifiers["arch"]) {
-				srcs[p.SPDXID] = rpmID{parsed.Name, pkgmeta.EVROf(parsed), rpmRelease(parsed.Version)}
+				evr, conflict := pkgmeta.SourceRPMEVR(parsed)
+				srcs[p.SPDXID] = rpmID{parsed.Name, evr, rpmRelease(parsed.Version), conflict}
 				break
 			}
 			if _, ok := bins[p.SPDXID]; !ok {
@@ -352,12 +354,23 @@ func sourceRPMOf(doc document) map[string]relSource {
 		// round, none the other, both counted evaluated. Edges that agree
 		// are one statement; edges that name two sources contradict each
 		// other, and the binary is judged on neither.
+		// An epoch one of them leaves out, or writes as 01, is no difference
+		// (policy A).
 		got := pkgmeta.SourcePackage{Name: s.name, Version: s.evr}
 		prev, seen := out[bin]
+		if s.conflict != "" {
+			out[bin] = relSource{conflict: "the source package the SBOM's relationships name for this package contradicts itself: " + s.conflict}
+			continue
+		}
+		agreed, same := got.Version, !seen
+		if seen && prev.source.Name == got.Name {
+			agreed, same = pkgmeta.AgreeEVR(prev.source.Version, got.Version)
+		}
 		switch {
-		case !seen:
+		case prev.conflict != "":
+		case same:
+			got.Version = agreed
 			out[bin] = relSource{source: got}
-		case prev.conflict != "" || prev.source == got:
 		default:
 			a, b := describeSource(prev.source), describeSource(got)
 			if b < a {
@@ -365,6 +378,14 @@ func sourceRPMOf(doc document) map[string]relSource {
 			}
 			prev.conflict = fmt.Sprintf("the SBOM's relationships name two source rpms, %s and %s, for this package; it is not judged on either", a, b)
 			out[bin] = prev
+		}
+	}
+	for bin, r := range out {
+		// Compared, an epoch of 0 is written as the matcher's other versions
+		// are, without it.
+		if e, vr, ok := strings.Cut(r.source.Version, ":"); ok && strings.Trim(e, "0") == "" {
+			r.source.Version = vr
+			out[bin] = r
 		}
 	}
 	return out
@@ -532,10 +553,7 @@ func stateSource(c *pkgmeta.Package, rel relSource, sourceInfo string) {
 		stated = append(stated, pkgmeta.SourceStatement{From: "the SBOM's relationships", Source: rel.source})
 	}
 	stated = append(stated, trivySourceInfo(sourceInfo, c.Type))
-	var conflict string
-	if c.Source, c.Upstream, conflict = pkgmeta.MergeSources(c.Type, stated); conflict != "" {
-		c.Unevaluable = pkgmeta.SourceConflictReason(conflict, c.Name, c.Version)
-	}
+	c.Source, c.Upstream, c.Unevaluable = pkgmeta.MergeSources(c.Type, c.Name, c.Version, stated)
 }
 
 // purlQualifier names the field in a reason.
@@ -652,6 +670,7 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 	if kept.Unevaluable == "" {
 		kept.Unevaluable = other.Unevaluable
 	}
+	kept.OtherEpochs = pkgmeta.UnionOf(kept.OtherEpochs, other.OtherEpochs)
 }
 
 // markContradiction records, once, that two purls of one package state two
@@ -726,8 +745,9 @@ func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, pur
 			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), unreadable, res.EpochConflict, res.ModuleConflict),
 			// D198: a distro qualifier or repository_id naming a release
 			// its package format is not judged under.
-			OSConflict: res.FormatConflict,
-			Locations:  loc,
+			OSConflict:  res.FormatConflict,
+			OtherEpochs: res.OtherEpochs,
+			Locations:   loc,
 		}, statusOK
 	default:
 		eco, ok := pkgmeta.EcosystemForPURLType(p.Type)

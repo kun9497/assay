@@ -23,8 +23,13 @@ func TestResolveDistroPURL_SourceVersionFromUpstream(t *testing.T) {
 			"httpd", "2.4.62-1.fc40", "httpd-2.4.62-1.fc40.src.rpm"},
 		{"pkg:rpm/rhel/python3-perf@5.14.0-1.el9?arch=x86_64&distro=rhel-9.4&upstream=kernel-5.14.0-1.el9.src.rpm",
 			"kernel", "5.14.0-1.el9", "kernel-5.14.0-1.el9.src.rpm"},
-		{"pkg:rpm/rhel/odd@1.0-1.el9?arch=x86_64&distro=rhel-9.4&upstream=not-a-source-rpm",
+		{"pkg:rpm/rhel/odd@1.0-1.el9?arch=x86_64&distro=rhel-9.4&upstream=odd-1.0-1.el9",
 			"", "", ""},
+		// A bare name leaves the version out, however it ends.
+		{"pkg:rpm/rhel/libstdc%2B%2B-33@3.2.3-1.el9?arch=x86_64&distro=rhel-9.4&upstream=compat-libstdc%2B%2B-33",
+			"compat-libstdc++-33", "", ""},
+		{"pkg:rpm/rhel/java-1.8.0-openjdk-headless@1.8.0-1.el9?arch=x86_64&distro=rhel-9.4&upstream=java-1.8.0-openjdk",
+			"java-1.8.0-openjdk", "", ""},
 	}
 	for _, tt := range tests {
 		p, err := ParsePURL(tt.purl)

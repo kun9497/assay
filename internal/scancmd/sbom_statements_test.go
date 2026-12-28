@@ -64,8 +64,8 @@ func TestRun_ANotEvaluatedRPMLendsNoEpoch(t *testing.T) {
 		{"epoch 1 then 2", main + "&epoch=1&epoch=2"},
 		{"epoch 2 then 1", main + "&epoch=2&epoch=1"},
 		{"version against qualifier", "pkg:rpm/rocky/openssl@2:1.1.1k-1.el8" + q + "&epoch=1"},
-		{"contradictory about something else", main + "&epoch=2&arch=aarch64"},
-		{"a version no comparer reads", main + "&epoch=two"},
+		{"contradictory about something else", main + "&epoch=1&arch=aarch64"},
+		{"an epoch spelled another way", main + "&epoch=01&arch=aarch64"},
 	} {
 		for _, format := range []string{"cyclonedx", "spdx"} {
 			for order, purls := range [][]string{{libs, tc.main}, {tc.main, libs}} {
@@ -132,6 +132,8 @@ func TestRun_DebianSourceFieldIsReadAlikeInImageAndSBOM(t *testing.T) {
 		{"two versions", "openssl (3.0.11-1) (3.0.12-1)", nil, true},
 		{"no name", "(3.0.11-1)", nil, true},
 		{"another space", "openssl\u00a0(3.0.11-1)", nil, true},
+		{"a version that is none", "openssl (abc)", nil, true},
+		{"a character no version has", "openssl (3.0.11_1)", nil, true},
 	} {
 		field, _ := json.Marshal(tc.field)
 		targets := map[string]string{
@@ -186,6 +188,7 @@ func TestRun_RepeatedPropertiesAreNotChosenByOrder(t *testing.T) {
 		{"syft source version", deb + "&upstream=openssl", "syft:metadata:sourceVersion", "1:3.0.9-1", "01:3.0.9-1", "1:3.0.13-1", "DEBIAN-X", true},
 		{"syft source", deb + "&x=y", "syft:metadata:source", "openssl-old", "openssl-old", "openssl", "", false},
 		{"cdxgen deb source", deb, "cdx:deb:source", "openssl (1:3.0.9-1)", "openssl\t(01:3.0.9-1)", "openssl (1:3.0.13-1)", "DEBIAN-X", true},
+		{"cdxgen deb source, bare", deb, "cdx:deb:source", "openssl (1:3.0.9-1)", "openssl (1:3.0.9-1) ", "openssl", "DEBIAN-X", true},
 		{"cdxgen source rpm", rpm, "cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm", "openssl-1.1.1k-1.el8.nosrc.rpm", "openssl-libs-1.1.1k-1.el8.src.rpm", "ROCKY-X", true},
 		{"syft source rpm", rpm, "syft:metadata:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm", "openssl-1.1.1k-1.el8.src.rpm ", "openssl-libs-1.1.1k-1.el8.src.rpm", "ROCKY-X", true},
 	} {
@@ -288,12 +291,17 @@ func TestRun_TwoFieldsNamingTwoSourcesAreNotJudged(t *testing.T) {
 		{"deb: syft's version differs from the purl's", deb + "openssl%403.0.9-1", []string{syV, "300.0.1"}, false},
 		{"deb: Trivy names another", deb + "openssl", []string{tvN, "wrong"}, false},
 		{"deb: Trivy against cdxgen", "pkg:deb/debian/libssl3@3.0.9-1?distro=debian-12&arch=amd64", []string{tvN, "wrong", "cdx:deb:source", "openssl"}, false},
+		{"deb: a purl version that is none", deb + "openssl%40abc", nil, false},
+		{"deb: syft's version is none", deb + "openssl", []string{syV, "not a version"}, false},
+		{"deb: Trivy's version is none", "pkg:deb/debian/libssl3@3.0.9-1?distro=debian-12&arch=amd64", []string{tvN, "openssl", tvV, "abc"}, false},
 		{"deb: a damaged second statement", deb + "openssl", []string{"cdx:deb:source", "openssl ("}, false},
 		{"deb: a qualifier that is no name", deb + "openssl%20(3.0.9-1)", nil, false},
 		{"apk: the origin differs", apk + "wrong", []string{"syft:metadata:originPackage", "openssl"}, false},
 		{"rpm: another source rpm", rpm + "wrong-1.1.1k-1.el8.src.rpm", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm"}, false},
 		{"rpm: another build", rpm + "openssl-1.1.1k-1.el8.src.rpm", []string{"syft:metadata:sourceRpm", "openssl-1.1.1k-2.el8.src.rpm"}, false},
-		{"rpm: a qualifier that is no source rpm", rpm + "openssl", nil, false},
+		{"rpm: a qualifier that is another rpm's file name", rpm + "openssl-1.1.1k-1.el8.x86_64.rpm", nil, false},
+		{"rpm: a file name less its suffix", rpm + "openssl-1.1.1k-1.el8", nil, false},
+		{"rpm: a bare name against a source rpm", rpm + "wrong", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm"}, false},
 
 		{"deb: the purl alone", deb + "openssl", nil, true},
 		{"deb: the property alone", "pkg:deb/debian/libssl3@3.0.9-1?distro=debian-12&arch=amd64", []string{"cdx:deb:source", "openssl (3.0.9-1)"}, true},
@@ -303,6 +311,8 @@ func TestRun_TwoFieldsNamingTwoSourcesAreNotJudged(t *testing.T) {
 		{"deb: every producer agreeing", deb + "openssl%403.0.9-1", []string{"syft:metadata:source", "openssl", syV, "3.0.9-1", tvN, "openssl", tvV, "3.0.9", tvR, "1", tvE, "00", "cdx:deb:source", "openssl"}, true},
 		{"apk: the origin agrees", apk + "openssl", []string{"syft:metadata:originPackage", "openssl"}, true},
 		{"rpm: the same source, sources not shipped", rpm + "openssl-1.1.1k-1.el8.src.rpm", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.nosrc.rpm"}, true},
+		{"rpm: a bare name", rpm + "openssl", nil, true},
+		{"rpm: a bare name beside the source rpm", rpm + "openssl", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm"}, true},
 		{"rpm: Trivy's agrees", rpm + "openssl-1.1.1k-1.el8.src.rpm", []string{tvN, "openssl", tvV, "1.1.1k", tvR, "1.el8", tvE, "7"}, true},
 		{"rpm: no source rpm recorded", rpm + "openssl-1.1.1k-1.el8.src.rpm", []string{"cdx:rpm:sourceRpm", "(none)"}, true},
 	} {
@@ -329,6 +339,12 @@ func TestRun_SPDXTwoFieldsNamingTwoSourcesAreNotJudged(t *testing.T) {
 			spdxOS("bin", bin, ""), spdxOS("src", src, ""))
 	}
 	const src = "pkg:rpm/rocky/openssl@1.1.1k-1.el8?arch=src&epoch=1"
+	// Two source packages, each with an edge to the binary.
+	edges := func(a, b, bin string) string {
+		return spdxDoc(`{"spdxElementId":"SPDXRef-a","relationshipType":"GENERATES","relatedSpdxElement":"SPDXRef-bin"},{"spdxElementId":"SPDXRef-b","relationshipType":"GENERATES","relatedSpdxElement":"SPDXRef-bin"}`,
+			spdxOS("bin", bin, ""), spdxOS("a", a, ""), spdxOS("b", b, ""))
+	}
+	const bare, upstream = "pkg:rpm/rocky/openssl@1.1.1k-1.el8?arch=src", "&upstream=openssl-1.1.1k-1.el8.src.rpm"
 	for _, tc := range []struct {
 		name, doc string
 		judged    bool
@@ -336,6 +352,17 @@ func TestRun_SPDXTwoFieldsNamingTwoSourcesAreNotJudged(t *testing.T) {
 		{"edge against upstream", generated(src, rpm+"&upstream=wrong-1.1.1k-1.el8.src.rpm"), false},
 		{"edge agrees with upstream", generated(src, rpm+"&upstream=openssl-1.1.1k-1.el8.src.rpm"), true},
 		{"edge alone", generated(src, rpm), true},
+		{"edges, one with no epoch", edges(src, bare, rpm+upstream), true},
+		{"edges, the first with no epoch", edges(bare, src, rpm+upstream), true},
+		{"edges, one with no epoch, no upstream", edges(bare, src, rpm), true},
+		{"edges at 1 and 01", edges(src, bare+"&epoch=01", rpm+upstream), true},
+		{"edges at 1 and 2", edges(src, bare+"&epoch=2", rpm+upstream), false},
+		{"edges at 1 and an explicit 0", edges(src, bare+"&epoch=0", rpm), false},
+		{"edges at two versions", edges(src, "pkg:rpm/rocky/openssl@1.1.1k-2.el8?arch=src&epoch=1", rpm), false},
+		{"a source that states its epoch twice", generated(src+"&epoch=2", rpm), false},
+		{"a source that states its epoch in two places", generated("pkg:rpm/rocky/openssl@2:1.1.1k-1.el8?arch=src&epoch=1", rpm), false},
+		{"two purls, one naming the source bare", spdxDoc("", `{"SPDXID":"SPDXRef-bin","name":"openssl-libs","externalRefs":[`+spdxRef(rpm+upstream)+`,`+spdxRef(rpm+"&upstream=openssl")+`]}`), true},
+		{"sourceInfo's version is none", spdxDoc("", spdxOS("bin", deb, "built package from: openssl 3.0.9_1")), false},
 		{"sourceInfo against upstream", spdxDoc("", spdxOS("bin", deb+"&upstream=wrong", "built package from: openssl 3.0.9-1")), false},
 		{"sourceInfo gives another version", spdxDoc("", spdxOS("bin", deb+"&upstream=openssl%40300.0.1", "built package from: openssl 3.0.9-1")), false},
 		{"sourceInfo agrees", spdxDoc("", spdxOS("bin", deb+"&upstream=openssl%403.0.9-1", "built package from: openssl 0:3.0.9-1")), true},
@@ -388,23 +415,103 @@ func TestRun_ComponentEpochAgainstThePURLs(t *testing.T) {
 	}
 }
 
-// A version whose epoch part is no number is no evidence of an epoch either:
-// rpm reads "two:1.1.1k" as a version, and lent as an epoch it stood in
-// front of the subpackage's source version.
-func TestRun_AnEpochThatIsNoNumberIsNotLent(t *testing.T) {
-	db := qaDB(t, qaRec{"RLSA-2031:0101", "Rocky Linux:8", "openssl", "1:1.1.1k-9.el8"})
-	const q = "?distro=rocky-8&arch=x86_64&upstream=openssl-1.1.1k-1.el8.src.rpm"
-	libs, main := "pkg:rpm/rocky/openssl-libs@1.1.1k-1.el8"+q+"&epoch=1", "pkg:rpm/rocky/openssl@two:1.1.1k-1.el8"+q
-	for _, purls := range [][]string{{libs, main}, {main, libs}} {
-		_, doc := highScan(t, db, rpmDoc(t, "cyclonedx", purls...))
-		var got string
-		for _, f := range doc.Findings {
-			if f.Package.Name == "openssl-libs" {
-				got = f.Package.Source.Version
+// The same on Arch, whose versions carry an epoch in the version alone.
+func TestRun_ComponentEpochAgainstAnArchPURLs(t *testing.T) {
+	db := qaDB(t, qaRec{"ARCH-X", "Arch:rolling", "openssl", "9:1-1"})
+	for _, tc := range []struct {
+		component, purl string
+		judged          bool
+	}{
+		{"1:3.0.0-1", "2:3.0.0-1", false}, {"2:3.0.0-1", "1:3.0.0-1", false}, {"0:3.0.0-1", "1:3.0.0-1", false},
+		{"1:3.0.0-1", "1:3.0.0-1", true}, {"01:3.0.0-1", "1:3.0.0-1", true}, {"3.0.0-1", "1:3.0.0-1", true}, {"1:3.0.0-1", "3.0.0-1", true}, {"1:3.0.0-1", "", true},
+	} {
+		purl := "pkg:alpm/arch/openssl?arch=x86_64&distro=arch-rolling"
+		if tc.purl != "" {
+			purl = "pkg:alpm/arch/openssl@" + tc.purl + "?arch=x86_64&distro=arch-rolling"
+		}
+		v := qaScan(t, db, writeSBOM(t, "cyclonedx", obom(fmt.Sprintf(`{"type":"library","name":"openssl","version":%q,"purl":%q}`, tc.component, purl))))
+		if tc.judged && (v.exit != 1 || len(v.findings) != 1) {
+			t.Errorf("%s against %q: exit %d findings %v reasons %q, want the finding, exit 1", tc.component, tc.purl, v.exit, v.findings, v.reasons)
+		}
+		if !tc.judged && (v.exit != 2 || len(v.findings) != 0 || len(v.reasons) != 1 || !strings.Contains(v.reasons[0], "epoch")) {
+			t.Errorf("%s against %q: exit %d findings %v reasons %q, want not evaluated naming the epochs", tc.component, tc.purl, v.exit, v.findings, v.reasons)
+		}
+	}
+}
+
+// Item 1, the other half. A main package that is not judged still states an
+// epoch, and a subpackage with an Epoch of its own may not be read past it:
+// mod_ssl, epoch 1, beside an httpd at epoch 0 whose purl repeated arch had
+// its source placed at epoch 1, above every httpd fix, 13 findings gone and
+// nothing said. It is judged only where the epoch the rest of the document
+// gives is one the unjudged listing states, and it states none lower.
+func TestRun_AnEpochAnUnjudgedMainPackageDisputesIsNotUsed(t *testing.T) {
+	db := qaDB(t, qaRec{"ROCKY-X", "Rocky Linux:9", "httpd", "2.4.57-5.el9"})
+	const (
+		q     = "distro=rocky-9&arch=x86_64&upstream=httpd-2.4.53-7.el9.src.rpm"
+		httpd = "pkg:rpm/rocky/httpd@2.4.53-7.el9?" + q
+		tools = "pkg:rpm/rocky/httpd-tools@2.4.53-7.el9?" + q
+	)
+	// Trailing siblings outvote mod_ssl's own epoch.
+	for _, tc := range []struct {
+		name, main string
+		siblings   int
+		judged     bool
+	}{
+		{"arch twice", obomPkg(httpd + "&arch=aarch64"), 0, false},
+		{"epoch 0 then 1", obomPkg(httpd + "&epoch=0&epoch=1"), 0, false},
+		{"epoch 1 then 0", obomPkg(httpd + "&epoch=1&epoch=0"), 0, false},
+		{"another source rpm", obomPkg(httpd, "cdx:rpm:sourceRpm", "other-1-1.src.rpm"), 0, false},
+		{"component epoch 1 against 0", `{"type":"library","name":"httpd","version":"1:2.4.53-7.el9","purl":"` + httpd + `&epoch=0"}`, 0, false},
+		{"an epoch that is no number", obomPkg(httpd + "&epoch=two"), 0, false},
+		{"an epoch in the version that is no number", obomPkg("pkg:rpm/rocky/httpd@two:2.4.53-7.el9?" + q), 0, false},
+		{"another build", obomPkg("pkg:rpm/rocky/httpd@2.4.51-1.el9?distro=rocky-9&arch=x86_64&arch=aarch64&upstream=httpd-2.4.51-1.el9.src.rpm"), 2, true},
+		{"siblings that agree with it", obomPkg(httpd + "&arch=aarch64"), 2, true},
+		{"epoch 1 against a sibling majority of 0", obomPkg(httpd + "&epoch=1&arch=aarch64"), 2, false},
+		{"sound", obomPkg(httpd), 0, true},
+	} {
+		// mod_ssl's own epoch, and mod_lua the same at a version of its own,
+		// so that no sibling step places its source.
+		for _, sub := range []string{"pkg:rpm/rocky/mod_ssl@2.4.53-7.el9?" + q + "&epoch=1", "pkg:rpm/rocky/mod_lua@7.0-1.el9?" + q + "&epoch=1"} {
+			comps := []string{obomPkg(sub), tc.main}
+			for i := range tc.siblings {
+				comps = append(comps, obomPkg(strings.Replace(tools, "httpd-tools@", fmt.Sprintf("httpd-tools%d@", i), 1)))
+			}
+			for order := range 2 {
+				v := qaScan(t, db, writeSBOM(t, "cyclonedx", obom(comps...)))
+				name, _, _ := strings.Cut(strings.TrimPrefix(sub, "pkg:rpm/rocky/"), "@")
+				found := slices.ContainsFunc(v.findings, func(f string) bool { return strings.HasPrefix(f, name+"@") })
+				disputed := slices.ContainsFunc(v.reasons, func(r string) bool { return strings.Contains(r, "the source of "+name) })
+				if found != tc.judged || disputed == tc.judged {
+					t.Errorf("%s, %s, order %d: exit %d findings %v reasons %q; want judged %v", tc.name, name, order, v.exit, v.findings, v.reasons, tc.judged)
+				}
+				slices.Reverse(comps)
 			}
 		}
-		if got != "1:1.1.1k-1.el8" {
-			t.Errorf("openssl-libs source version %q, want its own epoch, 1:1.1.1k-1.el8", got)
+	}
+}
+
+// A sound main package of the build settles the epoch, whatever a second,
+// unjudged listing of it says.
+func TestRun_ASoundMainPackageOutranksAnUnjudgedOne(t *testing.T) {
+	db := qaDB(t, qaRec{"RLSA-2031:0101", "Rocky Linux:8", "openssl", "1:1.1.1k-9.el8"})
+	const q = "@1.1.1k-1.el8?distro=rocky-8&upstream=openssl-1.1.1k-1.el8.src.rpm&arch="
+	v := qaScan(t, db, rpmDoc(t, "cyclonedx",
+		"pkg:rpm/rocky/openssl"+q+"i686&epoch=2&epoch=0", "pkg:rpm/rocky/openssl-libs"+q+"x86_64&epoch=1", "pkg:rpm/rocky/openssl"+q+"x86_64&epoch=1"))
+	if len(v.findings) != 2 || v.evaluated != 2 || v.targetIncomplete != 1 {
+		t.Errorf("findings %v evaluated %d reasons %q; want both sound packages found", v.findings, v.evaluated, v.reasons)
+	}
+}
+
+// An epoch qualifier repeated as 1 and 01 states one epoch.
+func TestRun_ARepeatedEpochSpelledTwoWaysIsOne(t *testing.T) {
+	db := qaDB(t, qaRec{"ROCKY-X", "Rocky Linux:8", "dbus", "1:1.12.8-99.el8"})
+	const purl = "pkg:rpm/rocky/dbus@1.12.8-1.el8?distro=rocky-8&arch=x86_64"
+	for _, q := range []string{"&epoch=1&epoch=01", "&epoch=01&epoch=1"} {
+		for _, format := range []string{"cyclonedx", "spdx"} {
+			if v := qaScan(t, db, rpmDoc(t, format, purl+q)); v.exit != 1 || len(v.findings) != 1 {
+				t.Errorf("%s, %s: exit %d findings %v reasons %q, want the finding, exit 1", q, format, v.exit, v.findings, v.reasons)
+			}
 		}
 	}
 }

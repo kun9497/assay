@@ -23,7 +23,12 @@ type PURL struct {
 	// naming arch=aarch64&arch=x86_64 was judged clean in one order and
 	// vulnerable in the other, both counted as evaluated. The same value
 	// repeated states one thing and is not listed.
+	//
+	// Two spellings of one epoch, 1 and 01, are the same value (policy B).
 	Conflicting []string
+	// epochs is every value an epoch qualifier after the first states
+	// (DistroPURLResult.OtherEpochs).
+	epochs []string
 }
 
 // ConflictReason is why a package whose purl p repeats a qualifier with
@@ -127,7 +132,13 @@ func parsePURL(s string, strict bool) (PURL, error) {
 				// First value wins, matching url.Values' v[0] semantics — the
 				// behavior this replaces. A different value is recorded, so
 				// no caller judges on the order (Conflicting).
-				if val, err := url.PathUnescape(rawVal); err != nil || val != p.Qualifiers[key] {
+				val, err := url.PathUnescape(rawVal)
+				if key == "epoch" && !slices.Contains(p.epochs, val) {
+					p.epochs = append(p.epochs, val)
+				}
+				first := p.Qualifiers[key]
+				sameEpoch := key == "epoch" && allDigits(val) && allDigits(first) && SameEpoch(val, first)
+				if err != nil || (val != first && !sameEpoch) {
 					if !slices.Contains(p.Conflicting, key) {
 						p.Conflicting = append(p.Conflicting, key)
 						sort.Strings(p.Conflicting)

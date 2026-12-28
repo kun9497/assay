@@ -1090,6 +1090,7 @@ func keepEvidence(kept *pkgmeta.Package, dropped pkgmeta.Package) {
 	if kept.Unevaluable == "" {
 		kept.Unevaluable = dropped.Unevaluable
 	}
+	kept.OtherEpochs = pkgmeta.UnionOf(kept.OtherEpochs, dropped.OtherEpochs)
 	kept.AmbiguousOS = kept.AmbiguousOS || dropped.AmbiguousOS
 	// Listed under two systems, it is on neither for certain (D195).
 	if kept.System != dropped.System {
@@ -1557,9 +1558,10 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		pkg.Source, pkg.Upstream, pkg.Unevaluable = sourceOf(c, p, res, name, version)
 	}
 	if pkg.Unevaluable == "" {
-		// rpm and deb only: "" for every other purl.
+		// rpm, deb and alpm only: "" for every other purl.
 		pkg.Unevaluable = res.EpochConflict
 	}
+	pkg.OtherEpochs = res.OtherEpochs
 	// A qualifier repeated with different values (arch=aarch64&arch=x86_64)
 	// leaves only the order to choose between them; judged on neither.
 	if r := p.ConflictReason(name, version); r != "" && pkg.Unevaluable == "" {
@@ -1644,11 +1646,8 @@ func sourceOf(c component, p pkgmeta.PURL, res pkgmeta.DistroPURLResult, name, v
 		return pkgmeta.SourceStatement{Source: pkgmeta.SourcePackage{Name: v}}, pkgmeta.IsSourceName(v)
 	}
 	sourceRPM := func(v string) (pkgmeta.SourceStatement, bool) {
-		if pkgmeta.NoSourceRPM(v) {
-			return pkgmeta.SourceStatement{}, true
-		}
-		n := pkgmeta.SourceRPMName(v)
-		return pkgmeta.SourceStatement{Source: pkgmeta.SourcePackage{Name: n, Version: pkgmeta.SourceRPMVersion(v)}, SRPM: v}, n != ""
+		s, srpm, ok := pkgmeta.ParseRPMSource(v)
+		return pkgmeta.SourceStatement{Source: s, SRPM: srpm}, ok
 	}
 	switch p.Type {
 	case "apk":
@@ -1676,8 +1675,16 @@ func sourceOf(c component, p pkgmeta.PURL, res pkgmeta.DistroPURLResult, name, v
 	}
 	switch p.Type {
 	case "deb":
+		repeated := len(values(c, "cdx:deb:source")) > 1
 		read("cdx:deb:source", func(v string) (pkgmeta.SourceStatement, bool) {
 			s, ok := pkgmeta.ParseDebSource(v)
+			if ok && repeated && s.Version == "" {
+				// dpkg's bare form says the source has the binary's own
+				// version. Beside a second value of the same field that is
+				// a statement, not an omission: merged with "openssl
+				// (300.0.1)", "openssl" lost 52 of its 59 findings.
+				s.Version = version
+			}
 			return pkgmeta.SourceStatement{Source: s}, ok
 		})
 	case "rpm":
@@ -1686,11 +1693,7 @@ func sourceOf(c component, p pkgmeta.PURL, res pkgmeta.DistroPURLResult, name, v
 	if why != "" {
 		return nil, "", why
 	}
-	src, srpm, conflict = pkgmeta.MergeSources(p.Type, stated)
-	if conflict != "" {
-		return nil, "", pkgmeta.SourceConflictReason(conflict, name, version)
-	}
-	return src, srpm, ""
+	return pkgmeta.MergeSources(p.Type, name, version, stated)
 }
 
 // trivySource is the source package a Trivy document states for an OS

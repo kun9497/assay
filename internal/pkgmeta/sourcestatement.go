@@ -23,9 +23,10 @@ type SourceStatement struct {
 	SRPM string
 }
 
-// MergeSources is the one source a package's statements describe, nil when
-// none names one, with the SRPM file name if any gives it; or, when two of
-// them contradict each other, no source and why (policy A, 2026-12-28).
+// MergeSources is the one source the statements about a package describe,
+// nil when none names one, with the SRPM file name if any gives it; or, when
+// two of them contradict each other or a version is none, no source and why
+// the package is not judged (policy A, 2026-12-28).
 //
 // Until then the purl's qualifier won and the rest went unread, so a libssl3
 // whose purl said upstream=wrong beside a cdx:deb:source of openssl was
@@ -35,7 +36,10 @@ type SourceStatement struct {
 // Versions are compared as the package format orders them, so 0:3.0.9-1 is
 // 3.0.9-1. The answer turns on the statements' order only in which of two
 // equal spellings is kept; a caller gives them in a fixed order of fields.
-func MergeSources(purlType string, stated []SourceStatement) (src *SourcePackage, srpm, conflict string) {
+//
+// A version its format's comparer cannot read is refused here: handed on, the
+// package counted as evaluated with every one of its checks failing.
+func MergeSources(purlType, pkgName, pkgVersion string, stated []SourceStatement) (src *SourcePackage, srpm, why string) {
 	var name, ver SourceStatement
 	for _, s := range stated {
 		if s.Source.Name == "" {
@@ -44,7 +48,7 @@ func MergeSources(purlType string, stated []SourceStatement) (src *SourcePackage
 		if name.Source.Name == "" {
 			name = s
 		} else if s.Source.Name != name.Source.Name {
-			return nil, "", twoStatements("sources", name.Source.Name, name.From, s.Source.Name, s.From)
+			return nil, "", SourceConflictReason(twoStatements("sources", name.Source.Name, name.From, s.Source.Name, s.From), pkgName, pkgVersion)
 		}
 		if srpm == "" {
 			srpm = s.SRPM
@@ -54,27 +58,50 @@ func MergeSources(purlType string, stated []SourceStatement) (src *SourcePackage
 		// A version of nothing named says nothing.
 		return nil, "", ""
 	}
-	same := func(a, b string) bool {
-		if purlType == "rpm" && hasEpoch(a) != hasEpoch(b) {
-			// A source rpm's file name carries no epoch: that is the epoch
-			// left out, not an epoch of 0, and D153's pass places it.
-			a, b = withoutEpoch(a), withoutEpoch(b)
-		}
-		return SameVersion(purlType, a, b)
-	}
 	src = &SourcePackage{Name: name.Source.Name}
 	for _, s := range stated {
 		v := s.Source.Version
 		if v == "" {
 			continue
 		}
+		if !ReadableVersion(purlType, v) {
+			return nil, "", UnreadableSourceReason(src.Name+" "+v, s.From, pkgName, pkgVersion)
+		}
 		if src.Version == "" {
 			src.Version, ver = v, s
-		} else if !same(src.Version, v) {
-			return nil, "", twoStatements("versions of its source "+src.Name, src.Version, ver.From, v, s.From)
+			continue
+		}
+		agreed, ok := v, false
+		if purlType == "rpm" {
+			agreed, ok = AgreeEVR(src.Version, v)
+		} else if SameVersion(purlType, src.Version, v) {
+			agreed, ok = src.Version, true
+		}
+		if !ok {
+			return nil, "", SourceConflictReason(twoStatements("versions of its source "+src.Name, src.Version, ver.From, v, s.From), pkgName, pkgVersion)
+		}
+		if agreed != src.Version {
+			src.Version, ver = agreed, s
 		}
 	}
 	return src, srpm, ""
+}
+
+// AgreeEVR is the one version two statements of a source rpm's give, the one
+// that states an epoch, or a version at all, where the other leaves it out: a source rpm's file
+// name carries none, which is not an epoch of 0. The fuller of the two is
+// kept, so that a third statement is held against the epoch.
+func AgreeEVR(a, b string) (evr string, ok bool) {
+	if a == "" || b == "" {
+		return a + b, true
+	}
+	if hasEpoch(a) != hasEpoch(b) {
+		if hasEpoch(b) {
+			a, b = b, a
+		}
+		return a, SameVersion("rpm", withoutEpoch(a), withoutEpoch(b))
+	}
+	return a, SameVersion("rpm", a, b)
 }
 
 // twoStatements spells a contradiction the same way whichever value came
@@ -96,21 +123,36 @@ func SameVersion(purlType, a, b string) bool {
 	if a == b {
 		return true
 	}
-	var c version.Comparer
-	switch purlType {
-	case "deb":
-		c = version.Deb{}
-	case "rpm":
-		c = version.RPM{}
-	case "apk":
-		c = version.APK{}
-	case "alpm":
-		c = version.Pacman{}
-	default:
+	c := comparerOf(purlType)
+	if c == nil {
 		return false
 	}
 	r, err := c.Compare(a, b)
 	return err == nil && r == 0
+}
+
+// ReadableVersion reports whether a purl type's own ordering can place v.
+func ReadableVersion(purlType, v string) bool {
+	c := comparerOf(purlType)
+	if c == nil {
+		return false
+	}
+	_, err := c.Compare(v, v)
+	return err == nil
+}
+
+func comparerOf(purlType string) version.Comparer {
+	switch purlType {
+	case "deb":
+		return version.Deb{}
+	case "rpm":
+		return version.RPM{}
+	case "apk":
+		return version.APK{}
+	case "alpm":
+		return version.Pacman{}
+	}
+	return nil
 }
 
 // ParseDebSource reads dpkg's Source field, "openssl" or "util-linux
@@ -141,9 +183,9 @@ func ParseDebSource(raw string) (src SourcePackage, ok bool) {
 	v, opened := strings.CutPrefix(rest, "(")
 	v, closed := strings.CutSuffix(v, ")")
 	v = strings.Trim(v, separators)
-	// IsSourceName's test is the one a version needs here too: one word with
-	// no parenthesis in it. Whether it is a version is the comparer's to say.
-	if !opened || !closed || !IsSourceName(v) {
+	// "openssl (abc)" is as damaged as "openssl (": its package counted as
+	// evaluated, with every check of it failing on the version.
+	if !opened || !closed || !ReadableVersion("deb", v) {
 		return SourcePackage{}, false
 	}
 	return SourcePackage{Name: name, Version: v}, true

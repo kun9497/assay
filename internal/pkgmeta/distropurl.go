@@ -3,6 +3,7 @@ package pkgmeta
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/kun9497/assay/internal/version"
@@ -58,17 +59,20 @@ type DistroPURLResult struct {
 	// qualifier is the only statement and keys the package (D83/D84).
 	VendorConflict string
 	// UnreadableSource is the purl's upstream qualifier where it states a
-	// source this build cannot read: an rpm's that is no source rpm's file
-	// name, a deb's or an apk's whose name part can be no package's
-	// (IsSourceName). Source is then nil and the caller reports the package
+	// source this build cannot read: an rpm's that ParseRPMSource refuses, a
+	// deb's or an apk's whose name part can be no package's (IsSourceName). Source is then nil and the caller reports the package
 	// not evaluated (UnreadableSourceReason).
 	UnreadableSource string
-	// EpochConflict is set when two of the places an rpm's or deb's epoch is
-	// written state two: inside the purl's version ("1:3.5.10-1.el9"), in
+	// EpochConflict is set when two of the places an rpm's, deb's or alpm
+	// package's epoch is written state two: inside the purl's version ("1:3.5.10-1.el9"), in
 	// its epoch qualifier, and inside componentVersion. Also when the
 	// qualifier is no number. The caller reports the package not evaluated;
 	// neither is picked.
 	EpochConflict string
+	// OtherEpochs is every epoch the purl's qualifier, its version and
+	// componentVersion state besides Version's own, for Package.OtherEpochs
+	// (rpm only).
+	OtherEpochs []string
 	// Skip is true for a purl that must never become a package at all:
 	// gpg-pubkey, a keyring entry rather than an installed package (mirrors
 	// rpmdb's isPubkey, header.go), or an arch=src SRPM riding alongside its
@@ -125,11 +129,10 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		// a Source with no version would be stating D8's "the same as the
 		// binary's", which for an rpm subpackage is false.
 		if upstream := p.Qualifiers["upstream"]; upstream != "" {
-			if src := SourceRPMName(upstream); src != "" {
-				res.Source = &SourcePackage{Name: src, Version: SourceRPMVersion(upstream)}
-				res.Upstream = upstream
-			} else if !NoSourceRPM(upstream) {
+			if src, srpm, ok := ParseRPMSource(upstream); !ok {
 				res.UnreadableSource = upstream
+			} else if src.Name != "" {
+				res.Source, res.Upstream = &src, srpm
 			}
 		}
 		// D84. Red Hat's own SPDX SBOMs write the module label directly as a
@@ -239,8 +242,16 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 	} else if p.Type == "rpm" || p.Type == "deb" {
 		version = EVROf(p)
 	}
-	if p.Type == "rpm" || p.Type == "deb" {
+	switch p.Type {
+	case "rpm":
 		res.EpochConflict = epochConflict(p, componentVersion)
+		res.OtherEpochs = otherEpochs(p, componentVersion, version)
+	case "deb":
+		res.EpochConflict = epochConflict(p, componentVersion)
+	case "alpm":
+		// Arch writes the epoch in the version alone. A purl's epoch
+		// qualifier is not read for one, so it contradicts nothing either.
+		res.EpochConflict = epochConflict(PURL{Name: p.Name, Version: p.Version}, componentVersion)
 	}
 	res.Version = version
 	return res
@@ -278,6 +289,41 @@ func epochConflict(p PURL, componentVersion string) string {
 			p.Name, epochOf(componentVersion), componentVersion, stated)
 	}
 	return ""
+}
+
+// otherEpochs is every epoch p and componentVersion state besides that of
+// version, the one the package is given.
+func otherEpochs(p PURL, componentVersion, version string) []string {
+	stated := append([]string{epochQualifier(p)}, p.epochs...)
+	for _, v := range []string{p.Version, componentVersion} {
+		if hasEpoch(v) {
+			stated = append(stated, epochOf(v))
+		}
+	}
+	var out []string
+	for _, e := range stated {
+		if e = strings.TrimSpace(e); e != "" && !strings.HasPrefix(version, e+":") && !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// SourceRPMEVR is the version of the source rpm p, an arch=src package,
+// names, with the epoch where p states one, a 0 included: beside a second
+// statement of the same source an epoch left out and an epoch of 0 differ
+// (AgreeEVR). conflict is why p states no one version.
+func SourceRPMEVR(p PURL) (evr, conflict string) {
+	if slices.Contains(p.Conflicting, "epoch") {
+		return "", p.ConflictReason(p.Name, p.Version)
+	}
+	if conflict := epochConflict(p, ""); conflict != "" {
+		return "", conflict
+	}
+	if e := epochQualifier(p); e != "" && p.Version != "" && !hasEpoch(p.Version) {
+		return e + ":" + p.Version, ""
+	}
+	return p.Version, ""
 }
 
 // epochQualifier is the purl's epoch qualifier, "" when it has none or a
