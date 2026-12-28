@@ -47,9 +47,10 @@ All notable changes to this project are documented here. The format follows
   - Not read: a file that is not valid TOML, a key written twice included, and one whose lock
     version is not a version, even when it also lists packages.
   - Not evaluated: a package whose source is stated in a form the reader does not know; a name
-    its ecosystem cannot hold, such as one with a space around it; a dependency the project's
-    `package.json` data in `package-lock.json` requires and no entry resolves; and an npm
-    entry that is another package than the one the project asks for there.
+    its ecosystem cannot hold, such as one with a space around it; a dependency of the
+    root project in `package-lock.json` that has no entry there (a workspace member's is not
+    looked for); and an npm entry that is another package than the one the project asks for
+    there.
   - Findings also move the other way: an escaped name (`dj\u0061ngo`) is matched as the
     package it is, and a git source or a uv virtual project in an unusual spelling is no
     longer taken for a PyPI release.

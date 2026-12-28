@@ -3865,10 +3865,13 @@ in one of these shapes.
 2026-12-28).** npm's stated name is held to the root project's own requirements and not to
 those of any other package, because an `overrides` may change them and the lockfile does not
 record it; one contradicted only by a transitive requester, or by its resolved URL, is judged
-under the stated name. A workspace member's bundled dependency that was lost from the file is
-not reported. And a version 1 `uv.lock` whose package array has a name uv does not read counts
-as an empty lock. npm was run at 11.16.0 alone. **Revisit when** npm records overrides in the
-lockfile, or such a file turns up.
+under the stated name. Only the root project's own dependencies are looked for: one that a
+workspace member or a `file:` directory requires and the file has lost is not reported,
+because npm 7 to 9 write such a file themselves after a directory is removed, and the
+`extraneous` mark they leave on it was not taken as the only sound reason for one. And a
+version 1 `uv.lock` whose package array has a name uv does not read counts as an empty lock.
+npm was run at 7.24.2, 8.19.4, 9.9.3 and 11.16.0, and not at 10. **Revisit when** npm records
+overrides in the lockfile, or such a file turns up.
 
 **Two build-time sources can be down, and only the log says so.** `db build` holds Fedora's
 and Arch's epochs against Koji and the Arch Linux Archive (D75 and D97, revised 2026-12-28). A
