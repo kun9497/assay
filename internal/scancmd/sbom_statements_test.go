@@ -301,6 +301,7 @@ func TestRun_TwoFieldsNamingTwoSourcesAreNotJudged(t *testing.T) {
 		{"rpm: another source rpm", rpm + "wrong-1.1.1k-1.el8.src.rpm", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm"}, false},
 		{"rpm: another build", rpm + "openssl-1.1.1k-1.el8.src.rpm", []string{"syft:metadata:sourceRpm", "openssl-1.1.1k-2.el8.src.rpm"}, false},
 		{"rpm: a qualifier that is another rpm's file name", rpm + "openssl-1.1.1k-1.el8.x86_64.rpm", nil, false},
+		{"rpm: a file name with no version", rpm + "openssl.src.rpm", nil, false},
 		{"rpm: a file name less its suffix", rpm + "openssl-1.1.1k-1.el8", nil, false},
 		{"rpm: a bare name against a source rpm", rpm + "wrong", []string{"cdx:rpm:sourceRpm", "openssl-1.1.1k-1.el8.src.rpm"}, false},
 
@@ -464,6 +465,7 @@ func TestRun_AnEpochAnUnjudgedMainPackageDisputesIsNotUsed(t *testing.T) {
 		{"epoch 1 then 0", obomPkg(httpd + "&epoch=1&epoch=0"), 0, false},
 		{"another source rpm", obomPkg(httpd, "cdx:rpm:sourceRpm", "other-1-1.src.rpm"), 0, false},
 		{"component epoch 1 against 0", `{"type":"library","name":"httpd","version":"1:2.4.53-7.el9","purl":"` + httpd + `&epoch=0"}`, 0, false},
+		{"component epoch 0 against 1", `{"type":"library","name":"httpd","version":"0:2.4.53-7.el9","purl":"` + httpd + `&epoch=1"}`, 0, false},
 		{"an epoch that is no number", obomPkg(httpd + "&epoch=two"), 0, false},
 		{"an epoch in the version that is no number", obomPkg("pkg:rpm/rocky/httpd@two:2.4.53-7.el9?" + q), 0, false},
 		{"another build", obomPkg("pkg:rpm/rocky/httpd@2.4.51-1.el9?distro=rocky-9&arch=x86_64&arch=aarch64&epoch=1&upstream=httpd-2.4.51-1.el9.src.rpm"), 2, true},
