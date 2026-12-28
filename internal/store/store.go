@@ -615,7 +615,8 @@ type Provenance struct {
 	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
 	// SecDBFixBearing is, per secdb file recorded in SecDBFiles, how many of
 	// the packages it named hold at least one CVE fix: a CVE identifier
-	// under a version other than "0" (D190, revised 2026-12-16). The
+	// under a version other than "0" that the apk comparer reads (D190,
+	// revised 2026-12-16 and 2026-12-28). The
 	// package count does not move when a file keeps its packages and loses
 	// their fixes -- CVE rows rewritten into other identifiers, versions
 	// turned into "0" -- and this does; a trimmed history that leaves each
