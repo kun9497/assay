@@ -23,12 +23,13 @@ type Skipped struct {
 	Reason string
 }
 
-// newestVersion is the highest lockfile version uv has written.
+// newestVersion is the highest lockfile version uv reads: 0.9.26 refuses
+// version 2 by name (run 2026-12-28).
 const newestVersion = 1
 
-// sourceKinds are the keys uv writes a source under, each block's source
-// table holding exactly one (crates/uv-resolver/src/lock, SourceWire). A url
-// source may carry a subdirectory beside it.
+// sourceKinds are the keys uv writes a source under, one to a block. Another
+// key may stand beside it (a url source's subdirectory). uv 0.9.26 refuses a
+// lock whose source has none of them (run 2026-12-28).
 var sourceKinds = []string{"registry", "git", "url", "path", "directory", "editable", "virtual"}
 
 // unknownSource is a source that is there and does not say which kind it is.

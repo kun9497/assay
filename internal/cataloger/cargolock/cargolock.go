@@ -21,8 +21,9 @@ type Skipped struct {
 	Reason string
 }
 
-// newestVersion is the highest lockfile version Cargo writes: 4 is the
-// stable one and 5 is behind an unstable flag (cargo, resolver/encode.rs).
+// newestVersion is the highest lockfile version taken as one of Cargo's. 4 is
+// the newest seen in a real lock (2026-12-28); 5 leaves room for one more,
+// because a refusal here stops a scan of an empty lock and nothing else.
 const newestVersion = 5
 
 // Parse reads the Cargo.lock at path and returns the packages it resolves,
