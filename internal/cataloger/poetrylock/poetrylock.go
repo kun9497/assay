@@ -38,6 +38,12 @@ const newestMajor = 2
 // it is a package index's release, and reason why not. Poetry writes no
 // source for a PyPI release, and a type for every other: legacy, or an older
 // or newer word for a named package index, or where the tree was taken from.
+//
+// Poetry 1.0.0 to 1.0.5 wrote a named index with no type, as its url and
+// reference alone, while it typed every other source; later ones read the
+// missing type as an empty one (poetry/packages/locker.py and
+// legacy_repository.py of 1.0.0, 1.0.5 and 1.0.10, read 2026-12-28).
+//
 // A source that is there and says none of these is not taken for a release.
 func sourceKind(source any) (registry bool, reason string) {
 	if source == nil {
@@ -45,6 +51,9 @@ func sourceKind(source any) (registry bool, reason string) {
 	}
 	if t, ok := source.(*tomlblock.Table); ok {
 		if t.Len() == 0 {
+			return true, ""
+		}
+		if untypedIndex(t) {
 			return true, ""
 		}
 		switch typ := t.Str("type"); typ {
@@ -56,6 +65,21 @@ func sourceKind(source any) (registry bool, reason string) {
 		}
 	}
 	return false, "states a source this reader does not recognize; whether it is a PyPI release is not known"
+}
+
+// untypedIndex reports a source of a url and a reference and nothing else,
+// its type missing or empty.
+func untypedIndex(t *tomlblock.Table) bool {
+	keys := 2
+	if typ, has := t.Get("type"); has {
+		if typ != "" {
+			return false
+		}
+		keys++
+	}
+	ref, _ := t.Get("reference")
+	_, isString := ref.(string)
+	return isString && t.Str("url") != "" && t.Len() == keys
 }
 
 // Parse reads the poetry.lock at path and returns the packages it locks.
