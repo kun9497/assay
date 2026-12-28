@@ -93,6 +93,12 @@ func TestRun_ProvenanceKeepsTheFilesOfADirectory(t *testing.T) {
 		p := put(t, filepath.Join(dir, "report.json"), out)
 		keepsItsBytes(t, db, "dir:"+dir, p, p, Options{})
 	})
+	t.Run("not read: another tool's record", func(t *testing.T) {
+		dir := tree(t)
+		p := put(t, filepath.Join(dir, "build.json"),
+			`{"schemaVersion":1,"provenance":{"tool":{"name":"make"}},"run":{"startedAt":"a","finishedAt":"b"}}`)
+		keepsItsBytes(t, db, "dir:"+dir, p, p, Options{})
+	})
 	t.Run("not read: a link to a file elsewhere", func(t *testing.T) {
 		dir := tree(t)
 		real, link := put(t, filepath.Join(t.TempDir(), "shared.yaml"), "ignore: []\n"), filepath.Join(dir, ".assay.yaml")

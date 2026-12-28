@@ -151,6 +151,9 @@ func TestRun_APomPropertiesPastItsLimitIsNotEvaluated(t *testing.T) {
 			}
 			pkgs, unnamed := want("app.jar")
 			check(t, "dir:"+dir, 3, pkgs, unnamed)
+			alone := filepath.Join(dir, "app.jar")
+			pkgs, unnamed = want(alone)
+			check(t, "jar:"+alone, 3, pkgs, unnamed)
 		})
 	}
 	t.Run("an archive in an archive", func(t *testing.T) {
