@@ -403,24 +403,58 @@ func TestRegistryCommands_ABrokenVariableIsSaidWhenThePullFails(t *testing.T) {
 	}
 }
 
+// The same of a push whose reads work, or whose writes would: each half warns
+// for itself.
+func TestPush_ABrokenVariableIsSaidWhicheverRequestFails(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		reads bool
+	}{{"the comparison's read", true}, {"the write", false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			credtest.Isolate(t)
+			reg, ref := signedRegistry(t)
+			reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
+				if read := r.Method == http.MethodGet; r.URL.Path == "/v2/" || read != tt.reads {
+					return false
+				}
+				w.WriteHeader(http.StatusBadRequest)
+				return true
+			})
+			t.Setenv("DOCKER_AUTH_CONFIG", "{"+credtest.Pass)
+			got, code := registryCommands()[2].run(t, ref)
+			if n := strings.Count(got["stderr"], "warning: the DOCKER_AUTH_CONFIG variable was passed over"); code != 2 || n != 1 {
+				t.Errorf("exit %d with %d warnings of the variable, want 2 with 1:\n%s", code, n, got["stderr"])
+			}
+			credtest.NoneLeaked(t, got)
+		})
+	}
+}
+
 // An upload is sent to an address the registry gave in a Location, signed as
 // a redirect's is, and a refusal there can repeat it.
 func TestPush_AnUploadAddressIsNotPrinted(t *testing.T) {
-	for _, refuse := range []string{http.MethodPatch, http.MethodPut} {
-		t.Run(refuse, func(t *testing.T) {
+	for _, tt := range []struct {
+		refuse  string
+		patched int // what a PATCH is answered with, and a new address
+	}{{http.MethodPatch, 0}, {http.MethodPut, http.StatusAccepted}, {http.MethodPut, http.StatusCreated}, {http.MethodPut, http.StatusNoContent}} {
+		t.Run(tt.refuse+" "+itoa(tt.patched), func(t *testing.T) {
 			credtest.Isolate(t)
 			reg := credtest.New(t)
 			reg.Lock(func(w http.ResponseWriter, r *http.Request) bool {
 				if !strings.Contains(r.URL.Path, "/blobs/uploads/") {
 					return false
 				}
-				if r.Method == refuse {
+				if r.Method == tt.refuse {
 					w.WriteHeader(http.StatusForbidden)
 					_, _ = io.WriteString(w, credtest.QuotesTheAddress(r))
 					return true
 				}
-				w.Header().Set("Location", "/v2/team/assay-db/blobs/uploads/1?_state="+credtest.Signature)
-				w.WriteHeader(http.StatusAccepted)
+				status := http.StatusAccepted
+				if r.Method == http.MethodPatch {
+					status = tt.patched
+				}
+				w.Header().Set("Location", "/v2/team/assay-db/blobs/uploads/"+r.Method+"?_state="+credtest.Signature)
+				w.WriteHeader(status)
 				return true
 			})
 			push := registryCommands()[2]

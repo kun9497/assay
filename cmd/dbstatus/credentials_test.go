@@ -84,6 +84,19 @@ func TestRun_ReadsAPrivateTagThroughTheScansChain(t *testing.T) {
 	}
 }
 
+// Decision B6, when the read then fails with something other than a refusal.
+func TestRun_ABrokenVariableIsSaidWhenTheTagIsNotRead(t *testing.T) {
+	credtest.Isolate(t)
+	reg, ref := privateArtifact(t)
+	reg.Lock(credtest.NotFound)
+	t.Setenv("DOCKER_AUTH_CONFIG", "{"+credtest.Pass)
+	s, got := statusStreams(t, ref)
+	if n := strings.Count(got["stderr"], "warning: the DOCKER_AUTH_CONFIG variable was passed over"); s.PublishedError == "" || n != 1 {
+		t.Errorf("publishedError %q with %d warnings of the variable, want 1:\n%s", s.PublishedError, n, got["stderr"])
+	}
+	credtest.NoneLeaked(t, got)
+}
+
 func TestRun_AnUnreadableTagsSecretsAreNotPublished(t *testing.T) {
 	unread := func(t *testing.T, ref string) {
 		t.Helper()
