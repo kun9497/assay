@@ -1081,10 +1081,12 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 	}
 	// Frozen keys (D110), read once for the same reason as coverage: Meta is
 	// one record, and a per-finding read would decode it once per match.
-	frozen, err := frozenKeys(m.store)
+	meta, err := m.store.Meta()
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("read database metadata: %w", err)
 	}
+	frozen := frozenKeys(meta)
+	withdrawnArches := withdrawnArchesOf(meta)
 
 	sysArches := inventoryArches(t.Packages)
 	for pkgIndex, p := range t.Packages {
@@ -1380,7 +1382,15 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 					return Result{}, fmt.Errorf("lookup %s/%s: %w", p.Ecosystem, lookupName, err)
 				}
 				lookedUp[lookupName] = candidates
-				archCovered(archCoveredIDs, candidates, p.Ecosystem, pkgmeta.NormalizeName(p.Ecosystem, lookupName), pkgArch, sysArch)
+				wantName := pkgmeta.NormalizeName(p.Ecosystem, lookupName)
+				archCovered(archCoveredIDs, candidates, p.Ecosystem, wantName, pkgArch, sysArch)
+				for _, w := range withdrawnArches[p.Ecosystem+"\x00"+wantName] {
+					if archApplies([]string{w.Arch}, pkgArch, sysArch) {
+						for _, id := range w.Vulnerabilities {
+							archCoveredIDs[id] = true
+						}
+					}
+				}
 			}
 		}
 
@@ -1976,11 +1986,7 @@ func (m *Matcher) Match(t pkgmeta.Target) (Result, error) {
 // entries can disagree; if a hand-built database ever did, the earlier date
 // is kept, because a disclosure that understates staleness is the one that
 // misleads (D12).
-func frozenKeys(s store.Store) (map[string]time.Time, error) {
-	meta, err := s.Meta()
-	if err != nil {
-		return nil, fmt.Errorf("read database metadata: %w", err)
-	}
+func frozenKeys(meta store.Meta) map[string]time.Time {
 	out := map[string]time.Time{}
 	for _, p := range meta.Providers {
 		for key, since := range p.Frozen {
@@ -1989,7 +1995,7 @@ func frozenKeys(s store.Store) (map[string]time.Time, error) {
 			}
 		}
 	}
-	return out, nil
+	return out
 }
 
 // annotate attaches what other authorities said about this finding's CVEs:

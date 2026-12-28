@@ -783,6 +783,13 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		ecos := append(slices.Clone(prov.Ecosystems), key)
 		slices.Sort(ecos)
 		prov.Ecosystems = ecos
+		// The key's records are the seed's, so what was withdrawn beside
+		// them is too (D184 revised 2026-12-28).
+		for _, w := range seedMeta.Providers[name].WithdrawnArches {
+			if w.Ecosystem == key {
+				prov.WithdrawnArches = append(slices.Clone(prov.WithdrawnArches), w)
+			}
+		}
 		running[name] = prov
 		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key]), Vanished: sortedIDs(wholeWithdrawn[key])}
 		switch {

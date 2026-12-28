@@ -824,6 +824,8 @@ type stats struct {
 	// withdrawals is the same drop as ids, keys and withdrawal times, handed
 	// to carry-forward through Provenance.Withdrawals (QA I4).
 	withdrawals []store.Withdrawal
+	// arches is D184's statements per architecture, standing and withdrawn.
+	arches archStatements
 }
 
 // entrySeverity is one affected entry's own ratings, deduplicated in order,
@@ -897,6 +899,7 @@ func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Ti
 	if err != nil || !ok {
 		return
 	}
+	s.arches.observe(a, true)
 	if s.Withdrawn == nil {
 		s.Withdrawn = map[string]int{}
 	}

@@ -46,6 +46,7 @@ import (
 	"time"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/provider/buildepoch"
 	"github.com/kun9497/assay/internal/store"
 )
 
@@ -79,14 +80,22 @@ type Options struct {
 	// test point at an httptest server without the live host ever being
 	// reached.
 	URL string
+	// ArchiveURL is the Arch Linux Archive each fix's epoch is held against
+	// (readArchive), or "" to ask none. Not defaulted here, so a Provider
+	// built without it reaches no second host; `db build` passes
+	// DefaultArchiveURL.
+	ArchiveURL string
 	// Progress is where the drop-count summary goes, or nil for io.Discard.
 	Progress io.Writer
 }
 
 type Provider struct {
-	url      string
-	progress io.Writer
-	client   *http.Client
+	url        string
+	archiveURL string
+	progress   io.Writer
+	client     *http.Client
+	// prior is what the seed's build learned about its fixes' epochs.
+	prior map[string]store.BuildEpoch
 }
 
 func New(opts Options) *Provider {
@@ -99,8 +108,9 @@ func New(opts Options) *Provider {
 		progress = io.Discard
 	}
 	return &Provider{
-		url:      url,
-		progress: progress,
+		url:        url,
+		archiveURL: opts.ArchiveURL,
+		progress:   progress,
 		// One file, ~878 KB measured 2026-08-26 -- nowhere near Red Hat's
 		// 262 MB archive or NVD's seven hours, but a generous bound rather
 		// than http.Client's own unbounded default.
@@ -109,6 +119,9 @@ func New(opts Options) *Provider {
 }
 
 func (p *Provider) Name() string { return "Arch Linux Security Tracker" }
+
+// ReadSeed implements provider.SeedReader.
+func (p *Provider) ReadSeed(prior store.Provenance) { p.prior = prior.BuildEpochs }
 
 // Fetch downloads the AVG feed, converts every group into zero or one
 // advisory (buildAdvisories, feed.go), and emits each one.
@@ -124,7 +137,22 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 			p.url)
 	}
 
-	advisories, st := buildAdvisories(rows)
+	var archived archivedBuilds
+	if p.archiveURL == "" {
+		fmt.Fprintln(p.progress, "arch: the Arch Linux Archive cross-check is off (ARCH_ARCHIVE_ENABLE=0): a fix the tracker states without its epoch stays so unless an earlier build or another group settles it")
+	} else {
+		actx, cancel := context.WithTimeout(ctx, buildepoch.Budget)
+		archived, err = readArchive(actx, p.archiveURL, rows, p.prior)
+		cancel()
+		if err := ctx.Err(); err != nil {
+			return store.Provenance{}, err
+		}
+		if err != nil {
+			fmt.Fprintf(p.progress, "arch: the Arch Linux Archive did not answer for every package; the fixes it did not answer for are kept as the tracker or an earlier build states them: %v\n", err)
+		}
+	}
+	advisories, st := buildAdvisories(rows, archived, p.prior)
+	st.ArchivedPackages = len(archived)
 	// D20's guard: a feed that yields zero advisories means the shape
 	// changed or the status filters no longer match, not that Arch shipped
 	// nothing fixed or vulnerable (2,236 of 2,444 measured 2026-08-26).
@@ -141,12 +169,16 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 
 	fmt.Fprintln(p.progress, "arch: "+st.String())
 
-	return store.Provenance{
+	prov := store.Provenance{
 		Source:     p.url,
 		DataAsOf:   when,
 		Records:    len(advisories),
 		Ecosystems: []string{Ecosystem},
-	}, nil
+	}
+	if len(st.Learned) > 0 {
+		prov.BuildEpochs = st.Learned
+	}
+	return prov, nil
 }
 
 // fetchAll downloads and decodes the feed, returning its rows and the

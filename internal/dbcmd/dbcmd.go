@@ -204,6 +204,10 @@ func Update(ctx context.Context, dbPath, seedPath, seedRef string, ratingsOnly b
 		if !seedVerifies(seedPath, label, stderr) {
 			return 2
 		}
+		if err := offerSeed(seedPath, providers); err != nil {
+			fmt.Fprintf(stderr, "error: read seed %s: %v\n", label, err)
+			return 2
+		}
 	}
 
 	// store.Create on a path that already holds a complete database (the
@@ -936,6 +940,27 @@ func seedVerifies(path, label string, stderr io.Writer) bool {
 	fmt.Fprintln(stderr, "  a build carries the seed's ratings and frozen records under new digests, so a damaged seed is refused")
 	fmt.Fprintln(stderr, "  pull the seed again, or build without --seed")
 	return false
+}
+
+// offerSeed hands each provider that asks for it (provider.SeedReader) its own
+// provenance in the seed. Opened as OpenSeedRatings opens it: only metadata is
+// read, and a seed may be one schema behind.
+func offerSeed(path string, providers []provider.Provider) error {
+	db, err := store.OpenSeedRatings(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	m, err := db.Meta()
+	if err != nil {
+		return err
+	}
+	for _, p := range providers {
+		if r, ok := p.(provider.SeedReader); ok {
+			r.ReadSeed(m.Providers[p.Name()])
+		}
+	}
+	return nil
 }
 
 func readSeedMeta(seedPath string) (store.Meta, error) {

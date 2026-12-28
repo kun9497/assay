@@ -3,9 +3,12 @@ package arch
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/provider/buildepoch"
+	"github.com/kun9497/assay/internal/store"
 )
 
 // row is one AVG (Arch Vulnerability Group) entry in the JSON array
@@ -83,8 +86,8 @@ var cveIDPattern = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
 //     "Not affected" is Arch's own explicit "never applied" state, which
 //     this provider treats the same as an unrecognized one rather than
 //     inventing a record that says nothing.
-func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
-	st := stats{OtherStatus: map[string]int{}}
+func buildAdvisories(rows []row, archived archivedBuilds, prior map[string]store.BuildEpoch) ([]advisory.Advisory, stats) {
+	st := stats{OtherStatus: map[string]int{}, Learned: map[string]store.BuildEpoch{}}
 	out := make([]advisory.Advisory, 0, len(rows))
 	epochs := newPackageEpochs(rows)
 
@@ -101,7 +104,7 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 		var rng advisory.Range
 		switch r.Status {
 		case "Fixed", "Testing":
-			if r.Fixed == nil || *r.Fixed == "" {
+			if _, ok := r.fixedIn(); !ok {
 				// Not observed live for either status (0/2,151 Fixed rows
 				// carry a null/empty fixed), but a Fixed-or-Testing row with
 				// nothing to fix TO is not data a Comparer can use -- counted
@@ -116,9 +119,8 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 			} else {
 				st.TestingRows++
 			}
-			// Its events are written per package below: a group's packages
+			// Its ranges are written per package below: a group's packages
 			// can have different epochs.
-			rng = advisory.Range{Type: advisory.RangeEcosystem}
 		case "Vulnerable":
 			st.VulnerableRows++
 			rng = advisory.Range{
@@ -140,14 +142,15 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 				st.SkippedEmptyPackage++
 				continue
 			}
-			rng := rng
-			if r.Status != "Vulnerable" {
-				rng.Events = []advisory.Event{{Introduced: "0"}, {Fixed: epochs.restore(r, pkg, *r.Fixed, &st)}}
+			ranges := []advisory.Range{rng}
+			if fixed, ok := r.fixedIn(); ok {
+				inferred, states := epochs.infer(r, pkg, fixed)
+				ranges = fixRanges(pkg, fixed, inferred, states, archived, prior, &st)
 			}
 			affected = append(affected, advisory.Affected{
 				Ecosystem: Ecosystem,
 				Name:      pkg,
-				Ranges:    []advisory.Range{rng},
+				Ranges:    ranges,
 			})
 		}
 		if len(affected) == 0 {
@@ -204,6 +207,65 @@ func buildAdvisories(rows []row) ([]advisory.Advisory, stats) {
 	return out, st
 }
 
+// fixedIn is the version a Fixed or Testing row is fixed in, and whether it
+// states one.
+func (r row) fixedIn() (string, bool) {
+	if (r.Status != "Fixed" && r.Status != "Testing") || r.Fixed == nil || *r.Fixed == "" {
+		return "", false
+	}
+	return *r.Fixed, true
+}
+
+// fixRanges is the ranges of one package's fix, at the epoch the evidence
+// gives it: the archive's build of that very version, or, where it holds
+// several under it, the ones no earlier group rules out, because an epoch
+// never goes down; then what an earlier build of the database learned from
+// one (prior: a build's epoch does not change, and the archive drops old
+// files); then the tracker's own earlier groups (packageEpochs). None of these leaves the tracker's string as it was
+// published, with one exception: when the archive knows the package only
+// with an epoch and the tracker states none, the two contradict each other,
+// and the fix is held between them (buildepoch.Ranges). Its epoch is no
+// higher than the archive's lowest, because an epoch never goes down.
+// gnome-keyring's AVG-932 was the one such fix on 2026-12-28.
+func fixRanges(pkg, fixed string, inferred int, states bool, archived archivedBuilds, prior map[string]store.BuildEpoch, st *stats) []advisory.Range {
+	key := buildepoch.Key(pkg, fixed)
+	stated, vr := cutEpoch(fixed)
+	exact, lowest := archived.recorded(pkg, vr)
+	known, seeded := prior[key]
+	var e store.BuildEpoch
+	var change bool
+	switch {
+	case len(exact) > 1 && inferred > 0:
+		left := slices.DeleteFunc(slices.Clone(exact), func(epoch int) bool { return epoch < inferred })
+		if len(left) == 0 {
+			left = append(exact, inferred) // the groups contradict every one of them
+		}
+		e, change = store.BuildEpoch{Low: slices.Min(left), High: slices.Max(left)}, true
+	case len(exact) > 0:
+		e, change = buildepoch.Judge(stated, exact)
+	case seeded && (known.Low == known.High || inferred == 0):
+		e, change = known, true
+		st.EpochsFromSeed++
+	case inferred > 0:
+		st.EpochsRestored++
+		fixed = buildepoch.Evr(inferred, fixed)
+	case stated == 0 && lowest > 0:
+		e, change = store.BuildEpoch{Low: 0, High: lowest}, true
+	case states:
+		st.EpochsLeft++
+	}
+	if !change {
+		return []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: fixed}}}}
+	}
+	st.Learned[key] = e
+	if e.Low == e.High {
+		st.EpochsFromArchive++
+	} else {
+		st.EpochsUncertain++
+	}
+	return buildepoch.Ranges(e, vr)
+}
+
 // stats accumulates what one Fetch discarded, for Options.Progress -- the
 // same discipline photon.stats, amazon.stats, oracle.stats and fedora.stats
 // exist for.
@@ -221,6 +283,12 @@ type stats struct {
 	NonCVEIssueDropped     int
 	EpochsRestored         int // epoch-less fixes given the epoch an earlier group states (packageEpochs)
 	EpochsLeft             int // epoch-less fixes left so, of a package some group gives an epoch
+	ArchivedPackages       int // packages whose builds the archive listed
+	EpochsFromArchive      int // fixes given the epoch the archive's build of that version has
+	EpochsUncertain        int // fixes whose epoch the archive and the tracker leave open
+	EpochsFromSeed         int // of those two, the ones known from the seed
+	// Learned is every fix the last three count, for the provenance.
+	Learned map[string]store.BuildEpoch
 }
 
 func (s stats) String() string {
@@ -228,8 +296,11 @@ func (s stats) String() string {
 		"%d record(s) -> %d advisories; %d Fixed, %d Testing, %d Vulnerable rows; "+
 			"dropped rows by status: %v; %d with no name, %d Fixed/Testing rows with no usable "+
 			"fixed version, %d with no usable package name; %d non-CVE issues[] entries dropped; "+
-			"%d fix(es) with no epoch given the one an earlier group states, %d left without one although a group states one for the package",
+			"%d fix(es) with no epoch given the one an earlier group states, %d left without one although a group states one for the package; "+
+			"the Arch Linux Archive listed the builds of %d package(s): %d fix(es) given the epoch it records, "+
+			"%d uncertain (%d of these known from the seed)",
 		s.Records, s.Advisories, s.FixedRows, s.TestingRows, s.VulnerableRows,
 		s.OtherStatus, s.SkippedNoName, s.SkippedUnusableFixed, s.SkippedNoUsablePackage,
-		s.NonCVEIssueDropped, s.EpochsRestored, s.EpochsLeft)
+		s.NonCVEIssueDropped, s.EpochsRestored, s.EpochsLeft,
+		s.ArchivedPackages, s.EpochsFromArchive, s.EpochsUncertain, s.EpochsFromSeed)
 }

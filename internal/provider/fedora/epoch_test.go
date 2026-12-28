@@ -198,7 +198,7 @@ func TestRestoreEpochs_AKeyWithNoReleaseNumber(t *testing.T) {
 	may := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	advs := []advisory.Advisory{fix("Fedora:rawhide", "3:4.0-1.fc46", may), fix("Fedora:44", "5.0-1.fc44", may.AddDate(0, 1, 0))}
 	var st stats
-	restoreEpochs(advs, &st)
+	restoreEpochs(advs, nil, &st)
 	if got := advs[1].Affected[0].Ranges[0].Events[1].Fixed; got != "5.0-1.fc44" || st.EpochsContradicted != 1 {
 		t.Errorf("stored fix = %q with %d counted as left, want 5.0-1.fc44 with 1", got, st.EpochsContradicted)
 	}

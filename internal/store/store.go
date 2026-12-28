@@ -403,6 +403,27 @@ type FreezeBasis struct {
 	Vanished []string `json:"vanished,omitempty"`
 }
 
+// BuildEpoch is the epoch a distribution's own build record gives a fix its
+// advisory feed states with none, or with another (D75 and D97 revised
+// 2026-12-28). Low and High are equal when the record settles it, and are the
+// two epochs the evidence leaves possible when it does not.
+type BuildEpoch struct {
+	Low  int `json:"low"`
+	High int `json:"high"`
+}
+
+// WithdrawnArch is one architecture's withdrawn statements about a package,
+// in a feed that writes a record per architecture (D184 revised 2026-12-28).
+type WithdrawnArch struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+	Arch      string `json:"arch"`
+	// Vulnerabilities is the aliases and upstream ids of the withdrawn
+	// records, upper-cased and sorted: what a record for another
+	// architecture shares with them. A record's own id is not here.
+	Vulnerabilities []string `json:"vulnerabilities"`
+}
+
 type Provenance struct {
 	Source string `json:"source"` // the URL actually fetched
 	// Withdrawals is this run's explicit upstream withdrawals (QA I4), handed
@@ -415,6 +436,18 @@ type Provenance struct {
 	// all (OSV does). Without it, a key that vanished cannot be told from a
 	// retracted one, and its freeze is marked uncertain.
 	WithdrawalsReported bool `json:"-"`
+	// BuildEpochs is the fixes whose epoch this build took from a second
+	// record of the same build, by "<package>-<version as the feed wrote
+	// it>": why a stored fix differs from the published one, and what the
+	// next seeded build falls back on when the record does not answer.
+	BuildEpochs map[string]BuildEpoch `json:"build_epochs,omitempty"`
+	// WithdrawnArches is the withdrawn records of a per-architecture feed
+	// whose vulnerability another architecture's record still states. A
+	// withdrawn record is not stored (D16); this keeps only that there was
+	// one, so the matcher can tell a counterpart the vendor withdrew from
+	// one it never wrote, and does not read the record that is left for the
+	// architecture it was withdrawn from.
+	WithdrawnArches []WithdrawnArch `json:"withdrawn_arches,omitempty"`
 	// HeldFromSeed says the provider did not run to the end this build: its
 	// feed was not found and its keys are carried from the seed instead
 	// (D110 revised 2026-12-28). In memory only, for carry-forward's reason

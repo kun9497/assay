@@ -21,6 +21,15 @@ type Provider interface {
 	Fetch(ctx context.Context, emit func(advisory.Advisory) error) (store.Provenance, error)
 }
 
+// SeedReader is a Provider that reads its own provenance in the database a
+// build is seeded from, before it fetches. For what an earlier build learned
+// from a second source that may not answer tonight (store.Provenance's
+// BuildEpochs); never for advisories, which only the upstream states.
+type SeedReader interface {
+	Provider
+	ReadSeed(prior store.Provenance)
+}
+
 // ErrHoldFromSeed is what a Provider's Fetch wraps when its feed is not
 // there at all -- the server answered "not found" for every file the
 // provider knows by a fixed address -- AND the operator asked for the published data
