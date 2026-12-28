@@ -36,11 +36,13 @@ import (
 // Compared with Koji for every fix Bodhi served on 2026-12-24: of 7,990 fixes
 // 27 were wrong; 8 are restored, all to Koji's epoch, and no right one is
 // touched. The other 19 (the Rails gems, s390utils, one vlc) have no such
-// build in the security feed and stay as Bodhi states them. Those whose
-// package has an epoch elsewhere in the feed are counted apart
-// (EpochsContradicted); the rest cannot be told from the packages that have
-// none.
-func restoreEpochs(advs []advisory.Advisory, st *stats) {
+// build in the security feed. Koji itself is asked first since 2026-12-28
+// (crossCheck), so this rule is left with the fixes Koji did not answer for:
+// one in answered is not changed here, and is evidence only where answered
+// says so. Those left at 0 whose package has an epoch elsewhere in the feed
+// are counted apart (EpochsContradicted); the rest cannot be told from the
+// packages that have none.
+func restoreEpochs(advs []advisory.Advisory, answered map[*string]bool, st *stats) {
 	type build struct {
 		epoch   int
 		release int
@@ -62,12 +64,7 @@ func restoreEpochs(advs []advisory.Advisory, st *stats) {
 						if *fixed == "" {
 							continue
 						}
-						// rpmEVR wrote it: a number and a colon, or neither.
-						epoch, vr := 0, *fixed
-						if e, rest, ok := strings.Cut(vr, ":"); ok {
-							epoch, _ = strconv.Atoi(e)
-							vr = rest
-						}
+						epoch, vr := cutEpoch(*fixed)
 						yield(aff.Name, build{epoch, release, advs[i].Modified, distTag.ReplaceAllString(vr, "")}, fixed)
 					}
 				}
@@ -76,13 +73,13 @@ func restoreEpochs(advs []advisory.Advisory, st *stats) {
 	}
 
 	stated := map[string][]build{}
-	fixes(func(name string, b build, _ *string) {
-		if b.epoch > 0 {
+	fixes(func(name string, b build, fixed *string) {
+		if evidence, ok := answered[fixed]; b.epoch > 0 && (evidence || !ok) {
 			stated[name] = append(stated[name], b)
 		}
 	})
 	fixes(func(name string, b build, fixed *string) {
-		if b.epoch > 0 {
+		if _, ok := answered[fixed]; ok || b.epoch > 0 {
 			return
 		}
 		epoch := 0

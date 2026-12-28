@@ -1058,7 +1058,14 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 		// eolDisclosure line and its NoExtractableCVE count are exactly the
 		// "silently drops/narrows part of its input" case every other
 		// provider's Progress line exists for.
-		ps = append(ps, newFedoraProvider(fedora.Options{Progress: stderr}))
+		//
+		// FEDORA_KOJI_ENABLE, on by default, holds each fix's epoch against
+		// Koji's record of the same build (D75 revised 2026-12-28).
+		koji := ""
+		if envFlag(stderr, "FEDORA_KOJI_ENABLE", true) {
+			koji = fedora.DefaultKojiURL
+		}
+		ps = append(ps, newFedoraProvider(fedora.Options{Progress: stderr, KojiURL: koji}))
 	}
 	if envFlag(stderr, "SUSE_ENABLE", true) {
 		// Progress goes to stderr for the same reason: this provider discards
@@ -1089,7 +1096,14 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 		// fixed versions, non-CVE issues[] entries) is exactly the
 		// "silently drops/narrows part of its input" case every other
 		// provider's Progress line exists for.
-		ps = append(ps, newArchProvider(arch.Options{Progress: stderr}))
+		//
+		// ARCH_ARCHIVE_ENABLE, on by default, does what FEDORA_KOJI_ENABLE
+		// does, against the Arch Linux Archive (D97 revised 2026-12-28).
+		archive := ""
+		if envFlag(stderr, "ARCH_ARCHIVE_ENABLE", true) {
+			archive = arch.DefaultArchiveURL
+		}
+		ps = append(ps, newArchProvider(arch.Options{Progress: stderr, ArchiveURL: archive}))
 	}
 	if envFlag(stderr, "AZURELINUX_ENABLE", true) {
 		// Progress goes to stderr for the same reason: skipped-definition and
