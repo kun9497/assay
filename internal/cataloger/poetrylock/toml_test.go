@@ -5,9 +5,8 @@ import (
 	"testing"
 )
 
-// QA E3: poetry.lock's lines come from tomlblock.Lines, and its headers are
-// named by tomlblock.Header, so each spelling TOML gives [[package]] and
-// [package.source] is read as that table.
+// QA E3: each spelling TOML gives [[package]] and [package.source] is read
+// as that table.
 func TestParse_HeaderSpellingsAndComments(t *testing.T) {
 	p := write(t, `[[package]] # locked
 name = "requests" # its name
@@ -37,7 +36,7 @@ version = "1.24.1"
 func TestParse_WhatTOMLCannotFollowIsAnError(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{"[[package]]\nname = \"a\"\nversion = \"1\"\ndescription = \"\"\"open\n", "never closed"},
-		{"[[package]]\nname = \"a\"\nversion = \"1\"\n[[package]] x\nname = \"b\"\nversion = \"2\"\n", "not one this reader can name"},
+		{"[[package]]\nname = \"a\"\nversion = \"1\"\n[[package]] x\nname = \"b\"\nversion = \"2\"\n", "line 4"},
 	} {
 		p := write(t, tc.body)
 		pkgs, _, _, err := Parse(p)

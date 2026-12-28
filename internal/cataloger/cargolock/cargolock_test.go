@@ -110,13 +110,9 @@ version = "2.0.0"
 	}
 }
 
-// Two bare assignments inside one block, with no table header between them.
-// This is the only shape where first-assignment-wins and the header rule
-// disagree, so it is what pins the former: uv.lock and future generators write
-// repeated keys inside a block, and letting the last win renames the package to
-// something that is itself a real crate, so the lookup succeeds and reports
-// another package entirely.
-func TestParse_RepeatedKeysInOneBlockKeepTheFirst(t *testing.T) {
+// A key written twice in one block is not TOML, and Cargo refuses the file.
+// Taking either value would be a guess at which crate it is.
+func TestParse_RepeatedKeysInOneBlockAreRefused(t *testing.T) {
 	path := write(t, `[[package]]
 name = "the-real-one"
 version = "1.0.0"
@@ -125,14 +121,8 @@ version = "9.9.9"
 `)
 
 	pkgs, _, _, err := Parse(path)
-	if err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if len(pkgs) != 1 {
-		t.Fatalf("packages = %+v, want one", pkgs)
-	}
-	if pkgs[0].Name != "the-real-one" || pkgs[0].Version != "1.0.0" {
-		t.Errorf("package = %s@%s, want the-real-one@1.0.0", pkgs[0].Name, pkgs[0].Version)
+	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "line 4") {
+		t.Fatalf("Parse = %+v, %v; want an error naming the file and line 4", pkgs, err)
 	}
 }
 

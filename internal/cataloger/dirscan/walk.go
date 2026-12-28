@@ -40,9 +40,9 @@ const (
 	// pnpmlock.Parse) - gopkg.in/yaml.v3 became a direct dependency for the
 	// D102 ignore file, which removed the reason it was ever left unread.
 	//
-	// KindUVLock is read since D63, by the block scanner Cargo.lock and
-	// poetry.lock share: the subset uv writes needs no TOML library. (D61
-	// had refused it for wanting one.) Why a Kind is kept for a file even
+	// KindUVLock is read since D63, by the TOML reader Cargo.lock and
+	// poetry.lock share (tomlblock). (D61 had refused it for wanting a TOML
+	// library.) Why a Kind is kept for a file even
 	// while it has no parser: before KindPnpmLock had one, a repository
 	// whose only lockfile was pnpm-lock.yaml scanned to completion, found
 	// nothing, and exited 0 - nothing in the report said a lockfile had been

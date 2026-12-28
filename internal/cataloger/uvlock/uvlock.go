@@ -1,11 +1,9 @@
 // Package uvlock turns a uv.lock file into the normalized package inventory
 // the matcher consumes.
 //
-// uv.lock is the same flat [[package]] shape as Cargo.lock and poetry.lock, so
-// it shares tomlblock's scanner rather than carrying a second copy of it. D61
-// claimed this file needed a TOML library; that was reasoning from the format's
-// name rather than from the file, and D62 records the measurement that
-// corrected it — 77 of 77 blocks on uv's own 1,650-line lockfile.
+// uv.lock is TOML with the same [[package]] array as Cargo.lock and
+// poetry.lock, so it shares tomlblock's reader rather than carrying a second
+// copy of it.
 package uvlock
 
 import (
@@ -25,20 +23,42 @@ type Skipped struct {
 	Reason string
 }
 
-// sourceKey returns the one key of a uv.lock inline source table
-// (`{ git = "..." }` gives "git"). uv writes exactly one key there - registry,
-// git, url, path, directory, editable or virtual - so the first is the kind.
-// Anything that is not an inline table gives "".
-func sourceKey(raw string) string {
-	inner, ok := strings.CutPrefix(raw, "{")
+// newestVersion is the highest lockfile version uv has written.
+const newestVersion = 1
+
+// sourceKinds are the keys uv writes a source under, each block's source
+// table holding exactly one (crates/uv-resolver/src/lock, SourceWire). A url
+// source may carry a subdirectory beside it.
+var sourceKinds = []string{"registry", "git", "url", "path", "directory", "editable", "virtual"}
+
+// unknownSource is a source that is there and does not say which kind it is.
+const unknownSource = "unknown"
+
+// sourceKind returns which of sourceKinds a block's source is, "" when the
+// block has none, and unknownSource when it has one this cannot place: no
+// known key, more than one, or one whose value is not a string. Those are not
+// PyPI releases by default -- a virtual project and a git fork each were,
+// wherever the key was spelled in a way the reader had not met.
+func sourceKind(source any) string {
+	if source == nil {
+		return ""
+	}
+	t, ok := source.(*tomlblock.Table)
 	if !ok {
-		return ""
+		return unknownSource
 	}
-	eq := strings.Index(inner, "=")
-	if eq < 0 {
-		return ""
+	kind := unknownSource
+	for _, k := range sourceKinds {
+		v, has := t.Get(k)
+		if !has {
+			continue
+		}
+		if _, isString := v.(string); !isString || kind != unknownSource {
+			return unknownSource
+		}
+		kind = k
 	}
-	return strings.TrimSpace(inner[:eq])
+	return kind
 }
 
 // Parse reads the uv.lock at path and returns the packages it resolves,
@@ -61,7 +81,7 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		stats   cyclonedx.Stats
 		skipped []Skipped
 	)
-	blocks, err := tomlblock.Scan(data)
+	doc, err := tomlblock.Scan(data)
 	if err != nil {
 		// Reported unread by the caller: a file whose blocks are not known
 		// is not a shorter inventory.
@@ -73,17 +93,16 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 	// read as the empty lock it is. One with neither -- an empty file, or
 	// text that is not a uv.lock -- had been read as one too, a clean scan
 	// (Codex review of db37d0c3, N-META-2).
-	if len(blocks) == 0 {
-		top, err := tomlblock.TopLevel(data)
-		if err != nil {
-			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
-		}
-		if _, ok := top["version"]; !ok {
-			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: no [[package]] block and no lockfile version; not a uv.lock", path)
-		}
+	hasVersion, err := doc.Versions(newestVersion)
+	if err != nil {
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	for _, b := range blocks {
-		switch sourceKey(b.Source) {
+	if len(doc.Blocks) == 0 && !hasVersion {
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: no [[package]] block and no lockfile version; not a uv.lock", path)
+	}
+	for _, b := range doc.Blocks {
+		kind := sourceKind(b.Source)
+		switch kind {
 		case "git", "url", "path", "directory":
 			// The version beside a git checkout, a URL archive or a path to
 			// another tree is the one that tree's own metadata declares, not a
@@ -95,6 +114,14 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 			skipped = append(skipped, Skipped{
 				Name:   b.Name,
 				Reason: "resolves to a git, URL or path source; its version is not a PyPI release",
+			})
+			continue
+		case unknownSource:
+			stats.Components++
+			stats.SkippedNoVersion++
+			skipped = append(skipped, Skipped{
+				Name:   b.Name,
+				Reason: "states a source this reader does not recognize; whether it is a PyPI release is not known",
 			})
 			continue
 		case "editable", "virtual":
@@ -109,23 +136,24 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 			// are the project's own: one named requests 2.20.0 with no
 			// dependencies reported four PyPI advisories against a venv
 			// with no requests in it (QA B6).
-			kind := "an editable"
-			if sourceKey(b.Source) == "virtual" {
-				kind = "a virtual"
-			}
 			skipped = append(skipped, Skipped{
 				Name:   b.Name,
-				Reason: kind + " source in this checkout (the project or a workspace member), nothing to evaluate",
+				Reason: map[string]string{"editable": "an editable", "virtual": "a virtual"}[kind] + " source in this checkout (the project or a workspace member), nothing to evaluate",
 			})
 			continue
 		}
 
 		stats.Components++
-		if b.Name == "" || b.Version == "" {
+		if b.Name == "" || strings.TrimSpace(b.Version) == "" {
 			// Counted, then skipped: there is nothing here for a comparer to
 			// place inside an advisory range, and a block dropped silently is
 			// indistinguishable from one that was never in the file.
 			stats.SkippedNoVersion++
+			continue
+		}
+		if !pkgmeta.ValidPyPIName(b.Name) {
+			stats.SkippedNoVersion++
+			skipped = append(skipped, Skipped{Name: b.Name, Reason: fmt.Sprintf("the name %q is not a name PyPI accepts, so the package it is cannot be told", b.Name)})
 			continue
 		}
 		stats.Cataloged++
