@@ -1200,10 +1200,9 @@ func convert(d *document, st *stats) (advisory.Advisory, bool) {
 // that names none clearly is counted and put on no key: one with no package,
 // CPE or purl to read, a module context that is no stream, an image's name
 // ("rhel10-eus/rhel-10.2-bootc", which no rpm has), or one build, which says
-// nothing of the package's others. (None of the ids on
-// the 2026-12-27 archive was a build.) A product this store does not key, a
-// flatpak or an image digest is counted apart: that is no doubt about which
-// product is meant.
+// nothing of the package's others (no id of the 2026-12-27 archive is one).
+// A product this store does not key, a flatpak or an image digest is counted
+// apart: that is no doubt about which product is meant.
 func investigatedKeys(ids []string, cpe map[string]string, hummingbirdPkgs map[string]packageInfo, st *stats) []productKey {
 	var out []productKey
 	for _, id := range ids {
