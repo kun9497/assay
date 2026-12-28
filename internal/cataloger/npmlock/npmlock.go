@@ -678,13 +678,28 @@ const unresolvedReason = "the project requires it and it has no entry in this lo
 // entry missing there may be missing from a sound lockfile. An installed
 // package's own are npm's resolution, which this reader does not redo.
 // Optional and peer dependencies may be absent.
+//
+// And an entry for the name under ANY directory is its entry. npm keys the
+// root's own packages by another path when the project was reached through
+// a link ("../../real/app/node_modules/isarray", written by `npm --prefix
+// <link>/app install`, npm 11.16.0), and `npm ci` installs from that file;
+// asked for "node_modules/<name>" alone, every dependency of such a lock
+// was reported lost (third review, 2026-12-28). So what is reported is a
+// required name the lockfile resolves nowhere at all, and a name resolved
+// only for a workspace member is not: that much is given up to never call
+// a lockfile npm wrote incomplete.
 func unresolved(entries map[string]packageEntry) []string {
 	root := entries[""]
+	resolved := map[string]bool{}
+	for key := range entries {
+		if strings.Contains(key, "node_modules/") {
+			resolved[nameFromInstallPath(key)] = true
+		}
+	}
 	missing := map[string]bool{}
 	for _, deps := range []map[string]string{root.Dependencies, root.DevDependencies} {
 		for dep := range deps {
-			_, optional := root.OptionalDependencies[dep]
-			if _, ok := entries["node_modules/"+dep]; !ok && !optional {
+			if _, optional := root.OptionalDependencies[dep]; !optional && !resolved[dep] {
 				missing[dep] = true
 			}
 		}

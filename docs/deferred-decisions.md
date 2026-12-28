@@ -2900,6 +2900,32 @@ RHEL 8, 9 or 10 package turns out to affect it and a scan in between said nothin
 
 Not deferred decisions — traps to handle when the relevant code is written.
 
+**What the third review of the cross-check fixes left (2026-12-28).** Each was found by an
+independent read of a repair, and each is recorded here instead of being given one more rule,
+because its area had been repaired twice.
+- npm: a dependency the root project requires is reported lost only when the lockfile resolves
+  that name under no directory at all. A name resolved only for a workspace member, or only
+  nested under another package, is taken as resolved. `npm ci` installs from a lock keyed by
+  another path (a project reached through a link), and asking for the root's own key called
+  such a lock incomplete.
+- rpm sources in an SBOM: a main package listed with no epoch states none, so the epoch its
+  `arch=src` package states is used; a listing that writes epoch 0 reads the same and is taken
+  the same way, so a stated 0 against a stated N is not reported as a contradiction. The
+  dispute between a main package and an edge is asked only where the subpackage names its
+  source rpm. A source rpm file name with a slash inside its version part is still read.
+- a typed target: a query that itself holds an `@` (`app:1?user=me@corp.example&sig=...`) is
+  cut at the `@` first, and what follows is printed in the error and recorded in the sidecar.
+  A reference holds no query at all; the withheld forms are a login before the registry and a
+  query with no `@` in it.
+- Fedora epochs: when Koji answers for some builds of a package and not for others on one
+  night, a "no epoch" confirmation learned earlier can be dropped, and an outage the next night
+  then reads the fix at the epoch another update states.
+- Alpine secdb guard: fixes secdb moves to "0" (not affected), or withdraws from a package
+  that still names a later fix, are not counted as lost. A damaged file whose lost rows all
+  look like that passes this guard and is left to the package-count and file guards; a
+  package's newest fix withdrawn with nothing after it is refused, and the operator's override
+  is the remedy.
+
 **While Photon's feed is not found, its keys are held at the last published night
 (D110 revised 2026-12-28).** `photon_cve_metadata/` left Broadcom's host on 2026-12-23. The
 nightly sets `PHOTON_HOLD_MISSING=1`, so while all three files answer `404 Not Found` to every

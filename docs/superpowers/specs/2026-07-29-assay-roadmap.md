@@ -12159,8 +12159,10 @@ its packages are read only where a checkpointed copy exists.
 
 Where no candidate holds a package, the first that did not read is the one the scan ends on, with
 its own error (second review of the same day). The first in order was, so behind an empty database
-an unreadable one was said not to exist. The exit code was 2 and is. Of two that did not read, the
-first alone is named.
+an unreadable one was said not to exist. For an image that names a distribution the exit code
+was 2 and is. For one that names none and holds an application package, the empty database had
+let the scan go on (D183, exit by its findings); the unreadable one ends it now, exit 2, as an
+unreadable database alone always did. Of two that did not read, the first alone is named.
 
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 
