@@ -216,7 +216,10 @@ func (k *keychain) withoutSecrets(s string, users bool, more ...string) string {
 //     format (an errors list), keeps its codes, messages and details, less
 //     the credentials this process sent; any other body is dropped, and the
 //     status is the diagnosis.
-//   - A Location to be followed that is not an address, which net/http quotes.
+//   - A Location to be followed that no request can go to: one that does not
+//     parse, or is not http or https with a host. net/http quotes it, and only
+//     an address with :// in it is known again in an error's text
+//     (withoutAddressSecrets).
 //
 // The answer of an address a registry gave, in a redirect or for an upload,
 // keeps its error codes and nothing else. That address is a credential, and
@@ -256,9 +259,9 @@ func (t *answerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	t.mu.Unlock()
 	if loc := resp.Header.Get("Location"); loc != "" && followed(r, resp) {
 		u, err := r.URL.Parse(loc)
-		if err != nil {
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
 			resp.Body.Close()
-			return nil, fmt.Errorf("%s answered %d with a Location that is not an address (not shown, because it can hold a credential)",
+			return nil, fmt.Errorf("%s answered %d with a Location that is not an http or https address (not shown, because it can hold a credential)",
 				r.URL.Host, resp.StatusCode)
 		}
 		t.mu.Lock()
@@ -408,8 +411,10 @@ var address = regexp.MustCompile(`"[A-Za-z][A-Za-z0-9+.-]*://(?:[^"\\]|\\.)*"|[A
 	regexp.QuoteMeta("?"+notShown) + `|[^\s"])+`)
 
 // withoutAddressSecrets takes the user, the query and the fragment out of
-// every URL in msg. The whole query goes, not the names that look secret:
-// which ones are is each store's own business.
+// every URL in msg that is written with ://, and of nothing else: its path
+// stays, and so does a query with no such address before it. The whole query
+// goes, not the names that look secret: which ones are is each store's own
+// business.
 func withoutAddressSecrets(msg string) string {
 	return address.ReplaceAllStringFunc(msg, func(m string) string {
 		if m[0] == '"' {
@@ -443,13 +448,28 @@ func shownAddress(s string) string {
 // digestAfterAt is what follows the @ of a reference that names a digest.
 var digestAfterAt = regexp.MustCompile(`^sha\d+:[^@]*$`)
 
-// ShownReference is ref as it may be printed and recorded. It differs from
-// ref only for text that is no reference and can hold a credential: a login
-// before the registry, or the query of a URL.
+// ShownReference is ref as it may be printed and recorded. Two things are
+// taken out, both of which no reference has: a login before the registry, as
+// loginEnd knows one, and what follows a ?. A # and what follows it go as well
+// where there is a scheme.
+//
+// That is all. Text that starts as a file's path does (./x, ../x, /x, C:\x) is
+// printed as typed, a login or a query in it included, because a name can
+// hold an @ or a ?. A leading // starts an address without its scheme, not a
+// path.
 func ShownReference(ref string) string {
 	scheme, rest, isURL := strings.Cut(ref, "://")
-	if !isURL || strings.ContainsAny(scheme, `:@/\`) {
-		return ref[loginEnd(ref):]
+	if !isURL || strings.ContainsAny(scheme, `:@/\?`) {
+		lead := ""
+		if after, ok := strings.CutPrefix(ref, "//"); ok {
+			lead, ref = "//", after
+		}
+		if startsAsPath.MatchString(ref) {
+			return lead + ref
+		}
+		// The login first, because a password can hold the ? as well.
+		ref, _, _ = strings.Cut(ref[loginEnd(ref):], "?")
+		return lead + ref
 	}
 	host, digest := rest, ""
 	if i := strings.LastIndex(rest, "@"); i >= 0 && digestAfterAt.MatchString(rest[i+1:]) {
@@ -480,9 +500,6 @@ var (
 // in its first part, user:password, whatever the password holds. What is
 // after it has to name a repository; after user:password a registry is enough.
 func loginEnd(ref string) int {
-	if startsAsPath.MatchString(ref) {
-		return 0
-	}
 	for i := len(ref) - 1; i > 0; i-- {
 		if ref[i] != '@' || digestAfterAt.MatchString(ref[i+1:]) {
 			continue

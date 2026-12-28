@@ -67,7 +67,8 @@ All notable changes to this project are documented here. The format follows
 
 - **`--provenance` refuses to replace a file of the scanned project (D120 revised). Exit 2,
   with no record written.** It replaced a lockfile inside a scanned directory, an `oci-dir:`
-  layout's `index.json`, or the vulnerability database, when its path named one. In a scanned
+  layout's `index.json`, the vulnerability database, or the docker or podman login file, when its
+  path named one. In a scanned
   directory or layout it now replaces nothing but an earlier record it wrote. An existing file
   there, an empty one made by `touch` or `mktemp` included, has to be removed first; a new
   path works as before.
@@ -496,7 +497,9 @@ All notable changes to this project are documented here. The format follows
 - **A package held only in one copy of an image's rpm database is not lost without a word
   (D170 revised). Affects every release.** Two rpm databases with equal main files were taken
   for one, although the write-ahead log of the second held a package the first did not have.
-  The second is now listed as not read, and `--fail-on-incomplete` exits 2 on it.
+  The second is now listed as not read, and `--fail-on-incomplete` exits 2 on it. And where an
+  empty database comes before one that cannot be read, the error gives the reason that one was not
+  read, where it said there was none.
 
 - **A contradictory rpm no longer lends its epoch to another package (D153 revised).** In an
   SBOM that listed openssl with two epochs, openssl-libs took the first of them and went from
@@ -1291,11 +1294,11 @@ All notable changes to this project are documented here. The format follows
   scan.** Those commands could print the output of a credential helper that failed, which can
   be the login itself, a piece of a `DOCKER_AUTH_CONFIG`, and the address a registry
   redirected a request to, its signature included; the status publisher wrote the same text
-  into the public `status.json`. A scan printed the address too, and a login typed into the
-  target. None of these is printed now, nor is a refusal body that is not in the registry's
+  into the public `status.json`. A scan printed the address too, and a login or a query typed
+  into the target. None of these is printed now, nor is a refusal body that is not in the registry's
   own format: its status is shown. If a log of such a failure is kept, rotate the login in it.
-  Still shown: an address's path, and what a credential helper writes to its stderr on a
-  terminal.
+  Still shown: an address's path, what a credential helper writes to its stderr on a terminal,
+  and a target that starts as a file's path does.
 
 - `golang.org/x/net` 0.56.0 → 0.57.0 and `golang.org/x/text` 0.38.0 → 0.40.0, for GO-2026-5026
   (`x/net/idna` accepted ASCII-only Punycode labels it should reject) and an infinite loop on

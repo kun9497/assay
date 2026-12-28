@@ -6997,10 +6997,21 @@ exit 2 and is not retried anonymously, even for an image an anonymous pull would
 The code, message and detail of the registry's own `errors` entries, less the values above. A
 value under four characters is not removed from them. A bare token before a registry with no
 repository after it (`token@registry.example`), or `user:password` before a one-word host with
-no port, cannot be told from a tag and is printed as typed. `db build` prints a feed's fetch
+no port, cannot be told from a tag and is printed as typed. So is text that starts as a file's
+path does (`./x`, `../x`, `/x`, `C:\x`), a login or a query in it included, and what follows a `#`
+where no scheme is written. `db build` prints a feed's fetch
 error as net/http words it, which was not changed. No JSON field changes:
 `provenance.target.registryCredentials` can name a source where a pull that failed for another
 reason read `none`.
+
+**Revised again (2026-12-28, second review of B5), what "any address" means.** Three texts still
+came through, and the promise is now stated by form. In an error's text an address is one written
+with `://`. A redirect or upload `Location` that no request can go to (it does not parse, or is
+not http or https with a host, as `https:?X-Sig=…`) is refused where it arrives, and the error
+names the registry and the status only; net/http had quoted it whole. In a target, a `--from`, a
+`--seed` or a refused argument, what follows a `?` is cut with or without a scheme, and a login is
+found after a leading `//` too. An address without `://` in a registry's `WWW-Authenticate`
+challenge is not withheld: it is sent to anyone who asks.
 
 ---
 
@@ -7202,8 +7213,9 @@ VEX documents. A lockfile inside a scanned `dir:`, an `oci-dir:` layout's `index
 the vulnerability database were each replaced by the record of their own scan, and a run that
 failed before the scan started checked nothing.
 
-`--provenance` now replaces no file the scan reads: the target, the ignore file, a VEX
-document, the database, or one of these named through a link (compared with `os.SameFile`). In
+`--provenance` now replaces none of these: the target, the ignore file, a VEX document, the
+database, a registry login file, or one of them named through a link (compared with
+`os.SameFile`). In
 a scanned directory or layout it replaces no existing file at all except an earlier record it
 wrote. Which of a project's files a scan passes over (`go.sum`, a lockfile under
 `node_modules`) is not something a caller knows, so the promise is not made about the files
@@ -7212,8 +7224,10 @@ path, inside the directory or out of it, works as before.
 
 **Gives up, stated.** An existing file inside the scanned directory that is no record, an
 empty one made by `touch` or `mktemp` included, must be removed first. A hardlink outside the
-directory to a project file the scan does not read is not detected. Registry login files are
-not among the files compared.
+directory to a project file the scan does not read is not detected. The login files are docker's
+`config.json` (in the home directory and in `DOCKER_CONFIG`) and podman's `auth.json`, compared
+whatever the target is; the second review of the same day found them replaced. A file a credential
+helper keeps its logins in is not known to assay and not compared.
 
 ---
 
@@ -12131,6 +12145,11 @@ A database whose log this build does not read (D45) is therefore listed not read
 one that was, and `--fail-on-incomplete` exits 2 on it. One database reached under two names
 through the `var/lib/rpm` link is still one. **Gives up:** the log is still not replayed, so
 its packages are read only where a checkpointed copy exists.
+
+Where no candidate holds a package, the first that did not read is the one the scan ends on, with
+its own error (second review of the same day). The first in order was, so behind an empty database
+an unreadable one was said not to exist. The exit code was 2 and is. Of two that did not read, the
+first alone is named.
 
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 

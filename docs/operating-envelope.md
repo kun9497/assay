@@ -233,10 +233,11 @@ stderr or in any report; the library's JSON errors, which can quote a byte of a 
 config, are reduced to an offset (`dockerConfigError`).
 
 Withheld since 2026-12-28 as well (D118 revised), by a scan and by the four commands above: the
-user, query and fragment of any address, a signed redirect's included; a refusal body that is
+user, query and fragment of any address written with `://`, a signed redirect's included; a
+redirect that is not an http or https address, whole; a refusal body that is
 not in the registry's `errors` format, whose status is shown; everything but the error codes of
 an answer from an address the registry gave; a credential helper's stdout, and its stderr
-unless stderr is a terminal; and a login typed into a target or a reference.
+unless stderr is a terminal; and a login or a query typed into a target or a reference.
 
 What is not withheld, so treat a job's stderr as able to hold a credential:
 
@@ -246,7 +247,8 @@ What is not withheld, so treat a job's stderr as able to hold a credential:
   credentials assay sent. A value under four characters is not taken out.
 - The path of an address.
 - `token@registry.example` with no repository after it, and `user:password` before a one-word
-  host with no port: neither can be told from a tag, so it is printed as typed.
+  host with no port: neither can be told from a tag, so it is printed as typed. So is a target that
+  starts as a file's path does (`./`, `../`, `/`, `C:\`), whatever is in it.
 - An address in a feed's fetch error, which `db build` prints as net/http words it.
 
 The environment credential is not offered to assay's own database repository unless

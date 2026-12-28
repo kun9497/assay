@@ -249,8 +249,9 @@ content hash, every gate flag, and each ignore rule and VEX document with its ha
 many findings it matched — with no timestamp, so the same inputs still produce the same
 bytes. `--provenance <path>` also writes a sidecar with the run's start and finish time, exit
 code and the report's sha256, even when the scan ends in exit 2 before any report exists. It
-never replaces a file the scan reads, and in a scanned directory it replaces nothing but an
-earlier sidecar: write to a new path, not to one made with `touch` or `mktemp` there.
+never replaces the target, the ignore file, a VEX document, the database or a registry login
+file, and in a scanned directory it replaces nothing but an earlier sidecar: write to a new
+path, not to one made with `touch` or `mktemp` there.
 
 ## What it covers
 

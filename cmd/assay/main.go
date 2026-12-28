@@ -207,9 +207,11 @@ Scan flags (any order, before or after the target):
                         plus start and finish time, the exit code, the error
                         of an exit 2 and the sha256 of the report. Written on
                         every exit, a refusal included; failing to write it
-                        is exit 2. It replaces no file the scan reads, and
-                        none a scanned directory holds but an earlier record:
-                        that is exit 2, with nothing written (D120).
+                        is exit 2. It does not replace the target, the ignore
+                        file, a VEX document, the database or a registry
+                        login file, nor any file a scanned directory holds
+                        but an earlier record: that is exit 2, with nothing
+                        written (D120).
   --explain <id>        Print one advisory's full Evidence (its own ID, or
                         any alias/upstream identifier) instead of the report
 

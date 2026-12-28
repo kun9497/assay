@@ -60,6 +60,20 @@ func TestShownReference(t *testing.T) {
 		{"u:p@h.example", "h.example"},
 		{"u:p@localhost:5000", "localhost:5000"},
 		{"u:p@10.0.0.5", "10.0.0.5"},
+		// No scheme: a query, and a login after a leading //.
+		{"h.example/x:1?t=s", "h.example/x:1"},
+		{"h.example/x?next=https://o.example/", "h.example/x"},
+		{"x?next=https://o.example/", "x"},
+		{"u:p?q@h.example/x:1?t=s", "h.example/x:1"},
+		{"//u:p@h.example/x:1", "//h.example/x:1"},
+		{"//t@h.example/x?t=s", "//h.example/x"},
+		{"//h.example/x" + digest, "//h.example/x" + digest},
+		// A path is printed as typed, and //server/share is no login.
+		{"./u:p@h.example/x?t=s", "./u:p@h.example/x?t=s"},
+		{"/data/what?.json", "/data/what?.json"},
+		{"//server/share/a@b/c.tar", "//server/share/a@b/c.tar"},
+		// Without a scheme a # is left.
+		{"C#/image.tar", "C#/image.tar"},
 		// Printed as typed: no login is written this way.
 		{"alpine:3.19@latest", "alpine:3.19@latest"},
 		{"alpine:3.19@v1.2", "alpine:3.19@v1.2"},

@@ -109,8 +109,9 @@ func isSidecar(path string) bool {
 //
 // The inputs are the target, tried as given and with each scheme prefix
 // source.Classify and the image loader strip, the ignore file, the VEX
-// documents, the database, and, since the crosscheck of 2026-12-28 (item 19),
-// the files inside a target that is a directory: a lockfile in a scanned
+// documents, the database, the registry login files (whatever the target is:
+// a login is never the record's to replace), and, since the crosscheck of
+// 2026-12-28 (item 19), the files inside a target that is a directory: a lockfile in a scanned
 // project and a layout's index.json were each replaced by the record of
 // their own scan. Named by its path in there such a file is refused by
 // sidecarReplacesProjectFile already; this is for one named through a link.
@@ -141,6 +142,7 @@ func sidecarOverwritesInput(dbPath, target string, opts Options) string {
 	}
 	inputs = append(inputs, opts.VEXFiles...)
 	inputs = append(inputs, dbPath)
+	inputs = append(inputs, source.LoginFiles()...)
 
 	// A directory that does not list gives none: what a link elsewhere
 	// leads to in there cannot be told.

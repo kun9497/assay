@@ -3885,9 +3885,10 @@ needs `https://koji.fedoraproject.org` and `https://archive.archlinux.org`. **Re
 published database is found to have lost epochs this way.
 
 **`--provenance` can still replace a file it is not told about (D120 revised 2026-12-28).** In
-a scanned directory it replaces no existing file but an earlier record, and elsewhere none the
-scan reads. Outside both, a hardlink to a project file the scan does not read, or a registry
-login file, is not compared. An input created at that path while the scan runs is not seen,
+a scanned directory it replaces no existing file but an earlier record, and elsewhere not the
+target, the ignore file, a VEX document, the database or a registry login file. Outside both, a
+hardlink to a project file the scan does not read, or a file a credential helper keeps its logins
+in, is not compared. An input created at that path while the scan runs is not seen,
 because the check is made at the start. **Revisit when** a sidecar is found to have replaced
 something.
 
@@ -4148,7 +4149,9 @@ target or a reference are no longer printed, by them or by a scan.
 secret in a redirect's path would be printed. A value under four characters, echoed in a
 registry's message. A credential helper's stderr when stderr is a terminal.
 `token@registry.example` with no repository after it, and `user:password` before a one-word
-host with no port, which cannot be told from a tag. And `db build` prints a feed's fetch error
+host with no port, which cannot be told from a tag. A login or a query in text that starts as a
+file's path does, and what follows a `#` where no scheme is written, because file names hold these
+characters. An address written without `://` in a `WWW-Authenticate` challenge. And `db build` prints a feed's fetch error
 as net/http words it, so a feed that redirects to a signed address and then fails could print
 that address; no feed read today is known to do so. **Revisit when** a store is found that
 puts a secret in the path, or a feed behind a signed redirect is added.
