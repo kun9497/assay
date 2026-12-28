@@ -472,11 +472,14 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, 
 		return cands[0], nil, true
 	}
 	var others []dbNotRead
+	named := []foundRPMDB{cands[chosen]}
 	for i, c := range cands {
-		if i == chosen {
+		if i == chosen || slices.ContainsFunc(named, func(o foundRPMDB) bool { return sameRPMDB(files, o, c) }) {
 			continue
 		}
-		others = append(others, secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err)...)
+		if o := secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err); len(o) > 0 {
+			others, named = append(others, o...), append(named, c)
+		}
 	}
 	return cands[chosen], others, true
 }
@@ -512,15 +515,12 @@ func (db foundRPMDB) path() string {
 
 // rpmDBCandidates is every rpm database among the probed files, in the
 // order of preference: SQLite before the older backends, the relocated
-// directory before /var/lib/rpm. A database reached under two names is one
-// candidate, at the preferred name.
+// directory before /var/lib/rpm. One reached under two names is there twice,
+// and is told for one only once each has been read (findRPMDB): the reader is
+// chosen by the name, so of two names for the same bytes one may read and the
+// other not.
 func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 	var out []foundRPMDB
-	add := func(db foundRPMDB) {
-		if !slices.ContainsFunc(out, func(o foundRPMDB) bool { return sameRPMDB(files, o, db) }) {
-			out = append(out, db)
-		}
-	}
 	for _, d := range rpmDBDirs {
 		p := d + "/rpmdb.sqlite"
 		if files[p].Data == nil {
@@ -530,14 +530,14 @@ func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 		if w, ok := files[p+"-wal"]; ok && w.Data != nil {
 			db.walSize = int64(len(w.Data))
 		}
-		add(db)
+		out = append(out, db)
 	}
 	for _, d := range rpmDBDirs {
 		if files[d+"/Packages"].Data != nil {
-			add(foundRPMDB{bdbPath: d + "/Packages"})
+			out = append(out, foundRPMDB{bdbPath: d + "/Packages"})
 		}
 		if files[d+"/Packages.db"].Data != nil {
-			add(foundRPMDB{ndbPath: d + "/Packages.db"})
+			out = append(out, foundRPMDB{ndbPath: d + "/Packages.db"})
 		}
 	}
 	return out

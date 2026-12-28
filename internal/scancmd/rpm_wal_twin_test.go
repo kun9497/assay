@@ -20,6 +20,7 @@ func TestRun_TwoRPMDatabasesThatDifferInTheirLogAlone(t *testing.T) {
 	const sys, vlr, wal = "usr/lib/sysimage/rpm/rpmdb.sqlite", "var/lib/rpm/rpmdb.sqlite", "-wal"
 	main, log := fixtureBytes(t, rpmWALFixture), fixtureBytes(t, rpmWALSidecar)
 	full := fixtureBytes(t, "../cataloger/rpmdb/testdata/rpmdb-wal-checkpointed.sqlite")
+	bdb := fixtureBytes(t, "../cataloger/rpmdb/testdata/Packages")
 	db := vexDB(t, "Red Hat:9", vexAdv{"RHSA-2031:0101", "CVE-2031-0101", "no-such-package", "99.0-1"})
 	for _, tc := range []struct {
 		name     string
@@ -40,6 +41,11 @@ func TestRun_TwoRPMDatabasesThatDifferInTheirLogAlone(t *testing.T) {
 		{"an empty log beside one", map[string]string{sys: full, vlr: full, vlr + wal: ""}, nil, 0, 3, "", ""},
 		{"a log header and no frames", map[string]string{sys: full, sys + wal: log[:32], vlr: full}, nil, 0, 3, "", ""},
 		{"no log at all", map[string]string{sys: full, vlr: full}, nil, 0, 3, "", ""},
+		// The reader is chosen by the file's name, so the same bytes under
+		// another backend's do not read there: the name that reads is the
+		// inventory, and nothing is lost with the other.
+		{"another backend's name", map[string]string{vlr: bdb, "var/lib/rpm/Packages": bdb}, nil, 0, 6, "", ""},
+		{"another backend's name, a link", map[string]string{"var/lib/rpm/Packages": bdb}, map[string]string{sys: "/var/lib/rpm/Packages"}, 0, 6, "", ""},
 		// One file under two names, by the directory link relocated images have.
 		{"a link to the directory", map[string]string{sys: full}, map[string]string{"var/lib/rpm": "../../usr/lib/sysimage/rpm"}, 0, 3, "", ""},
 		{"a link to the file", map[string]string{sys: full}, map[string]string{vlr: "/" + sys}, 0, 3, "", ""},
