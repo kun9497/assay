@@ -2705,7 +2705,9 @@ for in the new database, with a row OSV took over counted as held. `db push` ref
 candidate that lost more than 5% of one release's rows over two packages or more, and `db
 build` a file whose fixed versions stopped reading. What is left: a loss under one package
 alone, whatever its share, or within the 5%, is a line in the build log; a build with no seed
-compares nothing; and two packages Alpine really withdraws at once in a small release need one
+compares nothing; and a fix secdb took back is told from a lost one by secdb's own files (moved
+to "0", or a CVE fix of the package still named at that version or later), so a small release
+in which Alpine withdraws the newest fix of two packages at once, and says nothing, needs one
 forced publish. The entry below is kept as it was written.
 
 `db push` holds each Alpine secdb file to the packages it names (D190, revised 2026-12-14) and,

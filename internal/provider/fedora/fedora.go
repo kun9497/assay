@@ -530,13 +530,15 @@ type stats struct {
 	EpochsRestored     int
 	EpochsContradicted int
 	// The Koji cross-check (crossCheck): the builds asked about and
-	// answered, the fixes given Koji's epoch, those of them taken from the
-	// seed because Koji did not answer, and those whose epoch Bodhi and Koji
-	// state differently.
+	// answered, the fixes given Koji's epoch, those Koji holds without one
+	// although the package has one elsewhere, those whose epoch Bodhi and
+	// Koji state differently, and those of the three taken from the seed
+	// because Koji did not answer.
 	KojiAsked       int
 	KojiAnswered    int
 	EpochsFromKoji  int
 	EpochsFromSeed  int
+	EpochsConfirmed int
 	EpochsUncertain int
 }
 
@@ -548,11 +550,12 @@ func (s stats) String() string {
 			"severity word; %d updates carried no extractable CVE; %d row(s) repeated an update "+
 			"already read; %d page fetch(es) retried, %d rescued by retry; %d fix(es) at epoch 0 given the "+
 			"epoch the package's other updates state, %d left at 0 although another update states one; "+
-			"Koji answered for %d of %d builds: %d fix(es) given the epoch it records, %d uncertain because "+
+			"Koji answered for %d of %d builds: %d fix(es) given the epoch it records, %d confirmed to have "+
+			"none although the package has one elsewhere, %d uncertain because "+
 			"Bodhi states another (%d of these known from the seed)",
 		s.Updates, s.Advisories, s.Packages,
 		s.SkippedNonSecurity, s.SkippedWrongPrefix, s.SkippedNoID, s.SkippedNoPackages,
 		s.SkippedBadNVR, s.SkippedNonRPMBuild, s.UnrecognizedSeverity, s.NoExtractableCVE,
 		s.RepeatedUpdates, s.Retried, s.Rescued, s.EpochsRestored, s.EpochsContradicted,
-		s.KojiAnswered, s.KojiAsked, s.EpochsFromKoji, s.EpochsUncertain, s.EpochsFromSeed)
+		s.KojiAnswered, s.KojiAsked, s.EpochsFromKoji, s.EpochsConfirmed, s.EpochsUncertain, s.EpochsFromSeed)
 }

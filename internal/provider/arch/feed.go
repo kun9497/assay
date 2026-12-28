@@ -258,10 +258,13 @@ func fixRanges(pkg, fixed string, inferred int, states bool, archived archivedBu
 		return []advisory.Range{{Type: advisory.RangeEcosystem, Events: []advisory.Event{{Introduced: "0"}, {Fixed: fixed}}}}
 	}
 	st.Learned[key] = e
-	if e.Low == e.High {
-		st.EpochsFromArchive++
-	} else {
+	switch {
+	case e.Low != e.High:
 		st.EpochsUncertain++
+	case e.Low == stated:
+		st.EpochsConfirmed++
+	default:
+		st.EpochsFromArchive++
 	}
 	return buildepoch.Ranges(e, vr)
 }
@@ -286,8 +289,9 @@ type stats struct {
 	ArchivedPackages       int // packages whose builds the archive listed
 	EpochsFromArchive      int // fixes given the epoch the archive's build of that version has
 	EpochsUncertain        int // fixes whose epoch the archive and the tracker leave open
-	EpochsFromSeed         int // of those two, the ones known from the seed
-	// Learned is every fix the last three count, for the provenance.
+	EpochsConfirmed        int // epoch-less fixes the archive holds without an epoch, as stated
+	EpochsFromSeed         int // of those three, the ones known from the seed
+	// Learned is every fix those three count, for the provenance.
 	Learned map[string]store.BuildEpoch
 }
 
@@ -298,9 +302,9 @@ func (s stats) String() string {
 			"fixed version, %d with no usable package name; %d non-CVE issues[] entries dropped; "+
 			"%d fix(es) with no epoch given the one an earlier group states, %d left without one although a group states one for the package; "+
 			"the Arch Linux Archive listed the builds of %d package(s): %d fix(es) given the epoch it records, "+
-			"%d uncertain (%d of these known from the seed)",
+			"%d confirmed to have none, %d uncertain (%d of these known from the seed)",
 		s.Records, s.Advisories, s.FixedRows, s.TestingRows, s.VulnerableRows,
 		s.OtherStatus, s.SkippedNoName, s.SkippedUnusableFixed, s.SkippedNoUsablePackage,
 		s.NonCVEIssueDropped, s.EpochsRestored, s.EpochsLeft,
-		s.ArchivedPackages, s.EpochsFromArchive, s.EpochsUncertain, s.EpochsFromSeed)
+		s.ArchivedPackages, s.EpochsFromArchive, s.EpochsConfirmed, s.EpochsUncertain, s.EpochsFromSeed)
 }

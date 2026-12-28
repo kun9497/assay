@@ -469,3 +469,46 @@ func TestUpdate_AnArchivePageThatFailsCostsOnlyItself(t *testing.T) {
 		}
 	}
 }
+
+// What the second record confirmed one night stands the next night it does not
+// answer: a build recorded without an epoch is not given the one the
+// package's other fixes state (D75 and D97 revised 2026-12-28). A confirmed
+// build is remembered only where something else gives the package an epoch.
+func TestUpdate_AConfirmedMissingEpochOutlastsAnOutage(t *testing.T) {
+	groups := []group{{"dropped", "1:1.7-1", "1:1.8-1"}, {"dropped", "0-1", "2.0-1"}, {"pruned", "0-1", "2.0-1"}}
+	current := map[string]string{"dropped": "1:3.0-1", "pruned": "1:3.0-1"}
+	bodhi := map[string]int{"dropped-1.9-1.fc43": 1, "dropped-2.0-1.fc43": 0, "koji-1.9-1.fc43": 0, "koji-2.0-1.fc43": 0, "plain-2.0-1.fc43": 0}
+	archives := []map[string][]string{
+		{"dropped": {"1:1.8-1", "2.0-1"}, "pruned": {"2.0-1", "1:3.0-1"}},
+		nil, // down
+		{"dropped": {"1:1.8-1"}, "pruned": {"1:3.0-1"}}, // the old files dropped
+		nil,
+	}
+	kojis := []map[string]int{
+		{"dropped-1.9-1.fc43": 1, "dropped-2.0-1.fc43": -1, "koji-1.9-1.fc43": 1, "koji-2.0-1.fc43": -1, "plain-2.0-1.fc43": -1},
+		nil,
+		{"dropped-1.9-1.fc43": 1, "plain-2.0-1.fc43": -1}, // the others unknown
+		nil,
+	}
+	seed := ""
+	for night := range archives {
+		seed = mustBuild(t, seed, arch.New(archOptions(t, groups, current, archives[night], nil)), fedoraFeeds(t, bodhi, kojis[night]))
+		db, m := openOut(t, seed)
+		for _, tc := range []struct{ typ, key, name, installed, want string }{
+			{"alpm", arch.Ecosystem, "dropped", "1:1.9-1", "clean"},
+			{"alpm", arch.Ecosystem, "dropped", "1.9-1", "fixed"},
+			{"alpm", arch.Ecosystem, "pruned", "1:1.9-1", "clean"},
+			{"rpm", "Fedora:43", "dropped", "1:1.9-1.fc43", "clean"},
+			// Koji alone states koji's epoch 1; that is evidence too.
+			{"rpm", "Fedora:43", "koji", "1:1.9-1.fc43", "clean"},
+		} {
+			if got := verdict(t, db, tc.typ, tc.key, tc.name, tc.installed); got != tc.want {
+				t.Errorf("night %d: %s %s %s: %s, want %s", night+1, tc.key, tc.name, tc.installed, got, tc.want)
+			}
+		}
+		got := m.Providers["Fedora Bodhi Updates"].BuildEpochs
+		if _, ok := got["dropped-2.0-1.fc43"]; !ok || len(got) != 3 {
+			t.Errorf("night %d: BuildEpochs = %v, want koji's two builds and dropped's 2.0-1, and not plain", night+1, got)
+		}
+	}
+}

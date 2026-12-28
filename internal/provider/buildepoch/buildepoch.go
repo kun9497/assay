@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -40,7 +41,12 @@ func Evr(epoch int, vr string) string {
 
 // Judge is what a second record's epochs for exactly this build make of the
 // epoch the feed states, 0 when it states none. ok is false when there is
-// nothing to change: the record has no such build, or it agrees.
+// nothing to keep: the record has no such build, or it holds it as stated.
+//
+// One agreement is an answer: a feed that states none and a record that holds
+// this build without one and under no other. The feed's silence alone can be
+// read as an epoch left out, so what the record settled has to be remembered
+// for the night it does not answer.
 //
 // A feed that states none is silent, so the record settles it. A feed that
 // states another epoch, or a record that holds the build under two of which
@@ -49,6 +55,9 @@ func Evr(epoch int, vr string) string {
 func Judge(stated int, recorded []int) (e store.BuildEpoch, ok bool) {
 	if len(recorded) == 0 {
 		return e, false
+	}
+	if stated == 0 && !slices.ContainsFunc(recorded, func(r int) bool { return r != 0 }) {
+		return e, true
 	}
 	e = store.BuildEpoch{Low: recorded[0], High: recorded[0]}
 	for _, r := range recorded {

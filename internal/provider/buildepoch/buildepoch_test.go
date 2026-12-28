@@ -21,7 +21,7 @@ func TestJudge(t *testing.T) {
 		change   bool
 	}{
 		{"no such build", 0, nil, store.BuildEpoch{}, false},
-		{"none on either side", 0, []int{0}, store.BuildEpoch{}, false},
+		{"none on either side", 0, []int{0}, store.BuildEpoch{}, true},
 		{"the same epoch", 2, []int{2}, store.BuildEpoch{}, false},
 		{"stated without one", 0, []int{2}, store.BuildEpoch{Low: 2, High: 2}, true},
 		{"stated without one, recorded under two", 0, []int{3, 1}, store.BuildEpoch{Low: 1, High: 3}, true},
