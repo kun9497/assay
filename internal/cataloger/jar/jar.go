@@ -15,8 +15,6 @@ package jar
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -240,7 +239,7 @@ func ReadOpen(f File, path string) (Archive, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return Archive{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	h := sha256.New()
+	h := filedigest.NewContent()
 	// One byte past the size the parse was held to, no more: a file that grows
 	// under the hash is a ChangedError either way, and reading it to its new
 	// end would read past D112's per-file limit.
@@ -255,14 +254,14 @@ func ReadOpen(f File, path string) (Archive, error) {
 	if n != size || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
 		return Archive{}, &ChangedError{Path: path}
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
+	hashes := h.Sums()
 
 	sortPackages(p.pkgs)
 	// QA 2026-12-03 L3: the jar's own packages carry the jar's hash, so a
 	// VEX statement scoped to one build's bytes reaches that build only. A
 	// nested archive's packages carry none: their bytes are not the file's.
-	stampDigest(p.pkgs, path, sum)
-	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sum}, nil
+	stampDigests(p.pkgs, path, hashes)
+	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: hashes["sha256"]}, nil
 }
 
 // skip counts one unit the reader could not name and records which: levels

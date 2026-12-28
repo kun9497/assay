@@ -20,6 +20,8 @@ import (
 // ceiling as registry and Docker archive manifests, before JSON decoding.
 // A checked file is never reopened by the library to construct the image.
 type boundedLayoutIndex struct {
+	// raw is what manifest was decoded from, nil for the layout's own.
+	raw         []byte
 	ctx         context.Context
 	openBlob    func(v1.Hash) (io.ReadCloser, error)
 	manifest    v1.IndexManifest
@@ -134,6 +136,10 @@ func layoutFileKind(m os.FileMode) string {
 func (idx *boundedLayoutIndex) IndexManifest() (*v1.IndexManifest, error) {
 	return &idx.manifest, idx.ctx.Err()
 }
+
+// RawManifest is the bytes of an index a descriptor listed, for its hashes;
+// nil for the layout's own index.json, which nothing names by digest.
+func (idx *boundedLayoutIndex) RawManifest() ([]byte, error) { return idx.raw, nil }
 
 func (idx *boundedLayoutIndex) descriptor(h v1.Hash) (v1.Descriptor, error) {
 	for _, d := range idx.manifest.Manifests {
@@ -283,7 +289,7 @@ func (idx *boundedLayoutIndex) imageIndex(h v1.Hash) (*boundedLayoutIndex, error
 	if err := json.Unmarshal(raw, &manifest); err != nil {
 		return nil, err
 	}
-	child := &boundedLayoutIndex{ctx: idx.ctx, openBlob: idx.openBlob, manifest: manifest, descriptors: idx.descriptors}
+	child := &boundedLayoutIndex{raw: raw, ctx: idx.ctx, openBlob: idx.openBlob, manifest: manifest, descriptors: idx.descriptors}
 	if err := child.rememberDescriptors(); err != nil {
 		return nil, err
 	}
