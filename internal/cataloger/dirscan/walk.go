@@ -166,15 +166,14 @@ func Walk(root string) ([]Manifest, []Unread, error) {
 // Inputs names, joined to root, the files a directory scan of root reads or
 // reports on: every recognized manifest, whether the scan reads it or says
 // why not, and every package.json, which decides what a lockfile above it
-// resolves. unlisted are the directories the walk could not list and would
-// have read from: what is in them is not known, where nothing in one it left
-// unvisited for its depth is ever read. An error is Walk's: root itself could
-// not be listed.
-func Inputs(root string) (files, unlisted []string, err error) {
+// resolves. What is in a directory the walk could not list is not known, and
+// not named. An error is Walk's: root itself could not be listed.
+func Inputs(root string) ([]string, error) {
 	manifests, skipped, packageJSONs, err := walk(root)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	var files []string
 	add := func(rel string) { files = append(files, filepath.Join(root, filepath.FromSlash(rel))) }
 	for _, m := range manifests {
 		add(m.Path)
@@ -183,16 +182,9 @@ func Inputs(root string) (files, unlisted []string, err error) {
 		add(p)
 	}
 	for _, u := range skipped {
-		p := filepath.Join(root, filepath.FromSlash(u.Path))
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-			if depth(filepath.FromSlash(u.Path)) < maxDepth {
-				unlisted = append(unlisted, p)
-			}
-			continue
-		}
-		files = append(files, p)
+		add(u.Path)
 	}
-	return files, unlisted, nil
+	return files, nil
 }
 
 // walk is Walk, which also returns every package.json it saw.

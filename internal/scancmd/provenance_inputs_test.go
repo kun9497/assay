@@ -77,6 +77,38 @@ func TestRun_ProvenanceKeepsTheFilesOfADirectory(t *testing.T) {
 		keepsItsBytes(t, db, "dir:"+dir, p, p, Options{VEXFiles: []string{filepath.Join(dir, "absent.json")}})
 		keepsItsBytes(t, filepath.Join(dir, "no.db"), "dir:"+dir, p, p, Options{})
 	})
+	// What the walk passes over is the project's all the same.
+	for _, in := range []string{"node_modules/x/package-lock.json", "go.sum", "go.work", "pnpm-workspace.yaml",
+		".assay.yaml", "src/main.go", "a/b/c/d/e/f/g/h/package-lock.json", "data.json"} {
+		t.Run("not read: "+in, func(t *testing.T) {
+			dir := tree(t)
+			p := put(t, filepath.Join(dir, filepath.FromSlash(in)), `{"schemaVersion":2,"run":{}}`)
+			keepsItsBytes(t, db, "dir:"+dir, p, p, Options{})
+			keepsItsBytes(t, db, "dir:"+dir, p, p, Options{VEXFiles: []string{filepath.Join(dir, "absent.json")}})
+		})
+	}
+	t.Run("not read: this scan's own report", func(t *testing.T) {
+		dir := tree(t)
+		out, _, _ := provRun(t, db, "dir:"+dir, Options{Output: "json"})
+		p := put(t, filepath.Join(dir, "report.json"), out)
+		keepsItsBytes(t, db, "dir:"+dir, p, p, Options{})
+	})
+	t.Run("not read: a link to a file elsewhere", func(t *testing.T) {
+		dir := tree(t)
+		real, link := put(t, filepath.Join(t.TempDir(), "shared.yaml"), "ignore: []\n"), filepath.Join(dir, ".assay.yaml")
+		if err := os.Symlink(real, link); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		keepsItsBytes(t, db, "dir:"+dir, real, link, Options{})
+	})
+	t.Run("not read: a link elsewhere", func(t *testing.T) {
+		dir := tree(t)
+		p, link := put(t, filepath.Join(dir, "go.sum"), "x"), filepath.Join(t.TempDir(), "out.json")
+		if err := os.Symlink(p, link); err != nil {
+			t.Skipf("no symbolic links here: %v", err)
+		}
+		keepsItsBytes(t, db, "dir:"+dir, p, link, Options{})
+	})
 	t.Run("a relative spelling", func(t *testing.T) {
 		dir := tree(t)
 		t.Chdir(filepath.Join(dir, "sub"))
@@ -137,6 +169,8 @@ func TestRun_ProvenanceKeepsTheFilesOfALayout(t *testing.T) {
 	for _, p := range append([]string{filepath.Join(dir, "index.json"), filepath.Join(dir, "oci-layout")}, blobs...) {
 		keepsItsBytes(t, db, target, p, p, Options{})
 	}
+	beside := put(t, filepath.Join(dir, "notes", "manifest.json"), "{}")
+	keepsItsBytes(t, db, target, beside, beside, Options{})
 	p := filepath.Join(dir, "index.json")
 	keepsItsBytes(t, db, target+"@latest", p, p, Options{})
 	other := filepath.Join(t.TempDir(), "out.json")
@@ -185,8 +219,8 @@ func TestRefuse_ProvenanceKeepsTheInput(t *testing.T) {
 }
 
 // What is no input is written as before: a new file, inside the scanned tree
-// or out of it, an earlier record in either place, and a file the scan does
-// not read.
+// or out of it, an earlier record in either place, and a file elsewhere the
+// scan does not read.
 func TestRun_ProvenanceStillWritesBesideTheInputs(t *testing.T) {
 	db := provDB(t, t.TempDir())
 	dir := filepath.Join(t.TempDir(), "proj")
@@ -195,7 +229,10 @@ func TestRun_ProvenanceStillWritesBesideTheInputs(t *testing.T) {
 	for _, tc := range []struct{ target, side string }{
 		{"dir:" + dir, filepath.Join(dir, "report.side.json")},
 		{"dir:" + dir, filepath.Join(t.TempDir(), "side.json")},
-		{"dir:" + dir, put(t, filepath.Join(dir, "notes.txt"), "")},
+		{"dir:" + dir, put(t, filepath.Join(t.TempDir(), "notes.txt"), "text")},
+		// A record of the first version, which had no reportSchemaVersion.
+		{"dir:" + dir, put(t, filepath.Join(dir, "sub", "old.json"),
+			`{"schemaVersion":1,"provenance":{"tool":{"name":"assay"}},"run":{"startedAt":"a","finishedAt":"b"}}`)},
 		{layoutTarget, filepath.Join(strings.TrimPrefix(layoutTarget, "oci-dir:"), "report.side.json")},
 	} {
 		_, _, want := provRun(t, db, tc.target, Options{})
