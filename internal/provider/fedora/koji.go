@@ -142,7 +142,10 @@ func readKoji(data []byte, asked []string, out map[string]int) error {
 // What an earlier build of the database learned (prior) stands in for a
 // build Koji does not answer about tonight. A build's epoch does not change,
 // so the answer cannot have gone stale, and without it one night of Koji
-// being down would put 19 fixes back below every installed build.
+// being down would put 19 fixes back below every installed build. A build
+// Koji holds without an epoch, as Bodhi says, is remembered where another fix
+// of the package has one, because restoreEpochs would put that one on it; for
+// the rest, nearly every fix of the feed, there is nothing to put.
 func (p *Provider) crossCheck(ctx context.Context, advs []advisory.Advisory, st *stats) (answered map[*string]bool, learned map[string]store.BuildEpoch, split func()) {
 	type fix struct {
 		aff       *advisory.Affected
@@ -188,6 +191,12 @@ func (p *Provider) crossCheck(ctx context.Context, advs []advisory.Advisory, st 
 	st.KojiAsked, st.KojiAnswered = len(nvrs), len(koji)
 
 	answered, learned = map[*string]bool{}, map[string]store.BuildEpoch{}
+	hasEpoch := map[string]bool{} // packages Bodhi or Koji gives an epoch
+	for _, f := range fixes {
+		if f.epoch > 0 || koji[f.aff.Name+"-"+f.vr] > 0 {
+			hasEpoch[f.aff.Name] = true
+		}
+	}
 	var uncertain []func()
 	for _, f := range fixes {
 		key := buildepoch.Key(f.aff.Name, *f.published)
@@ -195,6 +204,7 @@ func (p *Provider) crossCheck(ctx context.Context, advs []advisory.Advisory, st 
 		if epoch, ok := koji[f.aff.Name+"-"+f.vr]; ok {
 			e, change = buildepoch.Judge(f.epoch, []int{epoch})
 			answered[f.published] = true
+			change = change && (e.High > 0 || hasEpoch[f.aff.Name])
 		} else if change {
 			st.EpochsFromSeed++
 		}
@@ -205,7 +215,11 @@ func (p *Provider) crossCheck(ctx context.Context, advs []advisory.Advisory, st 
 		answered[f.published] = e.Low == e.High
 		if e.Low == e.High {
 			*f.published = buildepoch.Evr(e.Low, f.vr)
-			st.EpochsFromKoji++
+			if e.Low == f.epoch {
+				st.EpochsConfirmed++
+			} else {
+				st.EpochsFromKoji++
+			}
 			continue
 		}
 		st.EpochsUncertain++
