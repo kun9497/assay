@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -95,18 +96,31 @@ func foldDB(t *testing.T) string {
 // solo, and returns the table and the exit code.
 func foldScan(t *testing.T, db, distro string, opts Options) (string, int) {
 	t.Helper()
-	comp := func(name, version, upstream string) string {
-		return fmt.Sprintf(`{"type":"library","name":%q,"version":%q,"purl":"pkg:deb/%s/%s@%s?arch=amd64&distro=%s&upstream=%s"}`,
-			name, version, strings.Split(distro, "-")[0], name, version, distro, upstream)
+	return foldScanSBOM(t, db, foldSBOM(t, distro, [][3]string{
+		{"linux-libc-dev", "5.4.0-176.196", "linux"},
+		{"libkrb5-3", "1.17-6", "krb5"}, {"libgssapi-krb5-2", "1.17-6", "krb5"},
+		{"solo", "1-1", "solo"}}), opts)
+}
+
+// foldSBOM is a document of deb packages, each a name, a version and an
+// upstream qualifier.
+func foldSBOM(t *testing.T, distro string, pkgs [][3]string) string {
+	t.Helper()
+	var comps []string
+	for _, p := range pkgs {
+		comps = append(comps, fmt.Sprintf(`{"type":"library","name":%q,"version":%q,"purl":"pkg:deb/%s/%s@%s?arch=amd64&distro=%s&upstream=%s"}`,
+			p[0], p[1], strings.Split(distro, "-")[0], p[0], p[1], distro, url.QueryEscape(p[2])))
 	}
 	sbom := filepath.Join(t.TempDir(), "s.cdx.json")
-	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[` + strings.Join([]string{
-		comp("linux-libc-dev", "5.4.0-176.196", "linux"),
-		comp("libkrb5-3", "1.17-6", "krb5"), comp("libgssapi-krb5-2", "1.17-6", "krb5"),
-		comp("solo", "1-1", "solo")}, ",") + `]}`
+	doc := `{"bomFormat":"CycloneDX","specVersion":"1.5","version":1,"components":[` + strings.Join(comps, ",") + `]}`
 	if err := os.WriteFile(sbom, []byte(doc), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	return sbom
+}
+
+func foldScanSBOM(t *testing.T, db, sbom string, opts Options) (string, int) {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	code := Run(context.Background(), db, sbom, opts, &out, &errOut)
 	if out.Len() == 0 {

@@ -17,8 +17,8 @@ import (
 // Ubuntu Pro key alone, and since D53's revision the mainline package is
 // reported for them. Each is backed by Canonical's list, and there are a
 // great many: kavita 0.8.0 on 20.04 prints 8,640 rows, 6,488 of them one
-// package, linux-libc-dev, with no fix to tell them apart. The JSON, the SARIF and the exit code keep
-// every one. The table says what a reader can act on, which for a finding
+// package, linux-libc-dev, with no fix to tell them apart. The JSON, the
+// SARIF and the exit code keep every one. The table says what a reader can act on, which for a finding
 // with no fix is the source package and its state.
 //
 // The record does not say which findings came from a Pro entry, so the rule
@@ -162,6 +162,20 @@ func foldFootnote(findings, lines int) string {
 	}
 	return fmt.Sprintf("%d findings with no fix are shown as %d %s per Ubuntu source package and fix state, with the highest severity among them; "+
 		"--output json lists each, --explain <id> shows one. "+
+		"A line names one installed package and at most %d advisories: to look for a package or a CVE, search --output json and not this table. "+
 		"The name in parentheses is the source the installed package was built from: it does not say that a kernel or service of that name runs here",
-		findings, lines, noun)
+		findings, lines, noun, foldListed)
+}
+
+// proFixStatement qualifies the no-fix states for Ubuntu. The database holds
+// no fix that is published in Ubuntu Pro alone (D53), and a range has no
+// place to say that one was left out, so nothing tells the findings that
+// have one from the rest: "none" and "won't fix" are true of the mainline
+// release and would send a Pro customer to remove a package that has a fix.
+const proFixStatement = "a fix published in Ubuntu Pro alone is not named, " +
+	"so look the CVE up at ubuntu.com/security before removing a package"
+
+// proFixUnsaid reports whether f is a finding proFixStatement is about.
+func proFixUnsaid(f matcher.Finding) bool {
+	return strings.HasPrefix(f.Package.Ecosystem, "Ubuntu:") && f.Unfixable()
 }

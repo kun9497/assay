@@ -338,6 +338,9 @@ func TableGated(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []d
 				fmt.Fprintf(w, "%s = %s\n", noFixCells[s], noFixFootnotes[s])
 			}
 		}
+		if slices.ContainsFunc(res.Findings, proFixUnsaid) {
+			fmt.Fprintln(w, "For an Ubuntu package, FIXED IN speaks of the release without Ubuntu Pro: "+proFixStatement)
+		}
 		if foldedLines > 0 {
 			fmt.Fprintln(w, foldFootnote(folded, foldedLines))
 		}

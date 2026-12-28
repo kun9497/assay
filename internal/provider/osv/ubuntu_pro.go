@@ -133,7 +133,10 @@ func (t *ubuntuTracker) addProStanzas(cve string, stanzas []ubuntuStanza) {
 // after the last, is not, because the record does not name it (2026-12-28).
 // It states no fix state, which has its place on a range; and the tracker's
 // "ignored" on the mainline line would be read as "will not be fixed" on the
-// one key where the build that fixes it is judged.
+// one key where the build that fixes it is judged. A list has no place for
+// that build's version either, so such a finding names no fix though the
+// record has one; the table and --explain say of every Ubuntu finding with
+// no fix that a Pro fix is not named (report's proFixStatement).
 //
 // The range carries no reason beyond its state: advisory.Range has no place
 // for one (ubuntuFixState), so that the fix is in Ubuntu Pro is not said.
