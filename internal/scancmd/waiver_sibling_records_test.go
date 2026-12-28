@@ -209,6 +209,8 @@ func TestRun_AThirdAdvisoryOfTheDatabaseIsWaivedByItselfToo(t *testing.T) {
 		t.Fatalf("no waiver: exit=%d findings=%d, want one finding\n%s", r.code, len(r.doc.Findings), r.stderr)
 	}
 	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibA, sibB)}).reported(t, "ignore-file", sibA, sibB)
-	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibC)}).reported(t, "ignore-file", sibC)
+	// The third advisory IS its one CVE, so naming it waives that CVE of the
+	// bundle with it (aliasOf, D171), and nothing of the other two.
+	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibC)}).reported(t, "ignore-file", sibC3, sibC)
 	runSibling(t, db, Options{IgnoreFile: ignoreRules(t, sibA, sibB, sibC)}).suppressed(t, "ignore-file", sibA+": ", sibB+": ", sibC+": ")
 }

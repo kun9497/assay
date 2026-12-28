@@ -214,24 +214,50 @@ func refuseEmptyConditions(body, path string) error {
 			continue
 		}
 		for n, rule := range root.Content[i+1].Content {
-			for k := 0; k+1 < len(rule.Content); k += 2 {
-				key, val := rule.Content[k].Value, rule.Content[k+1]
-				switch key {
-				case "vulnerability", "package", "ecosystem", "expires":
-				default:
-					continue
-				}
-				if val.Kind == yaml.AliasNode && val.Alias != nil {
-					val = val.Alias
-				}
-				if val.Tag == "!!null" || strings.TrimFunc(val.Value, yamlSpace) == "" {
-					return fmt.Errorf("%s: ignore rule %d writes %s with no value — a condition left empty is not a condition left out; "+
-						"give it a value, or remove the line if the rule is meant without it", path, n+1, key)
-				}
+			if key := emptyCondition(rule, 0); key != "" {
+				return fmt.Errorf("%s: ignore rule %d writes %s with no value — a condition left empty is not a condition left out; "+
+					"give it a value, or remove the line if the rule is meant without it", path, n+1, key)
 			}
 		}
 	}
 	return nil
+}
+
+// emptyCondition returns the first condition key the mapping m writes with
+// no value, or "". A merge key's mappings are the rule's own keys to the
+// YAML reader, so they are read as that here: `<<: {vulnerability: }` left
+// the same empty condition and was passed over (review of 2026-12-28).
+// depth bounds an alias that leads back to itself.
+func emptyCondition(m *yaml.Node, depth int) string {
+	if m.Kind == yaml.AliasNode && m.Alias != nil {
+		m = m.Alias
+	}
+	if m.Kind != yaml.MappingNode || depth > 8 {
+		return ""
+	}
+	for k := 0; k+1 < len(m.Content); k += 2 {
+		key, val := m.Content[k].Value, m.Content[k+1]
+		if val.Kind == yaml.AliasNode && val.Alias != nil {
+			val = val.Alias
+		}
+		switch key {
+		case "<<":
+			merged := []*yaml.Node{val}
+			if val.Kind == yaml.SequenceNode {
+				merged = val.Content
+			}
+			for _, sub := range merged {
+				if key := emptyCondition(sub, depth+1); key != "" {
+					return key
+				}
+			}
+		case "vulnerability", "package", "ecosystem", "expires":
+			if val.Tag == "!!null" || strings.TrimFunc(val.Value, yamlSpace) == "" {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
 // yamlSpace is what an empty-looking value is made of: the YAML reader's
