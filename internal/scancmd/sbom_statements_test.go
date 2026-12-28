@@ -386,3 +386,63 @@ func TestRun_ComponentEpochAgainstThePURLs(t *testing.T) {
 		}
 	}
 }
+
+// A version whose epoch part is no number is no evidence of an epoch either:
+// rpm reads "two:1.1.1k" as a version, and lent as an epoch it stood in
+// front of the subpackage's source version.
+func TestRun_AnEpochThatIsNoNumberIsNotLent(t *testing.T) {
+	db := qaDB(t, qaRec{"RLSA-2031:0101", "Rocky Linux:8", "openssl", "1:1.1.1k-9.el8"})
+	const q = "?distro=rocky-8&arch=x86_64&upstream=openssl-1.1.1k-1.el8.src.rpm"
+	libs, main := "pkg:rpm/rocky/openssl-libs@1.1.1k-1.el8"+q+"&epoch=1", "pkg:rpm/rocky/openssl@two:1.1.1k-1.el8"+q
+	for _, purls := range [][]string{{libs, main}, {main, libs}} {
+		_, doc := highScan(t, db, rpmDoc(t, "cyclonedx", purls...))
+		var got string
+		for _, f := range doc.Findings {
+			if f.Package.Name == "openssl-libs" {
+				got = f.Package.Source.Version
+			}
+		}
+		if got != "1:1.1.1k-1.el8" {
+			t.Errorf("openssl-libs source version %q, want its own epoch, 1:1.1.1k-1.el8", got)
+		}
+	}
+}
+
+// What states nothing leaves a package as it is with nothing there: a blank
+// epoch qualifier, rpm's own "(none)" for no source rpm, and a blank
+// os-release property, at the top level and in the subject.
+func TestRun_WhatStatesNothingChangesNoVerdict(t *testing.T) {
+	db := qaDB(t, qaRec{"ROCKY-X", "Rocky Linux:8", "dbus", "1.12.8-99.el8"}, qaRec{"DEBIAN-X", "Debian:12", "apt", "2.6.99"},
+		qaRec{"ARCH-X", "Arch:rolling", "dbus", "9-1"})
+	const dbus = "pkg:rpm/rocky/dbus@1.12.8-1.el8?distro=rocky-8&arch=x86_64"
+	osBlank := `{"type":"operating-system","name":"debian","version":"12","properties":[{"name":"syft:distro:id","value":"debian"},{"name":"syft:distro:id","value":" "},{"name":"syft:distro:versionID","value":"\t"}]`
+	apt := obomPkg("pkg:deb/debian/apt@2.6.1?arch=amd64")
+	for name, doc := range map[string]string{
+		"a blank epoch qualifier":          obom(obomPkg(dbus + "&epoch=%20")),
+		"no source rpm in the qualifier":   obom(obomPkg(dbus + "&upstream=(none)")),
+		"a blank deb source qualifier":     obom(obomPkg("pkg:deb/debian/apt@2.6.1?arch=amd64&distro=debian-12&upstream=%20")),
+		"a blank apk or alpm qualifier":    obom(obomPkg("pkg:alpm/arch/dbus@1-1?arch=x86_64&distro=arch-rolling&upstream=%20")),
+		"blank os properties":              obom(osBlank+"}", apt),
+		"blank os properties, the subject": `{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"metadata":{"component":` + osBlank + `,"components":[` + apt + `]}},"components":[]}`,
+	} {
+		if v := qaScan(t, db, writeSBOM(t, "cyclonedx", doc)); v.exit != 1 || len(v.findings) != 1 || v.targetIncomplete != 0 {
+			t.Errorf("%s: exit %d findings %v reasons %q, want the finding, exit 1", name, v.exit, v.findings, v.reasons)
+		}
+	}
+	// A qualifier that is there and is no source name is not silence.
+	if v := qaScan(t, db, writeSBOM(t, "cyclonedx", obom(obomPkg("pkg:alpm/arch/libdbus@1-1?arch=x86_64&distro=arch-rolling&upstream=dbus%20(1-1)")))); v.exit != 2 || v.evaluated != 0 {
+		t.Errorf("an alpm qualifier that is no name: exit %d evaluated %d, want not evaluated, exit 2", v.exit, v.evaluated)
+	}
+}
+
+// Two purls of one SPDX package that spell one source version two ways agree.
+func TestRun_SPDXTwoPURLsSpellOneSourceVersionTwoWays(t *testing.T) {
+	db := qaDB(t, qaRec{"DEBIAN-X", "Debian:12", "openssl", "3.0.13-1"})
+	const deb = "pkg:deb/debian/libssl3@3.0.9-1?distro=debian-12&arch=amd64&upstream=openssl%40"
+	for _, refs := range []string{spdxRef(deb+"3.0.8-1") + "," + spdxRef(deb+"0:3.0.8-1"), spdxRef(deb+"0:3.0.8-1") + "," + spdxRef(deb+"3.0.8-1")} {
+		v := qaScan(t, db, writeSBOM(t, "spdx", `{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","packages":[{"SPDXID":"SPDXRef-x","name":"libssl3","externalRefs":[`+refs+`]}]}`))
+		if v.exit != 1 || len(v.findings) != 1 {
+			t.Errorf("exit %d findings %v reasons %q, want the openssl finding, exit 1", v.exit, v.findings, v.reasons)
+		}
+	}
+}
