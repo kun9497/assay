@@ -303,6 +303,10 @@ func TestOnlyAnUnmistakableIDScopesAPackageProduct(t *testing.T) {
 		"docker-image://ghcr.io/org/app:1.0":               true,
 		"https://example.com/products/app":                 false,
 		"urn:example:app@sha256:" + hex64:                  false,
+		// A purl of a package is one however it is written, and whatever URL
+		// a qualifier of it holds.
+		"pkg://generic/app@sha256:" + hex64:                                  false,
+		"pkg:golang/x/y?vcs_url=git%2Bhttps://example.com/x@sha256:" + hex64: false,
 	} {
 		lp, ok := buildLiveProduct(Product{ID: id, PURLAttr: "pkg:apk/alpine/libssl3"}, func(string) {})
 		if !ok {

@@ -159,6 +159,8 @@ func TestRun_VEXEveryHashOfAnImageProductIsOfOneManifest(t *testing.T) {
 	if "sha256:"+i256 != index {
 		t.Fatal("the index's own bytes are not what its digest names")
 	}
+	isolateCredentials(t)
+	pushed := pushIndex(t, openRegistry(t).host, "qa/hashes:1", idx)
 	wrong := strings.Repeat("f", 128)
 	for _, tc := range []struct {
 		name, hashes string
@@ -186,12 +188,14 @@ func TestRun_VEXEveryHashOfAnImageProductIsOfOneManifest(t *testing.T) {
 		// image lost, it is about the package everywhere.
 		doc := writeVEX(t, `{"vulnerability":{"name":"CVE-2031-9002"},"products":[{"@id":"pkg:oci/alpine@`+index+`","hashes":{`+tc.hashes+
 			`},"subcomponents":[{"@id":"pkg:apk/alpine/libssl3"}]},{"@id":"pkg:apk/alpine/libssl3"}],"status":"not_affected","justification":"inline_mitigations_already_exist"}`)
-		got, stderr, _ := runVEX(t, db, "oci-dir:"+dir, Options{Platform: "linux/arm/v7", VEXFiles: []string{doc}})
-		if (len(got.Suppressed) == 1) != tc.waived || (len(got.Findings) == 1) == tc.waived {
-			t.Errorf("%s: %d active, %d suppressed, want waived %v\nstderr: %s", tc.name, len(got.Findings), len(got.Suppressed), tc.waived, stderr)
-		}
-		if n := strings.Count(stderr, "warning: vex "); (tc.warns == "") != (n == 0) || !strings.Contains(stderr, tc.warns) {
-			t.Errorf("%s: want the reason %q\nstderr: %s", tc.name, tc.warns, stderr)
+		for _, target := range []string{"oci-dir:" + dir, pushed} {
+			got, stderr, _ := runVEX(t, db, target, Options{Platform: "linux/arm/v7", VEXFiles: []string{doc}})
+			if (len(got.Suppressed) == 1) != tc.waived || (len(got.Findings) == 1) == tc.waived {
+				t.Errorf("%s on %s: %d active, %d suppressed, want waived %v\nstderr: %s", tc.name, target, len(got.Findings), len(got.Suppressed), tc.waived, stderr)
+			}
+			if n := strings.Count(stderr, "warning: vex "); (tc.warns == "") != (n == 0) || !strings.Contains(stderr, tc.warns) {
+				t.Errorf("%s on %s: want the reason %q\nstderr: %s", tc.name, target, tc.warns, stderr)
+			}
 		}
 	}
 }
@@ -343,6 +347,7 @@ func TestRun_VEXAPinnedImageIsHeldHoweverItIsSpelled(t *testing.T) {
 
 		{"a URL cut short", "https://" + repo + "@sha256:abc", none, true},
 		{"a URL past its digest", "https://" + repo + "@" + digestB + "/sbom.json", none, true},
+		{"a purl's digest cut short", "pkg:oci/pinned@sha256:abc", none, true},
 		{"a digest that is no hex", repo + "@SHA256:" + strings.Repeat("z", 64), none, true},
 		{"docker-image cut short", "docker-image://" + repo + "@sha256:abc", none, true},
 		{"docker-image naming nothing", "docker-image://", none, true},

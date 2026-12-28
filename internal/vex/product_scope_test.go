@@ -138,8 +138,8 @@ func TestApply_K2WarnsOncePerPackage(t *testing.T) {
 // An image product scopes its statement as before (D121): its
 // subcomponents apply on the image whatever the component graph says.
 func TestApply_K2ImageProductUnchanged(t *testing.T) {
-	d := k2Doc(Product{ID: "pkg:oci/app@sha256:deadbeef", Subcomponents: []Product{{ID: k2LodashPURL}}})
-	_, sup, _ := d.Apply([]matcher.Finding{k2Finding()}, Target{Image: true, Digests: []string{"sha256:deadbeef"}}, func(string) {})
+	d := k2Doc(Product{ID: "pkg:oci/app@sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef", Subcomponents: []Product{{ID: k2LodashPURL}}})
+	_, sup, _ := d.Apply([]matcher.Finding{k2Finding()}, Target{Image: true, Digests: []string{"sha256:deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"}}, func(string) {})
 	if len(sup) != 1 {
 		t.Errorf("suppressed %d, want the image's subcomponent suppressed", len(sup))
 	}

@@ -339,7 +339,7 @@ func buildLiveProduct(p Product, warn func(string)) (liveProduct, bool) {
 			if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
 				img = imageAlsoNamedByID(img, p.ID, warn)
 			}
-			img = imageOnPlatform(imageWithHashes(img, p.Hashes, docPurlStr, warn), docPurlStr, warn)
+			img = readableImage(imageWithHashes(img, p.Hashes, docPurlStr, warn), docPurlStr, warn)
 			lp.image = &img
 		} else if p.PURLAttr != "" && p.ID != "" && p.ID != p.PURLAttr {
 			if img, ok := imageBesidePackage(p.ID, warn); ok {
@@ -438,12 +438,19 @@ func imageWithHashes(img imageRef, hashes map[string]string, label string, warn 
 	return img
 }
 
-// imageOnPlatform puts an image product whose platform no image can be on
-// in no target, and says so: v8 beside v9 is neither, and a statement that
+// readableImage puts an image product in no target, and says so, where what
+// it states can be no image's: a digest that is not a whole SHA-256, or a
+// platform that is none -- v8 beside v9 is neither, and a statement that
 // names one of the two is not known to be about either.
-func imageOnPlatform(img imageRef, label string, warn func(string)) imageRef {
-	if why := img.platform.problem(); why != "" && !img.never {
-		warn(fmt.Sprintf("vex product %q names an image and %s; the product matches no target", label, why))
+func readableImage(img imageRef, label string, warn func(string)) imageRef {
+	why := img.platform.problem()
+	for _, d := range []string{img.digest, img.alsoDigest} {
+		if d != "" && !isSHA256(d) {
+			why = fmt.Sprintf("states the digest %q, which is not sha256 and 64 hex digits", d)
+		}
+	}
+	if why != "" && !img.never {
+		warn(fmt.Sprintf("vex product %q names an image and %s; its statement applies to no target", label, why))
 		img.never = true
 	}
 	return img
@@ -475,7 +482,7 @@ func imageBesidePackage(id string, warn func(string)) (imageRef, bool) {
 		warn(fmt.Sprintf("vex product %q names the image its package is in but could not be parsed; its statement applies to no target: %v", id, err))
 		return imageRef{never: true}, true
 	}
-	return imageOnPlatform(img, id, warn), true
+	return readableImage(img, id, warn), true
 }
 
 // unmistakablyAnImage reports whether id is spelled in a way only an image

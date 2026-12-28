@@ -689,8 +689,9 @@ func isSHA256(digest string) bool {
 // returned need not be a digest; an address that goes on past it, or stops
 // short, names an image that cannot be read.
 func pinnedURL(s string) (digest string, ok bool) {
-	_, rest, isURL := strings.Cut(s, "://")
-	if !isURL {
+	// A purl may be written "pkg://...", and may carry a URL in a qualifier.
+	scheme, rest, isURL := strings.Cut(strings.ToLower(s), "://")
+	if !isURL || scheme == "pkg" || strings.Trim(scheme, "abcdefghijklmnopqrstuvwxyz0123456789+-.") != "" {
 		return "", false
 	}
 	if i := strings.IndexAny(rest, "?#"); i >= 0 {
@@ -699,7 +700,6 @@ func pinnedURL(s string) (digest string, ok bool) {
 	if u, err := url.PathUnescape(rest); err == nil {
 		rest = u
 	}
-	rest = strings.ToLower(rest)
 	i := strings.LastIndex(rest, "@sha256:")
 	if i < 0 {
 		return "", false
