@@ -259,8 +259,8 @@ reads none of it):
   ASSAY_REGISTRY_AUTH_AUTHORITY=<host>
                         Offer the credential to this registry only. Without it
                         the credential is offered only to the target's own
-                        registry (D118). A db command sends it to the default
-                        database's registry only when this names that registry.
+                        registry (D118). assay's own database repository gets it
+                        only when this names that repository's registry.
   DOCKER_AUTH_CONFIG=<json>
                         Read next, in docker's own format and no other:
                         {"auths":{"<registry>":{"auth":"<base64 user:password>"}}}.
@@ -632,7 +632,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}, stdout, stderr)
 		case "verify":
 			if len(args) > 2 {
-				fmt.Fprintf(stderr, "error: unexpected argument %q: db verify takes none\n", args[2])
+				fmt.Fprintf(stderr, "error: unexpected argument %q: db verify takes none\n", source.ShownReference(args[2]))
 				return exitError
 			}
 			return dbcmd.Verify(path, stdout, stderr)
@@ -653,7 +653,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return dbcmd.Push(context.Background(), path, ref, force, stdout, stderr)
 		case "ref":
 			if len(args) > 2 {
-				fmt.Fprintf(stderr, "error: unexpected argument %q: db ref takes none\n", args[2])
+				fmt.Fprintf(stderr, "error: unexpected argument %q: db ref takes none\n", source.ShownReference(args[2]))
 				return exitError
 			}
 			// Prints to stdout: it is a result a CI workflow captures to tag
@@ -663,12 +663,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, dbcmd.Ref(dbcmd.DefaultRef))
 			return exitOK
 		default:
-			fmt.Fprintf(stderr, "error: unknown db subcommand %q\n", args[1])
+			fmt.Fprintf(stderr, "error: unknown db subcommand %q\n", source.ShownReference(args[1]))
 			return exitError
 		}
 
 	default:
-		fmt.Fprintf(stderr, "error: unknown command %q\n", args[0])
+		fmt.Fprintf(stderr, "error: unknown command %q\n", source.ShownReference(args[0]))
 		fmt.Fprint(stderr, usage)
 		return exitError
 	}
@@ -1284,7 +1284,7 @@ func resolveStatusFormat(args []string, stderr io.Writer) (format string, ok boo
 		case strings.HasPrefix(a, "--output="):
 			v = strings.TrimPrefix(a, "--output=")
 		default:
-			fmt.Fprintf(stderr, "error: unexpected argument %q: db status takes --output table|json\n", a)
+			fmt.Fprintf(stderr, "error: unexpected argument %q: db status takes --output table|json\n", source.ShownReference(a))
 			return "", false
 		}
 		if v != "table" && v != "json" {
@@ -1679,12 +1679,13 @@ func parseScanArgs(args []string) (target string, opts scancmd.Options, err erro
 			return "", scancmd.Options{}, errHelp
 
 		case strings.HasPrefix(a, "-"):
-			return "", scancmd.Options{}, fmt.Errorf("unknown flag %q", a)
+			return "", scancmd.Options{}, fmt.Errorf("unknown flag %q", source.ShownReference(a))
 
 		default:
 			if target != "" {
 				return "", scancmd.Options{}, fmt.Errorf(
-					"unexpected argument %q: scan takes exactly one target (already have %q)", a, target)
+					"unexpected argument %q: scan takes exactly one target (already have %q)",
+					source.ShownReference(a), source.ShownReference(target))
 			}
 			target = a
 		}
