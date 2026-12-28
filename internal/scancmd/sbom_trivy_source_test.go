@@ -108,17 +108,21 @@ func TestRun_TrivySBOMApkIsJudgedThroughItsOriginPackage(t *testing.T) {
 	}
 }
 
-// A document carrying both spellings keeps the purl's: the upstream qualifier
-// is the statement SPDX readers see too, and the two agree when a producer
-// writes both. Here they are made to disagree so the precedence is visible.
-func TestRun_TrivySourcePropertyDoesNotOverrideThePurl(t *testing.T) {
+// A document carrying both spellings must not contradict itself: the purl's
+// had been kept and Trivy's left unread (policy A).
+func TestRun_TrivySourcePropertyAgainstThePurl(t *testing.T) {
 	db := vexDB(t, "Debian:12", vexAdv{"DEBIAN-2031-7", "CVE-2031-9007", "openssl", "3.0.13-1~deb12u1"})
 	const purl = "pkg:deb/debian/libssl3@3.0.11-1~deb12u2?arch=amd64&distro=debian-12.4&upstream=openssl"
-	sbom := writeSBOM(t, "cyclonedx", trivyBOM("debian", "12.4", purl, "libssl3", "3.0.11-1~deb12u2",
-		trivyProps("not-openssl", "9.9", "9", "")))
-	code, doc, stderr := runSBOMJSON(t, db, sbom)
-	if code != 1 || len(doc.Findings) != 1 {
-		t.Fatalf("exit=%d findings=%d, want 1/1: the purl names openssl (stderr=%s)", code, len(doc.Findings), stderr)
+	for props, want := range map[string][3]int{ // exit, findings, skips
+		trivyProps("not-openssl", "9.9", "9", ""):         {2, 0, 1},
+		trivyProps("openssl", "3.0.11", "1~deb12u2", ""):  {1, 1, 0},
+		trivyProps("openssl", "3.0.11", "1~deb12u2", "0"): {1, 1, 0},
+	} {
+		sbom := writeSBOM(t, "cyclonedx", trivyBOM("debian", "12.4", purl, "libssl3", "3.0.11-1~deb12u2", props))
+		code, doc, stderr := runSBOMJSON(t, db, sbom)
+		if got := [3]int{code, len(doc.Findings), len(doc.Skipped)}; got != want {
+			t.Errorf("%s: exit, findings, skips = %v, want %v (stderr=%s)", props, got, want, stderr)
+		}
 	}
 }
 
@@ -127,7 +131,7 @@ func TestRun_TrivySourcePropertyDoesNotOverrideThePurl(t *testing.T) {
 // SrcName, 221 of them a name other than their own). openssl-libs is built
 // from openssl and the advisory names openssl: the source below the fix is
 // found, the same document with the source AT the fix is clean, and the
-// purl's own upstream qualifier, where there is one, is kept.
+// purl's own upstream qualifier, where there is one, must agree.
 func TestRun_TrivySBOMRPMIsJudgedThroughItsSourcePackage(t *testing.T) {
 	db := vexDB(t, "Rocky Linux:9", vexAdv{"RLSA-2031:0051", "CVE-2031-9051", "openssl", "1:3.5.1-2.el9"})
 	const purl = "pkg:rpm/rocky/openssl-libs@3.5.1-1.el9?arch=x86_64&distro=rocky-9.9&epoch=1"
@@ -138,7 +142,7 @@ func TestRun_TrivySBOMRPMIsJudgedThroughItsSourcePackage(t *testing.T) {
 		{"source below the fix", purl, trivyProps("openssl", "3.5.1", "1.el9", "1"), 1, 1},
 		{"source at the fix", purl, trivyProps("openssl", "3.5.1", "2.el9", "1"), 0, 0},
 		{"no source stated: its own name", purl, "", 0, 0},
-		{"the purl's upstream is kept", purl + "&upstream=zlib-1.2.11-40.el9.src.rpm", trivyProps("openssl", "3.5.1", "1.el9", "1"), 0, 0},
+		{"the purl's upstream agrees", purl + "&upstream=openssl-3.5.1-1.el9.src.rpm", trivyProps("openssl", "3.5.1", "1.el9", "1"), 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sbom := writeSBOM(t, "cyclonedx", trivyBOM("rocky", "9.9", tc.purl, "openssl-libs", "3.5.1-1.el9", tc.props))

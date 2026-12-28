@@ -286,6 +286,14 @@ func SourceRPMVersion(s string) string {
 	return vr
 }
 
+// NoSourceRPM reports whether a field meant for a source rpm's file name
+// states that there is none: blank, or the "(none)" rpm itself prints for an
+// absent SOURCERPM.
+func NoSourceRPM(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "" || s == "(none)"
+}
+
 // SourceRPMFile is the file name of the source rpm name at version-release
 // vr, for a producer that states the two apart (Trivy). Returns "" where the
 // name would not read back as those two: a vr with no release would give

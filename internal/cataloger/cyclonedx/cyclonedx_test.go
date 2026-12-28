@@ -977,8 +977,9 @@ func TestParse_SourceFromUpstreamQualifier(t *testing.T) {
 
 // QA 2026-11-02 #1. syft also writes dpkg's source version as the
 // syft:metadata:sourceVersion property. It fills the version only when the
-// purl named the source without one; a version the purl carries is never
-// overwritten; and no property invents a source the purl did not name.
+// purl named the source without one; a version that differs from the one the
+// purl carries is a contradiction (policy A); and a version alone invents no
+// source.
 func TestParse_DebSourceVersionFromSyftProperty(t *testing.T) {
 	const bom = `{"bomFormat":"CycloneDX","specVersion":"1.5","components":[
 	  {"type":"library","name":"bsdutils","version":"1:2.38.1-5+deb12u3",
@@ -1001,8 +1002,8 @@ func TestParse_DebSourceVersionFromSyftProperty(t *testing.T) {
 	if s := byName["bsdutils"].Source; s == nil || s.Name != "util-linux" || s.Version != "2.38.1-5+deb12u2" {
 		t.Errorf("bsdutils Source = %+v, want util-linux 2.38.1-5+deb12u2 (version from the property)", s)
 	}
-	if s := byName["mount"].Source; s == nil || s.Version != "2.38.1-5+deb12u1" {
-		t.Errorf("mount Source = %+v, want the purl's own 2.38.1-5+deb12u1 kept over the property", s)
+	if p := byName["mount"]; p.Source != nil || !strings.Contains(p.Unevaluable, "2.38.1-5+deb12u1") || !strings.Contains(p.Unevaluable, "2.38.1-5+deb12u2") {
+		t.Errorf("mount Source = %+v, Unevaluable = %q; want none and both versions named", p.Source, p.Unevaluable)
 	}
 	if s := byName["orphan"].Source; s != nil {
 		t.Errorf("orphan Source = %+v, want nil: a version property names no source package", s)

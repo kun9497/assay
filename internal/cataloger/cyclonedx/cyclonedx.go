@@ -6,7 +6,6 @@
 package cyclonedx
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,12 +91,25 @@ func (c component) ownName() string {
 	return c.Group + "/" + c.Name
 }
 
-// number gives every component of the document its own ord, from 1.
+// number gives every component of the document its own ord, from 1, and
+// empties every property value that is only white space. A blank states
+// nothing, and the readers below pass over an empty value: one pass here
+// keeps a blank from being read as a value anywhere, whichever property it
+// is and wherever the document put it (QA 2026-12-21, item 8).
 func number(cs []component, next *int) {
 	for i := range cs {
 		*next++
 		cs[i].ord = *next
+		blankProperties(cs[i])
 		number(cs[i].Components, next)
+	}
+}
+
+func blankProperties(c component) {
+	for i, p := range c.Properties {
+		if strings.TrimSpace(p.Value) == "" {
+			c.Properties[i].Value = ""
+		}
 	}
 }
 
@@ -201,6 +213,7 @@ func Parse(r io.Reader) (pkgmeta.Target, Stats, error) {
 	if doc.Metadata.Component != nil {
 		next++
 		doc.Metadata.Component.ord = next
+		blankProperties(*doc.Metadata.Component)
 		number(doc.Metadata.Component.Components, &next)
 	}
 
@@ -1383,21 +1396,16 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 	}
 
 	var (
-		eco          string
-		version      string
-		source       *pkgmeta.SourcePackage
-		upstream     string
-		moduleStream string
-		arch         string
+		eco     string
+		version string
+		// distro is whether the purl is an OS package's, and res what the
+		// shared core made of it.
+		distro bool
+		res    pkgmeta.DistroPURLResult
+		arch   string
 		// formatConflict is why a distro purl was keyed to nothing although
 		// a release was named for it (D198).
 		formatConflict string
-		// epochConflict is a purl whose version and epoch qualifier state
-		// two epochs (pkgmeta.DistroPURLResult.EpochConflict).
-		epochConflict string
-		// moduleConflict is an rpm purl whose two module qualifiers state
-		// two labels (pkgmeta.DistroPURLResult.ModuleConflict).
-		moduleConflict string
 	)
 	scope := ctx.scope()
 	switch p.Type {
@@ -1409,7 +1417,8 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		// filter, and rpmmod->ModuleStream. SPDX calls the identical
 		// function, which is the point: CycloneDX and SPDX cannot judge one
 		// installed package two different ways.
-		res := pkgmeta.ResolveDistroPURL(p, c.Version, ctx.ecosystem, ctx.distro != nil)
+		distro = true
+		res = pkgmeta.ResolveDistroPURL(p, c.Version, ctx.ecosystem, ctx.distro != nil)
 		if ctx.distro == nil {
 			// D165: no single native key in this branch. An explicit
 			// distro on this OS package identifies its own installation.
@@ -1435,11 +1444,6 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			formatConflict = res.VendorConflict
 		}
 		version = res.Version
-		epochConflict = res.EpochConflict
-		moduleConflict = res.ModuleConflict
-		source = res.Source
-		upstream = res.Upstream
-		moduleStream = res.ModuleStream
 		arch = p.Qualifiers["arch"]
 	default:
 		var ok bool
@@ -1508,9 +1512,6 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 		DistroContext: scope.ForInstallation(p.Qualifiers["distro"]),
 		System:        ctx.system,
 		Locations:     []pkgmeta.Location{loc},
-		Source:        source,
-		Upstream:      upstream,
-		ModuleStream:  moduleStream,
 		// The architecture the purl states (distro types only): part of the
 		// dedupe identity, nothing else here.
 		Arch: arch,
@@ -1551,271 +1552,241 @@ func catalogOne(c component, ctx osContext, target *pkgmeta.Target, stats *Stats
 			}
 		}
 	}
-	// QA 2026-11-20. Trivy states the source package in its own properties
-	// and never in the purl, so a reader of syft's spellings alone keyed a
-	// Trivy document's libssl3 to the release and then looked it up under
-	// the binary name only: the D8 false negative, silent and counted as
-	// evaluated. Trivy's statement fills in only where the purl named no
-	// source -- a document carrying both spellings keeps the purl's.
-	//
-	// rpm was left out until 2026-12-23: on a real `trivy vm` document of
-	// Rocky 9 all 421 rpm packages state SrcName and none was read, so a
-	// subpackage was looked up under its own name alone (openssl-libs
-	// 3.0.7-24.el9 showed 2 of the 12 findings its source has). An rpm's
-	// source goes on as the source rpm's file name too, so that D153's pass
-	// places its epoch, as it does for the purl's upstream qualifier.
-	if pkg.Source == nil && (p.Type == "deb" || p.Type == "apk" || p.Type == "rpm") {
-		src, srpm, conflict := trivySource(c, p.Type)
-		pkg.Source = src
-		if srpm != "" {
-			pkg.Upstream = srpm
-		}
-		if conflict != "" {
-			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
-		}
+	// The source package, from every field that states one (sourceOf).
+	if distro {
+		pkg.Source, pkg.Upstream, pkg.Unevaluable = sourceOf(c, p, res, name, version)
 	}
-	// cdxgen (13.x) states the source in properties of its own, as Trivy
-	// does, and fills in on the same terms: only where neither the purl nor
-	// Trivy's properties named one. A package Trivy's properties already
-	// made unevaluable is left alone -- for the reader: it is judged on
-	// nothing either way, so a mutation dropping that check survives
-	// (2026-12-21).
-	if pkg.Source == nil && pkg.Unevaluable == "" && (p.Type == "deb" || p.Type == "rpm") {
-		src, srpm, conflict := cdxgenSource(c, p.Type)
-		pkg.Source = src
-		if srpm != "" {
-			pkg.Upstream = srpm
-		}
-		if conflict != "" {
-			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
-		}
-	}
-	if epochConflict != "" && pkg.Unevaluable == "" {
-		pkg.Unevaluable = epochConflict
+	if pkg.Unevaluable == "" {
+		// rpm and deb only: "" for every other purl.
+		pkg.Unevaluable = res.EpochConflict
 	}
 	// A qualifier repeated with different values (arch=aarch64&arch=x86_64)
 	// leaves only the order to choose between them; judged on neither.
 	if r := p.ConflictReason(name, version); r != "" && pkg.Unevaluable == "" {
 		pkg.Unevaluable = r
 	}
-	switch p.Type {
-	case "deb":
-		// syft writes dpkg's source version twice: in the purl's upstream
-		// qualifier ("name@version") and as the syft:metadata:sourceVersion
-		// property. The purl is read first (the shared core), and the
-		// property fills the version only when the purl named the source
-		// without one -- a producer that writes the bare name in the purl
-		// but still carries syft's property. The purl's own version is
-		// never overwritten: the two agree when both exist, and the purl is
-		// the statement SPDX readers see too.
-		if pkg.Source != nil && pkg.Source.Version == "" {
-			if v := propValue(c, "syft:metadata:sourceVersion"); v != "" {
-				pkg.Source.Version = v
-			}
-		}
-	case "apk":
-		// syft reports the origin package name only via a CycloneDX property
-		// (D8) — the shared core has no purl-qualifier equivalent to read
-		// this from, so it is layered on here rather than in
-		// pkgmeta.ResolveDistroPURL. Alpine binary packages carry their
-		// source package's version, so leaving Version empty here is correct
-		// rather than a gap: the binary's own version is the one the
-		// comparer uses.
-		if origin := propValue(c, "syft:metadata:originPackage"); origin != "" {
-			pkg.Source = &pkgmeta.SourcePackage{Name: origin}
-		}
-	case "rpm":
+	if p.Type == "rpm" {
 		// D80. syft writes the module label as a CycloneDX property rather
 		// than a purl qualifier (Red Hat's own SPDX documents do the
-		// opposite — the shared core's "rpmmod" qualifier reading above), so
-		// this is layered on the same way apk's origin property is: the
-		// string-splitting itself is the moved, shared helper
-		// (pkgmeta.ModuleStreamFromLabel), only the property read stays
-		// here.
-		label := propValue(c, "syft:metadata:modularityLabel")
-		if ms := pkgmeta.ModuleStreamFromLabel(label); ms != "" {
-			pkg.ModuleStream = ms
-		}
-		// Trivy states the label in the purl (the shared core reads it) and
-		// again in a property, which is read where nothing else states one.
-		// Where something does, the two must agree: a component carrying two
-		// labels is judged on neither, as one naming two sources is.
-		// rpmmod against syft's property is not compared here: the property
-		// has always won, and no producer writes both.
-		trivy, conflict := soleProp(c, "aquasecurity:trivy:Modularitylabel")
-		if conflict == "" {
-			stated := cmp.Or(label, p.Qualifiers["rpmmod"])
-			if stated, conflict = pkgmeta.SoleModuleLabel(stated, p.Qualifiers["modularitylabel"], trivy); pkg.ModuleStream == "" {
-				pkg.ModuleStream = pkgmeta.ModuleStreamFromLabel(stated)
-			}
-		}
+		// opposite -- the shared core's "rpmmod" reading), and Trivy writes
+		// it in the purl and again in a property of its own. Each is a
+		// statement of the one label the package has, and they must agree:
+		// taken from the first value the document listed, the stream decided
+		// which advisories applied, 12 findings or none (QA 2026-12-21, item
+		// 8). The purl's own two labels are among them, so a purl that
+		// contradicts itself is refused here as the SPDX reader refuses it.
+		labels := append(values(c, "syft:metadata:modularityLabel"), values(c, "aquasecurity:trivy:Modularitylabel")...)
+		label, conflict := pkgmeta.SoleModuleLabel(append(labels, p.Qualifiers["rpmmod"], p.Qualifiers["modularitylabel"])...)
+		pkg.ModuleStream = pkgmeta.ModuleStreamFromLabel(label)
 		if conflict != "" && pkg.Unevaluable == "" {
 			pkg.Unevaluable = fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
-		}
-		// The purl's own two labels were compared above only where no syft
-		// property stood in for the rpmmod: with one that agreed with the
-		// modularitylabel, a purl that contradicts itself was judged, where
-		// the same purl in an SPDX document is not. The shared core's finding
-		// is the SPDX reader's too, so the two formats say one thing.
-		if moduleConflict != "" && pkg.Unevaluable == "" {
-			pkg.Unevaluable = moduleConflict
 		}
 	}
 	target.Packages = append(target.Packages, pkg)
 	stats.Cataloged++
 }
 
+// sourceOf is the source package c states for an OS package (D8), and the
+// source rpm's file name where one is given, or why the package is not
+// judged. A document may state the source in the purl's upstream qualifier
+// and in properties of its producer's own:
+//
+//	syft    apk  syft:metadata:originPackage
+//	        deb  syft:metadata:source, syft:metadata:sourceVersion
+//	        rpm  syft:metadata:sourceRpm
+//	Trivy        aquasecurity:trivy:SrcName, SrcVersion, SrcRelease, SrcEpoch
+//	cdxgen  deb  cdx:deb:source
+//	        rpm  cdx:rpm:sourceRpm
+//
+// Trivy and cdxgen never write it in the purl (measured 2026-11-20,
+// 2026-12-18 and 2026-12-23); syft writes both, the same (11,150 packages of
+// the QA documents, 2026-12-28). Read from syft's spellings alone, a Trivy
+// document's libssl3 was looked up under the binary name only: the D8 false
+// negative, silent and counted as evaluated.
+//
+// Every field and every value of each is read (QA 2026-12-02 F3, 2026-12-21
+// item 8). Taking the first originPackage gave 13 findings or none by the
+// order the document wrote two in, and taking the purl over the properties
+// hid a contradiction between them (policy A, 2026-12-28). Fields that agree
+// or are silent make one source; two that differ, or one that names nothing
+// this build can read, leave the package not evaluated.
+//
+// An rpm's source goes on as the source rpm's file name too, so that D153's
+// pass places its epoch. Its version here is recomputed by that pass
+// whenever a scan runs it, so through a scan dropping it is an equivalent
+// (mutation-tested 2026-11-02 and 2026-12-21); it is set for Parse's other
+// callers.
+func sourceOf(c component, p pkgmeta.PURL, res pkgmeta.DistroPURLResult, name, version string) (src *pkgmeta.SourcePackage, srpm, why string) {
+	const qualifier = "its purl's upstream qualifier"
+	if res.UnreadableSource != "" {
+		return nil, "", pkgmeta.UnreadableSourceReason(res.UnreadableSource, qualifier, name, version)
+	}
+	var stated []pkgmeta.SourceStatement
+	if res.Source != nil {
+		stated = append(stated, pkgmeta.SourceStatement{From: qualifier, Source: *res.Source, SRPM: res.Upstream})
+	}
+	// read adds what each value of a property states. parse is ok for a value
+	// it can read; the first one it cannot, in sorted order, is the reason.
+	read := func(prop string, parse func(string) (pkgmeta.SourceStatement, bool)) {
+		for _, v := range values(c, prop) {
+			s, ok := parse(v)
+			if !ok {
+				if why == "" {
+					why = pkgmeta.UnreadableSourceReason(v, prop, name, version)
+				}
+				continue
+			}
+			s.From = prop
+			stated = append(stated, s)
+		}
+	}
+	bareName := func(v string) (pkgmeta.SourceStatement, bool) {
+		return pkgmeta.SourceStatement{Source: pkgmeta.SourcePackage{Name: v}}, pkgmeta.IsSourceName(v)
+	}
+	sourceRPM := func(v string) (pkgmeta.SourceStatement, bool) {
+		if pkgmeta.NoSourceRPM(v) {
+			return pkgmeta.SourceStatement{}, true
+		}
+		n := pkgmeta.SourceRPMName(v)
+		return pkgmeta.SourceStatement{Source: pkgmeta.SourcePackage{Name: n, Version: pkgmeta.SourceRPMVersion(v)}, SRPM: v}, n != ""
+	}
+	switch p.Type {
+	case "apk":
+		// No version: an Alpine binary carries its source's.
+		read("syft:metadata:originPackage", bareName)
+	case "deb":
+		read("syft:metadata:source", bareName)
+		// The version alone; MergeSources places it on whichever field named
+		// the source.
+		read("syft:metadata:sourceVersion", func(v string) (pkgmeta.SourceStatement, bool) {
+			return pkgmeta.SourceStatement{Source: pkgmeta.SourcePackage{Version: v}}, true
+		})
+	case "rpm":
+		read("syft:metadata:sourceRpm", sourceRPM)
+	}
+	trivy, conflict := trivySource(c, p.Type)
+	if conflict != "" {
+		return nil, "", pkgmeta.SourceConflictReason(conflict, name, version)
+	}
+	if trivy.Source.Name != "" {
+		if !pkgmeta.IsSourceName(trivy.Source.Name) {
+			return nil, "", pkgmeta.UnreadableSourceReason(trivy.Source.Name, trivy.From, name, version)
+		}
+		stated = append(stated, trivy)
+	}
+	switch p.Type {
+	case "deb":
+		read("cdx:deb:source", func(v string) (pkgmeta.SourceStatement, bool) {
+			s, ok := pkgmeta.ParseDebSource(v)
+			return pkgmeta.SourceStatement{Source: s}, ok
+		})
+	case "rpm":
+		read("cdx:rpm:sourceRpm", sourceRPM)
+	}
+	if why != "" {
+		return nil, "", why
+	}
+	src, srpm, conflict = pkgmeta.MergeSources(p.Type, stated)
+	if conflict != "" {
+		return nil, "", pkgmeta.SourceConflictReason(conflict, name, version)
+	}
+	return src, srpm, ""
+}
+
 // trivySource is the source package a Trivy document states for an OS
-// package, or nil when it states none. Trivy splits what dpkg recorded into
-// three properties -- SrcVersion is the upstream version, SrcRelease the
+// package, with no name when it states none. Trivy splits what dpkg recorded
+// into properties -- SrcVersion is the upstream version, SrcRelease the
 // Debian revision, SrcEpoch the epoch, the last two written only when they
 // exist (measured on Trivy's own fluentd golden, Debian 10.2: 105 packages,
 // 90 with a release, 10 with an epoch) -- and they are joined back into the
 // one string the deb comparer orders. The source is kept when it has the
 // binary's own name, as dpkgdb keeps it: the source version is what a
 // source-keyed fix is compared with (D41), binNMU or not. An apk source
-// carries no version for the reason given at the syft property below.
+// carries no version: an Alpine binary carries its source's.
 //
 // An rpm's SrcEpoch is not read. For a deb it is the source's own, parsed
 // from dpkg's Source field; for an rpm Trivy writes the binary's there ("use
 // epoch of binary package as epoch of src package", rpm.go of v0.74.0),
 // because SOURCERPM has none. Read as the source's (2026-12-23), it compared
 // perl-IO, epoch 0, with the fixes of a perl at epoch 4, and a patched
-// ubi8/php-74 got ten findings. The source comes back as srpm too, its file
-// name, for the pass that places the epoch (D153).
+// ubi8/php-74 got ten findings. The source comes back with its file name,
+// for the pass that places the epoch (D153).
 //
-// Every value of each property is read, not the first (QA 2026-12-02, F3):
-// one component stating SrcName apt and SrcName qa-image was judged on
-// whichever the document listed first -- 2 findings one way round, none the
-// other, both counted evaluated. A value repeated is one statement; two
-// different values of one property contradict each other, and conflict
-// names them (sorted, so it reads the same in either order) for the caller
-// to report the package not evaluated rather than pick one.
-func trivySource(c component, purlType string) (src *pkgmeta.SourcePackage, srpm, conflict string) {
+// Every value of each property is read, not the first (QA 2026-12-02, F3).
+// The parts of one version stand in separate properties, so two values of a
+// part are compared as the part: conflict names them.
+func trivySource(c component, purlType string) (s pkgmeta.SourceStatement, conflict string) {
+	const nameProp = "aquasecurity:trivy:SrcName"
+	equal := func(a, b string) bool { return a == b }
 	// soleProp gives no value with a conflict, so this returns either.
-	name, conflict := soleProp(c, "aquasecurity:trivy:SrcName")
+	name, conflict := soleProp(c, nameProp, equal)
 	if name == "" {
-		return nil, "", conflict
+		return pkgmeta.SourceStatement{}, conflict
 	}
+	s.From, s.Source.Name = nameProp, name
 	if purlType == "apk" {
-		return &pkgmeta.SourcePackage{Name: name}, "", ""
+		return s, ""
 	}
-	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion")
+	version, conflict := soleProp(c, "aquasecurity:trivy:SrcVersion", equal)
+	if version == "" {
+		return s, conflict
+	}
+	release, conflict := soleProp(c, "aquasecurity:trivy:SrcRelease", equal)
 	if conflict != "" {
-		return nil, "", conflict
+		return s, conflict
 	}
-	if version != "" {
-		release, conflict := soleProp(c, "aquasecurity:trivy:SrcRelease")
-		if conflict != "" {
-			return nil, "", conflict
-		}
-		if release != "" {
-			version += "-" + release
-		}
-		if purlType == "rpm" {
-			return &pkgmeta.SourcePackage{Name: name, Version: version}, pkgmeta.SourceRPMFile(name, version), ""
-		}
-		epoch, conflict := soleProp(c, "aquasecurity:trivy:SrcEpoch")
-		if conflict != "" {
-			return nil, "", conflict
-		}
-		if epoch != "" && epoch != "0" {
-			version = epoch + ":" + version
-		}
+	if release != "" {
+		version += "-" + release
 	}
-	return &pkgmeta.SourcePackage{Name: name, Version: version}, "", ""
+	if purlType == "rpm" {
+		s.Source.Version, s.SRPM = version, pkgmeta.SourceRPMFile(name, version)
+		return s, ""
+	}
+	epoch, conflict := soleProp(c, "aquasecurity:trivy:SrcEpoch", pkgmeta.SameEpoch)
+	if conflict != "" {
+		return s, conflict
+	}
+	if epoch != "" && epoch != "0" {
+		version = epoch + ":" + version
+	}
+	s.Source.Version = version
+	return s, ""
 }
 
-// cdxgenSource is the source package a cdxgen document states for an OS
-// package, or nil when it states none. cdxgen 13.x writes what the package
-// database recorded as one property per format and never in the purl
-// (measured 2026-12-18 on cdxgen 13.10.1, `-t os` inside Debian 12 and RHEL
-// 9 containers: 357 of 413 deb packages carry cdx:deb:source, 301 of 301
-// rpm packages cdx:rpm:sourceRpm; no purl carries an upstream qualifier):
-//
-//   - cdx:deb:source is dpkg's Source field as written, "openssl" or
-//     "util-linux (2.38.1-5+deb12u3)". A bare name states no version, which
-//     the matcher reads as the binary's own (D8); the parenthesised one is
-//     the source version a source-keyed fix is compared with (D41).
-//   - cdx:rpm:sourceRpm is the source rpm's file name,
-//     "openssl-3.5.10-1.el9_9.src.rpm": name and version-release as the
-//     purl's upstream qualifier gives them, returned as srpm too so the
-//     caller keeps it for the epoch pass (D153), which the name lacks.
-//
-// Without them libssl3 was looked up under its own name alone: the D8 false
-// negative, silent and counted as evaluated. Every value is read and two
-// different ones are a conflict, as for Trivy's (trivySource). A value that
-// does not parse states nothing.
-//
-// The rpm version returned here is recomputed by the epoch pass from srpm
-// whenever a scan runs it, so through a scan dropping it is an equivalent
-// (mutation-tested 2026-12-21, as the purl path's was on 2026-11-02); it is
-// set for Parse's other callers, for the reason given there.
-func cdxgenSource(c component, purlType string) (src *pkgmeta.SourcePackage, srpm, conflict string) {
-	switch purlType {
-	case "deb":
-		raw, conflict := soleProp(c, "cdx:deb:source")
-		if raw == "" {
-			return nil, "", conflict
+// values is every value c states for a property, less white space around
+// it, each once and sorted, so that nothing a caller makes of them depends
+// on the order the document wrote them in. A blank states nothing.
+func values(c component, name string) []string {
+	var out []string
+	for _, p := range c.Properties {
+		if v := strings.TrimSpace(p.Value); p.Name == name && v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
 		}
-		name, rest, hasVersion := strings.Cut(strings.TrimSpace(raw), " ")
-		if name == "" {
-			return nil, "", ""
-		}
-		src = &pkgmeta.SourcePackage{Name: name}
-		if hasVersion {
-			v, ok := strings.CutPrefix(strings.TrimSpace(rest), "(")
-			if ok {
-				v, ok = strings.CutSuffix(v, ")")
-			}
-			if !ok || strings.TrimSpace(v) == "" {
-				// A name followed by something that is no version: not
-				// dpkg's field, and half of it is not taken.
-				return nil, "", ""
-			}
-			src.Version = strings.TrimSpace(v)
-		}
-		return src, "", ""
-	case "rpm":
-		raw, conflict := soleProp(c, "cdx:rpm:sourceRpm")
-		if raw == "" {
-			return nil, "", conflict
-		}
-		name := pkgmeta.SourceRPMName(raw)
-		if name == "" {
-			return nil, "", ""
-		}
-		return &pkgmeta.SourcePackage{Name: name, Version: pkgmeta.SourceRPMVersion(raw)}, raw, ""
 	}
-	return nil, "", ""
+	slices.Sort(out)
+	return out
 }
 
 // soleProp is the one value a component states for a property: "" when it
-// carries none (an empty value states nothing), the value when every
-// occurrence agrees, and, when occurrences differ, a conflict naming the
-// property and every value, sorted.
-func soleProp(c component, name string) (value, conflict string) {
-	var values []string
-	for _, p := range c.Properties {
-		if p.Name != name || p.Value == "" || slices.Contains(values, p.Value) {
-			continue
-		}
-		values = append(values, p.Value)
-	}
-	switch len(values) {
-	case 0:
+// carries none, the value when every occurrence agrees under same, and, when
+// occurrences differ, a conflict naming the property and every value.
+func soleProp(c component, name string, same func(a, b string) bool) (value, conflict string) {
+	vs := values(c, name)
+	if len(vs) == 0 {
 		return "", ""
-	case 1:
-		return values[0], ""
 	}
-	slices.Sort(values)
-	return "", fmt.Sprintf("%d different %s values, %s", len(values), name, strings.Join(values, " and "))
+	for _, v := range vs[1:] {
+		if !same(vs[0], v) {
+			return "", fmt.Sprintf("%d different %s values, %s", len(vs), name, strings.Join(vs, " and "))
+		}
+	}
+	return vs[0], ""
 }
 
 // propValue returns the value of the first property named name, or "" if the
-// component does not carry it. Every syft extension property read by this
-// package goes through here so a missing one degrades to empty rather than a
-// panic.
+// component does not carry it. For where a package is shown to be, and
+// nothing else: a property a verdict turns on is read through values, which
+// sees every occurrence.
 func propValue(c component, name string) string {
 	for _, p := range c.Properties {
 		if p.Name == name {

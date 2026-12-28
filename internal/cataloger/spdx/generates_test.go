@@ -96,9 +96,11 @@ func TestParse_A3_BundledLanguagePackagesGetNoRPMSource(t *testing.T) {
 	}
 }
 
-// An explicit `upstream` qualifier on the binary's own purl is the more
-// specific statement and wins over the relationship.
-func TestParse_A3_UpstreamQualifierWinsOverTheRelationship(t *testing.T) {
+// An explicit `upstream` qualifier on the binary's own purl and a
+// relationship that names another source rpm contradict each other (policy A,
+// D143 revised): neither is kept. One that names the same keeps the
+// qualifier's file name, which D153's pass reads.
+func TestParse_A3_UpstreamQualifierAgainstTheRelationship(t *testing.T) {
 	bin := binLibs + "&upstream=openssl-fips-3.0.7-17.el9_2.src.rpm"
 	doc := rhDoc(rhPkg("SPDXRef-src", srcOpenSSL)+","+rhPkg("SPDXRef-bin", bin),
 		rel("SPDXRef-src", "GENERATES", "SPDXRef-bin"))
@@ -106,16 +108,17 @@ func TestParse_A3_UpstreamQualifierWinsOverTheRelationship(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The qualifier's own SRPM name and version-release (QA 2026-11-02 #1;
-	// it was name-only before): the relationship's source EVR
-	// (3.0.7-18.el9_2) belongs to the relationship's source (openssl), not
-	// to this one, so the fixture's SRPM is at -17 to tell the two apart.
 	p := byName(t, target, "openssl-libs")
-	if p.Source == nil || p.Source.Name != "openssl-fips" || p.Source.Version != "3.0.7-17.el9_2" {
-		t.Errorf("openssl-libs Source = %+v, want openssl-fips 3.0.7-17.el9_2, from its own upstream qualifier", p.Source)
+	if p.Source != nil || !strings.Contains(p.Unevaluable, "openssl in the SBOM's relationships and openssl-fips in its purl's upstream qualifier") {
+		t.Errorf("openssl-libs Source = %+v, Unevaluable = %q; want none and both named", p.Source, p.Unevaluable)
 	}
-	if p.Upstream != "openssl-fips-3.0.7-17.el9_2.src.rpm" {
-		t.Errorf("openssl-libs Upstream = %q, want the qualifier's SRPM file name", p.Upstream)
+	target, _, err = Parse(strings.NewReader(strings.Replace(doc, "openssl-fips-3.0.7-17", "openssl-3.0.7-18", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p = byName(t, target, "openssl-libs")
+	if p.Source == nil || p.Source.Name != "openssl" || p.Unevaluable != "" || p.Upstream != "openssl-3.0.7-18.el9_2.src.rpm" {
+		t.Errorf("agreeing: Source = %+v, Upstream = %q, Unevaluable = %q", p.Source, p.Upstream, p.Unevaluable)
 	}
 }
 

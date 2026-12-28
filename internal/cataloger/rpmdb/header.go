@@ -514,6 +514,8 @@ func isPubkey(h header) bool {
 //
 // A SOURCERPM that does not parse leaves the binary's EVR in place.
 //
+// Only a package that is judged itself is a candidate (lendsEpoch).
+//
 // Every candidate is drawn from the package's own ecosystem key -- one
 // distro release (QA 2026-12-03 H1). An image's rpmdb is one release, so
 // this changes nothing there; an SBOM may list several, and a Rocky 9
@@ -553,6 +555,9 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 	otherOfName := map[named]string{}
 	siblings := make(map[named]map[string]int) // (scope, SOURCERPM) -> epoch -> count
 	for _, p := range pkgs {
+		if !lendsEpoch(p) {
+			continue
+		}
 		e := epochPart(p.Version)
 		if first, seen := epochOfName[named{scope(p), p.Name}]; !seen {
 			epochOfName[named{scope(p), p.Name}] = e
@@ -572,7 +577,9 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		if siblings[srpm] == nil {
 			siblings[srpm] = map[string]int{}
 		}
-		siblings[srpm][e]++
+		// Counted as the number it is: 1 and 01 counted apart had lost to
+		// fewer siblings at another epoch.
+		siblings[srpm][plainEpoch(e)]++
 	}
 	for i := range pkgs {
 		p := &pkgs[i]
@@ -628,6 +635,31 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		}
 		p.Source.Version = vr
 	}
+}
+
+// lendsEpoch reports whether p's own epoch may say what the source it
+// shares with other packages has. A package the scan does not judge, because
+// the document contradicts itself about it or no comparer reads its version,
+// is no evidence about one it does: an openssl listed with epoch=2&epoch=1
+// was not evaluated and still lent openssl-libs its epoch 2, above every
+// fix, 12 findings gone where the same two values the other way round kept
+// them (QA 2026-12-21, item 1). The contradiction need not be about the
+// epoch: which of the two installs described the epoch belongs to is not
+// known either.
+//
+// A subpackage left without its main package's epoch falls to the later
+// steps, as one whose main package the document does not list does.
+func lendsEpoch(p pkgmeta.Package) bool {
+	if p.Unevaluable != "" || p.OSConflict != "" || p.AmbiguousOS {
+		return false
+	}
+	_, err := strconv.ParseUint(epochWord(epochPart(p.Version)), 10, 32)
+	return err == nil
+}
+
+// plainEpoch spells an epoch as evr does: "" for 0, no leading zeros.
+func plainEpoch(e string) string {
+	return strings.TrimLeft(e, "0")
 }
 
 // sameEpoch compares two epochs as the numbers they are: an rpm that

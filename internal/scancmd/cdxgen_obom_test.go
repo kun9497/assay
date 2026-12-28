@@ -256,12 +256,12 @@ func TestRun_OBOMDebIsJudgedThroughItsSourceProperty(t *testing.T) {
 		{"a bare name is the binary's version", obomPkg(bash, "cdx:deb:source", "bash"), 0, 1, 0},
 		{"the value repeated is one statement", obomPkg(libssl3, "cdx:deb:source", "openssl", "cdx:deb:source", "openssl"), 1, 1, 1},
 		// Not dpkg's field: a name followed by something that is no
-		// parenthesised version states nothing, and half of it is not taken.
-		{"a malformed value states nothing", obomPkg(libssl3, "cdx:deb:source", "openssl 3.0.11"), 0, 1, 0},
-		{"an empty version states nothing", obomPkg(libssl3, "cdx:deb:source", "openssl ()"), 0, 1, 0},
-		// The purl's own statement stands; the property fills in only where
-		// the purl names no source.
-		{"the purl's upstream is kept", obomPkg(libssl3+"&upstream=zlib", "cdx:deb:source", "openssl"), 0, 1, 0},
+		// parenthesised version. Half of it is not taken, and the package is
+		// not counted evaluated on the source it was not read from.
+		{"a malformed value", obomPkg(libssl3, "cdx:deb:source", "openssl 3.0.11"), 2, 0, 0},
+		{"an empty version", obomPkg(libssl3, "cdx:deb:source", "openssl ()"), 2, 0, 0},
+		// The purl names another source: judged on neither (policy A).
+		{"the purl's upstream differs", obomPkg(libssl3+"&upstream=zlib", "cdx:deb:source", "openssl"), 2, 0, 0},
 		// Two sources: judged on neither.
 		{"two different sources", obomPkg(libssl3, "cdx:deb:source", "openssl", "cdx:deb:source", "zlib"), 2, 0, 0},
 	} {
@@ -290,8 +290,8 @@ func TestRun_OBOMRPMIsJudgedThroughItsSourceProperty(t *testing.T) {
 		{"source below the fix", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm"), 1, 1, 1},
 		{"source at the fix", obomPkg(libs("2.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-2.el9.src.rpm"), 0, 1, 0},
 		{"no source stated: its own name", obomPkg(libs("1.el9")), 0, 1, 0},
-		{"a value that is no source rpm states nothing", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl"), 0, 1, 0},
-		{"the purl's upstream is kept", obomPkg(libs("1.el9")+"&upstream=zlib-1.2.11-40.el9.src.rpm", "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm"), 0, 1, 0},
+		{"a value that is no source rpm", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl"), 2, 0, 0},
+		{"the purl's upstream differs", obomPkg(libs("1.el9")+"&upstream=zlib-1.2.11-40.el9.src.rpm", "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm"), 2, 0, 0},
 		{"two different sources", obomPkg(libs("1.el9"), "cdx:rpm:sourceRpm", "openssl-3.5.1-1.el9.src.rpm", "cdx:rpm:sourceRpm", "zlib-1.2.11-40.el9.src.rpm"), 2, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

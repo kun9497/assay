@@ -412,14 +412,9 @@ func rhelDistTag(release string) string {
 // land as one entry the overwhelming majority of the time, but the shape
 // itself does not guarantee exactly one.
 //
-// relSource is the source rpm sourceRPMOf found for this package, or the
-// zero value. It is used only for an rpm candidate whose own purl named no
-// source: an explicit `upstream` qualifier is the more specific statement
-// and wins, and keeps its own Source -- the SRPM's name and version-release,
-// whose epoch rpmdb.ResolveSourceVersions places from the document's other
-// packages (D153, run on SBOM input by scancmd's decodeSBOM).
-//
-// Trivy's sourceInfo sentence is read last (trivySourceInfo).
+// rel is the source rpm sourceRPMOf found for this package, or the zero
+// value; stateSource weighs it, and Trivy's sourceInfo sentence, beside what
+// the purls say.
 func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclonedx.Stats) {
 	stats.Components++
 
@@ -481,30 +476,10 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 		stats.SkippedNoPURL++
 		return
 	}
-	// The relationship's source is applied after the purls are merged, so a
-	// purl's own upstream qualifier -- the more specific statement -- wins on
-	// whichever purl of the package it was written.
+	// The other fields that state the source are weighed after the purls are
+	// merged, so one purl's qualifier is the package's.
 	for i := range candidates {
-		c := &candidates[i]
-		if c.Type != "rpm" || c.Source != nil {
-			continue
-		}
-		switch {
-		case rel.conflict != "":
-			if c.Unevaluable == "" {
-				c.Unevaluable = rel.conflict
-			}
-		case rel.source.Name != "":
-			src := rel.source
-			c.Source = &src
-		}
-	}
-	// Last, where neither a purl nor a relationship says anything about the
-	// source: what Trivy writes in sourceInfo.
-	for i := range candidates {
-		if c := &candidates[i]; c.Source == nil && rel.conflict == "" {
-			c.Source, c.Upstream = trivySourceInfo(p.SourceInfo, c.Type)
-		}
+		stateSource(&candidates[i], rel, p.SourceInfo)
 	}
 	if len(candidates) > 0 {
 		target.Packages = append(target.Packages, candidates...)
@@ -529,6 +504,43 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 	stats.SkippedUnsupportedEcosystem++
 }
 
+// stateSource gives c the one source its purl's upstream qualifier, the
+// document's GENERATES edge and Trivy's sourceInfo sentence state between
+// them, or leaves it not evaluated where two of them differ (policy A,
+// 2026-12-28; pkgmeta.MergeSources, which CycloneDX uses too). The qualifier
+// had won and the others went unread. None of the measured producers states
+// two that differ: of Red Hat's RHEL 9.6.z and 8.10.z documents' 1,246 rpms
+// with a qualifier, none has an edge as well (2026-12-28).
+//
+// The edge is an rpm's (sourceRPMOf). A purl's own source keeps its SRPM
+// file name, whose epoch rpmdb.ResolveSourceVersions places from the
+// document's other packages (D153, run on SBOM input by scancmd's
+// decodeSBOM).
+func stateSource(c *pkgmeta.Package, rel relSource, sourceInfo string) {
+	if c.Unevaluable != "" {
+		return
+	}
+	var stated []pkgmeta.SourceStatement
+	if c.Source != nil {
+		stated = append(stated, pkgmeta.SourceStatement{From: purlQualifier, Source: *c.Source, SRPM: c.Upstream})
+	}
+	if c.Type == "rpm" {
+		if rel.conflict != "" {
+			c.Unevaluable, c.Source, c.Upstream = rel.conflict, nil, ""
+			return
+		}
+		stated = append(stated, pkgmeta.SourceStatement{From: "the SBOM's relationships", Source: rel.source})
+	}
+	stated = append(stated, trivySourceInfo(sourceInfo, c.Type))
+	var conflict string
+	if c.Source, c.Upstream, conflict = pkgmeta.MergeSources(c.Type, stated); conflict != "" {
+		c.Unevaluable = pkgmeta.SourceConflictReason(conflict, c.Name, c.Version)
+	}
+}
+
+// purlQualifier names the field in a reason.
+const purlQualifier = "its purl's upstream qualifier"
+
 // trivySourceSentence is what Trivy writes in an OS package's sourceInfo:
 // the source's name and its [epoch:]version[-release], "built package from:
 // glibc 2.36-9+deb12u4". Measured 2026-12-23 on Trivy 0.74.0 documents of
@@ -539,33 +551,35 @@ func catalogPackage(p pkg, rel relSource, target *pkgmeta.Target, stats *cyclone
 var trivySourceSentence = regexp.MustCompile(`^built package from: (\S+) (\S+)$`)
 
 // trivySourceInfo is the source package a Trivy SPDX document states for an
-// OS package, or nil when it states none, on the terms of the CycloneDX
+// OS package, with no name when it states none, on the terms of the CycloneDX
 // reader's trivySource: a deb's version is its source's own, epoch included;
 // an apk's is left out, the binary's being the source's; and an rpm's comes
 // without the epoch, which is the binary's, and as the source rpm's file name
-// too, srpm, for rpmdb.ResolveSourceVersions to place the source's (D153).
+// too, for rpmdb.ResolveSourceVersions to place the source's (D153).
 //
 // Unread, a subpackage was looked up under its own name alone and counted
 // evaluated: 40 findings for debian:12.4-slim's SPDX against 370 for its
 // CycloneDX, 91 against 151 for CBL-Mariner core 2.0.
-func trivySourceInfo(info, purlType string) (src *pkgmeta.SourcePackage, srpm string) {
+func trivySourceInfo(info, purlType string) pkgmeta.SourceStatement {
+	s := pkgmeta.SourceStatement{From: "its sourceInfo"}
 	m := trivySourceSentence.FindStringSubmatch(info)
 	if m == nil {
-		return nil, ""
+		return s
 	}
 	name, version := m[1], m[2]
 	switch purlType {
 	case "deb":
-		return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
+		s.Source = pkgmeta.SourcePackage{Name: name, Version: version}
 	case "apk":
-		return &pkgmeta.SourcePackage{Name: name}, ""
+		s.Source.Name = name
 	case "rpm":
 		if _, vr, ok := strings.Cut(version, ":"); ok {
 			version = vr
 		}
-		return &pkgmeta.SourcePackage{Name: name, Version: version}, pkgmeta.SourceRPMFile(name, version)
+		s.Source = pkgmeta.SourcePackage{Name: name, Version: version}
+		s.SRPM = pkgmeta.SourceRPMFile(name, version)
 	}
-	return nil, ""
+	return s
 }
 
 // mergePURLEvidence folds a second purl of one SPDX package onto the
@@ -610,7 +624,7 @@ func mergePURLEvidence(kept *pkgmeta.Package, other pkgmeta.Package) {
 		src := *kept.Source
 		src.Version = other.Source.Version
 		kept.Source = &src
-	case other.Source.Version != "" && other.Source.Version != kept.Source.Version:
+	case other.Source.Version != "" && !pkgmeta.SameVersion(kept.Type, kept.Source.Version, other.Source.Version):
 		markContradiction(kept, "source "+kept.Source.Name+" at", kept.Source.Version, other.Source.Version)
 	}
 	// Two different SRPM file names already differ in the source they name
@@ -691,6 +705,10 @@ func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, pur
 		if strings.TrimSpace(res.Version) == "" {
 			return pkgmeta.Package{}, statusNoVersion
 		}
+		unreadable := ""
+		if res.UnreadableSource != "" {
+			unreadable = pkgmeta.UnreadableSourceReason(res.UnreadableSource, purlQualifier, p.Name, res.Version)
+		}
 		return pkgmeta.Package{
 			Name:         p.Name,
 			Version:      res.Version,
@@ -705,7 +723,7 @@ func resolvePURL(p pkgmeta.PURL, raw, documentName string) (pkgmeta.Package, pur
 			// package that disagree on it are a contradiction
 			// (mergePURLEvidence), not a first-listed-wins choice.
 			Arch:        p.Qualifiers["arch"],
-			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), res.EpochConflict, res.ModuleConflict),
+			Unevaluable: cmp.Or(p.ConflictReason(p.Name, res.Version), unreadable, res.EpochConflict, res.ModuleConflict),
 			// D198: a distro qualifier or repository_id naming a release
 			// its package format is not judged under.
 			OSConflict: res.FormatConflict,

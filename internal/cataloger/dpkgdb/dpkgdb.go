@@ -206,11 +206,15 @@ func toPackage(f map[string]string, ecosystem, path string) (pkgmeta.Package, bo
 		Arch:      f["architecture"],
 		Locations: []pkgmeta.Location{{Path: path}},
 	}
-	p.Source = sourceOf(f, name, version)
+	p.Source, p.Unevaluable = sourceOf(f, name, version)
 	return p, true, nil
 }
 
-// sourceOf reads the Source field's three forms (D8, and D41 for the version).
+// sourceOf reads the Source field's three forms (D8, and D41 for the version),
+// or says why a field that is none of them leaves the package not evaluated.
+// The grammar is pkgmeta.ParseDebSource's, which reads cdxgen's copy of the
+// same field: split at one blank here, a tab before the version went into the
+// source's name, which no advisory is filed under (QA 2026-12-21, item 2).
 //
 // Measured across debian:bookworm, debian:trixie-slim, ubuntu:24.04 and
 // ubuntu:22.04: the field is absent for 26-29% of packages, a bare name for
@@ -222,21 +226,19 @@ func toPackage(f map[string]string, ecosystem, path string) (pkgmeta.Package, bo
 // Absent means the source name and version are the binary's own, which is what
 // dpkg-gencontrol omits the field to say. Filling both in rather than leaving
 // them empty is what lets the matcher treat every ecosystem the same way.
-func sourceOf(f map[string]string, name, version string) *pkgmeta.SourcePackage {
+func sourceOf(f map[string]string, name, version string) (*pkgmeta.SourcePackage, string) {
 	raw := f["source"]
 	if raw == "" {
-		return &pkgmeta.SourcePackage{Name: name, Version: version}
+		return &pkgmeta.SourcePackage{Name: name, Version: version}, ""
 	}
-	srcName, rest, hasVersion := strings.Cut(raw, " ")
-	src := &pkgmeta.SourcePackage{Name: srcName, Version: version}
-	if hasVersion {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(rest), "("); ok {
-			if v, ok := strings.CutSuffix(v, ")"); ok && v != "" {
-				src.Version = v
-			}
-		}
+	src, ok := pkgmeta.ParseDebSource(raw)
+	if !ok {
+		return nil, pkgmeta.UnreadableSourceReason(raw, "dpkg's Source field", name, version)
 	}
-	return src
+	if src.Version == "" {
+		src.Version = version
+	}
+	return &src, ""
 }
 
 // isInstalled reads the THIRD word of Status and nothing else.

@@ -57,10 +57,17 @@ type DistroPURLResult struct {
 	// CycloneDX document with no operating-system component): there the
 	// qualifier is the only statement and keys the package (D83/D84).
 	VendorConflict string
-	// EpochConflict is set when an rpm or deb purl states two epochs: one
-	// inside its version ("1:3.5.10-1.el9") and another in its epoch
-	// qualifier. Version then carries the version's own and the caller
-	// reports the package not evaluated; neither is picked.
+	// UnreadableSource is the purl's upstream qualifier where it states a
+	// source this build cannot read: an rpm's that is no source rpm's file
+	// name, a deb's or an apk's whose name part can be no package's
+	// (IsSourceName). Source is then nil and the caller reports the package
+	// not evaluated (UnreadableSourceReason).
+	UnreadableSource string
+	// EpochConflict is set when two of the places an rpm's or deb's epoch is
+	// written state two: inside the purl's version ("1:3.5.10-1.el9"), in
+	// its epoch qualifier, and inside componentVersion. Also when the
+	// qualifier is no number. The caller reports the package not evaluated;
+	// neither is picked.
 	EpochConflict string
 	// Skip is true for a purl that must never become a package at all:
 	// gpg-pubkey, a keyring entry rather than an installed package (mirrors
@@ -77,7 +84,8 @@ type DistroPURLResult struct {
 // carries no release and needs none of what this function does.
 //
 // componentVersion is the caller's own fallback for a purl with no @version
-// — CycloneDX's component.Version field. SPDX has no such fallback (D84:
+// — CycloneDX's component.Version field. With one it is read for its epoch
+// alone, which must not contradict the purl's (epochConflict). SPDX has no such fallback (D84:
 // versionInfo is deliberately never read, because it lies three ways — RH
 // container SBOMs omit the release, RH product SBOMs write ""/"UNKNOWN",
 // syft includes the epoch the purl omits), so an SPDX caller always passes
@@ -120,6 +128,8 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 			if src := SourceRPMName(upstream); src != "" {
 				res.Source = &SourcePackage{Name: src, Version: SourceRPMVersion(upstream)}
 				res.Upstream = upstream
+			} else if !NoSourceRPM(upstream) {
+				res.UnreadableSource = upstream
 			}
 		}
 		// D84. Red Hat's own SPDX SBOMs write the module label directly as a
@@ -153,8 +163,10 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		// so an epoch's colon arrives intact.
 		if upstream := p.Qualifiers["upstream"]; upstream != "" {
 			srcName, srcVersion, _ := strings.Cut(upstream, "@")
-			if srcName != "" {
+			if IsSourceName(srcName) {
 				res.Source = &SourcePackage{Name: srcName, Version: srcVersion}
+			} else if strings.TrimSpace(upstream) != "" {
+				res.UnreadableSource = upstream
 			}
 		}
 	case "apk":
@@ -171,13 +183,15 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		// pkg:apk/alpine/alpine-baselayout-data@...?upstream=alpine-baselayout.
 		// Alpine advisories are keyed on SOURCE names (its OSV purls carry
 		// ?arch=source), so a document that loses this loses the libssl3 →
-		// openssl join: the D8 false negative, silent. CycloneDX callers may
-		// overwrite this from syft:metadata:originPackage — the two agree
-		// when both exist, and the property also carries a version.
+		// openssl join: the D8 false negative, silent. CycloneDX states it
+		// again in syft:metadata:originPackage, and the two must agree
+		// (MergeSources).
 		if upstream := p.Qualifiers["upstream"]; upstream != "" {
 			srcName, _, _ := strings.Cut(upstream, "@")
-			if srcName != "" {
+			if IsSourceName(srcName) {
 				res.Source = &SourcePackage{Name: srcName}
+			} else if strings.TrimSpace(upstream) != "" {
+				res.UnreadableSource = upstream
 			}
 		}
 	case "alpm":
@@ -202,8 +216,12 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 		// print for a package whose "source" is itself, the same
 		// reasoning pacmandb.ParseDesc's own doc comment gives for the
 		// image-scan path.
-		if upstream := p.Qualifiers["upstream"]; upstream != "" && upstream != p.Name {
-			res.Source = &SourcePackage{Name: upstream}
+		if upstream := p.Qualifiers["upstream"]; strings.TrimSpace(upstream) != "" && upstream != p.Name {
+			if IsSourceName(upstream) {
+				res.Source = &SourcePackage{Name: upstream}
+			} else {
+				res.UnreadableSource = upstream
+			}
 		}
 	}
 
@@ -221,21 +239,65 @@ func ResolveDistroPURL(p PURL, componentVersion, docEcosystem string, hasDocDist
 	} else if p.Type == "rpm" || p.Type == "deb" {
 		version = EVROf(p)
 	}
-	// The version as written, in the purl or failing that the component:
-	// either may carry an epoch the qualifier then contradicts.
-	if written := cmp.Or(p.Version, componentVersion); p.Type == "rpm" || p.Type == "deb" {
-		if q := p.Qualifiers["epoch"]; q != "" && hasEpoch(written) && !sameEpoch(written[:strings.IndexByte(written, ':')], q) {
-			res.EpochConflict = fmt.Sprintf("%s states epoch %s in its version %s and epoch %s in its purl's epoch qualifier; it is not judged on either",
-				p.Name, written[:strings.IndexByte(written, ':')], written, q)
-		}
+	if p.Type == "rpm" || p.Type == "deb" {
+		res.EpochConflict = epochConflict(p, componentVersion)
 	}
 	res.Version = version
 	return res
 }
 
-// sameEpoch reports whether two epoch spellings are one number: "01" and "1"
+// epochConflict is why a package whose epoch is written in more than one
+// place is not judged, "" when they agree. The version as written, in the
+// purl or failing that the component, may carry an epoch the qualifier then
+// contradicts; and a purl that has a version of its own may still be
+// contradicted by the component's (policy B, 2026-12-28): an openssl-libs at
+// component.version 1:1.1.1k-1.el8 whose purl said epoch=2 was judged at
+// epoch 2, above every fix, 12 findings gone and exit 0, while the same two
+// values in a purl with no version were already refused.
+//
+// A place that states no epoch contradicts nothing: an rpm purl without the
+// qualifier leaves the epoch out, whatever the component writes. 1 and 01
+// are one epoch.
+func epochConflict(p PURL, componentVersion string) string {
+	q := epochQualifier(p)
+	if q != "" && !allDigits(q) {
+		return fmt.Sprintf("%s states epoch %q in its purl's epoch qualifier, which is no number; it was compared with no advisory", p.Name, q)
+	}
+	componentVersion = strings.TrimSpace(componentVersion)
+	written := cmp.Or(p.Version, componentVersion)
+	if q != "" && hasEpoch(written) && !SameEpoch(epochOf(written), q) {
+		return fmt.Sprintf("%s states epoch %s in its version %s and epoch %s in its purl's epoch qualifier; it is not judged on either",
+			p.Name, epochOf(written), written, q)
+	}
+	stated := q
+	if hasEpoch(p.Version) {
+		stated = epochOf(p.Version)
+	}
+	if stated != "" && hasEpoch(componentVersion) && !SameEpoch(epochOf(componentVersion), stated) {
+		return fmt.Sprintf("%s states epoch %s in its component version %s and epoch %s in its purl; it is not judged on either",
+			p.Name, epochOf(componentVersion), componentVersion, stated)
+	}
+	return ""
+}
+
+// epochQualifier is the purl's epoch qualifier, "" when it has none or a
+// blank one, which states nothing.
+func epochQualifier(p PURL) string { return strings.TrimSpace(p.Qualifiers["epoch"]) }
+
+// epochOf is the epoch of a version hasEpoch reports one in.
+func epochOf(v string) string { return v[:strings.IndexByte(v, ':')] }
+
+// withoutEpoch is a version less the epoch it begins with, if any.
+func withoutEpoch(v string) string {
+	if hasEpoch(v) {
+		return v[strings.IndexByte(v, ':')+1:]
+	}
+	return v
+}
+
+// SameEpoch reports whether two epoch spellings are one number: "01" and "1"
 // are, and so are "0" and "00".
-func sameEpoch(a, b string) bool {
+func SameEpoch(a, b string) bool {
 	trim := func(s string) string {
 		if t := strings.TrimLeft(s, "0"); t != "" {
 			return t
@@ -421,7 +483,7 @@ func withEpochQualifier(p PURL, version string) string {
 	if version == "" || hasEpoch(version) {
 		return version
 	}
-	if epoch := p.Qualifiers["epoch"]; epoch != "" && epoch != "0" {
+	if epoch := epochQualifier(p); epoch != "" && epoch != "0" {
 		return epoch + ":" + version
 	}
 	return version
@@ -454,7 +516,7 @@ func EVROf(p PURL) string {
 	if hasEpoch(p.Version) {
 		return p.Version
 	}
-	if epoch, ok := p.Qualifiers["epoch"]; ok && epoch != "" && epoch != "0" {
+	if epoch := epochQualifier(p); epoch != "" && epoch != "0" {
 		return epoch + ":" + p.Version
 	}
 	return p.Version
@@ -581,11 +643,12 @@ func distroFromQualifier(s string) (Distro, bool) {
 }
 
 // SoleModuleLabel is the one module label among those a package's listing
-// states in different places, "" when none states one, and a conflict naming
-// two that differ. The whole label is compared, not the stream it names: two
+// states in different places, "" when none states one (a blank states
+// nothing), and a conflict naming two that differ. The whole label is compared, not the stream it names: two
 // builds' labels on one package are two statements about it.
 func SoleModuleLabel(labels ...string) (label, conflict string) {
 	for _, l := range labels {
+		l = strings.TrimSpace(l)
 		switch {
 		case l == "" || l == label:
 		case label == "":

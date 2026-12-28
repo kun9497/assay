@@ -1,0 +1,175 @@
+package pkgmeta
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"github.com/kun9497/assay/internal/version"
+)
+
+// SourceStatement is what one field of an SBOM says about the source an OS
+// package was built from. A document may say it in several: the purl's
+// upstream qualifier, a property of the producer's own, an SPDX relationship.
+type SourceStatement struct {
+	// From names the field, for the reason a contradiction is reported with.
+	From string
+	// Source is the source stated. A statement with no Name gives the
+	// version alone (syft:metadata:sourceVersion beside a purl's bare
+	// upstream=openssl), and one with no Version the name alone.
+	Source SourcePackage
+	// SRPM is the source rpm's file name where the field gives one, for
+	// Package.Upstream.
+	SRPM string
+}
+
+// MergeSources is the one source a package's statements describe, nil when
+// none names one, with the SRPM file name if any gives it; or, when two of
+// them contradict each other, no source and why (policy A, 2026-12-28).
+//
+// Until then the purl's qualifier won and the rest went unread, so a libssl3
+// whose purl said upstream=wrong beside a cdx:deb:source of openssl was
+// judged on neither's advisories and counted clean, 0 findings where the
+// property alone gave 59. A field that is silent, or gives the name without
+// a version, contradicts nothing: what one leaves out another supplies.
+// Versions are compared as the package format orders them, so 0:3.0.9-1 is
+// 3.0.9-1. The answer turns on the statements' order only in which of two
+// equal spellings is kept; a caller gives them in a fixed order of fields.
+func MergeSources(purlType string, stated []SourceStatement) (src *SourcePackage, srpm, conflict string) {
+	var name, ver SourceStatement
+	for _, s := range stated {
+		if s.Source.Name == "" {
+			continue
+		}
+		if name.Source.Name == "" {
+			name = s
+		} else if s.Source.Name != name.Source.Name {
+			return nil, "", twoStatements("sources", name.Source.Name, name.From, s.Source.Name, s.From)
+		}
+		if srpm == "" {
+			srpm = s.SRPM
+		}
+	}
+	if name.Source.Name == "" {
+		// A version of nothing named says nothing.
+		return nil, "", ""
+	}
+	same := func(a, b string) bool {
+		if purlType == "rpm" && hasEpoch(a) != hasEpoch(b) {
+			// A source rpm's file name carries no epoch: that is the epoch
+			// left out, not an epoch of 0, and D153's pass places it.
+			a, b = withoutEpoch(a), withoutEpoch(b)
+		}
+		return SameVersion(purlType, a, b)
+	}
+	src = &SourcePackage{Name: name.Source.Name}
+	for _, s := range stated {
+		v := s.Source.Version
+		if v == "" {
+			continue
+		}
+		if src.Version == "" {
+			src.Version, ver = v, s
+		} else if !same(src.Version, v) {
+			return nil, "", twoStatements("versions of its source "+src.Name, src.Version, ver.From, v, s.From)
+		}
+	}
+	return src, srpm, ""
+}
+
+// twoStatements spells a contradiction the same way whichever value came
+// first.
+func twoStatements(what, a, fromA, b, fromB string) string {
+	if b < a {
+		a, fromA, b, fromB = b, fromB, a, fromA
+	}
+	if fromA == fromB {
+		return fmt.Sprintf("two %s in %s, %s and %s", what, fromA, a, b)
+	}
+	return fmt.Sprintf("two %s, %s in %s and %s in %s", what, a, fromA, b, fromB)
+}
+
+// SameVersion reports whether two spellings are one version under a purl
+// type's own ordering (D9). Two that do not parse are the same only when
+// they are the same string.
+func SameVersion(purlType, a, b string) bool {
+	if a == b {
+		return true
+	}
+	var c version.Comparer
+	switch purlType {
+	case "deb":
+		c = version.Deb{}
+	case "rpm":
+		c = version.RPM{}
+	case "apk":
+		c = version.APK{}
+	case "alpm":
+		c = version.Pacman{}
+	default:
+		return false
+	}
+	r, err := c.Compare(a, b)
+	return err == nil && r == 0
+}
+
+// ParseDebSource reads dpkg's Source field, "openssl" or "util-linux
+// (2.38.1-5+deb12u3)", as the image's status file and cdxgen's cdx:deb:source
+// both carry it: blanks and tabs, any number of either, separate the name
+// from the version. Version is "" for the bare form, which dpkg writes when
+// the source's version is the binary's.
+//
+// ok is false for anything else. Split at the first blank alone, a tab went
+// into the name: no advisory names "openssl\t(3.0.22-1~deb12u2)", and 7
+// findings became none, evaluated, exit 0 (QA 2026-12-21, item 2). And a
+// field that is neither form is not half read: "openssl (" was openssl at
+// the binary's version in an image, and no source at all in an SBOM. The
+// caller reports the package not evaluated.
+func ParseDebSource(raw string) (src SourcePackage, ok bool) {
+	const separators = " \t"
+	raw = strings.Trim(raw, separators)
+	name, rest := raw, ""
+	if i := strings.IndexAny(raw, separators); i >= 0 {
+		name, rest = raw[:i], strings.Trim(raw[i:], separators)
+	}
+	if !IsSourceName(name) {
+		return SourcePackage{}, false
+	}
+	if rest == "" {
+		return SourcePackage{Name: name}, true
+	}
+	v, opened := strings.CutPrefix(rest, "(")
+	v, closed := strings.CutSuffix(v, ")")
+	v = strings.Trim(v, separators)
+	// IsSourceName's test is the one a version needs here too: one word with
+	// no parenthesis in it. Whether it is a version is the comparer's to say.
+	if !opened || !closed || !IsSourceName(v) {
+		return SourcePackage{}, false
+	}
+	return SourcePackage{Name: name, Version: v}, true
+}
+
+// IsSourceName reports whether s can be a source package's name at all: one
+// word, with none of the parentheses a version is written in. It is not the
+// distributions' own rule, which third-party packages do not all follow; it
+// refuses what no advisory can be filed under because it is a field read
+// wrong.
+func IsSourceName(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return r == '(' || r == ')' || r == unicode.ReplacementChar || unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+}
+
+// SourceConflictReason is why a package two of whose statements name two
+// sources (MergeSources's conflict) is not judged.
+func SourceConflictReason(conflict, name, version string) string {
+	return fmt.Sprintf("the SBOM states %s, for %s %s; it is not judged on either", conflict, name, version)
+}
+
+// UnreadableSourceReason is why a package whose source is stated in a form
+// that names none is not judged: read past, it was looked up under its own
+// name alone and counted clean.
+func UnreadableSourceReason(value, from, name, version string) string {
+	return fmt.Sprintf("the source package of %s %s is stated as %q in %s, which names none this build can read; it was compared with no advisory",
+		name, version, value, from)
+}
