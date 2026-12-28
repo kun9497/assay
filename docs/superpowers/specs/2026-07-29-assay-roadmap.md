@@ -15346,21 +15346,21 @@ the stated name and the install path to it.
 *npm's own requirements.* A dependency in `dependencies` or `devDependencies` of the root
 project that has no entry in `package-lock.json` is counted not evaluated: npm 7.24.2, 8.19.4,
 9.9.3 and 11.16.0 write an entry for each whatever `--omit` says. The root is all that is
-asked. The dependencies of a workspace member or a `file:` directory are not, because npm 7 to 9
-keep the entry of a removed directory, marked `extraneous`, after taking its dependencies out,
-and that sound lockfile had read as incomplete. Nor are optional and peer dependencies, an
-installed package's own, and lockfileVersion 1, which does not record the project's list. An entry at the path of a root dependency must be the package the root asks
-for, itself or its `npm:` alias target (D132). That check is on the root alone, because an npm
-`overrides` may put another package under any other requester and the lockfile does not record
-it.
+asked. The dependencies of a workspace member or a `file:` directory are not, because npm 7 to
+9 keep the entry of a removed directory, marked `extraneous`, after taking its dependencies
+out, and that sound lockfile had read as incomplete. Nor are optional and peer dependencies, an
+installed package's own, and lockfileVersion 1, which does not record the project's list. An
+entry at the path of a root dependency must be the package the root asks for, itself or its
+`npm:` alias target (D132). That check is on the root alone, because an npm `overrides` may put
+another package under any other requester and the lockfile does not record it.
 
 **Gives up, stated.** A file that states a malformed version, or is not TOML, gives exit 2
 where it gave the findings of the packages it did list. A transitive npm entry whose stated
 name contradicts only a non-root requester, or its resolved URL, is still judged under the
 stated name. A dependency of a workspace member or a `file:` directory that is lost from the
-file is not reported. A hand-stripped published shrinkwrap that still lists its development dependencies is reported
-incomplete. The npm name rule was written from memory of `validate-npm-package-name` and not
-read upstream again.
+file is not reported. A hand-stripped published shrinkwrap that still lists its development
+dependencies is reported incomplete. The npm name rule was written from memory of
+`validate-npm-package-name` and not read upstream again.
 
 ### D201 — the renderers state what the JSON states
 
