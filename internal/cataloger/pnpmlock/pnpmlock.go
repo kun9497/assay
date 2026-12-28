@@ -35,6 +35,7 @@ import (
 	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/cataloger/npmlock"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"gopkg.in/yaml.v3"
 )
@@ -222,16 +223,17 @@ func ParseReader(path string, r io.Reader) ([]pkgmeta.Package, cyclonedx.Stats, 
 
 			switch classifyResolution(readResolution(entry), name, version) {
 			case causeRegistry:
-				if !isPackageName(name) {
-					// A name the registry cannot hold: a host or a path is
-					// still part of it. Cataloged, it is a package no
-					// advisory names, counted as evaluated.
+				if !pkgmeta.ValidNPMName(name) {
+					// A name the registry cannot hold: it has a stray blank,
+					// or a host or a path is still part of it. Cataloged, it
+					// is a package no advisory names, counted as evaluated.
+					reason := "the packages: key holds a host or a path and the entry states no name of its own, so the package it is cannot be told"
+					if isPackageName(name) {
+						reason = npmlock.BadNameReason(name)
+					}
 					stats.Components++
 					stats.SkippedNoPURL++
-					skipped = append(skipped, Skipped{
-						Name:   name + "@" + version,
-						Reason: "the packages: key holds a host or a path and the entry states no name of its own, so the package it is cannot be told",
-					})
+					skipped = append(skipped, Skipped{Name: name + "@" + version, Reason: reason})
 					continue
 				}
 				dedupeKey := name + "@" + version

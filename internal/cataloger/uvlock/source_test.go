@@ -61,18 +61,3 @@ source = `+r.source+`
 		})
 	}
 }
-
-func TestSourceKey(t *testing.T) {
-	cases := map[string]string{
-		`{ git = "https://x?rev=a#b" }`: "git",
-		`{editable="."}`:                "editable",
-		`"registry+https://x"`:          "",
-		``:                              "",
-		`{ }`:                           "",
-	}
-	for in, want := range cases {
-		if got := sourceKey(in); got != want {
-			t.Errorf("sourceKey(%q) = %q, want %q", in, got, want)
-		}
-	}
-}

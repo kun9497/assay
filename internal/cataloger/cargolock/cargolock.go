@@ -1,12 +1,7 @@
 // Package cargolock turns a Cargo.lock file into the normalized package
 // inventory the matcher consumes.
 //
-// Cargo.lock is TOML, and this reads it through tomlblock's line scanner
-// rather than a TOML parser, the same way poetrylock does for poetry.lock.
-// That is a deliberate limit rather than an oversight: the file is a flat
-// sequence of [[package]] blocks whose two interesting fields are bare quoted
-// strings, so the subset needed here is small and stable. It is also why
-// pnpm-lock.yaml is refused instead (D61) - YAML's is neither.
+// Cargo.lock is TOML, read through tomlblock as uv.lock and poetry.lock are.
 package cargolock
 
 import (
@@ -25,6 +20,11 @@ type Skipped struct {
 	Name   string
 	Reason string
 }
+
+// newestVersion is the highest lockfile version taken as one of Cargo's. 4 is
+// the newest seen in a real lock (2026-12-28); 5 leaves room for one more,
+// because a refusal here stops a scan of an empty lock and nothing else.
+const newestVersion = 5
 
 // Parse reads the Cargo.lock at path and returns the packages it resolves,
 // alongside every block it refused because it does not come from a registry.
@@ -48,25 +48,37 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 		stats   cyclonedx.Stats
 		skipped []Skipped
 	)
-	blocks, err := tomlblock.Scan(data)
+	doc, err := tomlblock.Scan(data)
 	if err != nil {
 		// Reported unread by the caller: a file whose blocks are not known
 		// is not a shorter inventory.
 		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if err := checkFormat(data, blocks, path); err != nil {
+	if err := checkFormat(doc, path); err != nil {
 		return nil, cyclonedx.Stats{}, nil, err
 	}
-	for _, b := range blocks {
+	for _, b := range doc.Blocks {
 		stats.Components++
-		if b.Name == "" || b.Version == "" {
+		if b.Name == "" || strings.TrimSpace(b.Version) == "" {
 			// Counted, then skipped. cyclonedx.Stats has no separate
 			// "missing name" bucket, so both route through SkippedNoVersion
 			// as poetrylock does for the same reason.
 			stats.SkippedNoVersion++
 			continue
 		}
-		if strings.HasPrefix(b.Source, "git+") {
+		source, isString := b.Source.(string)
+		if b.Source != nil && !isString || isString && !strings.HasPrefix(source, "git+") &&
+			!strings.HasPrefix(source, "registry+") && !strings.HasPrefix(source, "sparse+") {
+			// A source is one of the kinds Cargo writes or it says nothing
+			// about where the crate is from.
+			stats.SkippedNoVersion++
+			skipped = append(skipped, Skipped{
+				Name:   b.Name,
+				Reason: "states a source this reader does not recognize; whether it is a crates.io release is not known",
+			})
+			continue
+		}
+		if strings.HasPrefix(source, "git+") {
 			// A git dependency's version is the FORK's own Cargo.toml
 			// version, not a crates.io release: reporting it risks both a
 			// false positive (the fork may carry the fix under the old
@@ -88,6 +100,11 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 				Name:   b.Name,
 				Reason: "resolves to a git source; its version is the fork's own, not a crates.io release",
 			})
+			continue
+		}
+		if !pkgmeta.ValidCrateName(b.Name) {
+			stats.SkippedNoVersion++
+			skipped = append(skipped, Skipped{Name: b.Name, Reason: fmt.Sprintf("the name %q is not a name Cargo accepts, so the package it is cannot be told", b.Name)})
 			continue
 		}
 		stats.Cataloged++
@@ -119,43 +136,22 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 // read it as. A file of a marker alone is left as it is read: whether Cargo
 // writes one for a workspace with no member is not established. Read as
 // empty, an empty Cargo.lock had been a clean scan (Codex review of
-// db37d0c3, N-META-2).
-func checkFormat(data []byte, blocks []tomlblock.Block, path string) error {
-	if len(blocks) > 0 {
-		return nil
-	}
-	top, err := tomlblock.TopLevel(data)
+// db37d0c3, N-META-2). What the marker says is held too: a version that is no
+// integer, or a [root] that names no crate, is a damaged file and not an
+// empty one (the 2026-12-28 crosscheck, item 11).
+func checkFormat(doc tomlblock.Doc, path string) error {
+	hasVersion, err := doc.Versions(newestVersion)
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
-	if _, ok := top["version"]; ok {
+	if hasVersion || len(doc.Blocks) > 0 {
 		return nil
 	}
-	root, err := hasRootTable(data)
-	if err != nil {
-		return fmt.Errorf("parse %s: %w", path, err)
-	}
-	if root {
-		return nil
+	if v, _ := doc.Get("root"); v != nil {
+		if root, ok := v.(*tomlblock.Table); ok && pkgmeta.ValidCrateName(root.Str("name")) && strings.TrimSpace(root.Str("version")) != "" {
+			return nil
+		}
+		return fmt.Errorf("parse %s: no [[package]] block, and [root] names no crate and version", path)
 	}
 	return fmt.Errorf("parse %s: no [[package]] block, no lockfile version and no [root] table; not a Cargo.lock", path)
-}
-
-// hasRootTable reports whether the file holds a plain [root] table header,
-// the pre-2017 layout's root crate. Scan has already accepted every header
-// in the file, so each one names.
-func hasRootTable(data []byte) (bool, error) {
-	lines, err := tomlblock.Lines(data)
-	if err != nil {
-		return false, err
-	}
-	for _, line := range lines {
-		if !strings.HasPrefix(line, "[") {
-			continue
-		}
-		if key, array, ok := tomlblock.Header(line); ok && !array && key == "root" {
-			return true, nil
-		}
-	}
-	return false, nil
 }
