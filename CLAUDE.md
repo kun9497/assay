@@ -241,8 +241,32 @@ CVE Canonical records only for Ubuntu Pro (D53 revised). Since 2026-12-28 a seed
 `db build` under `PHOTON_HOLD_MISSING=1` (on in the nightly) carries Photon's keys from the
 seed, frozen, when every feed file is not found on every request, where anything else still
 aborts (D110
-revised; Broadcom removed the folder on 2026-12-23). What each of these leaves is under
-Known hazards in `docs/deferred-decisions.md`. Findings
+revised; Broadcom removed the folder on 2026-12-23).
+Since the cross-check of 2026-12-28: `poetry.lock`, `uv.lock` and `Cargo.lock` are parsed as
+TOML in full by an in-tree parser, and a name its ecosystem cannot hold, a source nobody can
+place or a lost npm requirement is counted (D200); the fields that name an OS package's
+source are weighed together and a contradiction is not evaluated (D83, D84, D143, D166), and
+an rpm that is not judged lends no epoch (D153); what cannot be read of a VEX statement
+never helps a waiver, every stated hash is held, and a document's newest revision is chosen
+from all of them (D104, D121); a waiver naming one of two records one database gave a
+finding waives that record alone, and `findings[].waived[].cve` can hold its id (D171,
+schema 45), and an ignore condition written with no value is refused (D102); `--provenance`
+replaces nothing in a scanned directory but an earlier record (D120); `db update`, `db build --seed`,
+`db push` and `cmd/dbstatus` share the scan's credential chain, and no signed address,
+helper output or typed login is printed (D118); a `pom.properties` is held to 1 MiB and a
+scan to 64 MiB of them (D193, `unidentifiedArchives[].detail`, D196); two rpm databases are
+one only when their logs are equal too (D170); `db build` settles Fedora's and Arch's
+missing epochs against Koji and the Arch Linux Archive (`FEDORA_KOJI_ENABLE`,
+`ARCH_ARCHIVE_ENABLE`, on by default, never failing the build; D75, D97); `undetermined`
+also stands for Red Hat's `under_investigation`, Photon sub-release builds and Oracle epochs
+no advisory names (D188, D96, D144), and a binary up to v0.21.2 counts those rows under
+`--fail-on`; a Pro-only Ubuntu fix with no ESM marker reports exactly the builds Canonical
+lists, and the table folds Ubuntu findings with no fix (D53); a withdrawn architecture
+record is kept as evidence, not as an advisory (D184); `db push` refuses a candidate that
+lost over 5% of one Alpine release's secdb rows (D190); and what a hold carries is counted
+after the carry, named in the artifact and in `status.json` (schema 2), and followed by an
+issue a successful publish does not close (D110, `scripts/held-alert.sh`).
+What each of these leaves is under Known hazards in `docs/deferred-decisions.md`. Findings
 can be waived through a
 `.assay.yaml` ignore file (D102 — reason mandatory, expiry optional) or a producer's
 OpenVEX document (`--vex`, repeatable, D104 — not_affected/fixed suppress, a reasonless

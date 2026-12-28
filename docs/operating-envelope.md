@@ -33,6 +33,7 @@ variables only so a test can lower them (`internal/source/limits.go`).
 | Image index | **4 levels** and **4,096 descriptors** across the platform search | each distinct index contributes its listed descriptors once, including repeated references. The scan checks its timeout between descriptors | exit 2 if either limit is exceeded | D112, D119 |
 | SBOM relationship edges | **1,048,576** beyond the ones the document states (`MaxRepeatedRefEdges`, `internal/pkgmeta/components.go`) | a CycloneDX or SPDX document in which several components carry one reference: a relationship between two such references stands for every pair | exit 2: `the document's component references are repeated: ... the document was not read` | D124 |
 | Per file | **512 MiB** decompressed (`MaxFileBytes`) | every file read out of an image layer (`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); an SBOM target (`decodeSBOM` in `internal/scancmd/scancmd.go`); a jar archive's size on disk and each entry inflated from it (`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
+| A `pom.properties` | **1 MiB** each and **64 MiB** for all those one image or directory scan parses (`MaxPomBytes`, `MaxPomScanBytes`, `internal/cataloger/jar/limits.go`) | the file alone in an image, and in a Java archive at any depth | not exit 2 by itself: counted not evaluated as `pom-properties-unreadable`, with the limit in `unidentifiedArchives[].detail` | D193 |
 | Per scan | **2 GiB** (`MaxScanBytes`) | the sum of every file read across every layer pass of one image; separately, the sum of everything one jar archive inflates, nested archives included | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; for a jar, `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
 | Layer spool | **2 GiB** per scan (`MaxSpoolBytes`, `internal/source/spool.go`) | the compressed layers of a registry image, each held in an unnamed temporary file between the scan's passes (D186); local targets (`docker-archive:`, `oci-dir:`, an SBOM, a directory) write none | not an error: a layer that does not fit in what is left is streamed from the registry on every pass, as every layer was before D186 | D186 |
 | Image config | **16 MiB** (`MaxConfigBytes`) | registry and OCI layout descriptors are checked before fetching. Docker archive config headers are checked before reading the body. A local layout read also stops at the first undeclared byte | exit 2 when the selected image's config exceeds the limit or its local size differs; an unreadable platform-less candidate may be skipped | D112, D119 |
@@ -196,7 +197,8 @@ database.
 ## 4. Credentials
 
 A registry scan resolves credentials through one chain, first answer wins
-(`internal/source/credentials.go`, D118):
+(`internal/source/credentials.go`, D118). `db update`, `db build --seed`, `db push` and
+`cmd/dbstatus` use the same one since 2026-12-28 (`internal/source/registryauth.go`):
 
 1. **`ASSAY_REGISTRY_AUTH_USERNAME` + `ASSAY_REGISTRY_AUTH_PASSWORD`, or
    `ASSAY_REGISTRY_AUTH_TOKEN`**, scoped to the target's own registry unless
@@ -207,8 +209,8 @@ A registry scan resolves credentials through one chain, first answer wins
    without a config file (`dockerAuthConfigCredential`):
    `{"auths":{"<registry>":{"auth":"<base64 of user:password>"}}}`. A value docker's client would
    refuse (`credsStore` or `credHelpers` in it, an entry without `auth`, broken JSON) is passed
-   over whole and the chain goes on; it does not stop the scan. One stderr line says so once
-   the image has opened: `warning: the DOCKER_AUTH_CONFIG variable was passed over, as docker's
+   over whole and the chain goes on; it does not stop the scan. One stderr line says so,
+   whether the pull succeeds or fails: `warning: the DOCKER_AUTH_CONFIG variable was passed over, as docker's
    own client passes it over: <reason>`. A 401 or 403 says it in its own message: instead of
    that line when the image could not be opened, and beside it when a layer is refused later.
 3. **The docker login** (`authn.DefaultKeychain`): consulted only when `~/.docker/config.json`
@@ -230,27 +232,26 @@ offered. **No message `assay scan` writes quotes a credential value it resolved*
 stderr or in any report; the library's JSON errors, which can quote a byte of a hand-edited
 config, are reduced to an offset (`dockerConfigError`).
 
-What is not withheld (D118, revised 2026-12-24), so treat a job's stderr as able to hold a
-credential:
+Withheld since 2026-12-28 as well (D118 revised), by a scan and by the four commands above: the
+user, query and fragment of any address, a signed redirect's included; a refusal body that is
+not in the registry's `errors` format, whose status is shown; everything but the error codes of
+an answer from an address the registry gave; a credential helper's stdout, and its stderr
+unless stderr is a terminal; and a login typed into a target or a reference.
 
-- What a credential helper writes to its own stderr. It is connected to the scan's stderr,
-  because a device login prompts there.
-- The body of a registry's or a token server's refusal, as the registry library prints it:
-  the code, message and detail of each entry in a JSON body's `errors` list, and any other
-  body as sent. It is the diagnosis of a 401.
-- The character at which a token server's answer stops being JSON.
-- The address a registry or a token server redirected a request to, when that request then
-  fails: it is printed whole, its query included, and a signed address carries its signature
-  there (`...?X-Amz-Signature=...`). The registry library withholds it for a layer and not
-  for a manifest or a token request. It is an address the registry issued for the request,
-  good for a short time, and not the credential the scan offered.
-- The target as it was typed. It is printed back in errors and recorded in the report, so a
-  credential written into it (`https://user:password@host/image`, which is no reference) is
-  shown.
-- `db update`, `db push` and `cmd/dbstatus` resolve credentials through the docker library
-  alone, not through this chain. There docker's own complaint about a `DOCKER_AUTH_CONFIG` it
-  refuses is printed, and it can quote a piece of the value. So is what a credential helper
-  that fails wrote to its stdout, which can be the whole credential.
+What is not withheld, so treat a job's stderr as able to hold a credential:
+
+- What a credential helper writes to its own stderr when stderr is a terminal, because a device
+  login prompts there. Under a service it is not one, and nothing is shown.
+- The code, message and detail of each entry in a registry's own `errors` list, less the
+  credentials assay sent. A value under four characters is not taken out.
+- The path of an address.
+- `token@registry.example` with no repository after it, and `user:password` before a one-word
+  host with no port: neither can be told from a tag, so it is printed as typed.
+- An address in a feed's fetch error, which `db build` prints as net/http words it.
+
+The environment credential is not offered to assay's own database repository unless
+`ASSAY_REGISTRY_AUTH_AUTHORITY` names its registry, so a login set for the scanned image does
+not go there on a plain `db update`.
 
 What the chain does not do: it does not isolate tenants. Every source is read from the
 process's environment and the user's home, so two customers' scans on one host share whatever

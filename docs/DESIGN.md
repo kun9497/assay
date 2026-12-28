@@ -258,7 +258,9 @@ as npm ignores it. **Every manifest it recognizes but does not read is named, wi
 is read only for lines that pin exactly one version (D38), because `Django>=3.2` is a
 constraint, not a version, and matching a range against advisory ranges would quietly answer
 "not vulnerable" for anything unpinned. A lockfile that fails to parse says so rather than
-disappearing.
+disappearing. The three TOML lockfiles are parsed as TOML in full, so one that is not valid
+TOML is not read, and a name its ecosystem cannot hold or a source nobody can place is counted
+and not guessed at (D200).
 
 `pnpm-lock.yaml` and yarn berry lockfiles are read since D103 (they were recognized and
 refused by name from D61, when reading them would have cost a YAML dependency — D102's
@@ -644,6 +646,48 @@ Ubuntu tracker clone/fetch retries transient network errors up to four attempts,
 from private staging directories. Both database workflows use `queue: max` so additional
 pending runs do not replace each other; a full queue and job timeouts can still fail runs.
 
+**Second sources asked while building (2026-12-28).** `db build` holds the epoch of each
+Fedora fix against Koji and of some Arch fixes against the Arch Linux Archive (D75, D97). Both
+are on by default; `FEDORA_KOJI_ENABLE=0` and `ARCH_ARCHIVE_ENABLE=0` turn them off. A builder
+behind an egress allow-list needs `https://koji.fedoraproject.org` and
+`https://archive.archlinux.org`. Neither can fail the build: a failed request costs the builds
+it named, five in a row or ten minutes end the asking, and the log says how many were not
+answered. A scan asks neither.
+
+**What secdb's supplement is held to (2026-12-28).** `db build` refuses an Alpine secdb file
+in which 10 or more fixes, and over 5%, are under versions that do not read. `db push` refuses
+a candidate that lost more than 5% of the fixes secdb gave the seed under one release, over
+two packages or more, not counting those OSV has taken over (D190). A smaller loss is a line
+in the build log.
+
+### When published data is held from an earlier build
+
+`PHOTON_HOLD_MISSING=1` lets a build with `--seed` go on while a provider's whole feed answers
+`404 Not Found` (D110). It is off by default and set in `db-publish.yml` alone. Anything else,
+a 5xx, a 410, a cut body, a file that does not parse or one file missing while another
+answers, still fails the build. A seed that declares keys and holds no advisory under them
+fails it too.
+
+While a key is held, its scans run and miss what the vendor published since. That is visible
+in four places: `frozenSince` on the scan, `db status`, `published.held` in `status.json`, and
+the pinned issue `ops: published data is held from an earlier build`. The issue is separate
+from `ops: db-publish is failing`, and a publish that succeeds does not close it. It closes
+when the published database holds nothing, which is the night the feed is back: the keys are
+live again with nothing to undo.
+
+Its stage is the age of the oldest held data, counted from the date the data was last current
+and not from the first held night.
+
+| Age | What happens | What is to be done |
+|---|---|---|
+| 7 days | The repository's owner is mentioned and assigned. | Read the failing addresses in the Build log. Find out from the upstream whether the feed moved, is down or was withdrawn, and write the answer in the issue. |
+| 14 days | A comment asks for a substitute source. | Verify one while the hold goes on: compare its advisories, fixed versions and epochs with the held data and with a real image of each release. Do not publish from it until that comparison is recorded in the issue and reviewed. For Photon, `photon_oval_definitions/` is unverified. |
+| 30 days | A comment asks for support to be judged again. | Adopt a verified substitute, keep the hold with a stated reason and a new date, or announce the end of support and retire the keys in a reviewed change. |
+
+No source is switched and no key is retired automatically. A held key younger than the oldest
+is listed with its age, and stages the issue has already passed are not announced again for
+it. An artifact that does not say what it holds leaves the issue as it is.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -922,7 +966,8 @@ exited 0 while 24 findings went unmentioned.
   `DOCKER_AUTH_CONFIG` read by docker's rules (a value docker would refuse is passed over with a
   warning), then the docker login (`DefaultKeychain`, helpers included), then podman's
   `auth.json` read directly; 401/403 names the registry and the source tried; a stderr line
-  names the source used; no message of assay's quotes a value.
+  names the source used; no message of assay's quotes a value; `db update`, `db build --seed`,
+  `db push` and `cmd/dbstatus` share the chain since 2026-12-28.
 - [x] The differential bounds grype-only tuples on application package types (D117) —
       `maxGrypeOnlyApp` per target, keyed by grype's `artifact.type` (every type but `apk`,
       `deb`, `rpm`, `alpm` and `bitnami`, which an image scan inventories), zero for a type
@@ -1248,7 +1293,8 @@ exited 0 while 24 findings went unmentioned.
       on the audited images, none falls
 - [x] A CVE Debian's tracker calls undetermined keeps that state (D188) — read from the
       tracker at `db build`, a fifth `fixState`, reported and passed over by `--fail-on`;
-      408 ranges on Debian 12 to 14; schema 34
+      408 ranges on Debian 12 to 14; schema 34; other sources share the state since 2026-12-28,
+      below
 - [x] The image scan reads installed gems, Composer packages and NuGet packages (D187) — from
       each ecosystem's own record of installation (a generated gemspec,
       `composer/installed.json`, a `deps.json`), OS-owned records left to the OS inventory;
@@ -1312,7 +1358,8 @@ exited 0 while 24 findings went unmentioned.
       Ubuntu kernel package had cost a scan 4.5 GiB; 0.37 GiB now, the report unchanged
 - [x] A secdb file that keeps its packages and loses their CVE fixes is refused at push (D190
       revised 2026-12-16) — the packages that name a CVE fix are recorded per file (10,293 of
-      10,451) and held to 5%; a package keeping one fix while losing others is still not seen
+      10,451) and held to 5%; a package that keeps one fix and loses others was not seen until
+      the 2026-12-28 revision, below
 - [x] A package location names its nesting levels (D201 revised 2026-12-15) —
       `locations[].entryPath`, schema 42; the matcher's key, SARIF `logicalLocations` and
       `--explain` tell `a.jar!b.jar` from `b.jar` inside `a.jar`
@@ -1321,6 +1368,44 @@ exited 0 while 24 findings went unmentioned.
       evaluated, except for the measured pairs (Rocky and AlmaLinux under RHEL, Chainguard/Wolfi,
       Alpaquita/BellSoft, SLES/Leap; Oracle Linux under RHEL left out, 10.5% lost on a real
       image); no real-tool SBOM of 127 changed
+- [x] A lockfile is judged by what it means (D200 revised 2026-12-28) — `poetry.lock`,
+      `uv.lock` and `Cargo.lock` parsed as TOML in full, in-tree; names an ecosystem cannot
+      hold, unplaceable sources and lost npm requirements counted; an escaped Django name has
+      its 49 findings again
+- [x] The fields that name an OS package's source are weighed together (D83, D153 and D166
+      revised 2026-12-28) — a contradiction is not evaluated, in any order; a package that is
+      not judged lends no epoch; 87 real SBOMs unchanged
+- [x] What cannot be read of a VEX statement never helps a waiver (D104 and D121 revised
+      2026-12-28) — every stated hash held, a written variant kept, pinned images read in
+      every spelling, and the newest of a document's revisions chosen from all of them
+- [x] A waiver naming one of two advisories in a finding waives that one (D171 revised
+      2026-12-28) — schema 45; an ignore rule with an empty condition is refused (D102)
+- [x] `--provenance` replaces no file of the scanned project (D120 revised 2026-12-28)
+- [x] Every command that asks a registry shares one credential chain, and an error prints no
+      signed address, helper output or typed login (D118 revised 2026-12-28)
+- [x] A `pom.properties` has a limit of its own (D193 revised 2026-12-28) — 1 MiB for one and
+      64 MiB a scan; past it, counted and named with the limit
+- [x] Two rpm databases are one only when their logs are equal too (D170 revised 2026-12-28)
+- [x] Koji and the Arch Linux Archive settle the epochs Bodhi and the tracker leave out (D75
+      and D97 revised 2026-12-28) — asked at `db build` alone; a source that does not answer
+      never fails it
+- [x] A build its distribution's data does not place is `undetermined` (D188, D96 and D144
+      revised 2026-12-28) — Photon sub-release builds, unnamed Oracle epochs, and Red Hat's
+      `under_investigation`
+- [x] A Pro-only Ubuntu fix with no ESM marker reports the builds Canonical lists, and the
+      table folds the rows with no fix (D53 revised 2026-12-28)
+- [x] A record withdrawn for one architecture is remembered as evidence, not as an advisory
+      (D184 revised 2026-12-28)
+- [x] A secdb supplement that lost rows is refused at push (D190 revised 2026-12-28) — over 5%
+      of a release's rows, two packages or more; a file whose versions stopped reading fails
+      the build
+- [x] Held data is counted after the carry and has an alert of its own (D110 revised
+      2026-12-28) — `published.held`, and an issue that stays open until nothing is held
+- [ ] The matcher reads one entry of a record, the first lookup name's (D188) — an
+      undetermined entry under a subpackage's own name would hide its source's, so the Red Hat
+      provider leaves such a name out; reading on after an undetermined hit would let it back
+      in
+
 - [ ] Java archives with no `pom.properties` (D193) — decide whether to name one from its
       manifest, file name or hash, as the peers do; measured against Maven Central, Trivy was
       right on 47 of 50 and Grype on 24; counted not evaluated until then
@@ -1832,7 +1917,9 @@ which `db push`'s coverage guard cannot see. The ceilings (`maxFindings`) only p
 `info:` lines there, because they trip on upstream growth that a human re-bands; the weekly
 run against the public artifact stays the one place they are judged. Since D177 the weekly run
 prints `maxFindings` and `trivy.maxFindings` as `info:` lines too, and judges only the ceilings
-that count a disagreement (`maxAssayOnlyFixed`, `maxGrypeOnlyApp`). The same change gave the
+that count a disagreement (`maxAssayOnlyFixed`, `maxGrypeOnlyApp`). Since 2026-12-28 both
+workflows also put those two on the run's page as a warning and list them in its summary, so
+growth is seen without opening the log; it still fails no run. D114's change also gave the
 target list its first end-of-support releases, `debian:11` and `amazonlinux:2`, so a loss
 like `Debian:11`'s (D110) has a floor to trip. Their floors come from one measured run on
 2026-10-02 (the published v9 artifact, grype v0.116.1, trivy v0.74.0) at D93's 85% / 2x:

@@ -140,6 +140,11 @@ after every nightly run, from the live tag rather than from the run's own log:
   `digest`, `builtAt`, `dataAsOf` (with `dataAsOfSource`) and `signed`/`signedBy`. It is the
   last observation, not a live one: when a run cannot read the tag or its signature, it keeps
   the previous `published` unchanged, with its old `observedAt`, and sets `publishedError`.
+- `published.held` (`schemaVersion` 2): the ecosystem keys whose feed was not found when that
+  artifact was built, each with `since`, the date its data was last current (D110). A run that
+  succeeds can still publish held data, so `lastSuccess` alone does not say every key is
+  current: alert on this list too if you scan those releases. `[]` is nothing held, `null` an
+  artifact that does not say.
 - `publishedError`: why this run could not read the tag. Present only while the read fails.
 
 Read the two together, `publishedError` first, before trusting `signed`:
@@ -159,7 +164,13 @@ curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json | 
   else "UNSIGNED \(.published.digest) at \(.published.observedAt): db update refuses it" end'
 ```
 
+```sh
+curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json |
+  jq -r '.published.held[]? | "\(.key) held since \(.since)"'
+```
+
 A failing ops workflow also keeps one pinned issue open in this repository until it recovers.
+A second one stays open for as long as a published key is held, whatever the nightly's result.
 
 `db update` retries a layer download that is cut mid-stream, three attempts in all (D140).
 Request-level failures (a 5xx, a 429, a connection dropped before the response) were already retried. Every scan prints
@@ -254,7 +265,10 @@ ignore file is applied, nothing is looked for, and the report's provenance recor
 "discover".
 
 A rule waives a finding only if EVERY field it names matches (`reason` is mandatory; a rule
-with no match field is refused because it would waive everything). Waived findings are
+with no match field is refused because it would waive everything). A field written with no
+value, `package:` alone or `expires: ""`, is refused with exit 2: leave the line out if the
+rule is meant without it. If a template fills the file in, an unset variable is what this
+catches. Waived findings are
 **shown, never hidden**: the report counts them ("N suppressed"), names each with its
 reason, and they do not trip `--fail-on` — but they stay in the output. An expired rule stops
 waiving and warns, so a waiver cannot outlive its justification unnoticed.
@@ -287,14 +301,17 @@ Fedora fixes a group of them and is reported once, under the errata's id. A waiv
 of those CVEs — in `.assay.yaml` or in a VEX document — waives that CVE only (D171). The finding
 is still reported and still gates, with the waived CVE listed beside it (`waived` in JSON), and
 is suppressed once every CVE it bundles has been waived. To waive the whole update in one rule,
-name the errata id.
+name the errata id. In the same way, two GitHub advisories one Go report covers are shown as one
+finding, and a waiver naming one of them waives that one: name both ids.
 
 When the waiver comes from the software's *producer* rather than from you, pass their
 OpenVEX document instead of transcribing it: `--vex <path>` (repeatable) applies its
 `not_affected` and `fixed` statements the same way — suppressed findings are counted and
 shown with the statement's own justification and author as the reason, and a statement
 with no stated reason is skipped with a warning rather than honoured. `affected` and
-`under_investigation` statements never suppress anything.
+`under_investigation` statements never suppress anything; a newer one withdraws an older
+waiver. A statement whose hash, version, platform or image is damaged or contradicts itself
+waives nothing, with a warning (D104).
 
 ```sh
 assay scan registry.example.com/team/my-image:1.2.3 --vex vendor.openvex.json --fail-on high

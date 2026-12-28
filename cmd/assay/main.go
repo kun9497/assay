@@ -105,9 +105,10 @@ Commands:
 Scan flags (any order, before or after the target):
   --fail-on <band>      Exit 1 if a finding is at or above <band>
                         (none, low, medium, high, critical). A finding the
-                        distribution has not judged (fix state "undetermined",
-                        from Debian's tracker) is reported and not counted
-                        here; --fail-on-unfixable counts it (D188).
+                        distribution has not judged, or whose data does not
+                        say, for this build (fix state "undetermined") is
+                        reported and not counted here; --fail-on-unfixable
+                        counts it (D188).
   --fail-on-unknown     Exit 1 if a finding's severity could not be rated
   --fail-on-unfixable[=any|wont-fix]
                         Exit 1 if a finding has no fix available from any
@@ -338,6 +339,14 @@ Environment (db build only):
                         rather than hidden.
                         Set this to 0 for a local build that does not scan
                         Fedora.
+  FEDORA_KOJI_ENABLE=0  Do not check each Fedora fix's epoch against Koji
+                        (koji.fedoraproject.org), Fedora's record of its
+                        builds. ON BY DEFAULT (D75): Bodhi states epoch 0 for
+                        some builds that have one, and such a fix is below
+                        every installed build and never reported. About 40
+                        requests. A Koji that does not answer does not fail
+                        the build: the log counts it, and what the seed's
+                        build learned stands in.
   SUSE_ENABLE=0         Skip SUSE's CSAF VEX feed (SLES and openSUSE Leap).
                         ON BY DEFAULT (D77), for the same reason as Red Hat.
                         Its archive is about 445 MB, so a local build that
@@ -380,6 +389,13 @@ Environment (db build only):
                         alias, the same KISA/Photon precedent.
                         Set this to 0 for a local build that does not scan
                         Arch Linux.
+  ARCH_ARCHIVE_ENABLE=0 Do not check the epoch of Arch's fixes against the
+                        Arch Linux Archive (archive.archlinux.org). ON BY
+                        DEFAULT (D97), for what FEDORA_KOJI_ENABLE does: the
+                        tracker leaves the epoch out of some fixes. Asked
+                        only about packages known to have an epoch, or no
+                        longer in the repositories; an archive that does not
+                        answer does not fail the build.
   AZURELINUX_ENABLE=0   Skip Azure Linux's and CBL-Mariner's own OVAL feeds
                         (azurelinux-3.0-oval.xml, cbl-mariner-2.0-oval.xml,
                         Microsoft's own github.com/microsoft/
