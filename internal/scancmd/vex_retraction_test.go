@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -192,9 +193,18 @@ func TestRun_VEXADamagedImageScopeStillWithdrawsTheOlderWaiver(t *testing.T) {
 	isolateCredentials(t)
 	ar := openRegistry(t)
 	repo, _, _ := twoBuilds(t, ar, "qa/retract")
+	// The tagged image is built for the machine the test runs on, so the
+	// damaged platform names that machine's: written as linux/amd64 alone,
+	// the readable half of it named another image on an arm64 runner and
+	// the row failed there (macOS CI, 2026-12-29). The variant is the one
+	// the image carries by default.
+	damaged, ok := map[string]string{"amd64": "linux/amd64/v1/bad", "arm64": "linux/arm64/v8/bad"}[runtime.GOARCH]
+	if !ok {
+		t.Skipf("no default variant known for %s", runtime.GOARCH)
+	}
 	for later, withdrawn := range map[string]string{
 		`{"@id":"` + repo + `:a","identifiers":{"purl":"pkg:oci/retract?repository_url=` + repo + `&tag=b"},` + sub + `}`: "ab",
-		on("pkg:oci/retract"+esc("linux/amd64/v1/bad")+"&repository_url="+repo+"&tag=b", ""):                              "b",
+		on("pkg:oci/retract"+esc(damaged)+"&repository_url="+repo+"&tag=b", ""):                                           "b",
 		on("pkg:oci/retract@?repository_url="+repo, ""):                                                                   "ab",
 		on("pkg:oci/other@?repository_url="+repo+"-other", ""):                                                            "",
 	} {
