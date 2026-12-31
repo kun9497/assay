@@ -175,7 +175,7 @@ func TestRun_D188_ExplainAndSARIFSummary(t *testing.T) {
 	db, sbom := d188Fixture(t, true)
 	var out, errOut bytes.Buffer
 	Run(context.Background(), db, sbom, Options{Explain: "DEBIAN-CVE-2025-8941"}, &out, &errOut)
-	if !strings.Contains(out.String(), "fixed -  (undetermined: the distribution has not said whether the package is affected)") {
+	if !strings.Contains(out.String(), "fixed -  (undetermined: whether the package is affected has not been determined)") {
 		t.Errorf("--explain does not mark the rating:\n%s", out.String())
 	}
 	out.Reset()

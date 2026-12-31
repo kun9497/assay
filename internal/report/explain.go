@@ -461,7 +461,7 @@ func ratingLine(r matcher.Rating) string {
 	if r.FixState == advisory.FixStateUndetermined {
 		// D188: the one state that changes what --fail-on does with the
 		// finding, said on the record that states it.
-		line += "  (undetermined: the distribution has not said whether the package is affected)"
+		line += "  (undetermined: whether the package is affected has not been determined)"
 	}
 	if r.FromCVSSv2 {
 		// D156: the band rests on the older metric NVD never replaced.
