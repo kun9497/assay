@@ -9,8 +9,11 @@ import (
 )
 
 // fetchAttempts is how many times one OVAL file is downloaded before the
-// build fails. Three, the figure every other provider's retry uses (D58):
-// a file that is really gone must fail loudly, not be asked for forever.
+// build fails. Three, the figure the per-file retries of photon, fedora, epss
+// and kev use (D58; the whole-archive downloads of redhat and suse make
+// four): a file that is really gone must fail loudly, not be asked for
+// forever. Each attempt has the client's own ten-minute limit, so a server
+// that accepts and stalls holds one file for up to thirty.
 //
 // This provider used to make exactly one request per file, and one
 // "TLS handshake timeout" on its last download ended a `db build` that had
@@ -31,8 +34,10 @@ var fetchBackoff = func(attempt int) time.Duration {
 // I told to stop", because http.Client's timeout also satisfies
 // errors.Is(err, context.DeadlineExceeded) and is not a cancellation.
 //
-// Retried: 429 and 5xx; no response at all (reset, timeout, DNS); and a 200
-// whose body was cut short. Nothing is parsed during the download, so a
+// Retried: 429 and 5xx; no response at all (reset, timeout, DNS, and also a
+// failure that will not pass, such as an untrusted certificate, which costs
+// two short pauses before the same error); and a 200 whose body was cut
+// short where the transport can tell (a stated length or chunking). Nothing is parsed during the download, so a
 // failure reading the body can only be the transport's.
 //
 // Not retried: any other status, 404 included -- unlike photon, which was

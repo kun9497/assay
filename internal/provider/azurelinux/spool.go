@@ -47,7 +47,9 @@ func (p *Provider) download(ctx context.Context, url string, f *os.File) error {
 	for attempt := 1; attempt <= fetchAttempts; attempt++ {
 		if attempt > 1 {
 			if err := sleepOrDone(ctx, fetchBackoff(attempt-1)); err != nil {
-				return fmt.Errorf("azurelinux: fetch %s: %w", url, err)
+				// The build was stopped while waiting to try again: say what
+				// it was waiting after, which is the failure worth reading.
+				return fmt.Errorf("azurelinux: fetch %s: %w (stopped before retrying after: %v)", url, err, lastErr)
 			}
 			fmt.Fprintf(p.progress, "%v; retrying (attempt %d of %d)\n", lastErr, attempt, fetchAttempts)
 			// What the failed attempt wrote is not part of the next one.

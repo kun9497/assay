@@ -245,6 +245,10 @@ func TestFetch_StopsOnCancellation(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Errorf("err = %v, want context.Canceled", err)
 		}
+		// The failure it was waiting after is the one worth reading.
+		if err == nil || !strings.Contains(err.Error(), "503 Service Unavailable") {
+			t.Errorf("err = %v, want it to name the 503 that came before the pause", err)
+		}
 		if strings.Contains(progress.String(), "retrying") {
 			t.Errorf("progress announces an attempt that was not made: %q", progress.String())
 		}
