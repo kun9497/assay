@@ -155,6 +155,36 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 	return pkgs, stats, skipped, nil
 }
 
+// contentHash is the content-hash Poetry writes: the SHA-256 of the project's
+// dependency sections, in lower-case hex.
+var contentHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// beforeLockVersion reports whether a [metadata] table with no lock-version
+// is what a Poetry from before that field wrote for a project with no
+// dependency. Poetry 1.0.0 and 1.0.5, run on 2026-12-31, write no
+// lock-version in any lock, and their empty lock is `package = []` and a
+// [metadata] of content-hash, python-versions and an empty [metadata.files];
+// 1.0.10 writes the field and installs from the older file. Both keys are
+// asked for, and the hash at its full length, so that a lock cut off inside
+// [metadata] is still not an empty one. And the lock's own list of files
+// (`files`, `hashes` before Poetry 1.0) must name nothing: an empty array
+// beside files of a package is a lock that lost its blocks.
+func beforeLockVersion(meta *tomlblock.Table) bool {
+	if !contentHash.MatchString(meta.Str("content-hash")) || meta.Str("python-versions") == "" {
+		return false
+	}
+	for _, key := range []string{"files", "hashes"} {
+		v, ok := meta.Get(key)
+		if !ok {
+			continue
+		}
+		if listed, isTable := v.(*tomlblock.Table); !isTable || listed.Len() != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // checkFormat tells a lock that locks nothing from a file that is not a lock.
 //
 // Poetry always sets the package array, and writes it as `package = []` when
@@ -170,21 +200,6 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 //
 // A lock-version that is there must be one, whatever the lock lists. An empty
 // lock of a major version nobody has written yet is not known to be empty.
-// contentHash is the content-hash Poetry writes: the SHA-256 of the project's
-// dependency sections, in lower-case hex.
-var contentHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
-// beforeLockVersion reports whether a [metadata] table with no lock-version
-// is what a Poetry from before that field wrote. Poetry 1.0.0 and 1.0.5,
-// run on 2026-12-31, write no lock-version in any lock, and their empty lock
-// is `package = []` and a [metadata] of content-hash and python-versions;
-// 1.0.10 writes the field and installs from the older file. Both keys are
-// asked for, and the hash at its full length, so that a lock cut off inside
-// [metadata] is still not an empty one.
-func beforeLockVersion(meta *tomlblock.Table) bool {
-	return contentHash.MatchString(meta.Str("content-hash")) && meta.Str("python-versions") != ""
-}
-
 func checkFormat(doc tomlblock.Doc) error {
 	if !doc.Listed {
 		return errors.New("no [[package]] blocks found")

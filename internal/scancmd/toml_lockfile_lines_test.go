@@ -57,13 +57,20 @@ func TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead(t *testing.T) {
 		"uv.lock, the marker, then a stray line":        {"uv.lock", "version = 1\ninvalid input\n", true, "line 2"},
 		"uv.lock, a stray line in a package":            {"uv.lock", uvPk + "invalid input\n", true, "line 8"},
 
-		// What Poetry always writes, missing.
-		"poetry.lock, the package array alone":           {"poetry.lock", "package = []\n", true, "[metadata]"},
-		"poetry.lock, [metadata] with no lock-version":   {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"abc\"\n", true, "lock-version"},
-		"poetry.lock, old shape, the hash cut short":     {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"1cecdb5c\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
-		"poetry.lock, old shape, no python-versions":     {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "\"\n", true, "lock-version"},
-		"poetry.lock, old shape, the hash in upper case": {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + strings.ToUpper(oldHash) + "\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
-		"poetry.lock, lock-version in another table":     {"poetry.lock", "package = []\n\n[extras]\nlock-version = \"2.1\"\n\n[metadata]\ncontent-hash = \"abc\"\n", true, "lock-version"},
+		// What an empty lock of Poetry holds, missing.
+		"poetry.lock, the package array alone":            {"poetry.lock", "package = []\n", true, "[metadata]"},
+		"poetry.lock, [metadata] with no lock-version":    {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"abc\"\n", true, "lock-version"},
+		"poetry.lock, old shape, the hash cut short":      {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"1cecdb5c\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
+		"poetry.lock, old shape, no python-versions":      {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "\"\n", true, "lock-version"},
+		"poetry.lock, old shape, the hash in upper case":  {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + strings.ToUpper(oldHash) + "\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
+		"poetry.lock, old shape, the hash one digit long": {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "0\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
+		"poetry.lock, old shape, the hash with a prefix":  {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"sha256:" + oldHash + "\"\npython-versions = \"^3.7\"\n", true, "lock-version"},
+		// The array is empty and the lock's own file list still names a
+		// package: a lock that lost its blocks, not one that locks nothing.
+		"poetry.lock, old shape, files name a package":  {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "\"\npython-versions = \"^3.7\"\n\n[metadata.files]\nrequests = [{file = \"requests-2.20.0.tar.gz\", hash = \"sha256:aa\"}]\n", true, "lock-version"},
+		"poetry.lock, old shape, hashes name a package": {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "\"\npython-versions = \"^3.7\"\n\n[metadata.hashes]\nrequests = [\"aa\"]\n", true, "lock-version"},
+		"poetry.lock, old shape, files is not a table":  {"poetry.lock", "package = []\n\n[metadata]\ncontent-hash = \"" + oldHash + "\"\npython-versions = \"^3.7\"\nfiles = \"requests\"\n", true, "lock-version"},
+		"poetry.lock, lock-version in another table":    {"poetry.lock", "package = []\n\n[extras]\nlock-version = \"2.1\"\n\n[metadata]\ncontent-hash = \"abc\"\n", true, "lock-version"},
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, tc.file), []byte(tc.body), 0o644); err != nil {
