@@ -165,14 +165,32 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, [
 // lock cut off after its first line looks like. A lock that does list
 // packages is read without them, as a lock older than lock-version is.
 //
+// One empty lock has no lock-version and is whole: the one a Poetry older
+// than the field wrote (beforeLockVersion).
+//
 // A lock-version that is there must be one, whatever the lock lists. An empty
 // lock of a major version nobody has written yet is not known to be empty.
+// contentHash is the content-hash Poetry writes: the SHA-256 of the project's
+// dependency sections, in lower-case hex.
+var contentHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// beforeLockVersion reports whether a [metadata] table with no lock-version
+// is what a Poetry from before that field wrote. Poetry 1.0.0 and 1.0.5,
+// run on 2026-12-31, write no lock-version in any lock, and their empty lock
+// is `package = []` and a [metadata] of content-hash and python-versions;
+// 1.0.10 writes the field and installs from the older file. Both keys are
+// asked for, and the hash at its full length, so that a lock cut off inside
+// [metadata] is still not an empty one.
+func beforeLockVersion(meta *tomlblock.Table) bool {
+	return contentHash.MatchString(meta.Str("content-hash")) && meta.Str("python-versions") != ""
+}
+
 func checkFormat(doc tomlblock.Doc) error {
 	if !doc.Listed {
 		return errors.New("no [[package]] blocks found")
 	}
 	empty := len(doc.Blocks) == 0
-	missing := errors.New("an empty package array with no [metadata] lock-version; Poetry writes both, so this lock is not whole")
+	missing := errors.New("an empty package array with no [metadata] lock-version, and not the [metadata] an older Poetry wrote; this lock is not whole")
 	m, ok := doc.Get("metadata")
 	if !ok {
 		if empty {
@@ -185,7 +203,7 @@ func checkFormat(doc tomlblock.Doc) error {
 		return errors.New("metadata is not a table; it holds the lock-version")
 	}
 	if _, ok := meta.Get("lock-version"); !ok {
-		if empty {
+		if empty && !beforeLockVersion(meta) {
 			return missing
 		}
 		return nil
