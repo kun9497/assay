@@ -429,7 +429,9 @@
   `liberica21`은 132건과 164건에 1이어서, 한 대상의 매칭을 95% 잃은 후보 데이터베이스가 야간
   게이트를 통과했습니다. `scandiff`는 하한이 측정값의 절반 아래이면 두 모드 모두에서 `info:` 줄을
   출력합니다. 대상이 `lowFloors`에 이유를 적어 두었으면 출력하지 않습니다. 이 줄은 위반하지
-  않습니다.
+  않습니다. `kavita`는 Ubuntu Pro 전용 항목이 들어온 뒤의 야간 게이트 세 번을 근거로 2026-12-31에
+  다시 잡았습니다(`minAgree` 133에서 855, `minFindings` 1,090에서 7,346, `maxFindings` 2,566에서
+  17,286).
 
 - 테이블 출력: 열 순서가 `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY, ALIASES`가
   됐습니다. `FIXED IN`은 `ALIASES` 뒤의 마지막 열이었는데, `ALIASES`의 너비는 스캔에서 가장 긴
@@ -441,13 +443,14 @@
 
 ### Fixed
 
-- **Poetry 1.0.0~1.0.5의 빈 `poetry.lock`을 읽습니다(D200 개정). v0.21.x에 해당합니다.** 이 버전들은 `lock-version`을 쓰지
-  않아서, 의존성이 없는 프로젝트가 읽지 못한 lock으로 나열되고 디렉터리 스캔이 exit 2로 끝났습니다. 이제 `[metadata]`에 온전한
-  `content-hash`와 `python-versions`가 있으면 빈 lock으로 읽습니다. 잘린 lock은 여전히 읽지 않습니다.
+- **Poetry 1.0.0~1.0.5의 빈 `poetry.lock`을 읽습니다(D200 개정). 모든 릴리스에 해당합니다.** 릴리스는 빈 `poetry.lock`을
+  아예 읽지 않습니다(exit 2). 이 버전은 현재 Poetry의 빈 lock은 읽었지만 `lock-version`을 쓰지 않는 1.0.0~1.0.5의 것은 읽지
+  않았습니다. 이제 `[metadata]`에 온전한 `content-hash`와 `python-versions`가 있고 파일 목록이 아무것도 가리키지 않으면
+  읽습니다. 잘린 lock이나 파일 목록이 아직 패키지를 가리키는 lock은 읽지 않습니다.
 
 - **`db build`가 실패한 Azure Linux 다운로드를 다시 시도합니다.** OVAL 파일마다 요청을 한 번만 보내서, 마지막 provider의 TLS
-  handshake timeout 한 번이 1시간 28분 돌던 빌드를 끝냈습니다. 응답이 없거나, 429나 5xx이거나, 본문이 잘리면 세 번까지
-  시도합니다. 404는 전과 같이 바로 실패합니다.
+  handshake timeout 한 번이 1시간 28분 돌던 빌드를 끝냈습니다. 응답이 없거나, 429나 5xx이거나, 전송 계층이 본문이 잘렸다고
+  알리면 세 번까지 시도합니다. 404는 전과 같이 바로 실패합니다.
 
 - **`--explain`이 undetermined 상태를 표, SARIF, stderr와 같은 말로 씁니다.** 배포판이 "말하지 않았다"고 하던 것을 "패키지가
   영향을 받는지 정해지지 않았다"로 씁니다.
@@ -1139,8 +1142,8 @@
   `--fail-on-incomplete`에서 exit 0이 exit 2가 될 수 있습니다.**
   - `poetry.lock`, `Cargo.lock`, `uv.lock`에서 테이블 헤더도 `key = value`도 아닌 줄은 파일을 읽지 않음으로
     만듭니다. `package = []` 뒤에 `invalid input`이 오는 파일은 빈 `poetry.lock`이고 exit 0이었습니다.
-  - `[[package]]`가 없는 `poetry.lock`은 Poetry가 늘 쓰는 `[metadata]` `lock-version`을 지녀야 하며,
-    `package = []`만 있는 것은 읽지 않습니다. 괄호 안에 탭을 넣어 쓴 것은 이제 빈 것으로 읽습니다(exit 2에서
+  - `[[package]]`가 없는 `poetry.lock`은 현재 Poetry가 쓰는 `[metadata]` `lock-version`이나 Poetry
+    1.0.0~1.0.5의 `[metadata]`(Fixed 참조)를 지녀야 하며, `package = []`만 있는 것은 읽지 않습니다. 괄호 안에 탭을 넣어 쓴 것은 이제 빈 것으로 읽습니다(exit 2에서
     0).
   - `null`인 `Pipfile.lock` 카테고리, `null`인 `packages.lock.json` 프레임워크, `dependencies`도 지닌 NuGet
     버전 3 `packages.lock.json`은 읽지 않습니다. 패키지가 든 버전 3 lock은 finding 하나로 읽혀 exit 1이었습니다.

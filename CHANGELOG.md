@@ -483,7 +483,9 @@ All notable changes to this project are documented here. The format follows
   against 162 findings, `hummingbird` 2 against 190, `alpaquita` and `liberica21` 1 against 132
   and 164, so a candidate database that lost 95% of a target's matches passed the nightly gate.
   `scandiff` prints an `info:` line, in both modes, for a floor under half of the measured
-  count, unless the target states why in `lowFloors`; it never breaches.
+  count, unless the target states why in `lowFloors`; it never breaches. `kavita` was re-seeded
+  on 2026-12-31 (`minAgree` 133 to 855, `minFindings` 1,090 to 7,346, `maxFindings` 2,566 to
+  17,286) from the three nightly gates since the Ubuntu Pro-only entries arrived.
 
 - Table output: the columns are `PACKAGE, VERSION, FIXED IN, ECOSYSTEM, ADVISORY, SEVERITY,
   ALIASES`. `FIXED IN` was the last column, after `ALIASES`, whose width is the longest alias
@@ -494,16 +496,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- **The empty `poetry.lock` of Poetry 1.0.0 to 1.0.5 is read (D200 revised). Affects v0.21.x.**
-  Those versions write no `lock-version`, so a project with no dependency was listed as an
-  unread lock and its directory scan ended in exit 2. It now reads as an empty lock when
-  `[metadata]` holds a full `content-hash` and a `python-versions`. A lock cut short is still
+- **The empty `poetry.lock` of Poetry 1.0.0 to 1.0.5 is read (D200 revised). Affects every
+  release.** A release reads no empty `poetry.lock` at all (exit 2); this one read the empty
+  lock of a current Poetry and not that of 1.0.0 to 1.0.5, which write no `lock-version`. It
+  is read when `[metadata]` holds a full `content-hash`, a `python-versions`, and a file list
+  that names nothing. A lock cut short, or one whose file list still names a package, is
   unread.
 
 - **`db build` retries a failed Azure Linux download.** Each OVAL file was requested once: one
   TLS handshake timeout on the last provider ended a build that had run for 1h28m. A download
-  is tried three times after no response, a 429 or 5xx, or a body cut short; a 404 fails at
-  once, as before.
+  is tried three times after no response, a 429 or 5xx, or a body the transport reports as cut
+  short; a 404 fails at once, as before.
 
 - **`--explain` words the undetermined state as the table, SARIF and stderr do.** "whether the
   package is affected has not been determined", where it said the distribution "has not said".
@@ -1279,8 +1282,9 @@ All notable changes to this project are documented here. The format follows
   - A line in `poetry.lock`, `Cargo.lock` or `uv.lock` that is neither a table header nor
     `key = value` makes the file unread: `package = []` followed by `invalid input` had been an
     empty `poetry.lock`, exit 0.
-  - A `poetry.lock` with no `[[package]]` must carry the `[metadata]` `lock-version` Poetry
-    always writes; `package = []` alone is unread. One written with a tab inside the brackets
+  - A `poetry.lock` with no `[[package]]` must carry the `[metadata]` `lock-version` a current
+    Poetry writes, or the `[metadata]` of Poetry 1.0.0 to 1.0.5 (see Fixed); `package = []`
+    alone is unread. One written with a tab inside the brackets
     is read as empty now (exit 2 to 0).
   - A `Pipfile.lock` category that is `null`, a `packages.lock.json` framework that is `null`,
     and a NuGet version 3 `packages.lock.json` that also carries `dependencies` are unread. The

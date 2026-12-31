@@ -5813,6 +5813,18 @@ resolves at scan time, 0 absent. Independent review: 5/5 mutations red (bound-ki
 confusion, retraction kept, CVE moved off Aliases, NotFixed unstamped, provider
 defaulted off).
 
+**Revised 2026-12-31: the two OVAL downloads are retried (D58).** Each file was requested
+once, and on 2026-12-29 one TLS handshake timeout on this provider, the last to run, ended a
+`db build` 1h28m in. A download, request and body together, is now tried three times with
+pauses of 0.5 s and 1 s: after no response, a 429 or 5xx, or a body the transport reports as
+cut short. A 404 is not retried here, where Photon retries one (D110 revised), since this feed
+has not been seen to answer a momentary 404; nor is a failed write to the spool file, or
+anything once the build is cancelled. The spool file is emptied before each new attempt. Each
+attempt keeps the client's ten-minute limit, so a server that accepts and stalls can hold one
+file for thirty minutes. A body cut on a response with neither a length nor chunking is not
+seen as cut; the parser fails on it as before. Tests drive `Fetch`; fourteen mutations, all
+caught.
+
 ### D107 — severity colors: the demo's look becomes the product's truth
 
 **Decision.** The table renderer colors severity by band (critical bold red, high red,
@@ -9041,6 +9053,19 @@ a human's decision.
 **Gives up.** A floor at 85% of a fourteen-night low withholds a publish when an upstream
 really retracts more than that in a night. It did not happen in the 37 nights measured; the
 remedy is a re-band by a human, as for any floor. The trivy floors are as they were.
+
+**Addendum 2026-12-31: kavita, on three nights.** Since the 2026-12-28 database carries the
+Ubuntu Pro-only entries (D53 revised), kavita (Ubuntu 20.04) measures about 8,600 findings where
+its floors were cut for 1,283, and every run prints the drift line for both. The three nightly
+gates since, on main's code: 8,643 / 1,006, 8,648 / 1,028 and 8,827 / 1,033 (assay / agreed). Its
+floors are set to 85% of the lowest, `minFindings` 7,346 and `minAgree` 855, and `maxFindings`
+(not judged, D177) to twice it, 17,286, so that the band is not inverted. This departs from the
+rule above in one way and it is deliberate: the low is taken over three captures, not fourteen,
+because the fourteen-capture low (1,281 / 155) is the state before the entries existed, and a
+floor under it cannot see their loss. What it gives up: a database built without the Pro-only
+entries fails the gate on kavita until a human re-bands. `azl3` prints the same drift line
+(`minFindings` 235 against 478) and is left: its fourteen-capture low is 450 / 405, of which its
+floors are over half, so the rule above does not re-seed it.
 
 **Verified.** A caller test drives `run` offline in both modes: both lines, each alone, exactly
 half, unset floors and a target with `lowFloors`, the exit code unchanged. A second test holds
@@ -15328,12 +15353,16 @@ listed unread and a directory holding only it ended in exit 2. The file is sound
 1.0.10 both install from it. An empty lock with no `lock-version` is now read when `[metadata]`
 holds a `content-hash` of 64 lower-case hex digits and a `python-versions`
 (`beforeLockVersion`); with the hash cut short, in another case, or either key missing it is
-still a lock that is not whole, as is `package = []` alone. Locks that list a package were read
+still a lock that is not whole, as is `package = []` alone. So is one whose own file list
+(`[metadata.files]`, or `[metadata.hashes]` before Poetry 1.0) names a package or is no table:
+an empty array beside the files of a package is a lock that lost its blocks, and an independent
+review of the first form of this revision found it read as a project with no dependency. The
+same contradiction under a `lock-version` was read as empty before this revision and still is. Locks that list a package were read
 without a lock-version before and are unchanged: 13 of the 15 locks the three Poetry versions
 wrote for five project shapes already read as their own blocks state. Not run: Poetry 1.0.1 to
 1.0.4 and 1.0.6 to 1.0.9, and any Poetry before 1.0. Test:
-`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead` (the two real files, LF and CRLF, and
-three damaged ones).
+`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead` (the real file's text in LF and in
+CRLF, and eight damaged ones).
 
 **Revised 2026-12-15 (Codex review of 3d4d7321): a blank or padded name or version is judged by
 its format.** A Composer, npm or NuGet name of spaces, or padded with them, was cataloged and

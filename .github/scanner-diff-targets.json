@@ -392,7 +392,7 @@
     "ref": "ghcr.io/kareadita/kavita@sha256:bd163e1051da7d2d64b52485bca1f35860340766bde7a19d2adf226ab2e680c0",
     "minAgree": 855,
     "minFindings": 7346,
-    "maxFindings": 2566,
+    "maxFindings": 17286,
     "maxAssayOnlyFixed": 2252,
     "maxGrypeOnlyApp": {"binary": 274},
     "minApplicationPackages": {"NuGet": 42},
