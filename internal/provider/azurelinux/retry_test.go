@@ -269,7 +269,7 @@ func TestRetryable_ASpoolWriteFailureIsNotTransient(t *testing.T) {
 
 // The shipped schedule, which every test above replaces.
 func TestFetchBackoff(t *testing.T) {
-	for i, want := range []time.Duration{500 * time.Millisecond, time.Second} {
+	for i, want := range []time.Duration{30 * time.Second, 2 * time.Minute} {
 		if got := fetchBackoff(i + 1); got != want {
 			t.Errorf("fetchBackoff(%d) = %v, want %v", i+1, got, want)
 		}

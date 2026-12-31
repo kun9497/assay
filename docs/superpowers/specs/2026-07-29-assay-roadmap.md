@@ -5816,14 +5816,18 @@ defaulted off).
 **Revised 2026-12-31: the two OVAL downloads are retried (D58).** Each file was requested
 once, and on 2026-12-29 one TLS handshake timeout on this provider, the last to run, ended a
 `db build` 1h28m in. A download, request and body together, is now tried three times with
-pauses of 0.5 s and 1 s: after no response, a 429 or 5xx, or a body the transport reports as
+pauses of 30 s and two minutes: after no response, a 429 or 5xx, or a body the transport reports as
 cut short. A 404 is not retried here, where Photon retries one (D110 revised), since this feed
 has not been seen to answer a momentary 404; nor is a failed write to the spool file, or
 anything once the build is cancelled. The spool file is emptied before each new attempt. Each
 attempt keeps the client's ten-minute limit, so a server that accepts and stalls can hold one
 file for thirty minutes. A body cut on a response with neither a length nor chunking is not
-seen as cut; the parser fails on it as before. Tests drive `Fetch`; fourteen mutations, all
-caught.
+seen as cut; the parser fails on it as before. The pauses were 0.5 s and 1 s at first, the
+other providers' figures, and the first real build with them failed the same way on the same
+day: three handshake timeouts in 31 seconds, 1h24m in, while the host did not answer this
+network for over a minute and then did. They are sized to that, because this provider runs last
+and giving up costs the whole build. An outage longer than about three minutes still fails it.
+Tests drive `Fetch`; fourteen mutations, all caught.
 
 ### D107 — severity colors: the demo's look becomes the product's truth
 

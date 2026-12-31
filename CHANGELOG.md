@@ -505,7 +505,7 @@ All notable changes to this project are documented here. The format follows
 
 - **`db build` retries a failed Azure Linux download.** Each OVAL file was requested once: one
   TLS handshake timeout on the last provider ended a build that had run for 1h28m. A download
-  is tried three times after no response, a 429 or 5xx, or a body the transport reports as cut
+  is tried three times, 30 seconds and then two minutes apart, after no response, a 429 or 5xx, or a body the transport reports as cut
   short; a 404 fails at once, as before.
 
 - **`--explain` words the undetermined state as the table, SARIF and stderr do.** "whether the

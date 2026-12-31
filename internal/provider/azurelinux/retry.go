@@ -20,11 +20,21 @@ import (
 // already run for 1h28m.
 const fetchAttempts = 3
 
-// fetchBackoff is the pause before attempt n+1, so 0.5s then 1s --
-// redhat.deltaBackoff's schedule. A package variable so a test can replace
-// it, the shape photon.fetchBackoff and epss.fetchBackoff take.
+// fetchBackoff is the pause before attempt n+1: 30s, then two minutes. A
+// package variable so a test can replace it, the shape photon.fetchBackoff
+// and epss.fetchBackoff take.
+//
+// The first form used the 0.5s and 1s of the other providers, and the first
+// real build with it, on 2026-12-31, failed all the same: three handshake
+// timeouts in 31 seconds, 1h24m in, on a network where the host did not
+// answer for over a minute and then did. This provider runs last, so giving
+// up costs the whole build and waiting costs minutes. The pauses are sized
+// to that outage, not to a server asking for a moment.
 var fetchBackoff = func(attempt int) time.Duration {
-	return time.Duration(1<<uint(attempt-1)) * 500 * time.Millisecond
+	if attempt <= 1 {
+		return 30 * time.Second
+	}
+	return 2 * time.Minute
 }
 
 // retryable reports whether a failed download is worth another attempt. err
