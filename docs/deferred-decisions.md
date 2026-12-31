@@ -2900,6 +2900,24 @@ RHEL 8, 9 or 10 package turns out to affect it and a scan in between said nothin
 
 Not deferred decisions — traps to handle when the relevant code is written.
 
+**What the runs against real tools left (2026-12-31).** npm 10.9, Poetry 1.0.0, 1.0.5 and
+1.0.10, seven real Debian and Ubuntu images, and a real registry (CNCF distribution, htpasswd,
+a compiled credential helper) were run against the fixes that had only seen written inputs.
+One defect came out and is fixed (the empty lock of an old Poetry, D200). Two things were seen
+and left:
+- npm: the scan reads the lockfile alone. A `package.json` that requires a package the lock's
+  own root entry does not list is not noticed: one package, exit 0, where `npm ci` refuses the
+  pair. The check for a lost dependency compares the lock with itself, by decision; comparing
+  it with `package.json` is a second promise.
+- Registry credentials: when the environment credential is refused, the error still advises
+  `docker login <registry>` first. The environment is read before that login, so the advice
+  alone changes nothing. `DOCKER_AUTH_CONFIG` was given its own advice for this reason; the
+  environment was not, because two existing tests hold the sentence and the area had been
+  repaired twice.
+Not run even so: a hosted private registry and a real account, a token server, a helper
+product such as wincred or ecr-login, Poetry 1.0.1 to 1.0.4 and 1.0.6 to 1.0.9, and
+`dpkg-query` itself (the status file was the reference).
+
 **What the third review of the cross-check fixes left (2026-12-28).** Each was found by an
 independent read of a repair, and each is recorded here instead of being given one more rule,
 because its area had been repaired twice.

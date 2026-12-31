@@ -13875,6 +13875,18 @@ pydantic과 uv의 `uv.lock`, ripgrep과 ruff의 `Cargo.lock`)는 같은 패키�
 따옴표 친 스칼라만 읽습니다. 테스트: `TestLines_ALineThatIsNoAssignmentIsRefused`,
 `TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`.
 
+**개정 2026-12-31: `lock-version`이 생기기 전의 Poetry가 쓴 빈 lock을 읽는다.** 위 문단은 "Poetry는 늘
+lock-version을 쓴다"를 현재 Poetry의 locker에서 가져왔습니다. 2026-12-31에 설치해 실행한 Poetry 1.0.0과
+1.0.5는 어떤 lock에도 그것을 쓰지 않습니다(1.0.10은 씁니다). 그래서 이들의 빈 lock, 곧 `package = []`와
+`content-hash`·`python-versions`만 있는 `[metadata]`가 읽지 않음으로 나열되었고, 그 파일만 있는 디렉터리는
+exit 2로 끝났습니다. 파일은 온전합니다. Poetry 1.0.5와 1.0.10 모두 그 파일로 설치합니다. 이제
+`lock-version`이 없는 빈 lock은 `[metadata]`에 소문자 16진수 64자리의 `content-hash`와 `python-versions`가
+있으면 읽습니다(`beforeLockVersion`). 해시가 잘렸거나 대문자이거나 두 키 중 하나가 없으면 여전히 온전하지
+않은 lock이며, `package = []`만 있는 파일도 그렇습니다. 패키지를 나열한 lock은 전에도 lock-version 없이
+읽었고 달라지지 않습니다. 세 Poetry 버전이 다섯 가지 프로젝트 모양으로 쓴 lock 15개 가운데 13개는 이미 자기
+블록이 말하는 대로 읽혔습니다. 실행하지 않은 것: Poetry 1.0.1~1.0.4, 1.0.6~1.0.9, 1.0 이전의 Poetry.
+테스트: `TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`(실제 파일 둘의 LF와 CRLF, 손상된 것 셋).
+
 **개정 2026-12-15 (3d4d7321에 대한 Codex 리뷰): 비었거나 공백이 붙은 이름과 버전은 그 형식으로 판정한다.**
 공백뿐이거나 앞뒤에 공백이 붙은 Composer, npm, NuGet 이름은 카탈로그되어 아무것과도 맞지 않았습니다.
 finding 0개, exit 0이고, 깨끗한 쌍둥이는 exit 1입니다. 세 도구 모두 이름을 잘라 내지 않고 세 생태계 모두

@@ -494,6 +494,20 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **The empty `poetry.lock` of Poetry 1.0.0 to 1.0.5 is read (D200 revised). Affects v0.21.x.**
+  Those versions write no `lock-version`, so a project with no dependency was listed as an
+  unread lock and its directory scan ended in exit 2. It now reads as an empty lock when
+  `[metadata]` holds a full `content-hash` and a `python-versions`. A lock cut short is still
+  unread.
+
+- **`db build` retries a failed Azure Linux download.** Each OVAL file was requested once: one
+  TLS handshake timeout on the last provider ended a build that had run for 1h28m. A download
+  is tried three times after no response, a 429 or 5xx, or a body cut short; a 404 fails at
+  once, as before.
+
+- **`--explain` words the undetermined state as the table, SARIF and stderr do.** "whether the
+  package is affected has not been determined", where it said the distribution "has not said".
+
 - **A package held only in one copy of an image's rpm database is not lost without a word
   (D170 revised). Affects every release.** Two rpm databases with equal main files were taken
   for one, although the write-ahead log of the second held a package the first did not have.

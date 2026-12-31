@@ -15320,6 +15320,21 @@ apart is a TOML value parser `tomlblock` does not try to be; no reader takes a f
 line, each reading only quoted scalars. Tests: `TestLines_ALineThatIsNoAssignmentIsRefused` and
 `TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`.
 
+**Revised 2026-12-31: the empty lock of a Poetry older than `lock-version` is read.** The
+paragraph above took "Poetry always writes a lock-version" from the locker of a current Poetry.
+Poetry 1.0.0 and 1.0.5, installed and run on 2026-12-31, write none in any lock (1.0.10 does), so
+their empty lock, `package = []` and a `[metadata]` of `content-hash` and `python-versions`, was
+listed unread and a directory holding only it ended in exit 2. The file is sound: Poetry 1.0.5 and
+1.0.10 both install from it. An empty lock with no `lock-version` is now read when `[metadata]`
+holds a `content-hash` of 64 lower-case hex digits and a `python-versions`
+(`beforeLockVersion`); with the hash cut short, in another case, or either key missing it is
+still a lock that is not whole, as is `package = []` alone. Locks that list a package were read
+without a lock-version before and are unchanged: 13 of the 15 locks the three Poetry versions
+wrote for five project shapes already read as their own blocks state. Not run: Poetry 1.0.1 to
+1.0.4 and 1.0.6 to 1.0.9, and any Poetry before 1.0. Test:
+`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead` (the two real files, LF and CRLF, and
+three damaged ones).
+
 **Revised 2026-12-15 (Codex review of 3d4d7321): a blank or padded name or version is judged by
 its format.** A Composer, npm or NuGet name of spaces, or padded with them, was cataloged and
 matched nothing: 0 findings, exit 0, where the clean twin is exit 1. None of the three tools
