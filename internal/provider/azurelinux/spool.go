@@ -29,17 +29,55 @@ func (p *Provider) spool(ctx context.Context, url string) (*os.File, error) {
 		}
 	}()
 
-	body, err := p.get(ctx, url)
-	if err != nil {
+	if err := p.download(ctx, url, f); err != nil {
 		return nil, err
-	}
-	defer body.Close()
-	if _, err := io.Copy(f, body); err != nil {
-		return nil, fmt.Errorf("azurelinux: download %s: %w", url, err)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, fmt.Errorf("azurelinux: rewind spool of %s: %w", url, err)
 	}
 	ok = true
 	return f, nil
+}
+
+// download fills f from url, trying again after a transient failure up to
+// fetchAttempts times. The whole download is the unit, not the request
+// alone: a body cut off half way is the same failure arriving later.
+func (p *Provider) download(ctx context.Context, url string, f *os.File) error {
+	var lastErr error
+	for attempt := 1; attempt <= fetchAttempts; attempt++ {
+		if attempt > 1 {
+			if err := sleepOrDone(ctx, fetchBackoff(attempt-1)); err != nil {
+				return fmt.Errorf("azurelinux: fetch %s: %w", url, err)
+			}
+			fmt.Fprintf(p.progress, "%v; retrying (attempt %d of %d)\n", lastErr, attempt, fetchAttempts)
+			// What the failed attempt wrote is not part of the next one.
+			if err := f.Truncate(0); err != nil {
+				return fmt.Errorf("azurelinux: reset spool of %s: %w", url, err)
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return fmt.Errorf("azurelinux: reset spool of %s: %w", url, err)
+			}
+		}
+		status, err := p.downloadOnce(ctx, url, f)
+		if err == nil {
+			return nil
+		}
+		if !retryable(ctx, err, status) {
+			return err
+		}
+		lastErr = err
+	}
+	return fmt.Errorf("after %d attempts: %w", fetchAttempts, lastErr)
+}
+
+func (p *Provider) downloadOnce(ctx context.Context, url string, f *os.File) (int, error) {
+	body, status, err := p.get(ctx, url)
+	if err != nil {
+		return status, err
+	}
+	defer body.Close()
+	if _, err := io.Copy(f, body); err != nil {
+		return status, fmt.Errorf("azurelinux: download %s: %w", url, err)
+	}
+	return status, nil
 }
