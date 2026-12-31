@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -70,7 +71,11 @@ func TestRun_AnUnreadableSignatureBlobKeepsThePreviousDescription(t *testing.T) 
 			if s.Published == nil || s.Published.Digest != "sha256:prev" || !s.Published.Signed || !s.Published.ObservedAt.Equal(old.ObservedAt) {
 				t.Errorf("published = %+v, want the previous signed description kept", s.Published)
 			}
-			if !strings.Contains(s.PublishedError, "signature blob unavailable") {
+			// The status, and not the body: it is in no registry's format, and
+			// status.json is published (D118, decision B5).
+			want := fmt.Sprintf("payload not read: GET http://%s: unexpected status code %d %s",
+				host+blobPath.Load().(string), status, http.StatusText(status))
+			if !strings.Contains(s.PublishedError, want) || strings.Contains(s.PublishedError, "signature blob unavailable") {
 				t.Errorf("publishedError = %q, want the blob read failure recorded", s.PublishedError)
 			}
 			if !strings.Contains(stderr, "keeping the previous description") {

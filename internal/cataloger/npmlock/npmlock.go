@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -146,6 +147,12 @@ func SkipReason(c SourceClass) string {
 	return "resolves to a git or non-registry URL; its version is the fork's own, not a registry release"
 }
 
+// BadNameReason is the disclosure for a name npm cannot have (pkgmeta's
+// ValidNPMName).
+func BadNameReason(name string) string {
+	return fmt.Sprintf("the name %q is not a name npm accepts, so the package it is cannot be told", name)
+}
+
 // utf8BOM is the UTF-8 byte order mark, spelled as bytes so no escape
 // sequence has to survive an editor or a tool argument (CLAUDE.md).
 var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
@@ -248,6 +255,7 @@ func checkContainer(data []byte, path string) error {
 // range here would reach the report.
 func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgmeta.Package, stats *cyclonedx.Stats, skipped *[]Skipped) {
 	requested := requestedSources(entries)
+	asked := rootNames(entries[""])
 	// Judged in a pass of their own: a member directory sorts before its
 	// link as often as after it ("apps/x" < "node_modules/x" <
 	// "packages/x"), and the member's disclosure depends on the answer.
@@ -355,6 +363,15 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			name = e.Name
 			loc.Install = key
 		}
+		if bad, ok := firstBadName(nameFromInstallPath(key), name); ok {
+			// Both the stated name and the path it is installed under: npm
+			// installs neither from a name it refuses, and a stated name
+			// with a stray blank had replaced the path's sound one and been
+			// cataloged to match nothing.
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: bad, Reason: BadNameReason(bad)})
+			continue
+		}
 
 		// Read from resolved, not version: npm 7+ writes the fork's own
 		// package.json version into "version" for a git dependency and
@@ -373,6 +390,11 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			*skipped = append(*skipped, Skipped{Name: name, Reason: SkipReason(c)})
 			continue
 		}
+		if names := asked[key]; len(names) > 0 && !slices.Contains(names, name) {
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: name, Reason: fmt.Sprintf("the project asks for %q at this path and the entry is %q, so the package it is cannot be told", names[0], name)})
+			continue
+		}
 
 		*pkgs = append(*pkgs, pkgmeta.Package{
 			Name:      name,
@@ -383,6 +405,11 @@ func catalogPackages(entries map[string]packageEntry, path string, pkgs *[]pkgme
 			Locations: []pkgmeta.Location{loc},
 		})
 		stats.Cataloged++
+	}
+	for _, dep := range unresolved(entries) {
+		stats.Components++
+		stats.SkippedNoVersion++
+		*skipped = append(*skipped, Skipped{Name: dep, Reason: unresolvedReason})
 	}
 }
 
@@ -489,6 +516,28 @@ func requestedSources(entries map[string]packageEntry) map[string]SourceClass {
 	return out
 }
 
+// rootNames maps the install path of each dependency of the root project to
+// the registry names its specs ask for there: its own, or an alias's target.
+// npm installs one of them: it refuses an override that changes a root
+// dependency (EOVERRIDE). It is asked of the root alone. An override may put
+// another package under any other requester, and the lockfile does not record
+// overrides, so there a stated name is the only word on what was installed
+// (npm 11.16.0, all three run 2026-12-28).
+func rootNames(root packageEntry) map[string][]string {
+	out := map[string][]string{}
+	for _, deps := range []map[string]string{root.Dependencies, root.DevDependencies, root.OptionalDependencies, root.PeerDependencies} {
+		for dep, spec := range deps {
+			name := dep
+			if target, _, ok := aliasSpec(spec); ok {
+				name = target
+			}
+			key := "node_modules/" + dep
+			out[key] = append(out[key], name)
+		}
+	}
+	return out
+}
+
 // resolveFrom finds the install path Node would load dependency name from
 // when required by the entry at key from: from's own node_modules first,
 // then each ancestor directory's, up to the project root.
@@ -513,18 +562,19 @@ func resolveFrom(entries map[string]packageEntry, from, name string) (string, bo
 	}
 }
 
-// aliasSpec reads npm 6's spelling of an alias, where the v1 "version" field
-// carries the whole target spec: "npm:lodash@4.17.20". It returns the
+// aliasSpec reads the spec of an alias, "npm:lodash@4.17.20", which npm 6
+// also wrote whole into the v1 "version" field. It returns the
 // registry name and version, or ok=false when version is not an alias spec.
 // Split on the LAST '@', because a scoped target ("npm:@scope/real@2.0.0")
 // carries one in its name. A spec with no version part ("npm:lodash")
 // returns the name and an empty version, which the caller counts the way it
 // counts any versionless entry.
 func aliasSpec(version string) (name, ver string, ok bool) {
-	spec, ok := strings.CutPrefix(version, "npm:")
-	if !ok {
-		return "", "", false
+	const prefix = "npm:"
+	if len(version) < len(prefix) || !strings.EqualFold(version[:len(prefix)], prefix) {
+		return "", "", false // npm reads the prefix in any case
 	}
+	spec := version[len(prefix):]
 	if i := strings.LastIndex(spec, "@"); i > 0 {
 		return spec[:i], spec[i+1:], true
 	}
@@ -569,6 +619,7 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 		if vc == SourceRegistry {
 			vc = ClassifySource(e.Resolved, false)
 		}
+		bad, badName := firstBadName(key, name)
 
 		switch {
 		case strings.TrimSpace(name) == "" || strings.TrimSpace(version) == "":
@@ -578,6 +629,9 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 		case vc != SourceRegistry:
 			stats.SkippedNoVersion++
 			*skipped = append(*skipped, Skipped{Name: name, Reason: SkipReason(vc)})
+		case badName:
+			stats.SkippedNoVersion++
+			*skipped = append(*skipped, Skipped{Name: bad, Reason: BadNameReason(bad)})
 		default:
 			*pkgs = append(*pkgs, pkgmeta.Package{
 				Name:      name,
@@ -594,6 +648,63 @@ func catalogDependenciesUnder(dir string, entries map[string]depEntry, path stri
 			catalogDependenciesUnder(install+"/", e.Dependencies, path, pkgs, stats, skipped)
 		}
 	}
+}
+
+// firstBadName returns the first of names npm cannot have, if any is one.
+func firstBadName(names ...string) (string, bool) {
+	for _, n := range names {
+		if !pkgmeta.ValidNPMName(n) {
+			return n, true
+		}
+	}
+	return "", false
+}
+
+// unresolvedReason is the disclosure for a dependency the project requires
+// and the lockfile does not resolve.
+const unresolvedReason = "the project requires it and it has no entry in this lockfile, so the version installed is not known"
+
+// unresolved returns, in order, the dependencies the root project itself
+// requires that have no entry. npm writes one for every dependency and
+// development dependency of the root, whatever --omit or prune kept out of
+// node_modules (npm 7.24.2, 8.19.4, 9.9.3 and 11.16.0, some forty shapes run
+// 2026-12-28), so one that is missing was lost from the file, and the entries
+// that are left had been a complete, clean inventory.
+//
+// The root alone is asked, and that is the whole of the promise. A workspace
+// member's or a file: directory's dependencies are not: npm 7 to 9 keep the
+// entry of a removed directory, marked extraneous, after taking its
+// dependencies out, and what a directory bundles has no entry either, so an
+// entry missing there may be missing from a sound lockfile. An installed
+// package's own are npm's resolution, which this reader does not redo.
+// Optional and peer dependencies may be absent.
+//
+// And an entry for the name under ANY directory is its entry. npm keys the
+// root's own packages by another path when the project was reached through
+// a link ("../../real/app/node_modules/isarray", written by `npm --prefix
+// <link>/app install`, npm 11.16.0), and `npm ci` installs from that file;
+// asked for "node_modules/<name>" alone, every dependency of such a lock
+// was reported lost (third review, 2026-12-28). So what is reported is a
+// required name the lockfile resolves nowhere at all, and a name resolved
+// only for a workspace member is not: that much is given up to never call
+// a lockfile npm wrote incomplete.
+func unresolved(entries map[string]packageEntry) []string {
+	root := entries[""]
+	resolved := map[string]bool{}
+	for key := range entries {
+		if strings.Contains(key, "node_modules/") {
+			resolved[nameFromInstallPath(key)] = true
+		}
+	}
+	missing := map[string]bool{}
+	for _, deps := range []map[string]string{root.Dependencies, root.DevDependencies} {
+		for dep := range deps {
+			if _, optional := root.OptionalDependencies[dep]; !optional && !resolved[dep] {
+				missing[dep] = true
+			}
+		}
+	}
+	return sortedKeys(missing)
 }
 
 // nameFromInstallPath returns the segment after the LAST "node_modules/" in

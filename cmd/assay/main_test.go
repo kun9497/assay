@@ -1468,8 +1468,8 @@ func TestRun_ScanOutputJSONReachesRealExitCode(t *testing.T) {
 	// cannot notice that the shape changed under it. Bumping this is meant to
 	// be the deliberate act that accompanies a schema change (D33 was the
 	// third).
-	if doc.SchemaVersion != 44 {
-		t.Errorf("SchemaVersion = %d, want 44", doc.SchemaVersion)
+	if doc.SchemaVersion != 45 {
+		t.Errorf("SchemaVersion = %d, want 45", doc.SchemaVersion)
 	}
 	// buildRunSeamFixture's critical, unrated and no-fix findings; somecrate
 	// is dropped by the cataloger and never reaches a Finding at all.
@@ -4158,5 +4158,35 @@ func TestRun_ListAllPkgsFlag(t *testing.T) {
 	}
 	if !strings.Contains(usage, "--list-all-pkgs") {
 		t.Error("--help does not name --list-all-pkgs")
+	}
+}
+
+// The second record a fix's epoch is held against (D75 and D97 revised
+// 2026-12-28) is asked by default, and one switch each turns it off. Without
+// the URL a provider asks nobody, so a call site that dropped it would build
+// a green database with the fixes below every installed build.
+func TestDBUpdateProviders_EpochCrossChecksOnByDefaultAndOffByEnv(t *testing.T) {
+	origFedora, origArch := newFedoraProvider, newArchProvider
+	defer func() { newFedoraProvider, newArchProvider = origFedora, origArch }()
+	var koji, archive string
+	newFedoraProvider = func(o fedora.Options) *fedora.Provider { koji = o.KojiURL; return origFedora(o) }
+	newArchProvider = func(o arch.Options) *arch.Provider { archive = o.ArchiveURL; return origArch(o) }
+	for _, tc := range []struct{ env, koji, archive string }{
+		{"", fedora.DefaultKojiURL, arch.DefaultArchiveURL},
+		{"0", "", ""},
+	} {
+		t.Setenv("FEDORA_KOJI_ENABLE", tc.env)
+		t.Setenv("ARCH_ARCHIVE_ENABLE", tc.env)
+		koji, archive = "unset", "unset"
+		for _, p := range dbUpdateProviders(io.Discard) {
+			if n := p.Name(); n == "Fedora Bodhi Updates" || n == "Arch Linux Security Tracker" {
+				if _, ok := p.(provider.SeedReader); !ok {
+					t.Errorf("%s does not read what the seed's build learned", n)
+				}
+			}
+		}
+		if koji != tc.koji || archive != tc.archive {
+			t.Errorf("with %q: Koji %q and archive %q, want %q and %q", tc.env, koji, archive, tc.koji, tc.archive)
+		}
 	}
 }

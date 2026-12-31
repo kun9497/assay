@@ -39,7 +39,7 @@ func TestRun_DirectoryScanReadsLockfilesAndDisclosesTheRest(t *testing.T) {
 		"module example.com/poly\n\ngo 1.22\n\nrequire example.com/critical v1.0.0\n")
 	writeManifest(t, dir, "package-lock.json",
 		`{"lockfileVersion":3,"packages":{"":{"version":"1.0.0"},`+
-			`"node_modules/example.com/medium":{"version":"1.0.0"}}}`)
+			`"node_modules/qa-medium":{"version":"1.0.0"}}}`)
 	writeManifest(t, dir, "requirements.txt", "Django==3.2.12\nflask>=2.0\n")
 
 	db := buildMatrixDB(t, []matrixAdv{
@@ -89,7 +89,7 @@ func TestRun_DirectoryScanReadsLockfilesAndDisclosesTheRest(t *testing.T) {
 	}
 	// Both ecosystems reached the matcher, which is the half that removes the
 	// silent miss. The Go one alone would have passed before this slice.
-	for _, want := range []string{"example.com/critical", "example.com/medium"} {
+	for _, want := range []string{"example.com/critical", "qa-medium"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%s is absent from the report — the scan is still reading one "+
 				"manifest and ignoring the other:\n%s", want, out.String())
@@ -107,7 +107,7 @@ func TestRun_DirectoryScanReadsLockfilesAndDisclosesTheRest(t *testing.T) {
 func TestRun_TheGoModCaveatIsAccurateOrAbsent(t *testing.T) {
 	db := buildMatrixDB(t, []matrixAdv{})
 	lock := `{"lockfileVersion":3,"packages":{"":{"version":"1.0.0"},` +
-		`"node_modules/example.com/medium":{"version":"1.0.0"}}}`
+		`"node_modules/qa-medium":{"version":"1.0.0"}}}`
 
 	t.Run("no go.mod, no claim about one", func(t *testing.T) {
 		dir := t.TempDir()
@@ -578,8 +578,8 @@ func TestRun_D109_JSONCarriesUnreadAndItsCount(t *testing.T) {
 			if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 				t.Fatalf("stdout is not one JSON document: %v\n%s", err, out.String())
 			}
-			if doc.SchemaVersion != 44 {
-				t.Errorf("schemaVersion = %d, want 44", doc.SchemaVersion)
+			if doc.SchemaVersion != 45 {
+				t.Errorf("schemaVersion = %d, want 45", doc.SchemaVersion)
 			}
 			if len(doc.Unread) != 1 || doc.Unread[0].Path != path {
 				t.Fatalf("unread = %+v, want exactly one entry for %q", doc.Unread, path)

@@ -131,9 +131,17 @@ type keychain struct {
 	// asked about, so a job's credential is offered only where the job pointed.
 	target string
 
+	// unnamed is set for the repository a command asks without being told to,
+	// and an unscoped environment credential is then not offered
+	// (NewRegistryAuth).
+	unnamed bool
+
 	mu         sync.Mutex
 	used       CredentialSource
 	passedOver string // see Credentials.VariablePassedOver
+	// users and secrets are the values of every credential resolved, to be
+	// taken out of a registry's answers (registryauth.go).
+	users, secrets map[string]bool
 }
 
 func newKeychain(target name.Reference) (*keychain, error) {
@@ -150,6 +158,7 @@ func (k *keychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
+	k.remember(a)
 	k.mu.Lock()
 	if k.used == CredentialsNone {
 		k.used = src
@@ -176,7 +185,7 @@ func (k *keychain) resolve(r authn.Resource) (authn.Authenticator, CredentialSou
 	// The environment goes first because it is what a job states for itself.
 	// Measured 2026-10-13: with it second, a stale docker login for the same
 	// host shadowed the right password and the pull was 401.
-	if k.env.set() && reg == k.envScope() {
+	if k.env.set() && !k.heldBack() && reg == k.envScope() {
 		if k.env.token != "" {
 			return &authn.Bearer{Token: k.env.token}, CredentialsEnvironment, nil
 		}
@@ -337,7 +346,10 @@ func resolveDockerLogin(r authn.Resource) (authn.Authenticator, error) {
 		}
 		defer os.Setenv(EnvDockerAuthConfig, v)
 	}
-	return authn.DefaultKeychain.Resolve(r)
+	var a authn.Authenticator
+	var err error
+	withoutHelperStderr(func() { a, err = authn.DefaultKeychain.Resolve(r) })
+	return a, err
 }
 
 // The two shapes docker/cli gives a failure of its config file and of a
@@ -426,6 +438,12 @@ func (k *keychain) envScope() string {
 	return k.target
 }
 
+// heldBack reports an environment credential that names no registry in a
+// command that asks its built-in repository.
+func (k *keychain) heldBack() bool {
+	return k.env.set() && k.env.authority == "" && k.unnamed
+}
+
 // dockerConfigExists mirrors DefaultKeychain's own test for whether it will
 // read a docker config, in its order: ~/.docker/config.json, then
 // $DOCKER_CONFIG/config.json. When the first exists the library still loads
@@ -458,6 +476,24 @@ func podmanAuthPath() string {
 		return filepath.Join(d, "containers", "auth.json")
 	}
 	return ""
+}
+
+// LoginFiles are the files a registry login is read from: docker's config.json
+// in both places the chain looks, and podman's auth.json. They need not exist.
+// What a credential helper keeps its logins in is not among them: assay does
+// not know it.
+func LoginFiles() []string {
+	var files []string
+	if home, err := os.UserHomeDir(); err == nil {
+		files = append(files, filepath.Join(home, ".docker", "config.json"))
+	}
+	if d := os.Getenv("DOCKER_CONFIG"); d != "" {
+		files = append(files, filepath.Join(d, "config.json"))
+	}
+	if p := podmanAuthPath(); p != "" {
+		files = append(files, p)
+	}
+	return files
 }
 
 // podmanAuthName is podmanAuthPath in the terms the user set it in.
@@ -577,6 +613,8 @@ func matchAuthKey(f podmanAuthFile, r authn.Resource) (auth, key string, ok bool
 // (D118): which registry, whether credentials were offered and from where,
 // and the two ways to supply them. It names sources, never values.
 type AuthError struct {
+	// Op is what was refused, "pull" when it is empty.
+	Op       string
 	Ref      string
 	Registry string
 	Status   int
@@ -585,6 +623,9 @@ type AuthError struct {
 	// by ASSAY_REGISTRY_AUTH_AUTHORITY to another registry — the case where
 	// "no credentials were offered" is true and baffling at once.
 	EnvScopedTo string
+	// EnvHeldBack is set when an environment credential names no registry and
+	// the repository is assay's built-in one.
+	EnvHeldBack bool
 	// VariablePassedOver is Credentials.VariablePassedOver: a login the job
 	// gave in DOCKER_AUTH_CONFIG and that was never offered.
 	VariablePassedOver string
@@ -606,6 +647,10 @@ func (e *AuthError) Error() string {
 			what += fmt.Sprintf("; the environment credential is scoped by %s to %s",
 				EnvRegistryAuthority, e.EnvScopedTo)
 		}
+		if e.EnvHeldBack {
+			what += fmt.Sprintf("; the environment credential is set without %s, so it was not offered for "+
+				"assay's own database repository: set it to %s if the credential is for that registry", EnvRegistryAuthority, e.Registry)
+		}
 	} else {
 		what = fmt.Sprintf("registry %s answered %s to the credentials offered from %s",
 			e.Registry, status, e.Source)
@@ -618,29 +663,35 @@ func (e *AuthError) Error() string {
 		// A docker login comes after the variable, so it would change nothing.
 		advice = "correct the registry's entry in " + EnvDockerAuthConfig
 	}
-	return fmt.Sprintf("pull %s: %s; %s, or set %s and %s (or %s): %v",
-		e.Ref, what, advice, EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, e.Err)
+	op := e.Op
+	if op == "" {
+		op = "pull"
+	}
+	return fmt.Sprintf("%s %s: %s; %s, or set %s and %s (or %s): %v",
+		op, e.Ref, what, advice, EnvRegistryUsername, EnvRegistryPassword, EnvRegistryToken, e.Err)
 }
 
 func (e *AuthError) Unwrap() error { return e.Err }
 
 // asAuthError rewrites a registry's 401/403 into an AuthError and leaves every
-// other error alone. It is applied at every point a registry request can be
+// other error to safe. It is applied at every point a registry request can be
 // refused, not only the manifest fetch: the config blob is fetched while Open
 // lists the layers, and each layer blob is fetched later still, when the
 // cataloger opens the layer — after Open has returned. A credential rotated
 // mid-scan or a registry that refuses blob pulls by policy answers there, so
 // Open wraps each registry layer's opener too.
 func asAuthError(err error, ref string, kc *keychain) error {
-	err = withoutTokenAnswer(err)
+	err = kc.safe(err)
 	te := refusal(err)
 	if te == nil {
 		return err
 	}
 	ae := &AuthError{Ref: ref, Registry: kc.target, Status: te.StatusCode, Source: kc.source(),
 		VariablePassedOver: kc.variablePassedOver(), Err: err}
-	if ae.Source == CredentialsNone && kc.env.set() && kc.envScope() != kc.target {
-		ae.EnvScopedTo = kc.envScope()
+	if ae.Source == CredentialsNone && kc.env.set() {
+		if ae.EnvHeldBack = kc.heldBack(); kc.envScope() != kc.target {
+			ae.EnvScopedTo = kc.envScope()
+		}
 	}
 	return ae
 }

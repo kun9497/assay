@@ -9,9 +9,9 @@
 
 | 계약 | 무엇인가 | 버전 필드 | 현재 |
 |---|---|---|---|
-| `report` | `assay scan --output json` | `schemaVersion` | 44 |
+| `report` | `assay scan --output json` | `schemaVersion` | 45 |
 | `provenance sidecar` | `--provenance <path>`가 쓰는 파일(D120) | `schemaVersion` | 2 |
-| `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 1 |
+| `status.json` | 배포 데이터베이스의 상태, `status` 브랜치(D138) | `schemaVersion` | 2 |
 | `db status` | `assay db status --output json`(D147) | `schemaVersion` | 2 |
 | `truthset labels` | `cmd/truthset`가 읽는 정답 라벨 `testdata/groundtruth/labels.json`(D161) | `schemaVersion` | 1 |
 | `truthset report` | `truthset -out <path>`가 쓰는 파일(D161) | `schemaVersion` | 4 |
@@ -27,9 +27,9 @@
 증가는 두 종류이며, 변경 이력이 어느 쪽인지 밝힙니다.
 
 - **추가(Additive)**: 필드가 더해지고, 기존 필드는 이름, 타입, 의미를 모두 유지합니다. 지금까지의
-  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37, 43, 44)를 빼면 모두 이 종류였습니다.
+  증가는 아래에 적은 예외(스키마 12, 17, 18, 22, 29, 31, 34, 37, 43, 44, 45)를 빼면 모두 이 종류였습니다.
 - **깨짐(Breaking)**: 필드가 제거되거나, 이름이 바뀌거나, 타입이나 의미가 바뀝니다. 지금까지는 이렇습니다.
-  스키마 12, 17, 37, 44는 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34, 43은 소비자가 분기할 수 있는 필드에
+  스키마 12, 17, 37, 44, 45는 필드의 의미를 바꿨고, 스키마 18, 22, 31, 34, 43은 소비자가 분기할 수 있는 필드에
   값을 하나나 둘 더했으며, 스키마 29는 `inventoryScope.applicationScope[]`의 두 레코드에서 `roots`를 빼고 npm
   레코드에서 `roots`의 의미를 바꿨습니다.
   이름이 바뀐 필드는 없습니다.
@@ -177,7 +177,9 @@
 - 스키마 34 (`fixState`로 분기하는 독자에게는 깨지는 변경): 다섯 번째 값 `undetermined`(D188)가
   `findings[].fixState`와 `findings[].ratings[].fixState`에, 그리고 finding의 필드를 지니는
   `suppressed[]`와 `notApplicable[]`에 생깁니다. 배포판이 패키지에 대해 기록해 두었지만 영향을
-  받는지는 말하지 않은 finding이며, 이것에는 `unfixable`이 true이고 `--fail-on <band>`를 건드리지
+  받는지는 말하지 않은 finding이거나(Debian의 추적기, 2026-12-28부터 Red Hat의 `under_investigation`),
+  2026-12-28부터는 배포판의 데이터가 이 빌드에 대해 결정하지 못하는 finding이며(Photon OS, Oracle Linux,
+  Fedora, Arch), 이것에는 `unfixable`이 true이고 `--fail-on <band>`를 건드리지
   않습니다. `summary.undetermined`(추가)가 그 개수를 세며 0일 때도 있습니다.
 - 스키마 35 (추가적 변경): `inventoryScope.unpackagedRuntimes[]`(D191). OS 패키지가 설치하지 않은 채
   이미지에 있는 Node.js, PHP, Python 인터프리터이며, 각각 `name`, `path`, 실행 파일이 밝히는 경우
@@ -225,6 +227,18 @@
   제시한 자격 증명이 `DOCKER_AUTH_CONFIG` 변수에서 왔을 때 이 필드가 새 값
   `docker-auth-config-variable`(D118 개정)을 가집니다. 지금까지는 `docker-config`로 적혔습니다.
   `environment`, `docker-config`, `podman-auth-file`, `none`의 의미는 그대로입니다.
+
+  전환: 이 필드로 분기하는 소비자에게는 case 하나와, 모르는 출처를 받아들이는 default가 더 필요합니다.
+
+  ```
+  전: case "docker-config": usesStoredLogin()
+  후: case "docker-config", "docker-auth-config-variable": usesStoredLogin()
+      default: unknownSource(value)
+  ```
+
+  변경 전후의 보고서를 비교하려면 두 단어를 한 값으로 다루세요. 데이터베이스를 다시 빌드하거나 다시 스캔할
+  필요는 없으며, 저장해 둔 스키마 42 이하의 보고서에는 예전 단어가 그대로 있습니다. 2026-12-28부터는 401이나
+  403이 아닌 이유로 실패한 pull에서도, `none`이던 사이드카의 이 필드가 출처를 이름 댈 수 있습니다.
 - 스키마 44 (Maven 위치를 아카이브로 여기는 소비자에게는 **깨짐**, 새 필드는 없음): 이미지 스캔이 이미지에
   풀려 있는 애플리케이션의 `pom.properties`, 곧
   `META-INF/maven/<groupId>/<artifactId>/pom.properties`에 있는 일반 파일을 읽습니다(D193 개정). 그래서
@@ -234,9 +248,45 @@
   `inventoryScope.applicationScope[]`의 Maven 레코드에서 `unidentified`는 그런 파일도 세며, `archives`는
   여전히 아카이브만 세므로 `archives`가 0인 채 `state`가 `read`일 수 있습니다.
 
+  전환: 경로를 보지 않고 Maven 위치를 아카이브로 열지 마세요.
+
+  ```
+  전: openJar(location.path)
+  후: if location.path ends with "/pom.properties": readFile(location.path)
+      else: openJar(location.path), then follow location.entryPath
+  ```
+
+  스키마 43까지 위치는 `{"path": "opt/shop.jar"}`였습니다. 44부터는
+  `{"path": "srv/shop/META-INF/maven/org.example/shop/pom.properties", "layerDigest": "sha256:..."}`일
+  수도 있습니다. `unidentifiedArchives[].path`에서도 같은 검사가 일반 파일과 아카이브를 구별합니다.
+  `archives`가 0이라고 아무것도 읽지 않은 것으로 보지 말고 `state`를 읽으세요. 데이터베이스를 다시 빌드할
+  필요는 없으며, 풀려 있는 애플리케이션의 패키지를 보려면 이미지를 다시 스캔하세요.
+- 스키마 45 (`findings[].waived[].cve`를 CVE로 읽는 소비자에게는 **깨짐**, 새 필드 하나):
+  `findings[].waived[].cve`에 CVE가 아닌 권고 id가 들어갈 수 있습니다(D171 개정). Go 보고서 하나가 다루는
+  GitHub 권고 둘처럼, 한 데이터베이스가 finding에 각각 둘 이상의 CVE를 이름 대는 레코드를 둘 이상 준 경우,
+  그중 하나를 지목한 면제는 그 레코드만 면제하고 그 id가 여기에 나열됩니다. 지금까지는 그런 면제가 finding
+  전체를 억제했으므로, `findings[]`에 다시 나타나는 finding이 있을 수 있습니다. 필드의 이름은 그대로입니다.
+  `suppressed[]`와 `notApplicable[]`에서도 의미가 같습니다.
+
+  전환: 형태를 보지 않고 값을 CVE로 조회하지 마세요.
+
+  ```
+  전: cves.add(waived.cve)
+  후: if waived.cve starts with "CVE-": cves.add(waived.cve)
+      else: advisories.add(waived.cve)
+  ```
+
+  스키마 44까지: `{"cve": "CVE-2025-9230", "reason": "...", "source": "ignore-file"}`. 45부터는
+  `{"cve": "GHSA-49w7-5r33-jm9m", "reason": "...", "source": "vex"}`도 있습니다.
+
+  같은 스키마의 추가적 변경: `unidentifiedArchives[].detail`(D196 개정)은 이유가
+  `pom-properties-unreadable`이고 파일을 크기 때문에 거부했을 때 있으며, 파일이 손상됐을 때는 없습니다. 한도를
+  이름 댑니다. `pom.properties` 하나에 1,048,576바이트, 한 스캔이 읽는 전체에 67,108,864바이트입니다. 사람을
+  위한 글이므로 분기는 `reason`으로 하세요. 어느 쪽도 데이터베이스를 다시 빌드할 필요는 없습니다.
+
 ## provenance sidecar, status.json, `db status`
 
-셋 다 자기 `schemaVersion`을 가지고 리포트와 같은 규칙을 따릅니다. 두 가지를 덧붙입니다.
+셋 다 자기 `schemaVersion`을 가지고 리포트와 같은 규칙을 따릅니다. 네 가지를 덧붙입니다.
 
 - sidecar는 리포트의 `provenance` 객체를 담습니다. 그 객체는 sidecar가 아니라 리포트의
   `schemaVersion`에 따라 바뀝니다. sidecar 스키마 2부터 sidecar가 그 번호를 `reportSchemaVersion`에
@@ -247,6 +297,10 @@
   데이터베이스 스키마는 이와 무관한 세 번째 번호입니다.
 - `status.json`의 `published.schemaVersion`은 태그에 있는 아티팩트의 데이터베이스 스키마이지,
   `status.json` 자체의 버전이 아닙니다.
+- `status.json` 스키마 2(추가형)는 `published.held`를 더했습니다(D110 개정 2026-12-28). 아티팩트를 빌드할 때
+  피드를 찾지 못한 생태계 키를 각각 `key`와, 그 데이터가 마지막으로 최신이던 날짜 `since`로, 오래된 것부터
+  적습니다. `null`은 말하지 않는 아티팩트(이 필드 전에 발행된 것)이고 `[]`는 붙든 것이 없는 아티팩트입니다.
+  이 필드는 생략되지 않습니다.
 - `db status` 스키마 2(추가형)는 `providers[].frozen[].basis`와 `providers[].retired[]`를
   더했습니다(QA I4). 근거를 기록하기 전에 동결된 키에는 `basis`가 없습니다. 근거는 `withdrawn`(명시적
   철회, 그중 지원 종료 정리로 이월한 수가 `kept`)과 `vanished`(철회 없이 키에서 사라져 D16에 따라 철회로

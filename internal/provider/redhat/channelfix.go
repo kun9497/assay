@@ -11,20 +11,41 @@ import (
 // fixed builds D47 does not key to the major.
 var channelCPE = regexp.MustCompile(`^cpe:/[oa]:redhat:(?:rhel_[a-z0-9_]+|enterprise_linux_eus):(\d+)(?:\.\d+)?(?:::.*)?$`)
 
-// channelFix reads a fixed build a support channel shipped, when its release
-// names a RHEL minor.
-func channelFix(id string, cpe map[string]string) (productKey, string, bool) {
+// channelBuild reads a fixed build a support channel shipped, under the key
+// the mainline's statement of the same package has.
+func channelBuild(id string, cpe map[string]string) (productKey, string, bool) {
 	plat, comp, _ := strings.Cut(id, ":")
 	m := channelCPE.FindStringSubmatch(cpe[plat])
 	if m == nil {
 		return productKey{}, "", false
 	}
-	comp, context := splitContext(comp)
+	comp, stream := splitContext(comp)
 	name, evr := splitNEVRA(stripArch(comp))
-	if context != "" || version.RHELMinor(evr) == "" {
+	if name == "" || evr == "" {
 		return productKey{}, "", false
 	}
-	return productKey{eco: "Red Hat:" + m[1], pkg: name}, evr, true
+	return productKey{eco: "Red Hat:" + m[1], pkg: name, stream: stream}, evr, true
+}
+
+// channelFix is channelBuild for what refixes reads: a build outside a module
+// whose release names a RHEL minor.
+func channelFix(id string, cpe map[string]string) (productKey, string, bool) {
+	k, evr, ok := channelBuild(id, cpe)
+	if !ok || k.stream != "" || version.RHELMinor(evr) == "" {
+		return productKey{}, "", false
+	}
+	return k, evr, true
+}
+
+// lowestBuild is the lowest of builds in rpm's order, "" for none.
+func lowestBuild(builds map[string]bool) string {
+	low := ""
+	for _, b := range sortedKeys(builds) {
+		if d, err := (version.RPM{}).Compare(b, low); low == "" || err == nil && d < 0 {
+			low = b
+		}
+	}
+	return low
 }
 
 // refixes returns the channel's builds that fix again what the mainline fixed

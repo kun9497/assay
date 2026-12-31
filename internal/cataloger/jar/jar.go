@@ -15,17 +15,17 @@ package jar
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/kun9497/assay/internal/cataloger/cyclonedx"
+	"github.com/kun9497/assay/internal/filedigest"
 	"github.com/kun9497/assay/internal/pkgmeta"
 	"github.com/kun9497/assay/internal/source"
 )
@@ -108,6 +108,9 @@ type Unidentified struct {
 	EntryPath []string
 	// Reason is one of the Reason constants.
 	Reason string
+	// Detail is the limit a ReasonPomUnreadable was over; "" when it was
+	// damaged, and with every other reason.
+	Detail string
 }
 
 // Why a unit has no Maven identity. A closed list: a renderer words each.
@@ -115,7 +118,8 @@ const (
 	// ReasonNoPomProperties: the archive has no META-INF/maven/**/pom.properties.
 	ReasonNoPomProperties = "no-pom-properties"
 	// ReasonPomUnreadable: a pom.properties entry could not be read (its
-	// size or checksum is not what the archive states, or it is over a limit).
+	// size or checksum is not what the archive states), or was not, because it
+	// is over the limit on one or the scan's on all of them (MaxPomBytes).
 	ReasonPomUnreadable = "pom-properties-unreadable"
 	// ReasonPomInvalid: a pom.properties the JVM itself refuses to load.
 	ReasonPomInvalid = "pom-properties-invalid"
@@ -187,14 +191,20 @@ func (e *ChangedError) Error() string {
 	return fmt.Sprintf("%s changed while it was being read", e.Path)
 }
 
-// ReadArchive opens path and reads it once with ReadOpen.
-func ReadArchive(path string) (Archive, error) {
+// ReadArchive opens path and reads it once with ReadOpen, as a scan of its
+// own.
+func ReadArchive(path string, hashes ...string) (Archive, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
-	return ReadOpen(f, path)
+	return ReadOpen(f, path, hashes...)
+}
+
+// ReadOpen reads the archive f holds as a scan of its own (Scan.ReadOpen).
+func ReadOpen(f File, path string, hashes ...string) (Archive, error) {
+	return NewScan().ReadOpen(f, path, hashes...)
 }
 
 // ReadOpen reads the archive f holds; path is what it is called in every
@@ -205,7 +215,10 @@ func ReadArchive(path string) (Archive, error) {
 // before the first and after the second, and a change between them is a
 // ChangedError -- the one change this cannot see is a rewrite that keeps both,
 // which no filesystem write does short of resetting the time on purpose.
-func ReadOpen(f File, path string) (Archive, error) {
+//
+// hashes are the algorithms its packages' Digests hold beside SHA-256
+// (filedigest.NewContent).
+func (s *Scan) ReadOpen(f File, path string, hashes ...string) (Archive, error) {
 	before, err := f.Stat()
 	if err != nil {
 		return Archive{}, fmt.Errorf("open %s: %w", path, err)
@@ -223,7 +236,7 @@ func ReadOpen(f File, path string) (Archive, error) {
 		return Archive{}, fmt.Errorf("open %s: %w", path, err)
 	}
 
-	p := newParser(path)
+	p := s.newParser(path)
 	if err := p.parseArchive(zr, path, nil, 0); err != nil {
 		// The budget ran out. Nothing of what was read is returned: a
 		// partial inventory of an archive is the silent-partial shape every
@@ -240,7 +253,7 @@ func ReadOpen(f File, path string) (Archive, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return Archive{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	h := sha256.New()
+	h := filedigest.NewContent(hashes...)
 	// One byte past the size the parse was held to, no more: a file that grows
 	// under the hash is a ChangedError either way, and reading it to its new
 	// end would read past D112's per-file limit.
@@ -255,14 +268,14 @@ func ReadOpen(f File, path string) (Archive, error) {
 	if n != size || after.Size() != size || !after.ModTime().Equal(before.ModTime()) {
 		return Archive{}, &ChangedError{Path: path}
 	}
-	sum := hex.EncodeToString(h.Sum(nil))
+	sums := h.Sums()
 
 	sortPackages(p.pkgs)
 	// QA 2026-12-03 L3: the jar's own packages carry the jar's hash, so a
 	// VEX statement scoped to one build's bytes reaches that build only. A
 	// nested archive's packages carry none: their bytes are not the file's.
-	stampDigest(p.pkgs, path, sum)
-	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sum}, nil
+	stampDigests(p.pkgs, path, sums)
+	return Archive{Packages: p.pkgs, Stats: p.stats, Unidentified: p.unid, SHA256: sums["sha256"]}, nil
 }
 
 // skip counts one unit the reader could not name and records which: levels
@@ -278,6 +291,13 @@ func (p *parser) skip(levels []string, reason string) {
 		u.EntryPath = append([]string(nil), levels...)
 	}
 	p.unid = append(p.unid, u)
+}
+
+// skipPom is skip for a pom.properties that was not read: detail is the
+// limit it was over, "" when it was damaged.
+func (p *parser) skipPom(levels []string, detail string) {
+	p.skip(levels, ReasonPomUnreadable)
+	p.unid[len(p.unid)-1].Detail = detail
 }
 
 // below is levels with name added as the next level down, in a slice of
@@ -312,10 +332,15 @@ type parser struct {
 	// a skip: the entries after it were not looked at, so the inventory is
 	// not the archive's.
 	budget int64
+	// scan holds the budget of pom.properties, which is the scan's and not
+	// this archive's.
+	scan *Scan
 }
 
-func newParser(path string) *parser {
-	return &parser{path: path, budget: source.MaxScanBytes}
+func newParser(path string) *parser { return NewScan().newParser(path) }
+
+func (s *Scan) newParser(path string) *parser {
+	return &parser{path: path, budget: source.MaxScanBytes, scan: s}
 }
 
 // budgetError marks the one readEntry failure that ends the parse rather than
@@ -459,7 +484,7 @@ func (p *parser) addComponent(f *zip.File, location string, levels []string) err
 		// Unreadable or larger than the cap: the identity cannot be trusted,
 		// so this is a skip rather than a guess — the same rule a missing key
 		// gets below.
-		p.skip(below(levels, f.Name), ReasonPomUnreadable)
+		p.skipPom(below(levels, f.Name), limitDetail(err))
 		return nil
 	}
 
@@ -473,6 +498,7 @@ func (p *parser) addComponent(f *zip.File, location string, levels []string) err
 // nil for a pom.properties that is a file of its own (ReadUnpacked). Shared
 // with the stream reader (D193).
 func (p *parser) componentFrom(data []byte, location string, levels, unit []string) {
+	p.scan.charge(int64(len(data)))
 	props, err := parseProperties(data)
 	if err != nil {
 		// The JVM refuses this file outright (QA 2026-12-03 E2), so no tool
@@ -531,6 +557,8 @@ func noIdentity(value string) bool {
 // small compressed entry can claim, or actually inflate to, an enormous
 // decompressed size (a "zip bomb").
 //
+// A pom.properties is held to pomLimit instead, on both checks below.
+//
 // The cap is the same variable the archive is checked against in Parse, not
 // a constant of equal value (D112's revision): it was 512 MiB here since D61
 // and D112 adopted that number for every file a scan reads, so two spellings
@@ -551,10 +579,10 @@ func noIdentity(value string) bool {
 // learn it is over. location is only for the error, which names the entry
 // relative to the archive so the path is said once.
 func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
-	limit := source.MaxFileBytes
+	pom := isPomProperties(f.Name)
+	limit := p.limit(pom)
 	if f.UncompressedSize64 > uint64(limit) {
-		return nil, fmt.Errorf("%s: declared decompressed size %d exceeds the %d byte cap",
-			f.Name, f.UncompressedSize64, limit)
+		return nil, p.overLimit(f.Name, int64(min(f.UncompressedSize64, math.MaxInt64)), pom)
 	}
 
 	rc, err := f.Open()
@@ -586,9 +614,17 @@ func (p *parser) readEntry(f *zip.File, location string) ([]byte, error) {
 		return nil, &budgetError{source.ArchiveLimitError(p.path, entry)}
 	}
 	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("%s: decompressed size exceeds the %d byte cap", f.Name, limit)
+		return nil, p.overLimit(f.Name, int64(len(data)), pom)
 	}
 	return data, nil
+}
+
+// limit is the most one entry may inflate to.
+func (p *parser) limit(pom bool) int64 {
+	if pom {
+		return p.scan.pomLimit()
+	}
+	return source.MaxFileBytes
 }
 
 // isPomProperties reports whether name is a Maven identity file: exactly the

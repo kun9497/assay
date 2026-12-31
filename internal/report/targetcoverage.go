@@ -388,18 +388,25 @@ type UnidentifiedArchive struct {
 	EntryPath []string `json:"entryPath,omitempty"`
 	// Reason is why: one of the jar reader's reason words.
 	Reason string `json:"reason"`
+	// Detail is the limit a pom-properties-unreadable was over, for a
+	// person to read; absent when the file was damaged instead, and with
+	// every other reason.
+	Detail string `json:"detail,omitempty"`
 	// LayerDigest is the image layer the archive is in; absent outside an
 	// image scan.
 	LayerDigest string `json:"layerDigest,omitempty"`
 }
 
-// unidentifiedReasonText words a reason for a person.
-func unidentifiedReasonText(reason string) string {
+// unidentifiedReasonText words a reason, and its detail, for a person.
+func unidentifiedReasonText(reason, detail string) string {
 	switch reason {
 	case "no-pom-properties":
 		return "no pom.properties, so the archive does not say which Maven package it is"
 	case "pom-properties-unreadable":
-		return "its pom.properties could not be read"
+		if detail != "" {
+			return "its pom.properties was not read: " + detail
+		}
+		return "its pom.properties could not be read: it is damaged"
 	case "pom-properties-invalid":
 		return "its pom.properties is not a properties file a JVM loads"
 	case "pom-properties-incomplete":
@@ -431,7 +438,7 @@ func UnidentifiedArchiveLines(us []UnidentifiedArchive) []string {
 		}
 		// The path and the entry are the image's own text: printed
 		// through Text, as every other name a terminal is shown is.
-		out = append(out, "  "+Text(at)+": "+unidentifiedReasonText(u.Reason))
+		out = append(out, "  "+Text(at)+": "+unidentifiedReasonText(u.Reason, u.Detail))
 	}
 	if len(us) > len(shown) {
 		out = append(out, fmt.Sprintf("  and %d more: --output json lists every one in unidentifiedArchives[]", len(us)-len(shown)))

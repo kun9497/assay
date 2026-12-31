@@ -135,6 +135,10 @@ pull-through 캐시는 assay 가 그 태그를 이름으로 요청하므로 필�
   `builtAt`, `dataAsOf`(`dataAsOfSource` 포함), `signed`/`signedBy`. 실시간 관측이 아니라
   마지막 관측입니다: 어떤 런이 태그나 그 서명을 읽지 못하면 이전 `published`를 이전
   `observedAt`과 함께 그대로 두고 `publishedError`를 기록합니다.
+- `published.held`(`schemaVersion` 2): 그 아티팩트를 빌드할 때 피드를 찾지 못한 생태계 키와, 각 데이터가
+  마지막으로 최신이던 날짜 `since`(D110). 성공한 런도 붙든 데이터를 발행할 수 있으므로 `lastSuccess`만으로는
+  모든 키가 최신이라고 할 수 없습니다. 그 릴리스를 스캔한다면 이 목록에도 경보를 거세요. `[]`는 붙든 것이
+  없다는 뜻이고 `null`은 말하지 않는 아티팩트입니다.
 - `publishedError`: 이번 런이 태그를 읽지 못한 이유. 읽기가 실패하는 동안에만 있습니다.
 
 `signed`를 믿기 전에 두 필드를, `publishedError`부터 함께 읽으세요:
@@ -154,7 +158,13 @@ curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json | 
   else "UNSIGNED \(.published.digest) at \(.published.observedAt): db update refuses it" end'
 ```
 
-실패한 운영 워크플로는 복구될 때까지 이 저장소에 고정 이슈 하나를 열어 둡니다.
+```sh
+curl -sSfL https://raw.githubusercontent.com/kun9497/assay/status/status.json |
+  jq -r '.published.held[]? | "\(.key) held since \(.since)"'
+```
+
+실패한 운영 워크플로는 복구될 때까지 이 저장소에 고정 이슈 하나를 열어 둡니다. 두 번째 이슈는 나이틀리의
+결과와 무관하게, 발행된 키를 붙들고 있는 동안 열려 있습니다.
 
 `db update`는 중간에 끊긴 레이어 다운로드를 총 세 번까지 다시 시도합니다(D140). 요청 단위
 실패(5xx, 429, 응답 전에 끊긴 연결)는 원래 재시도됐습니다. 모든 스캔은 데이터베이스가 빌드된 지 7일이
@@ -243,6 +253,9 @@ ignore:
 
 규칙은 이름 붙인 필드 '전부'가 매칭될 때만 finding을 waive합니다(`reason`은
 필수입니다; 매칭 필드가 없는 규칙은 모든 것을 waive하게 되므로 거부됩니다).
+`package:`만 적거나 `expires: ""`처럼 값 없이 적은 필드는 exit 2로 거부됩니다. 그 조건
+없이 쓰려는 규칙이면 줄을 빼세요. 템플릿으로 파일을 채운다면 설정되지 않은 변수가 여기서
+걸립니다.
 waive된 finding은 **보여지지, 결코 숨겨지지 않습니다**: 리포트가 그것들을
 세고("N suppressed"), 각각을 이유와 함께 이름 붙이며, `--fail-on`을 걸지
 않습니다 — 하지만 출력에는 남습니다. 만료된 규칙은 waive를 멈추고 경고하므로,
@@ -275,6 +288,8 @@ errata는 CVE 여러 개를 한꺼번에 고치며 errata의 id로 한 번 보�
 지목한 waiver는 — `.assay.yaml`이든 VEX 문서든 — 그 CVE만 waive합니다(D171). finding은 계속
 보고되고 게이트에도 걸리며, waive된 CVE가 옆에 표시됩니다(JSON의 `waived`). 묶인 CVE가 모두
 waive되면 그때 억제됩니다. 업데이트 전체를 규칙 하나로 waive하려면 errata id를 지목하세요.
+마찬가지로 Go 보고서 하나가 다루는 GitHub advisory 둘은 finding 하나로 보이며, 그중 하나를
+지목한 waiver는 그것만 waive합니다. 두 id를 모두 적으세요.
 
 waiver가 당신이 아니라 소프트웨어의 '생산자'로부터 온 것이라면, 그것을
 받아 적는 대신 그들의 OpenVEX 문서를 넘기세요: `--vex <path>`(반복 가능)가
@@ -282,7 +297,9 @@ waiver가 당신이 아니라 소프트웨어의 '생산자'로부터 온 것이
 억제된 finding은 세어지고, statement 자신의 justification과 author를
 이유로 삼아 표시되며, 이유가 없는 statement는 받아들여지는 대신 경고와
 함께 건너뛰어집니다. `affected`와 `under_investigation` statement는
-결코 아무것도 억제하지 않습니다.
+결코 아무것도 억제하지 않으며, 더 새로운 것은 앞선 waiver를 거둡니다. 해시, 버전,
+플랫폼, 이미지가 손상됐거나 스스로 모순되는 statement는 경고와 함께 아무것도
+waive하지 않습니다(D104).
 
 ```sh
 assay scan registry.example.com/team/my-image:1.2.3 --vex vendor.openvex.json --fail-on high

@@ -441,8 +441,11 @@ type foundRPMDB struct {
 // package in it at usr/lib/sysimage/rpm (212,992 bytes) beside the real one
 // at var/lib/rpm (18 MB), and the preferred, empty one was read: "none of
 // [...] holds an rpm database", exit 2, on an official base image. With
-// none that holds a package the first is kept, and the read reports it as
-// before.
+// none that holds a package the first that did not read is kept, so that its
+// own error is what the scan ends on: behind an empty one it was said that
+// there is no database, and a write-ahead log and the way to fold it in were
+// never mentioned. With none of those either it is the first. One error is
+// reported, not one for each.
 //
 // The databases not chosen are returned with what each is, for the caller
 // to report (D170: a second database with something in it is reported not
@@ -451,8 +454,8 @@ type foundRPMDB struct {
 // beside a second that did, were both passed over without a word, exit 0
 // under --fail-on-incomplete. Two are left out because neither is a second
 // inventory: one that reads and lists no package (oraclelinux:9's), and
-// one whose bytes are the chosen one's -- the same file reached through
-// the var/lib/rpm link every relocated image has.
+// the same database under a second name (sameRPMDB), as every relocated
+// image has it through the var/lib/rpm link.
 func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, bool) {
 	cands := rpmDBCandidates(files)
 	if len(cands) == 0 {
@@ -469,14 +472,18 @@ func findRPMDB(files map[string]source.FileFromLayer) (foundRPMDB, []dbNotRead, 
 		}
 	}
 	if chosen < 0 {
-		return cands[0], nil, true
+		unread := slices.IndexFunc(held, func(h rpmDBHeld) bool { return h.err != nil })
+		return cands[max(unread, 0)], nil, true
 	}
 	var others []dbNotRead
+	named := []foundRPMDB{cands[chosen]}
 	for i, c := range cands {
-		if i == chosen || bytes.Equal(files[c.path()].Data, files[cands[chosen].path()].Data) {
+		if i == chosen || slices.ContainsFunc(named, func(o foundRPMDB) bool { return sameRPMDB(files, o, c) }) {
 			continue
 		}
-		others = append(others, secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err)...)
+		if o := secondOf("rpm", c.path(), cands[chosen].path(), held[i].packages+held[i].skipped, held[i].err); len(o) > 0 {
+			others, named = append(others, o...), append(named, c)
+		}
 	}
 	return cands[chosen], others, true
 }
@@ -512,7 +519,10 @@ func (db foundRPMDB) path() string {
 
 // rpmDBCandidates is every rpm database among the probed files, in the
 // order of preference: SQLite before the older backends, the relocated
-// directory before /var/lib/rpm.
+// directory before /var/lib/rpm. One reached under two names is there twice,
+// and is told for one only once each has been read (findRPMDB): the reader is
+// chosen by the name, so of two names for the same bytes one may read and the
+// other not.
 func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 	var out []foundRPMDB
 	for _, d := range rpmDBDirs {
@@ -535,6 +545,22 @@ func rpmDBCandidates(files map[string]source.FileFromLayer) []foundRPMDB {
 		}
 	}
 	return out
+}
+
+// sameRPMDB reports whether two candidates are one database: the same bytes
+// and, for SQLite, the same write-ahead log. The log is part of the database
+// (D45). Compared without it, a database whose log held a package its file
+// did not was dropped as a copy of the one beside it, and the package was in
+// no inventory and no list (crosscheck of 2026-12-28, item 3). A log that
+// holds no frame is no difference.
+func sameRPMDB(files map[string]source.FileFromLayer, a, b foundRPMDB) bool {
+	if !bytes.Equal(files[a.path()].Data, files[b.path()].Data) {
+		return false
+	}
+	if !rpmdb.WALHoldsChanges(a.walSize) && !rpmdb.WALHoldsChanges(b.walSize) {
+		return true
+	}
+	return bytes.Equal(files[a.path()+"-wal"].Data, files[b.path()+"-wal"].Data)
 }
 
 // holdsAPackage reads a candidate database and reports how many package
@@ -715,13 +741,16 @@ func secondOf(format, p, read string, records int, err error) []dbNotRead {
 func Run(ctx context.Context, dbPath, target string, opts Options, stdout, stderr io.Writer) (code int) {
 	// QA 2026-12-02 B4: refused before the deferred finish is armed, so the
 	// refusal itself writes no sidecar over the input it protects.
-	if in := sidecarOverwritesInput(target, opts); in != "" {
-		fmt.Fprintf(stderr, "error: --provenance %s is the same file as the scan input %s: the sidecar would overwrite it\n",
-			opts.ProvenanceFile, in)
+	if refuseSidecar(dbPath, target, opts, stderr) {
 		return 2
 	}
-	r := newRecorder(dbPath, target, opts, stdout, stderr)
+	shown := shownTarget(target)
+	r := newRecorder(dbPath, shown, opts, stdout, stderr)
 	defer func() { code = r.finish(code) }()
+	if shown != target {
+		fmt.Fprintf(r.stderr, "error: %q is not a valid reference: %v\n", shown, source.ErrReferenceHoldsMore)
+		return 2
+	}
 	return runStages(ctx, dbPath, target, opts, r.stdout, r.stderr, r)
 }
 
@@ -759,9 +788,8 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// image is D119's record of which platform an image scan read; nil
 		// for every other kind, which the JSON then omits.
 		image *report.ImageRecord
-		// outerIndexes are the indexes above image's IndexDigest that the
-		// image was reached through, for VEX scope only.
-		outerIndexes []string
+		// imageChoice is what that record was made from, for VEX scope only.
+		imageChoice source.PlatformChoice
 	)
 
 	kind, path, err := source.Classify(target)
@@ -802,6 +830,10 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 	}
 
+	// Read before the target, because what a document states of an archive's
+	// bytes is computed while the archive is read; reported on by applyVEX.
+	vexFiles, statedHashes := loadVEX(opts.VEXFiles)
+
 	// path has any file:/dir:/sbom: prefix stripped (source.Classify's own
 	// contract); target does not. The three filesystem catalogers below must
 	// get path — handing gobinary.Parse or gomod.Parse the raw target would
@@ -810,7 +842,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// image-loader syntax, not a stripped prefix), so it keeps getting target.
 	switch kind {
 	case source.TargetImage:
-		t, stats, sc, rec, outer, creds, unresolved, err := catalogImage(ctx, target, opts.Platform, stderr)
+		t, stats, sc, rec, choice, creds, unresolved, err := catalogImage(ctx, target, opts.Platform, statedHashes, stderr)
 		// D118's source name, never a value; only a registry pull has one.
 		if source.IsRegistryReference(target) {
 			prov.Target.RegistryCredentials = credentialName(creds)
@@ -833,7 +865,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 2
 		}
-		inventory, cat, scope, image, outerIndexes = t, stats, &sc, rec, outer
+		inventory, cat, scope, image, imageChoice = t, stats, &sc, rec, choice
 		for _, a := range sc.ApplicationScope {
 			unidentified = append(unidentified, a.UnidentifiedList...)
 		}
@@ -889,7 +921,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// unidentified list and target.sha256 are all of the bytes
 		// jar.ReadArchive parsed, where the hash used to be a read of its own
 		// before the parse and the two could describe two files.
-		a, err := readJarTarget(path)
+		a, err := readJarTarget(path, statedHashes...)
 		if err == nil {
 			if cerr := a.Consistent(); cerr != nil {
 				// Named as dirscan names it; Consistent's own text has no path.
@@ -911,13 +943,13 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		prov.Target.SHA256 = a.SHA256
 		for _, u := range a.Unidentified {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail})
 		}
 		// Distro stays nil - a jar is not an operating system (D7).
 		inventory, cat = pkgmeta.Target{Packages: a.Packages}, a.Stats
 
 	case source.TargetDirectory:
-		t, stats, mf, err := dirscan.Parse(path)
+		t, stats, mf, err := dirscan.Parse(path, statedHashes...)
 		if err != nil {
 			// dirscan.Parse's own error names the root, and the only error it
 			// returns is "nothing here this scan understands". An individual
@@ -928,7 +960,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		}
 		inventory, cat, manifests = t, stats, mf
 		for _, u := range mf.UnidentifiedArchives {
-			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason})
+			unidentified = append(unidentified, report.UnidentifiedArchive{Path: u.Path, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail})
 		}
 		for _, m := range mf.Read {
 			prov.Target.Manifests = append(prov.Target.Manifests,
@@ -1113,7 +1145,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 	// no VEX document re-evaluates it — one suppression, one reason, and
 	// whichever mechanism ran first wins, rather than a finding silently
 	// carrying two waivers or the second one overwriting the first's reason.
-	if code := applyVEX(&res, opts.VEXFiles, vexTarget(kind, target, image, outerIndexes, inventory), stderr, &prov.Waivers); code != 0 {
+	if code := applyVEX(&res, vexFiles, vexTarget(kind, target, image, imageChoice, inventory), stderr, &prov.Waivers); code != 0 {
 		return code
 	}
 	// The ignore file's word about a notice that waived nothing, asked of
@@ -1234,7 +1266,8 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 			return 2
 		}
 	default:
-		sum, err = report.Table(stdout, res, cat, manifests.Unread, eolStatus, cov, opts.Colorize)
+		sum, err = report.TableGated(stdout, res, cat, manifests.Unread, eolStatus, cov, opts.Colorize,
+			func(f matcher.Finding) bool { return gatesFinding(opts, f) })
 		if err != nil {
 			fmt.Fprintf(stderr, "error: write report: %v\n", err)
 			return 2
@@ -1364,7 +1397,7 @@ func runStages(ctx context.Context, dbPath, target string, opts Options, stdout,
 		// code": another gate the caller named may count the same finding
 		// (branch review).
 		fmt.Fprintf(stderr, "note: %d finding(s) at or above --fail-on %s are not counted by it: "+
-			"the distribution has not determined whether the package is affected (fixState undetermined, D188)\n",
+			"whether the package is affected has not been determined (fixState undetermined, D188)\n",
 			n, *opts.FailOn)
 	}
 	return verdict(opts, sum, res.Findings, eolStatus)
@@ -1512,10 +1545,31 @@ func stillReported(findings []matcher.Finding, source string) int {
 	return n
 }
 
-// applyVEX loads every --vex document in order and moves the findings each
+// vexFile is one --vex document, or why it could not be read.
+type vexFile struct {
+	path string
+	doc  *vex.Document
+	err  error
+}
+
+// loadVEX reads the --vex documents, each once: one may be a pipe. hashes is
+// what they state of a build's bytes beside SHA-256.
+func loadVEX(paths []string) (files []vexFile, hashes []string) {
+	var docs []*vex.Document
+	for _, p := range paths {
+		doc, err := vex.Load(p)
+		files = append(files, vexFile{p, doc, err})
+		if err == nil {
+			docs = append(docs, doc)
+		}
+	}
+	return files, vex.StatedHashes(docs)
+}
+
+// applyVEX takes every --vex document in order and moves the findings each
 // one exonerates from res.Findings into res.Suppressed, the same shape
 // applyIgnoreRules already established. It is a no-op when no --vex was
-// given — VEXFiles is nil and the loop below never runs, so a scan with no
+// given — files is nil and the loop below never runs, so a scan with no
 // VEX input behaves exactly as before D104. A document that cannot be read
 // or parsed fails the scan at exit 2 with its path named in the error, on
 // the identical "an unreadable waiver is untrustworthy input" reasoning
@@ -1532,10 +1586,10 @@ func stillReported(findings []matcher.Finding, source string) int {
 // the line exists so that state can never again be silent. It is printed
 // whenever --vex was given, zeros included, so its absence means no VEX.
 //
-// w receives each document's provenance (D120), appended before it is read so
+// w receives each document's provenance (D120), appended before its error is so
 // a document that fails to load is still named in the record.
-func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.Writer, w *report.WaiversProvenance) int {
-	if len(paths) == 0 {
+func applyVEX(res *matcher.Result, files []vexFile, target vex.Target, stderr io.Writer, w *report.WaiversProvenance) int {
+	if len(files) == 0 {
 		return 0
 	}
 	warn := func(msg string) { fmt.Fprintf(stderr, "warning: %s\n", msg) }
@@ -1545,10 +1599,10 @@ func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.
 			noPURL++
 		}
 	}
-	docs := make([]*vex.Document, 0, len(paths))
-	for _, path := range paths {
-		w.VEX = append(w.VEX, report.VEXProvenance{Path: path})
-		doc, err := vex.Load(path)
+	docs := make([]*vex.Document, 0, len(files))
+	for _, f := range files {
+		w.VEX = append(w.VEX, report.VEXProvenance{Path: f.path})
+		doc, err := f.doc, f.err
 		if err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 2
@@ -1561,8 +1615,9 @@ func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.
 	res.Findings = kept
 	res.Suppressed = append(res.Suppressed, suppressed...)
 	var total vex.Stats
-	first := len(w.VEX) - len(paths)
-	for n, path := range paths {
+	first := len(w.VEX) - len(files)
+	for n, f := range files {
+		path := f.path
 		st := stats[n]
 		rec := &w.VEX[first+n]
 		rec.Statements, rec.Applied, rec.Skipped = st.Statements, st.Applied, st.Skipped
@@ -1596,7 +1651,7 @@ func applyVEX(res *matcher.Result, paths []string, target vex.Target, stderr io.
 // An SBOM's own component graph goes with it (QA 2026-12-03 K2): a statement
 // scoped to a product inside the SBOM is held to the relationships the SBOM
 // states.
-func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, outer []string, inventory pkgmeta.Target) vex.Target {
+func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord, choice source.PlatformChoice, inventory pkgmeta.Target) vex.Target {
 	d := inventory.Distro
 	t := vex.Target{Components: inventory.Components}
 	if d != nil && d.ID == "ubuntu" {
@@ -1619,7 +1674,8 @@ func vexTarget(kind source.TargetKind, target string, image *report.ImageRecord,
 		// Every index on the path to the image, not only the one that listed
 		// it: a statement naming the outer index of a nested one was skipped
 		// (QA 2026-10-30).
-		t.Digests = append([]string{image.ManifestDigest, image.IndexDigest}, outer...)
+		t.Digests = append([]string{image.ManifestDigest, image.IndexDigest}, choice.OuterIndexDigests...)
+		t.ContentHashes = choice.ContentHashes
 		// The platform the scan selected, so an index digest beside an arch
 		// qualifier names one of the index's images, not all (QA B1).
 		t.Platform = image.Platform
@@ -1694,6 +1750,30 @@ func verdict(opts Options, sum report.Summary, findings []matcher.Finding, eol r
 		}
 	}
 	return 0
+}
+
+// gatesFinding reports whether a --fail-on option that is about findings
+// counts f: verdict's rules, asked of one finding, for the table, which
+// gives such a finding a row of its own. TestGatesFinding_AgreesWithVerdict
+// holds the two together. --fail-on-eol and --fail-on-incomplete are about
+// the target and are not here.
+func gatesFinding(opts Options, f matcher.Finding) bool {
+	if opts.FailOnUnknown && f.Severity == severity.Unknown ||
+		opts.FailOnUnfixable && f.Unfixable() ||
+		opts.FailOnUnfixableWontFix && f.FixState() == advisory.FixStateWontFix {
+		return true
+	}
+	if opts.FailOnKEV {
+		if _, ok := f.KnownExploited(); ok {
+			return true
+		}
+	}
+	if opts.FailOnEPSS != nil {
+		if v, ok := f.MaxEPSS(); ok && v >= *opts.FailOnEPSS {
+			return true
+		}
+	}
+	return opts.FailOn != nil && f.Severity.AtOrAbove(*opts.FailOn) && f.FixState() != advisory.FixStateUndetermined
 }
 
 // undeterminedAtOrAbove counts the findings verdict passed over for D188:
@@ -1814,8 +1894,9 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 // has no stderr, and a multi-tenant service that gives each job its own login
 // can only check the isolation held if the scan names which login answered.
 // The source's name, never a value — and nothing at all when anonymous. A
-// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan; a
-// refused pull says it in its own error instead.
+// DOCKER_AUTH_CONFIG that was passed over is warned of here, once per scan,
+// whether the pull succeeded or not; a refused one says it in its own error
+// instead.
 //
 // And where the platform choice is said (D119), for the same reason: one
 // record line naming the platform scanned and its digests, a warning when a
@@ -1824,39 +1905,38 @@ func decodeSBOM(path string, r io.Reader) (pkgmeta.Target, cyclonedx.Stats, erro
 //
 // The credential source is returned too, for the provenance record (D120).
 //
-// outer is every index above the one that listed the image, for VEX scope
-// alone: the report's ImageRecord stays as D119 wrote it.
+// The platform choice is returned beside its record for VEX scope alone:
+// every index above the one that listed the image, and the hashes of each
+// one's bytes. The report's ImageRecord stays as D119 wrote it.
 //
 // unresolved is every path the walk gave up on behind a link chain (audit
 // 2026-10-22 P4), read after every pass catalogFromImage made, for Run to
 // disclose as incompleteness.
-func catalogImage(ctx context.Context, ref, platform string, stderr io.Writer) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, _ *report.ImageRecord, outer []string, _ source.CredentialSource, unresolved []source.Unresolved, _ error) {
+func catalogImage(ctx context.Context, ref, platform string, hashes []string, stderr io.Writer) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, _ *report.ImageRecord, _ source.PlatformChoice, _ source.CredentialSource, unresolved []source.Unresolved, _ error) {
 	img, err := source.Open(ctx, ref, platform)
 	if err != nil {
-		// A 401 or 403 on the manifest is still the D118 source that was
-		// offered, and the error says which; D120's record must agree with
-		// it rather than read "none" for a credential that was sent.
-		creds := source.CredentialsNone
-		var ae *source.AuthError
-		if errors.As(err, &ae) {
-			creds = ae.Source
+		// A pull that failed was still offered a D118 source, and D120's
+		// record must name it rather than read "none" for a credential that
+		// was sent.
+		creds, said := source.CredentialsOf(err)
+		if !said {
+			for _, line := range creds.Notes() {
+				fmt.Fprintln(stderr, line)
+			}
 		}
-		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, nil, creds, nil, err
+		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, source.PlatformChoice{}, creds.Source, nil, err
 	}
 	// Every pass over the image is made below, inside catalogFromImage.
 	defer img.Close()
-	if c := img.Credentials; c.Source != source.CredentialsNone {
-		fmt.Fprintf(stderr, "registry credentials for %s: from %s\n", c.Registry, c.Source)
-	}
-	if v := img.Credentials.VariablePassedOver; v != "" {
-		fmt.Fprintf(stderr, "warning: %s\n", v)
+	for _, line := range img.Credentials.Notes() {
+		fmt.Fprintln(stderr, line)
 	}
 	rec := reportPlatform(ref, img.Platform, stderr)
-	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img)
+	t, stats, scope, bare, err := catalogImageInventory(ctx, ref, img, hashes...)
 	if note := bareRecordsNote(bare); note != "" {
 		fmt.Fprintln(stderr, note)
 	}
-	return t, stats, scope, rec, img.Platform.OuterIndexDigests, img.Credentials.Source, img.Unresolved(), err
+	return t, stats, scope, rec, img.Platform, img.Credentials.Source, img.Unresolved(), err
 }
 
 // maxBareRecordNames bounds how many versionless records bareRecordsNote
@@ -2075,7 +2155,7 @@ func catalogFromImage(ctx context.Context, ref string, img *source.Image) (pkgme
 // the installed package records that state no version, in database order,
 // for catalogImage to name on stderr (N-META-6). catalogFromImage is the
 // form the cataloging tests drive; it has no stderr to name them on.
-func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, bare []string, _ error) {
+func catalogImageInventory(ctx context.Context, ref string, img *source.Image, hashes ...string) (_ pkgmeta.Target, _ cyclonedx.Stats, _ report.InventoryScopeRecord, bare []string, _ error) {
 	wantPaths := append([]string{osReleasePath, osReleaseFallbackPath, dpkgDBPath}, apkDBPaths...)
 	files, hasStatusD, err := img.FilesAndBeneath(ctx, append(wantPaths, rpmDBPaths()...), dpkgStatusDir)
 	if err != nil {
@@ -2575,7 +2655,7 @@ func catalogImageInventory(ctx context.Context, ref string, img *source.Image) (
 	// Bitnami halves for D99's reason. An installed package.json the npm
 	// probe could not turn into a package is a component whose version is
 	// unknown (D36) and is counted with the damaged headers below.
-	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, allOS)
+	appPkgs, appStats, appScope, appRuntimes, err := catalogApplicationProbes(ctx, img, owned, allOS, hashes...)
 	if err != nil {
 		return pkgmeta.Target{}, cyclonedx.Stats{}, report.InventoryScopeRecord{}, nil, err
 	}

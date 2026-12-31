@@ -47,10 +47,15 @@ func fetchUbuntuPro(t *testing.T, records, files map[string]string) (map[string]
 }
 
 // entriesOf renders the entries of one record as "key name [events] state",
-// so a test can compare all of them at once.
+// so a test can compare all of them at once. One with no range is rendered as
+// "key name listed [versions]".
 func entriesOf(a advisory.Advisory) []string {
 	var out []string
 	for _, af := range a.Affected {
+		if len(af.Ranges) == 0 {
+			out = append(out, fmt.Sprintf("%s %s listed %v", af.Ecosystem, af.Name, af.Versions))
+			continue
+		}
 		var evs []string
 		state := ""
 		for _, r := range af.Ranges {
@@ -188,6 +193,7 @@ func proRange(typ string, events ...any) map[string]any {
 func TestConvert_UbuntuProOnlyRule(t *testing.T) {
 	const pro = "Ubuntu:Pro:22.04:LTS"
 	open := func(state string) []string { return []string{"Ubuntu:22.04:LTS pkg [0] " + state} }
+	listed := func(builds string) []string { return []string{"Ubuntu:22.04:LTS pkg listed [" + builds + "]"} }
 	for _, tc := range []struct {
 		name    string
 		line    string // the tracker's jammy line for pkg, "" for none
@@ -215,16 +221,24 @@ func TestConvert_UbuntuProOnlyRule(t *testing.T) {
 			entries: []any{proEntry(pro, "pkg", "7.1-2+esm3")}, refused: "in-review 1"},
 
 		// An ESM build versioned as a mainline one is: at the fix it is
-		// judged on this key, and the open range would report it.
-		{name: "unmarked fix", line: "needed", entries: []any{proEntry(pro, "pkg", "7.1-2.216")},
-			refused: "range ends at a build without an ESM marker 1"},
+		// judged on this key, and an open range would report it. Only the
+		// builds the record lists are named, whichever state the line has.
+		{name: "unmarked fix", line: "needed", entries: []any{proEntry(pro, "pkg", "7.1-2.216")}, want: listed("7.1-2")},
+		{name: "unmarked fix, line closed", line: "ignored (end of standard support)",
+			entries: []any{proEntry(pro, "pkg", "7.1-2.216", "7.1-2.9", "7.1-2.11", "7.1-2.9")}, want: listed("7.1-2.9 7.1-2.11")},
+		{name: "unmarked fix, not-affected", line: "not-affected (code not present)",
+			entries: []any{proEntry(pro, "pkg", "7.1-2.216")}, refused: "not-affected 1"},
+		{name: "unmarked fix, no mainline build listed", line: "needed",
+			entries: []any{proEntry(pro, "pkg", "7.1-2.216", "7.1-2+esm1")}, refused: "no mainline build named as affected 1"},
+		{name: "unmarked fix, nothing listed", line: "needed",
+			entries: []any{proEntry(pro, "pkg", "7.1-2.216", []string{}...)}, refused: "no mainline build named as affected 1"},
 		// The marker's spelling with no separator, which the scan reads as
 		// an ESM build too (python-apt on 20.04).
 		{name: "a fix marked with no separator", line: "needed", entries: []any{proEntry(pro, "pkg", "7.1-2.2esm2")},
 			want: open("not-fixed")},
 		{name: "one of two fixes unmarked", line: "needed",
-			entries: []any{proEntry(pro, "pkg", "7.1-2+esm3"), proEntry(pro, "pkg", "7.1-2.216")},
-			refused: "range ends at a build without an ESM marker 1"},
+			entries: []any{proEntry(pro, "pkg", "7.1-2+esm3", "7.1-1"), proEntry(pro, "pkg", "7.1-2.216", "7.1-1", "7.1-2")},
+			want:    listed("7.1-1 7.1-2")},
 		{name: "ESM builds only", line: "needed", entries: []any{proEntry(pro, "pkg", "7.1-2+esm3", "7.1-2+esm1", "7.1-2~esm2")},
 			refused: "no mainline build named as affected 1"},
 		{name: "two ESM fixes, one entry", line: "needed",
@@ -232,7 +246,7 @@ func TestConvert_UbuntuProOnlyRule(t *testing.T) {
 
 		{name: "an end that is the last affected build, unmarked", line: "needed",
 			entries: []any{proRange("ECOSYSTEM", map[string]any{"introduced": "0"}, map[string]any{"last_affected": "7.1-2"})},
-			refused: "range ends at a build without an ESM marker 1"},
+			want:    listed("7.1-2")},
 		{name: "a list and no range", line: "needed", entries: []any{proRange("ECOSYSTEM")},
 			refused: "no mainline build named as affected 1"},
 		{name: "opens where the Pro entry opens", line: "needed",
@@ -269,6 +283,9 @@ func TestConvert_UbuntuProOnlyRule(t *testing.T) {
 				t.Fatalf("convert: ok %v, err %v", ok, err)
 			}
 			for _, af := range a.Affected {
+				if len(af.Ranges) == 0 && len(af.Versions) > 0 {
+					continue // the exact builds, checked below
+				}
 				if len(af.Ranges) != 1 || af.Ranges[0].Type != advisory.RangeEcosystem {
 					t.Errorf("ranges of %s %s = %+v, want one of type ECOSYSTEM", af.Ecosystem, af.Name, af.Ranges)
 				}

@@ -72,15 +72,11 @@ func TestRun_TrivySPDXIsJudgedThroughItsSourcePackage(t *testing.T) {
 		{"rpm, a version with no release", qaRec{"TSRC-1", rocky, "my-lib", "2.0-1"},
 			spdxDoc("", spdxOS("gadget", "pkg:rpm/rocky/gadget@7.0-1.el9?arch=x86_64&distro=rocky-9.9", from+"my-lib 1.0")), []string{"gadget"}},
 
-		// A source stated the way the reader already knew is kept.
-		{"deb, the purl's upstream is kept", openssl(deb12, "3.0.13-1"), spdxDoc("", spdxOS("libssl3", libssl3+"&upstream=zlib", from+"openssl 3.0.11-1")), nil},
-		{"apk, the purl's upstream is kept", openssl(alp, "3.1.4-r5"), spdxDoc("", spdxOS("libssl3", apk+"&upstream=zlib", from+"openssl 3.1.4-r2")), nil},
-		{"rpm, the purl's upstream is kept", openssl(rocky, "1:3.5.1-2.el9"),
-			spdxDoc("", spdxOS("openssl-libs", sslLibs+"&upstream=zlib-1.2.11-40.el9.src.rpm", from+"openssl 1:3.5.1-1.el9")), nil},
-		{"rpm, the relationship's source is kept", openssl(rocky, "1:3.5.1-2.el9"),
-			spdxDoc(`{"spdxElementId":"SPDXRef-zlib-src","relationshipType":"GENERATES","relatedSpdxElement":"SPDXRef-openssl-libs"}`,
+		// A source stated the way the reader already knew, and the same.
+		{"rpm, the relationship's source agrees", openssl(rocky, "1:3.5.1-2.el9"),
+			spdxDoc(`{"spdxElementId":"SPDXRef-src","relationshipType":"GENERATES","relatedSpdxElement":"SPDXRef-openssl-libs"}`,
 				spdxOS("openssl-libs", sslLibs, from+"openssl 1:3.5.1-1.el9"),
-				spdxOS("zlib-src", "pkg:rpm/rocky/zlib@1.2.11-1.el9?arch=src", "")), nil},
+				spdxOS("src", "pkg:rpm/rocky/openssl@3.5.1-1.el9?arch=src&epoch=1", "")), []string{"openssl-libs"}},
 
 		// Another package type states nothing by it.
 		{"an npm package", qaRec{"TSRC-1", "npm", "openssl", "9.9.9"}, spdxDoc("", spdxOS("gadget", "pkg:npm/gadget@1.0.0", from+"openssl 1.0.0")), nil},

@@ -66,8 +66,13 @@ func TestPull_AnUnreadableSignatureBlobIsNeitherUnsignedNorInvalid(t *testing.T)
 			t.Fatalf("allowUnsigned=%v: Pull = %d, want 2 (stderr: %s)", allow, code, errOut.String())
 		}
 		e := errOut.String()
-		if !strings.Contains(e, "signature blob unavailable") {
-			t.Errorf("allowUnsigned=%v: stderr does not carry the registry's reason:\n%s", allow, e)
+		// The status is the reason. The body is in no registry's format, so it
+		// is not printed (D118, decision B5).
+		if !strings.Contains(e, "unexpected status code 403 Forbidden") || !strings.Contains(e, "payload not read") {
+			t.Errorf("allowUnsigned=%v: stderr does not carry the registry's refusal:\n%s", allow, e)
+		}
+		if strings.Contains(e, "signature blob unavailable") {
+			t.Errorf("allowUnsigned=%v: stderr quotes a body of no known format:\n%s", allow, e)
 		}
 		if strings.Contains(e, "does not verify") || strings.Contains(e, "is not signed") || strings.Contains(e, "UNVERIFIED") {
 			t.Errorf("allowUnsigned=%v: an unreadable signature was reported as invalid or absent:\n%s", allow, e)

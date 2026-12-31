@@ -383,6 +383,12 @@ type FreezeBasis struct {
 	// provider does not report withdrawals, or a record vanished from a key
 	// its provider still serves with no withdrawal to say why.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Held is set when the key was carried because its provider's feed was
+	// not found at all this build (Provenance.HeldFromSeed, D110 revised
+	// 2026-12-28), and not because the upstream stopped serving the key: a
+	// state meant to end, which the published artifact names
+	// (dbartifact.AnnotationHeld) so an alert can stay open until it does.
+	Held bool `json:"held,omitempty"`
 	// Withdrawn are the seed's advisories under the key that the upstream
 	// explicitly withdrew: left out of the carried data, kept here as the
 	// evidence, and carried into the next seeded build's basis.
@@ -397,6 +403,27 @@ type FreezeBasis struct {
 	Vanished []string `json:"vanished,omitempty"`
 }
 
+// BuildEpoch is the epoch a distribution's own build record gives a fix its
+// advisory feed states with none, or with another (D75 and D97 revised
+// 2026-12-28). Low and High are equal when the record settles it, and are the
+// two epochs the evidence leaves possible when it does not.
+type BuildEpoch struct {
+	Low  int `json:"low"`
+	High int `json:"high"`
+}
+
+// WithdrawnArch is one architecture's withdrawn statements about a package,
+// in a feed that writes a record per architecture (D184 revised 2026-12-28).
+type WithdrawnArch struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+	Arch      string `json:"arch"`
+	// Vulnerabilities is the aliases and upstream ids of the withdrawn
+	// records, upper-cased and sorted: what a record for another
+	// architecture shares with them. A record's own id is not here.
+	Vulnerabilities []string `json:"vulnerabilities"`
+}
+
 type Provenance struct {
 	Source string `json:"source"` // the URL actually fetched
 	// Withdrawals is this run's explicit upstream withdrawals (QA I4), handed
@@ -409,6 +436,21 @@ type Provenance struct {
 	// all (OSV does). Without it, a key that vanished cannot be told from a
 	// retracted one, and its freeze is marked uncertain.
 	WithdrawalsReported bool `json:"-"`
+	// BuildEpochs is the fixes whose epoch this build took from a second
+	// record of the same build, by "<package>-<version as the feed wrote
+	// it>": why a stored fix differs from the published one, and what the
+	// next seeded build falls back on when the record does not answer. An
+	// epoch of 0 is a build the record holds without one, as the feed says:
+	// kept because the package's other fixes state one, which would be put
+	// on this build on a night the record is not there to answer.
+	BuildEpochs map[string]BuildEpoch `json:"build_epochs,omitempty"`
+	// WithdrawnArches is the withdrawn records of a per-architecture feed
+	// whose vulnerability another architecture's record still states. A
+	// withdrawn record is not stored (D16); this keeps only that there was
+	// one, so the matcher can tell a counterpart the vendor withdrew from
+	// one it never wrote, and does not read the record that is left for the
+	// architecture it was withdrawn from.
+	WithdrawnArches []WithdrawnArch `json:"withdrawn_arches,omitempty"`
 	// HeldFromSeed says the provider did not run to the end this build: its
 	// feed was not found and its keys are carried from the seed instead
 	// (D110 revised 2026-12-28). In memory only, for carry-forward's reason
@@ -615,7 +657,8 @@ type Provenance struct {
 	SecDBFiles map[string]int `json:"secdb_files,omitempty"`
 	// SecDBFixBearing is, per secdb file recorded in SecDBFiles, how many of
 	// the packages it named hold at least one CVE fix: a CVE identifier
-	// under a version other than "0" (D190, revised 2026-12-16). The
+	// under a version other than "0" that the apk comparer reads (D190,
+	// revised 2026-12-16 and 2026-12-28). The
 	// package count does not move when a file keeps its packages and loses
 	// their fixes -- CVE rows rewritten into other identifiers, versions
 	// turned into "0" -- and this does; a trimmed history that leaves each
@@ -628,6 +671,36 @@ type Provenance struct {
 	// Meta JSON with no schema bump; nil on a database built before the
 	// field, which the push guard reads as nothing to compare.
 	SecDBFixBearing map[string]int `json:"secdb_fix_bearing,omitempty"`
+	// SecDBRowsLost is, per Alpine key, what became of the rows the seed's
+	// secdb supplement held (D190, revised 2026-12-28): present only where
+	// some are in no record of this build. It describes one build against
+	// its seed, for the `db push` of that build, so like Withdrawn it is
+	// never carried into a later one. Additive Meta JSON with no schema bump.
+	SecDBRowsLost map[string]SecDBRowsLost `json:"secdb_rows_lost,omitempty"`
+	// SecDBPackages is what the secdb files read this run say of each
+	// package, handed in memory only to the comparison SecDBRowsLost comes
+	// from, which tells by it a fix secdb took back from one a file lost.
+	SecDBPackages map[SecDBPackageKey]SecDBPackage `json:"-"`
+}
+
+// SecDBPackageKey is one package of one Alpine key.
+type SecDBPackageKey struct{ Ecosystem, Name string }
+
+// SecDBPackage is what secdb's files say of one package.
+type SecDBPackage struct {
+	// Newest is the highest version that reads and names a CVE fix, "" when
+	// there is none.
+	Newest string
+	// NotAffected is the CVEs listed under the version "0".
+	NotAffected map[string]bool
+}
+
+// SecDBRowsLost counts (package, CVE) rows of one Alpine key.
+type SecDBRowsLost struct {
+	Held     int    `json:"held"`     // rows the seed's supplement held
+	Gone     int    `json:"gone"`     // of those, the ones no record here names
+	Packages int    `json:"packages"` // distinct packages among the gone
+	First    string `json:"first"`    // one of them, for the message
 }
 
 // CountFell reports whether a count that is expected to hold or grow from

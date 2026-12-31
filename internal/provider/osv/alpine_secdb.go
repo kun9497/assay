@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"github.com/kun9497/assay/internal/advisory"
+	"github.com/kun9497/assay/internal/store"
 	"github.com/kun9497/assay/internal/version"
 )
 
@@ -131,6 +132,10 @@ type alpineSecDBItem struct {
 // measured on 2026-12-14 is v3.25's community file at 187,113 bytes. A
 // variable so a test can lower it.
 var maxSecDBFileBytes = 64 << 20
+
+// secdbUnreadableFloor is the fewest unreadable fixes in one file that can
+// refuse the build.
+const secdbUnreadableFloor = 10
 
 // readAlpineSecDB decodes one secdb file and holds it to what was asked
 // for. A body that parses is not yet the file: measured on 2026-12-14, all
@@ -336,9 +341,12 @@ type alpineSecDBStats struct {
 	// Provenance.SecDBFiles carries to `db push`.
 	perFile map[string]int
 	// fixBearing is, per file read, the distinct packages in it that name
-	// at least one CVE fix (D190 revised 2026-12-16): the record
+	// at least one CVE fix under a version that reads (D190 revised
+	// 2026-12-16 and 2026-12-28): the record
 	// Provenance.SecDBFixBearing carries to `db push`.
 	fixBearing map[string]int
+	// packages is Provenance.SecDBPackages.
+	packages map[store.SecDBPackageKey]store.SecDBPackage
 }
 
 // supplementAlpine reads secdb for every release key the archive covered and
@@ -348,13 +356,16 @@ type alpineSecDBStats struct {
 // comma is not part of one. Only CVE identifiers are taken: an XSA or a
 // GHSA written beside a CVE names the same fix, and one written alone has
 // nothing to join a rating or a VEX statement on. The pseudo-version "0",
-// secdb's "not affected", is D179's second step and is not read here.
+// secdb's "not affected", is D179's second step: no record is made of it. Its
+// CVEs are only noted (SecDBPackages), so that a fix secdb moved there is not
+// taken for one the file lost.
 //
 // A fixed version the apk comparer cannot read is counted and not stored
 // (D9): stored, every scan of the package would carry an incomplete check
 // for a bound nobody can evaluate.
 func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, covered map[string]struct{}, emit func(advisory.Advisory) error, st *stats) (alpineSecDBStats, error) {
-	s := alpineSecDBStats{perFile: map[string]int{}, fixBearing: map[string]int{}}
+	s := alpineSecDBStats{perFile: map[string]int{}, fixBearing: map[string]int{},
+		packages: map[store.SecDBPackageKey]store.SecDBPackage{}}
 	base := p.alpineSecDBURL
 	if base == "" {
 		base = DefaultAlpineSecDBURL
@@ -441,14 +452,34 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 			// identifiers or their versions turned into "0"; this does. A
 			// trimmed history leaves each package its newest fix, and this
 			// where it was: 10,293 of the 10,451 packages of 2026-12-14.
+			//
+			// Nor does it count for a version the apk comparer does not
+			// read (revised 2026-12-28): the fix is not stored, so the
+			// package has none here. It was counted before the version was
+			// looked at, and v3.25's community file with "!invalid-" before
+			// every version left both records where they were while the
+			// supplement went from 198 rows to 73.
 			bearing := map[string]bool{}
+			fixes, unreadable, example := 0, 0, ""
 			for _, pk := range *f.Packages {
 				// readAlpineSecDB has held every element to a pkg with a
 				// name and a non-empty secfixes object.
+				pkey := store.SecDBPackageKey{Ecosystem: key, Name: pk.Pkg.Name}
+				said := s.packages[pkey]
 				for fixed, rows := range *pk.Pkg.Secfixes {
 					if fixed == "0" {
+						for _, tok := range strings.Fields(strings.Join(rows, " ")) {
+							if id := strings.TrimRight(tok, ","); alpineCVERe.MatchString(id) {
+								if said.NotAffected == nil {
+									said.NotAffected = map[string]bool{}
+								}
+								said.NotAffected[id] = true
+							}
+						}
 						continue
 					}
+					_, err := cmp.Compare(fixed, fixed)
+					readable := err == nil
 					for _, row := range rows {
 						for _, tok := range strings.Fields(row) {
 							id := strings.TrimRight(tok, ",")
@@ -463,19 +494,32 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 								}
 								continue
 							}
-							bearing[pk.Pkg.Name] = true
+							fixes++
+							if readable {
+								bearing[pk.Pkg.Name] = true
+								if c, err := cmp.Compare(fixed, said.Newest); said.Newest == "" || (err == nil && c > 0) {
+									said.Newest = fixed
+								}
+							} else {
+								unreadable++
+								if ex := pk.Pkg.Name + " " + fixed; example == "" || ex < example {
+									example = ex
+								}
+							}
 							t := alpineTriple(key, pk.Pkg.Name, id) + "\x00" + fixed
 							if seen[t] {
 								continue
 							}
 							seen[t] = true
 							s.pairs++
-							pairsOf[key]++
+							if readable {
+								pairsOf[key]++
+							}
 							if cov.triples[alpineTriple(key, pk.Pkg.Name, id)] {
 								continue
 							}
 							s.absent++
-							if _, err := cmp.Compare(fixed, fixed); err != nil {
+							if !readable {
 								s.rejected++
 								continue
 							}
@@ -483,6 +527,19 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 						}
 					}
 				}
+				s.packages[pkey] = said
+			}
+			// A few versions of secdb's own do not read (`4.8.0.-r1`,
+			// `2.4.4-40`): counted, and the build goes on. A file in which
+			// more than that stopped reading is one this cannot read, which
+			// is the build's to refuse (D157's division). Measured on the 47
+			// files of 2026-12-14 and again on 2026-12-28: at most 34 fixes
+			// of a file, and under 1% of any file's. Fewer than
+			// secdbUnreadableFloor are left to `db push`, which holds the
+			// count below, so one typo in a file of a few rows does not
+			// stop a build that has no way past it.
+			if unreadable >= secdbUnreadableFloor && store.CountFell(fixes, fixes-unreadable) {
+				return s, fmt.Errorf("%s: %d of the %d CVE fix(es) in it are under a version the apk comparer does not read (%s) -- its versions are damaged or their format has changed", u, unreadable, fixes, example)
 			}
 			s.fixBearing[file] = len(bearing)
 		}
@@ -496,7 +553,7 @@ func (p *Provider) supplementAlpine(ctx context.Context, cov *alpineCoverage, co
 	// ratio D190 weighed and left out is a different test.
 	for _, key := range keys {
 		if pairsOf[key] == 0 {
-			return s, fmt.Errorf("%s: no fix pair was read for %s, which OSV's Alpine archive covers -- its secdb files are empty or missing", base, key)
+			return s, fmt.Errorf("%s: no fix pair was read for %s, which OSV's Alpine archive covers -- its secdb files are empty, missing or hold no version that reads", base, key)
 		}
 	}
 	if s.files == 0 || s.pairs == 0 {

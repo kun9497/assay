@@ -220,6 +220,17 @@ their own (`1+2.06+13+deb12u1` for grub2 2.06-13+deb12u1). They are looked up un
 template's name and found clean; `docs/deferred-decisions.md` records it. Only the amd64
 templates were measured; `arm64` and `i386` follow the same spelling and were not.
 
+**Revised (2026-12-28, Codex cross-check), dpkg's `Source` field has one reader.** An image's
+status file and cdxgen's `cdx:deb:source` property hold the same field, and two parsers read
+it. Each cut at one blank, so a tab put the version into the source's name:
+`openssl<TAB>(3.0.22-1~deb12u2)` was looked up as a source nobody names, and 7 findings became
+none with exit 0. `pkgmeta.ParseDebSource` reads both now: any run of blanks and tabs
+separates the name from the version in parentheses. A field that is neither form, a name
+written in characters no package name has, or a version the deb comparer cannot read leaves
+the package not evaluated, with the field quoted. **Gives up:** a damaged field such as
+`openssl (` had been half read in an image and gave 7 findings; it gives none now, and the
+incomplete gates are what sees it.
+
 ### D9 — Version comparison stays per-ecosystem
 
 Debian epochs, RPM release ordering, semver pre-release precedence, and Maven ordering
@@ -781,6 +792,13 @@ special-casing two names.
 **Revised (2026-12-03, QA C9).** An OSV affected[].severity is stored on that Affected entry
 (Affected.Severity) and rates findings on that entry only. Advisory.Severity carries it only when
 every entry states the same rating.
+
+**Revised (2026-12-28, Codex cross-check, decision C1), a group is how findings are shown, not
+what a waiver names.** Records still join into one finding on any shared identifier, and the
+finding still keeps every rating. What changed is a waiver: where one database gave the
+finding two or more records that each name more than one CVE, the id of one of them is a part
+of the finding and no longer a name of the whole. D171's revision of the same date has the
+rule.
 
 ### D26 — A directory scan reads every lockfile it finds, and names the ones it did not
 
@@ -2190,6 +2208,11 @@ rejected: it fires only on a night the key is flat, loses everything carried on 
 is not, and cannot tell a re-labelled statement from a CVE the upstream withdrew. The stderr
 disclosure names ELS beside EUS, AUS, TUS and E4S.
 
+**Revised (2026-12-28, Codex cross-check, decision C2), `under_investigation` is read.** The
+provider decoded `fixed` and `known_affected` alone, so a package Red Hat lists as under
+investigation was counted as evaluated and clean. It is stored as `undetermined` (D188), under
+the key this decision gives the product and only where that key is clear. The rule, its three
+limits and the counts are in D188's revision of the same date.
 
 ### D48 — Affected with no fix is a range with no fixed event, reported always and gated only on its own flag
 
@@ -2627,6 +2650,49 @@ refused for it are kernels), the mainline line decides. And two ESM spellings st
 record that names such a build lists it as affected and none states it as a fix, so read as
 a mainline build it is reported for what it has.
 
+**Revised (2026-12-28, Codex cross-check, decision B1), a Pro fix with no ESM marker, and what
+the table does with the volume.** The revision above refused 82,113 pairs whose Pro range ends
+at a build with no ESM or FIPS marker (`5.4.0-218.238`), because Canonical versions its ESM
+kernels and openjdk builds as mainline ones and an open range would report a Pro system at the
+fix. The builds the record itself lists as affected went with them, and the package read
+evaluated and clean.
+
+Such a pair is no longer refused. It gets no range: the mainline entry holds exactly the
+builds without a marker that the record lists, in OSV's `versions`. Each listed build is
+reported; a build between two of them, one after the last, and the fix are not, because the
+record does not name them. Nothing is extrapolated to the last observed build. In the archive
+of 2026-12-24 this covers 82,112 of the 82,113 pairs (one lists no mainline build and stays
+refused): 6.45 million builds, about 150 MB of version text before storage, and no listed
+build is at or above its fix. The tracker's refusals apply first, as before. The build log's
+`ubuntu pro-only CVEs` line counts the entries that name listed builds and the builds. kavita 0.8.0
+(linux 5.4.0-176.196) is calculated to gain 223 findings; no database was built from the live
+archive with this change when this was written.
+
+The entry states no fix state, because a state is stored on a range and "will not be fixed"
+would be wrong on the key where the fixing build is judged. So `--fail-on-unfixable=wont-fix`
+does not count these, and plain `--fail-on-unfixable` does.
+
+**The table folds them.** Ubuntu findings with no fix from any source are printed as one line
+per ecosystem key, source package, source version and fix state, with the count, the highest
+severity and the ten worst advisories. A finding that a `--fail-on` option of the run counts,
+one with a fix, and one with no rating (D17) keep a row of their own. JSON, SARIF and the exit
+code keep every finding. On kavita's 8,640 findings, 7,358 become 50 lines. The footnote says
+that the name in parentheses is the source the package was built from and not a kernel or a
+service that runs there, and that a line names one installed package and at most ten
+advisories, so a search for a package or a CVE belongs in `--output json`.
+
+**What the report now says of the fix.** For every Ubuntu finding with no fix, the table
+prints one line and `--explain` a `scope:` line: a fix published in Ubuntu Pro alone is not
+named, so look the CVE up before removing a package.
+
+**Gives up, stated.** This replaces the first four sentences of "Gives up" above. A build of
+such a package that the record does not list (a local rebuild, a build between two listed
+ones) is clean and counted as evaluated. JSON and SARIF still cannot say that a fix exists in
+Ubuntu Pro: a range carries a state and no reason (D85), and a versions list carries no fix,
+so `fixState` is `unknown` and `unfixable` is true for such a finding. The stored data does
+not say which finding came from a Pro entry, so the fold covers every no-fix Ubuntu finding,
+ordinary ones on 22.04 included.
+
 ### D54 — A distroless dpkg database is a directory, and the layer walk learned to enumerate one
 
 **Decision.** `Image.FilesUnder(dir)` returns every regular file directly inside a directory,
@@ -3037,6 +3103,10 @@ poetry.lock reads through both. The subset stays the boundary for values, now in
 strings, and an escaped basic string still yields no field. A file the reader cannot follow (an
 unclosed string or bracket, or a header it cannot name) is an error and is reported not read, never
 a shorter inventory.
+
+**Revised (2026-12-28, Codex cross-check), no longer a block scanner.**
+`internal/cataloger/tomlblock` parses the document as TOML in full. What the scanner missed,
+and the rule now, is in D200's revision of the same date.
 
 ---
 
@@ -3736,6 +3806,37 @@ epoch (3, one of them rightly at 0); the other 17 wrong ones cannot be told from
 that has no epoch and are in no counter. Koji's `getBuild` answers every one of them, and
 reading it would be a new build-time source, which is not taken here.
 
+**Revised (2026-12-28, Codex cross-check, decision B2), Koji settles an epoch Bodhi left
+out.** The revision above restored eight fixes and left nineteen wrong, because no other
+update in the feed states an epoch for them: every installed build of those packages sorted
+above the fix and read clean. `db build` now asks Koji, Fedora's own record of its builds, for
+the epoch of the same name-version-release Bodhi ships (`internal/provider/fedora/koji.go`,
+about 40 multicall requests). Koji's answer comes first, then what the seed's build learned
+(`build_epochs` in the provider's provenance), then the rule above. On the feed saved on
+2026-12-24, 27 of 7,990 fixes are corrected; the old rule reached 8. An installed package's
+epoch is never copied onto a fix.
+
+Where Bodhi states an epoch and Koji another, neither is preferred: below the lower one a
+build is affected, at or above the higher one it is fixed, and between them the state is
+`undetermined` (D188). An omitted epoch that Koji confirms is not uncertain.
+
+Koji is read while a database is built and never by a scan (D14). `FEDORA_KOJI_ENABLE=0` turns
+it off. A Koji that does not answer does not fail the build: a failed request costs the builds
+it named, five failures in a row or ten minutes end the asking
+(`internal/provider/buildepoch`), and the log says how many requests were not answered. A
+build's epoch does not change, which is why what the seed learned can stand in.
+
+A build Koji holds without an epoch, as Bodhi says, is learned too, at epoch 0, where Bodhi or
+Koji gives another fix of the package one. At first only a changed fix was learned, so on a
+night Koji was down the rule above put the other fix's epoch on a build Koji had cleared of
+it, and an installed package went from clean to affected until Koji was back. Where no fix of
+the package has an epoch, which is nearly all of the feed, nothing is kept: a first epoch that
+appears in the feed while Koji is down is read by the rule above.
+
+**Gives up, stated.** A build neither Koji nor the seed knows stays as Bodhi states it. A
+build made with no seed while Koji is down has the old gap until the next build. The epoch is
+the source package's; a subpackage with an epoch of its own is not handled, as before.
+
 ---
 
 ### D76 — The ndb rpmdb backend: cataloging only, SLES's own advisory feed still open
@@ -4029,6 +4130,12 @@ What is still not ordered is two builds of one release with the same rebuild.
 that differ in the build number alone, a Rocky record that lists every build of a release as
 fixed, and one AlmaLinux pair whose later fix carries no rebuild.
 
+**Revised (2026-12-28, Codex cross-check), every statement of a module label must agree.**
+Where a CycloneDX rpm states its label twice, syft's `modularityLabel` property against the
+purl's `rpmmod` qualifier included, syft's won silently, and the first of a repeated property
+won over the second. Every occurrence is read now. Equal ones are one statement, a blank
+states nothing, and two that differ leave the package not evaluated.
+
 ---
 
 ### D81 — Oracle's module gates, read structurally
@@ -4276,6 +4383,35 @@ keeps its 90. The test that held the stated epoch as the source's was replaced b
 holds the placed epoch. deb is unchanged: there the property is the source's own epoch, read
 from dpkg's `Source:` field.
 
+**Revised (2026-12-28, Codex cross-check, policy A), the fields that name a source are weighed
+together.** A document may name an OS package's source in several fields, and the purl's
+`upstream` qualifier won while the rest went unread. A libssl3 whose purl said
+`upstream=wrong` beside a `cdx:deb:source` of openssl was judged on neither's advisories and
+counted clean, 0 findings where the property alone gave 59. Repeated properties had the same
+defect one level down: `originPackage`, `sourceVersion` and the rpm sources were read at their
+first occurrence, so document order, or a leading blank, chose the verdict (an apk origin 13
+or 0, a Debian source 59 or 7, an rpm source 12 or 0).
+
+The purl's qualifier, syft's `originPackage`, `source`, `sourceVersion` and `sourceRpm`,
+Trivy's `Src*` properties, cdxgen's `cdx:deb:source` and `cdx:rpm:sourceRpm`, and in SPDX a
+`GENERATES` edge and Trivy's `sourceInfo` are now statements of one source
+(`pkgmeta.MergeSources`). A field that is silent contradicts nothing, and what one leaves out
+another supplies: a version, or an rpm epoch. Versions are compared as the package's own
+format orders them, so `0:3.0.9-1` is `3.0.9-1` for a deb. Two that differ, a name no package
+can have (what is left of an SRPM file name included), or a version the format's comparer
+cannot read leave the package not evaluated, with the fields named. Every occurrence of a property a verdict turns on is read, in any order.
+
+Two readings are choices. Inside one repeated `cdx:deb:source`, a bare name states that the
+source has the binary's own version, as dpkg writes it, and contradicts a versioned one;
+across two different fields a bare name is a version left out. And an rpm source given as a
+bare name leaves its version out, so the binary's own is compared.
+
+Measured 2026-12-28: of 11,150 syft packages that state the source twice, none differ, and 87
+real SBOMs scanned before and after give the same findings, skips and exit codes. **Gives
+up:** a document that contradicts itself was judged on one side, and `--fail-on-incomplete`
+can now go from 0 or 1 to 2 on it; `--fail-on high` alone does not see such a package. An rpm
+subpackage versioned apart from a source stated by its bare name can be misjudged.
+
 ---
 
 ### D84 — SPDX, the format vendors actually publish
@@ -4394,6 +4530,15 @@ Both formats of one image then give the same findings: Debian 370, Mariner core 
 name, on apk purls, and SPDX has no operating-system component to say which distribution, so
 those packages have no key and are reported not evaluated (79 in a gitea image, 17 in
 traefik), as before.
+
+**Revised (2026-12-28, Codex cross-check, policy A).** An SPDX package's `GENERATES` edge,
+Trivy's `sourceInfo` and the purl's `upstream` qualifier are statements of one source and must
+agree, by D83's revision of the same date. Two purls of one package that spell one source
+version two ways (`3.0.8-1` and `0:3.0.8-1`) are one statement; they had been called a
+contradiction. `versionInfo` is still not read, so a contradiction between it and the purl is
+not seen. Only Trivy's exact `sourceInfo` sentence is read: any other wording states nothing,
+and the package is judged under its own name. A sentence whose source can be no package's name
+leaves the package not evaluated, as Trivy's `SrcName` does in CycloneDX.
 
 ---
 
@@ -4984,6 +5129,29 @@ Closing the first three of these needs the line as a field of the record, which 
 would hold against the installed release, or Photon's changelogs as a build-time source. Neither
 is built.
 
+**Revised (2026-12-28, Codex cross-check, decision B7), a sub-release build above its line's
+last stated fix is undetermined.** This replaces the first item of "Gives up" above. Photon
+5's sub-release line numbers its builds `0.x`, and the feed does not name the line. Once that
+line has a stated fix (`postgresql16 16.15-0.0.1`), its later builds (`16.16-0.0.1`) sort
+below the main line's fix (`16.16-1`) and were reported for what their own line had fixed,
+while the build they replaced was clean: an upgrade added 26 findings. The feed supports
+neither answer.
+
+Those builds are cut out of the main line's range with an OSV `limit` and stored with fix
+state `undetermined` (D188): reported, counted, and not failing `--fail-on <band>` alone
+(`uncertainBuilds`). They are named by version, `V-0` to `V-1`, for every version the feed
+states for the package; where no other line has a fix under the same first number, every later
+version up to the next first number is. 623 of the 46,723 multi-fix keys carry such a range.
+`postgresql16 16.16-0.0.1` keeps 83 findings, 26 of them now undetermined; `postgresql15 15.20-0.0.1`
+22 of 87; `nodejs 22.24.0-0.0.1` 11 of 38. No finding is added or removed.
+
+Measured on the saved dump of the 2026-12-13 database, because the feed itself answers 404
+(D110). **Gives up, stated.** A sub-release build of a version the feed states nowhere, under
+the same first number as the main line's fix, is still reported as affected; it is never read
+clean. Where only the sub-release line has a fix under a first number, a main-line build above
+it is undetermined too. The branch cut from an already fixed main build (glibc `2.36-23.1`)
+and the two fixes of one line stay as they were.
+
 ---
 
 ### D97 — Arch: a distro with no release axis, and a comparer that only looks like rpm
@@ -5044,6 +5212,35 @@ stored fix is as the tracker publishes it. Still wrong: samba's AVG-2892 (`4.22.
 `2:`), whose sixteen groups state no epoch anywhere, and gnome-keyring's AVG-932. The build
 log counts the fixes restored and those left without an epoch although some group states one
 for the package (four: libvirt twice, libytnef and avahi); samba is in neither count.
+
+**Revised (2026-12-28, Codex cross-check, decision B2), the Arch Linux Archive settles an
+epoch the tracker left out.** samba's AVG-2892 and gnome-keyring's AVG-932 stayed without
+their epoch, because no earlier group states one. `db build` now reads the archive's record of
+the very build a fix names (`internal/provider/arch/archive.go`). The three repository
+databases say which packages have an epoch in their current build; only those, packages the
+repositories no longer hold, and packages a group or the seed gives an epoch are asked about
+(65 when measured, 43 of them listed).
+
+The archive's build of that version decides. Where the archive holds the version under several
+epochs and an earlier group gives one, the epochs below it are ruled out, since an epoch never
+goes down; one left settles the fix, and several left make it `undetermined` between them
+(D188). With no group to go by, a version recorded as the tracker states it stands. Where the
+archive holds no build of the version and knows the package only with an epoch, the fix is
+undetermined below the archive's lowest one. That is gnome-keyring's AVG-932: the archive has
+no file of 3.27.2-1. samba's AVG-2892 is settled.
+
+`ARCH_ARCHIVE_ENABLE=0` turns it off. It is read at build time only (D14), and an archive that
+does not answer costs what D75's revision of the same date says of Koji. While one repository
+database cannot be read, a package missing from the other two is not taken for a removed one,
+so its fix is not asked about that night unless something else gives it an epoch.
+
+What the archive confirms is learned as well: a fix the tracker states without an epoch, whose
+only archived build has none, is kept in `build_epochs` at 0. Neither an outage nor the archive
+dropping that file then gives it an earlier group's epoch or makes it `undetermined`.
+
+**Gives up, stated.** A fix neither source knows stays as published. If the archive prunes one
+of two builds of a version, the build that is left decides alone. Arch's historical uploads on
+archive.org would settle AVG-932 at epoch 1; that is a third host, and is not used.
 
 ---
 
@@ -5367,6 +5564,22 @@ written with bare carriage returns and opened by a comment was one long comment 
 were dropped without a word. Everything refused before is refused still: a rule with no
 reason, an unknown key, a second document, a tab before a key.
 
+**Revised (2026-12-28, Codex cross-check, item 21), a condition written with no value is
+refused.** The key alone, `null`, `~`, `""` and blanks all decoded to the empty string, which
+is also what a key left out is, and a key left out means "no such condition". So
+`vulnerability:` whose value was lost, a template variable that expanded to nothing, left a
+rule that named a package alone and waived every finding of it: five where one was meant. An
+empty `expires:` was a waiver with no end. A rule that writes `vulnerability`, `package`,
+`ecosystem` or `expires` with no value is now refused at load, exit 2, naming the rule and the
+key. Leaving the key out still means the rule is meant without it, so the package-wide rule
+stays, and so does a file with no rules in it. **Gives up:** a config that held such a line
+scanned before and stops the scan now.
+
+**Revised (2026-12-28, review of the integrated branch).** A condition that arrives empty
+through a YAML merge key (`<<: {vulnerability: }`) is the rule's own key to the YAML reader and
+left the same package-wide waiver; the check reads a merge key's mappings as the rule's keys
+now, and refuses it the same way.
+
 ### D103 — pnpm and yarn berry: the two lockfiles refused by name are read
 
 **Decision.** `pnpm-lock.yaml` (lockfileVersion 5.4, 6.0 and 9.0, dispatched by RANGE on
@@ -5496,6 +5709,45 @@ one only for a jar's own packages (SHA-256 of the jar file); a nested archive's 
 SBOM's components and an image's packages have none, so a hash-scoped statement never reaches
 them. Two jars of one Maven coordinate had each suppressed the other's Critical.
 
+**Revised (2026-12-28, Codex cross-check, items 14, 16, 17 and 20, additional 1), what cannot
+be read never helps a waiver, and revisions are judged as a group.** A damaged restriction was
+dropped and read as no restriction, and the newest revision depended on the order of `--vex`.
+
+*What is not read.* In a `not_affected` or `fixed` statement, a product whose hash, version,
+platform or image identifier is damaged or contradicts itself matches nothing, and a warning
+says why. In an `affected` or `under_investigation` statement, whose one effect is to withdraw
+an older waiver, the part that can be read decides: a whole digest or hash of another build,
+another platform, version or package still excludes it, and a restriction that is lost
+excludes nothing. A retraction whose image nobody can identify (a digest cut short) therefore
+withdraws the package's older waiver on every image, with a warning; until now the waiver
+stood. That over-reports, on purpose. A retraction whose package purl does not parse names no
+package and withdraws nothing, with a warning.
+
+*Hashes.* An absent field, `null` and `{}` state nothing. An entry with no algorithm, no
+value, two values (a JSON key written twice included) or a value of the wrong length refuses
+the product. SHA-256 must be among the hashes, and every other stated one must be of the same
+bytes: a jar or an image whose SHA-256 was right and whose SHA-512 was another's had been
+waived. A scan checks MD5, SHA-1, SHA-256, SHA-384, SHA-512, SHA3-256, SHA3-384 and SHA3-512.
+Any other algorithm (BLAKE3) refuses the product, because a condition that cannot be checked
+was not met; beside a matching SHA-256 it had been ignored. A jar is hashed under SHA-256 and
+the algorithms the given documents state, so `--vex` documents are read before the target and
+a scan without one hashes as it did.
+
+*Versions.* `pkg:type/name` is every version. `pkg:type/name@` states a version it does not
+give, and matches nothing.
+
+*Revisions.* Documents of one `@id` and author are revisions of one document. Two are ordered
+by `version` when both carry one and they differ, else by `last_updated`, or the issue
+timestamp where that is absent. Where a date is missing, or `last_updated` is no date, neither
+is known to be newer. Compared pair by pair that relation is not transitive, so the order of
+the files picked the winner. The revisions no other is known to replace are now taken as a
+set. One is applied; several that differ in content conflict, none of them suppresses, and
+each is warned about. A JSON `null` version is no version; it had been read as 0. Independent
+documents keep the last-given rule.
+
+**Gives up, stated.** Waivers that applied stop applying: the damaged and unverifiable ones
+above, and a set of revisions with no provable newest. No report field changes.
+
 ### D105 — trivy joins the weekly differential, and the tool stops lying about its name
 
 **Decision.** The weekly differential (D93) gains trivy as a second comparison scanner.
@@ -5560,6 +5812,22 @@ recovered — 83 under the exact package name, 57 under the source name the D8 b
 resolves at scan time, 0 absent. Independent review: 5/5 mutations red (bound-kind
 confusion, retraction kept, CVE moved off Aliases, NotFixed unstamped, provider
 defaulted off).
+
+**Revised 2026-12-31: the two OVAL downloads are retried (D58).** Each file was requested
+once, and on 2026-12-29 one TLS handshake timeout on this provider, the last to run, ended a
+`db build` 1h28m in. A download, request and body together, is now tried three times with
+pauses of 30 s and two minutes: after no response, a 429 or 5xx, or a body the transport reports as
+cut short. A 404 is not retried here, where Photon retries one (D110 revised), since this feed
+has not been seen to answer a momentary 404; nor is a failed write to the spool file, or
+anything once the build is cancelled. The spool file is emptied before each new attempt. Each
+attempt keeps the client's ten-minute limit, so a server that accepts and stalls can hold one
+file for thirty minutes. A body cut on a response with neither a length nor chunking is not
+seen as cut; the parser fails on it as before. The pauses were 0.5 s and 1 s at first, the
+other providers' figures, and the first real build with them failed the same way on the same
+day: three handshake timeouts in 31 seconds, 1h24m in, while the host did not answer this
+network for over a minute and then did. They are sized to that, because this provider runs last
+and giving up costs the whole build. An outage longer than about three minutes still fails it.
+Tests drive `Fetch`; fourteen mutations, all caught.
 
 ### D107 — severity colors: the demo's look becomes the product's truth
 
@@ -5969,6 +6237,38 @@ back within a day in 2026-03 and on 2026-11-06) now publishes yesterday's Photon
 failed the publish. `db status` shows 0 records for a held provider, the count it fetched. Not built: a hold for any other
 provider, and a judgement of "gone" the operator did not switch on.
 
+**Revised (2026-12-28, Codex cross-check, decision A1 and additional 3), what is held is
+counted after the carry, and an alert stays open until it ends.** The hold above announced the
+keys the seed's metadata declares, before anything was carried. A seed that declared two keys
+and stored nothing built, and said two were held.
+
+`confirmHold` reads the new database back, per key, after the carry. A key is held when every
+record the seed had under it is there. A key another provider declares this run, with records
+of its own, is reported as moved, and `db push`'s per-key count judges what the new owner
+holds. The build fails when a declared key has no record in the seed, when a new owner stored
+nothing under the key, when the seed holds fewer advisories than its own build recorded, or
+when nothing is left to hold. A key the seed already held frozen for another reason keeps that
+reason and its date and is not one of the held keys. `FreezeBasis.held` tells the two apart.
+
+"Only the frozen date and that annotation say so" above no longer holds. The published
+manifest names each held key and the date its data was last current (`dev.assay.held`),
+`status.json` repeats it (`published.held`, `status.json` schema 2), and the nightly keeps a
+second pinned issue, `ops: published data is held from an earlier build`, open for as long as
+the artifact on the tag holds a key (`scripts/held-alert.sh`). A publish that succeeds does
+not close it. Its stage is the age of the oldest held data, counted from the data's date and
+not from the first held night: at 7 days the owner is told, at 14 a substitute source is
+verified beside the held data, at 30 support is judged again. The steps are in
+`docs/DESIGN.md`. Nothing switches a source or retires a key by itself, and Photon's OVAL
+directory is not read. `PHOTON_HOLD_MISSING` is set in `db-publish.yml` alone, and
+`internal/ciguard` fails when another workflow sets it.
+
+**Gives up, stated.** The issue keeps one stage: a key younger than the oldest is listed with
+its age and gets no comment for a stage the issue has passed. Today only Photon can be held,
+and its keys share one date. If every key of a held provider were already frozen for good,
+only the build log would say so. An artifact published before this change does not say what it
+holds, so the issue first opens after the first publish built from this code. The GitHub side
+(pin, assign, mention, close) had not run when this was written.
+
 ---
 
 ### D111 — A scan states what it covered, per key, whether or not it found anything
@@ -6193,6 +6493,11 @@ bounds.** Four things a crafted layer or database could still cost.
 
 Gives up: a chain of links each under the limit can still build a long path, and without
 `--timeout` its resolution takes minutes (deferred-decisions, Known hazards).
+
+**Revised (2026-12-28, Codex cross-check, decision B9), a `pom.properties` has a limit of its
+own.** 1 MiB for one and 64 MiB for all those one image or directory scan parses, in place of
+the per-file limit. The reasoning and what happens past them are in D193's revision of the
+same date.
 
 ---
 
@@ -6681,6 +6986,60 @@ which is printed back and recorded as it was typed, so a credential written into
 complaint about the variable, and the output of a credential helper that fails, are printed
 as before.
 
+**Revised (2026-12-28, Codex cross-check, decisions B5 and B6), every command that asks a
+registry uses this chain, and less of an answer is printed.** `db update`, `db build --seed`,
+`db push` and `cmd/dbstatus` resolved through the docker library alone. They never read
+`ASSAY_REGISTRY_AUTH_*`, and printed what the library, a helper or net/http wrote: a failed
+helper's output, a piece of a `DOCKER_AUTH_CONFIG`, a redirect's signed address.
+`cmd/dbstatus` wrote that text into the public `status.json`. The scan leaked the redirect's
+address, refusal bodies and a login typed into the target.
+
+*One chain.* The four now resolve through `internal/source`, print the same source line, and
+word a 401 or 403 the same way. This replaces "`db update` and `db push` keep their existing
+`DefaultKeychain` resolution unchanged" above. A half-set `ASSAY_REGISTRY_AUTH_*` stops them
+with exit 2 before any request. One rule is theirs: an environment credential with no
+`ASSAY_REGISTRY_AUTH_AUTHORITY` is not offered to assay's own database repository
+(`ghcr.io/kun9497/assay-db`), typed out or not, because a job that sets a login for the image
+it scans never named that repository. A refusal there says the credential was held back. Any
+other repository, on ghcr.io too, is offered what a scan of it is offered.
+
+*What is no longer printed*, by these commands or by a scan. The user, query and fragment of
+any address, a signed redirect's included. A refusal body that is not in the registry's
+`errors` format; the status is shown. Everything but the error codes of an answer from an
+address the registry gave, a redirect or an upload location, because that address is itself a
+credential and the refusal can repeat any part of it. The credentials assay sent, or a token
+issued for them, echoed inside an `errors` list. A credential helper's stdout, and its stderr
+unless stderr is a terminal, where a device login prompts. A user and password, or a token,
+typed before a registry in a target, a `--from`, a `--seed` or an argument that is refused; it
+is not recorded in the sidecar either.
+
+*`DOCKER_AUTH_CONFIG`.* "A failure before that which is no refusal says nothing of it" above
+is withdrawn. A variable that was passed over is said once whatever the outcome: inside the
+error when the registry refuses, and on one warning line otherwise, whether the pull succeeded
+or failed. A registry answers 404 for a private repository it does not admit to, and the login
+the job meant to give is then what the 404 is about. A login that parses and is refused is
+exit 2 and is not retried anonymously, even for an image an anonymous pull would get.
+
+**Still shown, stated.** The path of an address, so a secret in a redirect's path would show.
+The code, message and detail of the registry's own `errors` entries, less the values above. A
+value under four characters is not removed from them. A bare token before a registry with no
+repository after it (`token@registry.example`), or `user:password` before a one-word host with
+no port, cannot be told from a tag and is printed as typed. So is text that starts as a file's
+path does (`./x`, `../x`, `/x`, `C:\x`), a login or a query in it included, and what follows a `#`
+where no scheme is written. `db build` prints a feed's fetch
+error as net/http words it, which was not changed. No JSON field changes:
+`provenance.target.registryCredentials` can name a source where a pull that failed for another
+reason read `none`.
+
+**Revised again (2026-12-28, second review of B5), what "any address" means.** Three texts still
+came through, and the promise is now stated by form. In an error's text an address is one written
+with `://`. A redirect or upload `Location` that no request can go to (it does not parse, or is
+not http or https with a host, as `https:?X-Sig=…`) is refused where it arrives, and the error
+names the registry and the status only; net/http had quoted it whole. In a target, a `--from`, a
+`--seed` or a refused argument, what follows a `?` is cut with or without a scheme, and a login is
+found after a leading `//` too. An address without `://` in a registry's `WWW-Authenticate`
+challenge is not withheld: it is sent to anyone who asks.
+
 ---
 
 ### D119 — `--platform` chooses an image's platform the way the container runtime would, and the scan records what it chose
@@ -6874,6 +7233,28 @@ read. This catches a short file only; a page overwritten in place is not detecte
 **Revised (2026-12-03, QA B4).** --provenance is refused (exit 2, no sidecar) when its path is the
 same file as the target, the ignore file or a --vex document, compared with os.SameFile, not by
 spelling (QA 2026-12-02 B4).
+
+**Revised (2026-12-28, Codex cross-check, item 19), `--provenance` replaces no project file.**
+The check of QA B4 compared the sidecar's path with the target itself, the ignore file and the
+VEX documents. A lockfile inside a scanned `dir:`, an `oci-dir:` layout's `index.json`, and
+the vulnerability database were each replaced by the record of their own scan, and a run that
+failed before the scan started checked nothing.
+
+`--provenance` now replaces none of these: the target, the ignore file, a VEX document, the
+database, a registry login file, or one of them named through a link (compared with
+`os.SameFile`). In
+a scanned directory or layout it replaces no existing file at all except an earlier record it
+wrote. Which of a project's files a scan passes over (`go.sum`, a lockfile under
+`node_modules`) is not something a caller knows, so the promise is not made about the files
+that are read. The refusal is exit 2, on an early failure too, and nothing is written. A new
+path, inside the directory or out of it, works as before.
+
+**Gives up, stated.** An existing file inside the scanned directory that is no record, an
+empty one made by `touch` or `mktemp` included, must be removed first. A hardlink outside the
+directory to a project file the scan does not read is not detected. The login files are docker's
+`config.json` (in the home directory and in `DOCKER_CONFIG`) and podman's `auth.json`, compared
+whatever the target is; the second review of the same day found them replaced. A file a credential
+helper keeps its logins in is not known to assay and not compared.
 
 ---
 
@@ -7079,6 +7460,41 @@ the section on hashes says.) The first form of the hash rule gave such a product
 hashes state, so `PKG:oci/app@sha256:<build B>` with the hash of build A waived on A; the review
 of the merged branches found it (2026-12-25).
 
+**Revised (2026-12-28, Codex cross-check, items 14 and 18, additional 1 and 2, decision B4),
+every condition a product states is held.** This replaces three paragraphs above: that two
+spellings of one variant contradict, that three spellings of a pinned image are not read, and
+that hashes in another algorithm say nothing beside a SHA-256.
+
+- **Hashes.** Every hash an image product states must be of the same bytes as its SHA-256,
+  which must be among them: the manifest that was scanned or an index it was listed in. A
+  SHA-256 that was right beside a SHA-512 that was not had waived a Critical, and so had two
+  values of one algorithm. The SHA-256 of the index beside the SHA-512 of the manifest names
+  neither. The algorithms a scan checks, and what it does with the rest, are in D104's
+  revision of the same date.
+- **Platforms.** A variant that is written is a restriction even when it is the architecture's
+  default: `linux/arm64/v8` is not v9, while `arch=arm64` alone is both. Spellings are
+  normalised first (`8`, `v8`, `v8.0`; `variant=7` beside `linux/arm/v7` agrees now). A
+  contradiction left after that, an empty part (`linux/arm64/`) or a fourth part puts the
+  product in no target, with a warning: `platform=linux/arm64/v8` beside `variant=v9` had
+  waived v9.
+- **Pinned images.** An `@id` that pins an image by digest scopes its statement to that image
+  however the pin is spelled: in any case, as `sha-256`, in a URL's path
+  (`https://ghcr.io/org/app@sha256:<hex>`), as `docker-image://` or `docker-pullable://`,
+  percent-escaped, with white space around it. That holds beside a package purl, standing
+  alone, on a subcomponent, and beside a package purl that does not parse. A pin that cannot
+  be read, two pins in one identifier, and a `@sha512:` pin after a registry path put the
+  product in no target, with a warning.
+
+Not read as an image, because each may be something else: a page's address, `name:tag` beside
+a package purl, a `urn:`, `name@sha512:` with no path, `@sha1:`, a bare `sha256:<hex>`, a
+registry's `/manifests/sha256:` address, a pin only in a URL's query or fragment, a digest
+inside `repository_url`, and `containers-storage:`.
+
+**Gives up, stated.** Statements that applied to every image that held the package, or that
+carried a hash of another build, apply to fewer images or to none. Each refusal of a damaged
+or contradictory statement prints a warning; one that names another image is counted on the
+VEX summary line.
+
 ---
 
 ### D122 — SUSE's CSAF VEX feed is year-prefixed: the delta pass reads the new path, and only the new path
@@ -7262,6 +7678,12 @@ with no repeated reference sums to 0 and reads as before, and the order of the e
 unchanged. A Bitnami marker inside an image goes through the same reader, so one past the
 bound fails that image's scan as any unreadable marker does. Gives up: a document under the
 bound can still allocate up to that many edges.
+
+**Revised (2026-12-28, Codex cross-check, decision B4).** The rule now reaches an identifier
+that can only be a pinned image beside a package purl and on a subcomponent (D121 revised the
+same day), and it turns on the statement's status: an image that cannot be read puts a
+`not_affected` or `fixed` product in no target, and does not stop an `affected` one from
+withdrawing an older waiver (D104 revised the same day).
 
 ---
 
@@ -8144,6 +8566,12 @@ workflows alike, and the status and alert conditions are compared whole. `releas
 copy of the workflow: it stops a dispatch made on the wrong ref by mistake, not a ref that
 edits the step out.
 
+**Revised (2026-12-28, Codex cross-check, decision A1), a success that publishes old data has
+an issue of its own.** The rule above closes the failure issue on the next success, so a
+provider held from the seed (D110) left nothing open. A second pinned issue follows the
+artifact on the tag and closes when it holds nothing. `status.json` gains `published.held` and
+its `schemaVersion` is 2.
+
 ### D139 — A scan warns when its database was built more than seven days ago
 
 **Decision.** After the `--db-max-age` and `--db-max-rating-age` gates and before matching,
@@ -8356,6 +8784,13 @@ whichever edge the document lists first (QA 2026-12-02 C3: 12 findings one way r
 both counted evaluated). Edges that agree are one statement. An explicit `upstream` qualifier still
 wins over the edges.
 
+**Revised (2026-12-28, Codex cross-check, policy A).** "An explicit `upstream` qualifier wins"
+no longer holds: the qualifier and the edge must agree (D83 revised the same day). Two edges
+are compared as versions and not as text, so an epoch one of them leaves out is taken from the
+other, and an explicit 0 against 1 is still a conflict. An `arch=src` package that states two
+epochs states none. Of 1,246 rpms with the qualifier in Red Hat's RHEL 9.6.z and 8.10.z
+documents none also had a usable edge, so the rule has no real document behind it yet.
+
 ---
 
 ### D144 — Oracle Linux: a non-kernel package fixed twice for one CVE is windowed by train
@@ -8514,6 +8949,25 @@ upper-line build below that train is not reported. The first form opened at the 
 and held lower-line builds that have their fix. Opening above the train before it would be
 right in both; that is a second rule, and not built.
 
+**Revised (2026-12-28, Codex cross-check, decision B7), a build at an epoch no definition
+names is undetermined.** This replaces the "one loss is new" paragraph above. Under a line's
+floor, the epochs the archive states a fix at, for the package itself or for one built beside
+it whose history shows the line, are other lines, and the fix says nothing of them. Any other
+epoch under the floor is of a line the archive never speaks of, and is stored as an
+`undetermined` range closed by a `limit` (D188, `unnamedBuilds`). `qemu-system-x86` and
+`qemu-common` `2:2.0.0-1.el7.6` from `developer_EPEL` go from no finding to 50, all
+undetermined, and exit 0 under `--fail-on high`.
+
+On the archive of 2026-12-24, 356 of the 463 line fixes carry such a range, all of qemu names:
+epochs below 10 on Oracle 7 and below 17 on Oracle 9. No main-line or KVM-stack document
+measured moved. Two architectures are joined into one entry only when their undetermined
+epochs are equal too.
+
+**Gives up, stated.** An SBOM that drops the epoch reads as epoch 0, so its qemu now shows as
+undetermined where it was clean. A KVM-stack build is still read clean of a CVE only the main
+line fixed, because that line is named; and the first ELSA for Oracle 10's KVM stack will
+still be reported on AppStream builds until AppStream's next fix.
+
 ---
 
 ### D145 — The differential's floors hold az2023 and wolfi, and read the incompleteness counters
@@ -8603,6 +9057,19 @@ a human's decision.
 **Gives up.** A floor at 85% of a fourteen-night low withholds a publish when an upstream
 really retracts more than that in a night. It did not happen in the 37 nights measured; the
 remedy is a re-band by a human, as for any floor. The trivy floors are as they were.
+
+**Addendum 2026-12-31: kavita, on three nights.** Since the 2026-12-28 database carries the
+Ubuntu Pro-only entries (D53 revised), kavita (Ubuntu 20.04) measures about 8,600 findings where
+its floors were cut for 1,283, and every run prints the drift line for both. The three nightly
+gates since, on main's code: 8,643 / 1,006, 8,648 / 1,028 and 8,827 / 1,033 (assay / agreed). Its
+floors are set to 85% of the lowest, `minFindings` 7,346 and `minAgree` 855, and `maxFindings`
+(not judged, D177) to twice it, 17,286, so that the band is not inverted. This departs from the
+rule above in one way and it is deliberate: the low is taken over three captures, not fourteen,
+because the fourteen-capture low (1,281 / 155) is the state before the entries existed, and a
+floor under it cannot see their loss. What it gives up: a database built without the Pro-only
+entries fails the gate on kavita until a human re-bands. `azl3` prints the same drift line
+(`minFindings` 235 against 478) and is left: its fourteen-capture low is 450 / 405, of which its
+floors are over half, so the rule above does not re-seed it.
 
 **Verified.** A caller test drives `run` offline in both modes: both lines, each alone, exactly
 half, unset floors and a target with `lowFloors`, the exit code unchanged. A second test holds
@@ -8907,6 +9374,12 @@ wins over the relationship. `TestParse_A3_UpstreamQualifierWinsOverTheRelationsh
 qualifier's own version-release, at `-17` against the relationship source's `-18`, so the two
 cannot be confused.
 
+**Revised (2026-12-28, Codex cross-check, policy A).** The `upstream` qualifier no longer wins
+over the edge: the two must agree, by D83's revision of the same date, and a version one of
+them leaves out is taken from the other. An epoch the edge's `arch=src` package states, 0
+included, is the source's in place of D153's guesses; where the document lists the main package
+of that build at another epoch, the binary is not evaluated.
+
 ---
 
 ### D149 — An LTSS fix replaces a mainline no-fix instead of being shadowed by it (revises D91)
@@ -9130,6 +9603,23 @@ epoch and has no such gap (D152).
 package's own ecosystem key, one release. An SBOM listing several releases built from one SRPM file
 name no longer lends one release's epoch to another. Image rpmdbs are one release and are
 unaffected.
+
+**Revised (2026-12-28, Codex cross-check, item 1), a package the scan does not judge lends no
+epoch.** `ResolveSourceVersions` took its evidence from every rpm of the document. An openssl
+listed with `epoch=2&epoch=1`, which is itself reported not evaluated, lent its first value to
+openssl-libs, and 12 findings became 1, in CycloneDX and in SPDX.
+
+A candidate is now a package that is judged itself: not marked unevaluable, in OS conflict or
+ambiguous, and with an epoch that is a number. Sibling epochs are counted as numbers, so 1 and
+01 are one. A main package that is not judged still states an epoch, and the later steps do
+not read past it: where the siblings, another build or the package's own epoch place the
+source at an epoch that listing does not state, or it states a lower one too, the package
+built from that source is not evaluated, with both epochs named. A sound listing of the same
+build settles it. Without that second half, mod_ssl beside a contradictory httpd was read at
+its own epoch 1 and went from 13 findings to 1.
+
+**Gives up, stated.** A subpackage with an epoch of its own whose main package the document
+does not list at all is still judged at its own epoch, as before.
 
 ---
 
@@ -10770,6 +11260,20 @@ Photon, SLES, Leap and Wolfi documents keep the keys they had. Over 2,036 saved 
 reports are identical before and after apart from provenance; the two that differ are RHEL
 documents that now name their distribution.
 
+**Revised (2026-12-28, Codex cross-check, policies A and B).** Two sentences above change.
+"Only where the purl names none", said of Trivy's and cdxgen's source properties, no longer
+holds: they are weighed beside the purl's qualifier (D83 revised the same day). And an epoch
+contradiction is read from the component's own version when the purl has a version too: an
+openssl-libs at `component.version` `1:1.1.1k-1.el8` whose purl said `epoch=2` was judged at
+epoch 2, above every fix, 12 findings gone and exit 0, while the same two values in a purl
+with no version were already refused.
+
+An explicit epoch in `component.version` must equal the purl's, inline or in the qualifier,
+for rpm, deb and Arch packages. One left out contradicts nothing, 1 and 01 are one epoch, and
+a qualifier that is no number leaves the package not evaluated. **Gives up:** where only
+`component.version` states an epoch, the purl's version is still judged without it, as before.
+SPDX's `versionInfo` is not read (D84), so this is CycloneDX alone.
+
 ---
 
 ### D165 — One package listed twice in an SBOM keeps the source version it states, and two that contradict are not judged
@@ -10998,6 +11502,10 @@ names none, two values unjudged. Both 13.10.1 documents then agree with a scan o
 (390 of 390 deb, 295 of 301 rpm; six module builds state no stream and are not evaluated).
 cdxgen up to 13.4.0 writes purls with no qualifier, source or rpm release and is not read
 (`docs/deferred-decisions.md`).
+
+**Revised (2026-12-28, Codex cross-check, item 8).** The same rule now holds inside one
+listing: every occurrence of a repeated property is read, and so is every field that names the
+source. The rule is D83's revision of the same date.
 
 ---
 
@@ -11665,6 +12173,26 @@ for nor reported, as before; and a layer that rewrites the apk database through 
 name with a version changed leaves a lower copy that is no longer covered, which is listed,
 so `--fail-on-incomplete` exits 2 on an image whose inventory is complete.
 
+**Revised (2026-12-28, Codex cross-check, item 3), two databases are one only when their logs
+are equal too.** Two SQLite candidates were taken for copies on the main file's bytes alone,
+before the second one's write-ahead log or its read error was looked at. A package held only
+in one copy's log was then in no inventory and in no `unread[]` entry. Every candidate is read
+again, and the comparison, main file and log, with a log that has no frames counting as none,
+is applied only to those that were not chosen. It is made after reading because the reader is
+picked by file name: the same bytes can read under one name and not under another.
+
+A database whose log this build does not read (D45) is therefore listed not read beside the
+one that was, and `--fail-on-incomplete` exits 2 on it. One database reached under two names
+through the `var/lib/rpm` link is still one. **Gives up:** the log is still not replayed, so
+its packages are read only where a checkpointed copy exists.
+
+Where no candidate holds a package, the first that did not read is the one the scan ends on, with
+its own error (second review of the same day). The first in order was, so behind an empty database
+an unreadable one was said not to exist. For an image that names a distribution the exit code
+was 2 and is. For one that names none and holds an application package, the empty database had
+let the scan go on (D183, exit by its findings); the unreadable one ends it now, exit 2, as an
+unreadable database alone always did. Of two that did not read, the first alone is named.
+
 ### D171 — A waiver for one CVE of an errata waives that CVE, not the errata
 
 Decided 2026-11-23, from the 2026-11-20 QA audit. An errata record — an ALAS, ELSA, RLSA, ALSA
@@ -11779,6 +12307,42 @@ waiver or two records of one database stay two findings. Both change how finding
 (D25); neither is made here, and the shape is recorded in deferred-decisions, Known hazards.
 The CHANGELOG sentence that a GHSA id waives its CVE alone holds for a record that names one
 CVE.
+
+**Revised (2026-12-28, Codex cross-check, decision C1), one of two records a database gave is
+waived alone.** This closes what the last revision left open. OSV exports aliases as a
+closure, so when one Go report covers two GitHub advisories the two GHSA records name each
+other and both CVEs, join into one finding, and each one's id named the whole. A rule for
+GHSA-49w7-5r33-jm9m (moderate) suppressed GHSA-xg75-q3q5-cqmv (high) in
+`github.com/swaggo/http-swagger` v1.2.5, and exit 1 became 0. 175 such pairs were counted in
+six ecosystems' archives.
+
+Where one database gives a finding two or more records that each name more than one CVE
+(`siblingsOf`), the id of one of them is a part of the finding. A waiver naming it, an ignore
+rule or a VEX statement, waives that record alone: the finding stays, with the id in
+`findings[].waived[]`. It is suppressed once every such record of the database, or every CVE
+it bundles, has been waived. A single record of another database that covers the whole, the Go
+database's here, still names the finding. How records join and how findings are shown do not
+change (D25).
+
+`findings[].waived[].cve` can therefore hold an advisory id that is not a CVE: JSON schema 45,
+breaking for a consumer that reads it as one. **Gives up:** the finding keeps the displayed
+record and its severity when the waived record was the one that set them, as it already does
+for a waived CVE, so a finding whose high record is waived still gates at high until the other
+is waived too.
+
+**Revised (2026-12-28, review of the integrated branch).** Three things the first form of that
+rule got wrong, each found by an independent read and held by a test now. A later VEX statement
+that waives nothing, `affected` or `under_investigation`, about one sibling record did not
+withdraw an older waiver of the report that covers it, nor one about the whole an older waiver
+of the siblings: "latest statement wins" was decided once for the finding's own names and once
+per sibling, and the two never met, where main had kept the finding in both. A waiver of the
+whole now yields to a later such statement about any sibling, and a waiver of a sibling to a
+later one about the whole; at the same instant the finding is kept. A third advisory of the
+same database that is a single CVE was a name of the whole finding, so naming it waived the
+other two: every record of a database that gave the finding two or more closed records is a
+sibling now. And the finding is suppressed when every sibling is waived, asked before the rule
+that holds a finding to a waiver of a CVE it carries as its own name. Statements about bundled
+CVEs stay independent of one another, as D171 has them.
 
 ### D172 — A distributor notice whose every CVE is reported is not a second finding
 
@@ -12090,6 +12654,19 @@ through the bridge, so the ratio would move with grype's feed too.
 **Gives up.** An explosion of assay-only findings with no fix (wont-fix, not-fixed), which
 `maxAssayOnlyFixed` leaves out, now fails nothing; it shows as an `info:` line and in the table's
 `ONLY_ASSAY` column. The routine reads that column each week.
+
+**Revised (2026-12-28, Codex cross-check, additional 4), the growth line reaches a person.**
+The decision stands, and `cmd/scandiff`'s comments and usage text now say it: three of them
+still said the weekly run judges `maxFindings`. What was missing was the notice. The line went
+to stderr, and a run's summary shows stdout alone, so a total over its ceiling was seen by
+whoever opened the log. Both workflows now turn those lines into a warning on the run's page
+and list them in the job summary.
+
+What catches what, stated once. A growth ceiling (`maxFindings`, `trivy.maxFindings`) is
+information in every mode. A disagreement ceiling (`maxGrypeOnlyApp`, `maxAssayOnlyFixed`) is
+judged by the weekly run and is information in the nightly gate. Every other bound is a
+regression floor and is judged in both. `maxAssayOnlyFixed` counts only findings that state a
+fix, so an explosion of findings with none fails no run and leaves the growth line alone.
 
 ### D178 — An image's Python distributions in the standard site directories are read
 
@@ -12987,6 +13564,26 @@ Wolfi and Chainguard build for x86_64 and aarch64. A record
 that names no alias and no upstream identifier stays with its architecture, since it cannot be
 shown to have no counterpart; no live record of the archive is such.
 
+**Revised (2026-12-28, Codex cross-check, decision B3), a withdrawn counterpart is
+remembered.** The revision above could not tell a counterpart the vendor withdrew from one it
+never wrote, because a withdrawn record is not stored (D16). A lone record that stated an end
+was then read for the architecture it had been withdrawn from. `db build` now keeps that there
+was one, and nothing else of it: key, package, architecture and the vulnerability ids it
+named, in the provider's provenance (`withdrawn_arches`), where another architecture's record
+for the same vulnerability still stands. The matcher counts it as the vendor's statement for
+that architecture. The record itself stays out of the advisories, and a frozen key carries its
+evidence with it (D110).
+
+A range with no end is never read for the other architecture, whether its counterpart was
+withdrawn or never written. That had been a gap waiting for this evidence and is now the
+decision: that no counterpart exists says nothing of the other build, and such a range,
+wrongly read, is a finding no upgrade clears.
+
+**Gives up, stated.** An unfixed vulnerability recorded for one architecture alone is still
+not reported on the other. A withdrawal is taken as the vendor's word; why a record was
+withdrawn is not known. A database built before this change carries no such evidence and is
+read as before.
+
 ---
 
 ### D185 — a finding advises the fix that clears every record grouped into it
@@ -13318,6 +13915,45 @@ honestly as Debian resolves entries. The tracker document's terms of use were no
 established; OSV already redistributes a conversion of the same file, and one status flag per
 range is what is added.
 
+**Revised (2026-12-28, Codex cross-check, decisions B2, B7 and C2), the state has more sources
+than Debian's tracker.** It now also stands for a comparison the distribution's own data does
+not decide: a Photon sub-release build (D96), an Oracle Linux build at an epoch no definition
+names (D144), a Fedora or Arch fix two records give two epochs (D75, D97), and Red Hat's
+`under_investigation`, below. In every case the finding is reported and counted in
+`summary.undetermined`, and `--fail-on <band>` alone passes it over.
+
+*Red Hat.* `under_investigation` was not read, and the package counted as evaluated and clean.
+It is stored as `undetermined` for a package the same document gives no settled status:
+`fixed`, `known_affected` or `known_not_affected` for the same release, package and module
+stream wins, in any order. An id that names no package clearly (no package, CPE or purl, an
+image's name, a single build, a module context that is no stream) is put on no key and
+counted. In the archive of 2026-12-27, 932 of 83,350 documents use the status and about 9,800
+entries are stored, most on RHEL 9 and 10. Three limits:
+
+1. A name listed without its `.src` form is stored only where the document settles no package
+   of the same release and module stream. Which source a subpackage is built from is not
+   stated, the matcher takes one entry of a record, and an entry under the subpackage's own
+   name would hide its source's `known_affected` or `fixed` one (CVE-2026-68118,
+   kernel-rt-core). It is counted on the build log, and is still reported through its source
+   when that is under investigation.
+2. The range ends at the lowest build a support channel (EUS, E4S, AUS, TUS, ELS) lists as
+   fixed. From there up nothing is said, because the channel a host is on cannot be read from
+   it (D47).
+3. `known_not_affected` settles a package only when it names the package and not one build of
+   it.
+
+**Compatibility, and it differs from what this decision said of Debian.** Debian's rows were
+already reported as affected, so a released binary behaved as before. These rows are new. A
+binary up to v0.21.2 does not know the word and counts them under `--fail-on`: measured with
+the published v0.21.2 on one RHEL 9 package, 31 findings with the old data and 38 with the
+new, and no note. No report or store schema changes.
+
+**Gives up, stated.** Limit 1 leaves out OVMF for CVE-2017-3736 and java-1.8.0-ibm for
+CVE-2014-3086 on RHEL 7. Limit 2 leaves a later minor's build above an earlier minor's channel
+fix unreported. The report still words the state as the distribution not having determined
+whether the package is affected, which is exact for Debian and Red Hat and loose for the other
+sources, where its data does not say which line or epoch the build is of.
+
 ### D189 — Red Hat's and SUSE's severity word is stored as that vendor's rating, beside its vector
 
 **Decision (2026-12-11, the owner's, after seeing how both peers handle it).** The Red Hat
@@ -13436,7 +14072,8 @@ Alpine fetch with it took 29 seconds.
 5. *A version the comparer cannot read is counted, not stored* (D9): `7.6.4.-r0`,
    `2021-03-27-r5`. Stored, every scan of the package would carry an incomplete check for a
    bound nobody can evaluate.
-6. *secdb's "0" is not read.* It is "not affected", which is D179's second step.
+6. *secdb's "0" makes no record.* It is "not affected", which is D179's second step. Since
+   2026-12-28 its CVEs are noted while building, for the push guard alone (last revision below).
 7. *One CVE fixed at two versions of a package is one range with both fixes,* in version
    order, as OSV writes the same row (462 such triples in its archive), so a build at or past
    the first fix is clear.
@@ -13624,6 +14261,43 @@ images, one of them Alpine, and trivy-db's cron workflow has no pre-publish chec
 `TestFetch_D190_EachSecDBFileRecordsThePackagesThatNameACVEFix`,
 `TestPush_D190_RefusesACandidateWhoseSecDBFilesLostTheirCVEFixes` and
 `TestPush_D190_APublishedArtifactWithoutTheFixRecordComparesNothing`.
+
+**Revised (2026-12-28, Codex cross-check, item 6), a fix counts only under a version that
+reads, and the supplement's rows are held.** Both per-file counts were taken before the
+version was looked at. v3.25's community file with every version damaged kept both, while its
+supplement went from 198 rows to 73, and it published. A second hole was of the same kind: a
+file that keeps every package with an older fix and loses each one's newest moves no count of
+packages, and the newest are what the supplement is made of.
+
+At the build, a package counts as naming a CVE fix only under a version the apk comparer
+reads. A file in which 10 or more fixes, and more than 5% of them, are under versions that do
+not read fails the build; fewer are counted and dropped as before. The 47 files of 2026-12-14
+and of 2026-12-28 hold at most 34 such rows each, under 1% of any. A release with no readable
+fix fails the build. A seeded build then asks, for each row (release, package, CVE) the seed's
+supplement held, whether any record of the new database names it. A row OSV's own archive has
+taken over is held: between those two dates no row left secdb and 123 of 722 went over to OSV.
+
+At the push, a candidate is refused that lost, under one release, more of those rows than
+`store.CountFell` allows (5%, rounded up), over two packages or more. The first form asked for
+a fifth of the rows over five packages, and every release's `main.json` without each package's
+newest version passed it, v3.21 with 16 of 41 rows gone over three packages. Replayed on the
+real files: two weeks of real change publishes; `main.json` or `community.json` without the
+newest versions, and a two-week-old secdb beside today's OSV archive, are refused. `--force`
+publishes a change that is real.
+
+A row secdb took back is not a lost one, and is counted apart in the build log. It is taken for
+that on either of two statements in the files read: the CVE is listed for the package under
+"0", or the files still name a CVE fix of the package at the row's version or later. A file cut
+short, or an old copy, ends before what it lost: in the replays above no lost row met either.
+Without this, three fixes in 40 that secdb moved to "0" stopped the nightly as a damaged file.
+
+**Gives up, stated.** A loss under one package alone, whatever its share, because secdb trims
+one package's history on its own, and a loss within the 5% are a line in the build log and no
+more. A build with no seed compares no rows. A withdrawal that takes a package's newest fix
+away and says nothing looks like a file cut short, and is refused as one. The other way round,
+a file damaged so that identifiers go and their versions stay, or one version of a package
+becomes "0", reads as fixes taken back; the per-file count of packages that name a CVE fix is
+what is left against it.
 
 ### D191 — an image scan names the language runtimes no OS package installed
 
@@ -13911,7 +14585,8 @@ decides the identity, as inside an archive; the two directories are not held aga
 file that gives no identity is one counted skip: in `summary.notEvaluated` and
 `targetIncomplete`, in the Maven record's `unidentified`, and named in
 `unidentifiedArchives[]` by its path with the reason a `pom.properties` in an archive would
-have. One over the per-file limit is `pom-properties-unreadable`, decided from the size in
+have. One over the size limit (1 MiB since the revision of 2026-12-28 below) is
+`pom-properties-unreadable`, decided from the size in
 its tar header with no byte read, and so is a hardlink to one. A file an OS package owns is
 left to the OS inventory and counted in `osOwned` (D180's fifth rule with D162's digest
 rule). A symbolic link is not followed.
@@ -13943,6 +14618,25 @@ still hides an identity it keeps below its root: `ehcache-2.10.9.2.jar` holds 52
 archive reader passes over and the same tree unpacked would now give. And a `pom.properties`
 below the per-file limit is parsed whole: 200 MiB of one costs about 4 GB of memory, inside an
 archive as on disk.
+
+**Revised (2026-12-28, Codex cross-check, decision B9), a `pom.properties` has a limit of its
+own.** One was held to the limit of any file, 512 MiB, and nothing bounded what a scan parsed
+of them. Parsing costs about twenty times what is read: a 48 MiB one made the scan allocate
+over 1.3 GB. The file, alone in an image or in an archive at any depth, is now held to 1 MiB,
+checked against the size its tar or zip header states before any of it is read, and again on
+the read itself. One image or directory scan parses at most 64 MiB of them together
+(`internal/cataloger/jar/limits.go`).
+
+One past either limit is counted not evaluated as `pom-properties-unreadable`, and
+`unidentifiedArchives[].detail` names the limit (schema 45, D196 revised the same day). A
+refused file costs nothing of the total. The packages beside it and the operating system's
+keep their verdict: failing the scan for it would take that verdict with it.
+
+The numbers are a policy with reasoning behind them and no survey of real images. Maven writes
+100 to 200 bytes, so 1 MiB is thousands of times that and costs about 20 MB to parse, and 64
+MiB is over 300,000 files of the ordinary size. **Gives up:** once the 64 MiB are spent, later
+ordinary files are not evaluated either, in the order they are read; each is counted and
+named.
 
 ### D194 — `--list-all-pkgs`: the JSON report can list the packages the scan cataloged
 
@@ -14240,6 +14934,15 @@ them, and was counted evaluated. Such an entry now names no package. It is count
 evaluated and listed in `unidentifiedArchives[]` under the existing reason
 `pom-properties-incomplete`, in directory, jar and image scans alike. A lone `$`, or braces
 without one, is still a value.
+
+**Revised (2026-12-28, Codex cross-check, decision B9), a size limit is told from damage.**
+`pom-properties-unreadable` covered a damaged file and one refused for its size under one
+sentence. The reason word stays, and `detail` (string, optional, schema 45, additive) is
+present when the file was refused for its size: it names the limit, 1,048,576 bytes for one or
+67,108,864 for all those one scan reads together. It is absent when the file was damaged, and
+with every other reason. It is text for a person; a consumer switches on `reason`. The table
+and SARIF print the same words. The file's own size is not stated, because one refused part
+way through its read has no known size.
 
 ### D197 — a version is advised only if the matcher's own range test clears it
 
@@ -14646,6 +15349,25 @@ apart is a TOML value parser `tomlblock` does not try to be; no reader takes a f
 line, each reading only quoted scalars. Tests: `TestLines_ALineThatIsNoAssignmentIsRefused` and
 `TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead`.
 
+**Revised 2026-12-31: the empty lock of a Poetry older than `lock-version` is read.** The
+paragraph above took "Poetry always writes a lock-version" from the locker of a current Poetry.
+Poetry 1.0.0 and 1.0.5, installed and run on 2026-12-31, write none in any lock (1.0.10 does), so
+their empty lock, `package = []` and a `[metadata]` of `content-hash` and `python-versions`, was
+listed unread and a directory holding only it ended in exit 2. The file is sound: Poetry 1.0.5 and
+1.0.10 both install from it. An empty lock with no `lock-version` is now read when `[metadata]`
+holds a `content-hash` of 64 lower-case hex digits and a `python-versions`
+(`beforeLockVersion`); with the hash cut short, in another case, or either key missing it is
+still a lock that is not whole, as is `package = []` alone. So is one whose own file list
+(`[metadata.files]`, or `[metadata.hashes]` before Poetry 1.0) names a package or is no table:
+an empty array beside the files of a package is a lock that lost its blocks, and an independent
+review of the first form of this revision found it read as a project with no dependency. The
+same contradiction under a `lock-version` was read as empty before this revision and still is. Locks that list a package were read
+without a lock-version before and are unchanged: 13 of the 15 locks the three Poetry versions
+wrote for five project shapes already read as their own blocks state. Not run: Poetry 1.0.1 to
+1.0.4 and 1.0.6 to 1.0.9, and any Poetry before 1.0. Test:
+`TestRun_ATOMLLockfileWithALineTOMLCannotHoldIsNotRead` (the real file's text in LF and in
+CRLF, and eight damaged ones).
+
 **Revised 2026-12-15 (Codex review of 3d4d7321): a blank or padded name or version is judged by
 its format.** A Composer, npm or NuGet name of spaces, or padded with them, was cataloged and
 matched nothing: 0 findings, exit 0, where the clean twin is exit 1. None of the three tools
@@ -14704,6 +15426,54 @@ made every lockfile it writes unread, so the rule was cut back to Bundler's own 
 merged. Seventeen real lockfiles of 2.5 KB to 155 KB (rails, gitlabhq, discourse, mastodon
 and thirteen more) hold no marker, and a file without one is read by the code that read it
 before.
+
+**Revised (2026-12-28, Codex cross-check, items 4, 5 and 9 to 12), a lockfile is judged by
+what it means.** `poetry.lock`, `uv.lock` and `Cargo.lock` were matched line by line, against
+the spellings their tools are known to write. An escaped `dj\u0061ngo` was a package matching
+nothing, a git source in single quotes was a PyPI release (49 findings), a uv virtual project
+with a quoted key was one too, and a key written twice was read as its first value.
+
+*TOML.* The three are parsed as TOML in full (`tomlblock.Parse`: TOML 1.0 and the 1.1
+relaxations uv accepts). The parser is in-tree and adds no dependency; over 166,000 generated
+documents it agreed with Python's `tomllib` on acceptance and value in every one. A document
+that is not TOML, a repeated key included, is unread, with the line named and no value quoted.
+
+*Sources.* A source that is present and cannot be placed is one component not evaluated and
+never a registry release. One form with no type is an index: a `poetry.lock` source of a `url`
+and a `reference` and nothing else, which Poetry 1.0.0 to 1.0.5 wrote for a named index while
+typing every other source. A `uv.lock` whose array is named `distribution` (uv 0.2.30 and 0.2.34,
+under version 1) is read as `package` is, and one with both names is unread, as it is to uv.
+
+*Versions.* A lock version that is present must be one: an integer of at least 1 for uv and
+Cargo, a release number for Poetry's `lock-version`. A file with no package is an empty lock
+only at a version this reader knows (uv 1, Cargo up to 5, Poetry major 1 or 2). A later
+version that lists packages is still read. A `[root]` table alone is an empty `Cargo.lock`
+only when it names a crate and a version. The rows for `Cargo.lock` and `uv.lock` in the table
+above change accordingly.
+
+*Names.* A name its ecosystem cannot hold (`pkgmeta.ValidNPMName`, `ValidPyPIName`,
+`ValidCrateName`) is counted not evaluated, with a reason, in the npm, pnpm, yarn, Pipfile,
+Poetry, uv and Cargo readers. It is never trimmed into the name it resembles. npm holds both
+the stated name and the install path to it.
+
+*npm's own requirements.* A dependency in `dependencies` or `devDependencies` of the root
+project that has no entry in `package-lock.json` is counted not evaluated: npm 7.24.2, 8.19.4,
+9.9.3 and 11.16.0 write an entry for each whatever `--omit` says. The root is all that is
+asked. The dependencies of a workspace member or a `file:` directory are not, because npm 7 to
+9 keep the entry of a removed directory, marked `extraneous`, after taking its dependencies
+out, and that sound lockfile had read as incomplete. Nor are optional and peer dependencies, an
+installed package's own, and lockfileVersion 1, which does not record the project's list. An
+entry at the path of a root dependency must be the package the root asks for, itself or its
+`npm:` alias target (D132). That check is on the root alone, because an npm `overrides` may put
+another package under any other requester and the lockfile does not record it.
+
+**Gives up, stated.** A file that states a malformed version, or is not TOML, gives exit 2
+where it gave the findings of the packages it did list. A transitive npm entry whose stated
+name contradicts only a non-root requester, or its resolved URL, is still judged under the
+stated name. A dependency of a workspace member or a `file:` directory that is lost from the
+file is not reported. A hand-stripped published shrinkwrap that still lists its development
+dependencies is reported incomplete. The npm name rule was written from memory of
+`validate-npm-package-name` and not read upstream again.
 
 ### D201 — the renderers state what the JSON states
 

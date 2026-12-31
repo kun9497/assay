@@ -129,6 +129,13 @@ func (s Summary) Trustworthy() bool {
 // cov is D111's per-key coverage: a block under the summary line, and the
 // '@' footnote for every frozen key whether or not a row carries the marker.
 func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread, eol EOLStatus, cov Coverage, colorize bool) (Summary, error) {
+	return TableGated(w, res, cat, unread, eol, cov, colorize, nil)
+}
+
+// TableGated is Table for a run that has --fail-on options: gates reports
+// whether one of them counts a finding, and such a finding always has a row
+// of its own (tableRows). nil says none does.
+func TableGated(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirscan.Unread, eol EOLStatus, cov Coverage, colorize bool, gates func(matcher.Finding) bool) (Summary, error) {
 	// Every write below goes through one writer that remembers the first
 	// failure, and the function returns it at the end. The headline, the
 	// summary line, the footnotes and the Suppressed and Not-evaluated blocks
@@ -187,11 +194,12 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		// ALIASES is last for the same reason, so the one column with no
 		// bound on its width has nothing to its right to push.
 		fmt.Fprintln(tw, "PACKAGE\tVERSION\tFIXED IN\tECOSYSTEM\tADVISORY\tSEVERITY\tALIASES")
-		// bands is one entry per row, in the same order res.Findings is
-		// ranged over below, so colorizeSeverityColumn can pair line i+1
+		rows := tableRows(res.Findings, gates)
+		// bands is one entry per row, in the same order rows is ranged
+		// over below, so colorizeSeverityColumn can pair line i+1
 		// (line 0 is the header) with bands[i] without re-parsing the
 		// SEVERITY cell's text back into a band.
-		bands := make([]severity.Band, 0, len(res.Findings))
+		bands := make([]severity.Band, 0, len(rows))
 		// disagreement tracks whether any row got the marker, so the footnote
 		// that explains it is printed at most once and only when it applies —
 		// a footnote nobody's row earned is worse than no footnote.
@@ -219,7 +227,24 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 		// a line below says so and where the locations are.
 		written := map[string]bool{}
 		repeats := 0
-		for _, f := range res.Findings {
+		// folded and foldedLines count the findings printed as one line per
+		// source package (tableRows) and those lines.
+		folded, foldedLines := 0, 0
+		for _, fs := range rows {
+			if len(fs) > 1 {
+				row, band := foldedRow(fs)
+				for _, f := range fs {
+					disagreement = disagreement || sourcesDisagree(f.Ratings)
+					enrichedBy = addEnrichers(enrichedBy, f)
+				}
+				noFix[fs[0].FixState()] = true
+				folded += len(fs)
+				foldedLines++
+				io.WriteString(tw, row)
+				bands = append(bands, band)
+				continue
+			}
+			f := fs[0]
 			fixed := f.FixToUpgradeTo()
 			if fixed == "" {
 				// D48. "-" and "none" are different facts and the column has
@@ -284,11 +309,7 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			advisoryID := f.Advisory.ID
 			if len(f.Enrichment) > 0 {
 				advisoryID += " " + enrichmentMarker
-				for _, e := range f.Enrichment {
-					if e.Source != "" && !slices.Contains(enrichedBy, e.Source) {
-						enrichedBy = append(enrichedBy, e.Source)
-					}
-				}
+				enrichedBy = addEnrichers(enrichedBy, f)
 			}
 			row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				name, f.Package.Version, fixed, ecosystemCell(f),
@@ -316,6 +337,12 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 			if noFix[s] {
 				fmt.Fprintf(w, "%s = %s\n", noFixCells[s], noFixFootnotes[s])
 			}
+		}
+		if slices.ContainsFunc(res.Findings, proFixUnsaid) {
+			fmt.Fprintln(w, "For an Ubuntu package, FIXED IN speaks of the release without Ubuntu Pro: "+proFixStatement)
+		}
+		if foldedLines > 0 {
+			fmt.Fprintln(w, foldFootnote(folded, foldedLines))
 		}
 		if disagreement {
 			fmt.Fprintf(w, "%s sources disagree on severity; see --explain <id> for the detail\n", disagreementMarker)
@@ -630,6 +657,16 @@ func Table(w io.Writer, res matcher.Result, cat cyclonedx.Stats, unread []dirsca
 	return sum, nil
 }
 
+// addEnrichers adds to by the authorities that wrote about f, each once.
+func addEnrichers(by []string, f matcher.Finding) []string {
+	for _, e := range f.Enrichment {
+		if e.Source != "" && !slices.Contains(by, e.Source) {
+			by = append(by, e.Source)
+		}
+	}
+	return by
+}
+
 // stickyWriter forwards writes to w until one fails, then keeps that error
 // and refuses the rest. Table writes its lines with fmt.Fprint*, which
 // discards the writer's error, so this is how the function learns that the
@@ -804,7 +841,7 @@ var noFixFootnotes = map[advisory.FixState]string{
 		"watch the advisory",
 	advisory.FixStateWontFix: "the vendor has said this will not be fixed; " +
 		"mitigating or removing the package is the only remedy",
-	advisory.FixStateUndetermined: "the distribution has not determined whether the package is affected; " +
+	advisory.FixStateUndetermined: "whether the package is affected has not been determined; " +
 		"reported, and not counted by --fail-on",
 }
 

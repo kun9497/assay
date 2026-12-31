@@ -42,6 +42,10 @@ type carryResult struct {
 	// printKeyCounts' line in place of the count line that would otherwise
 	// read as the key losing everything.
 	renamed map[string]renamedKey
+	// heldRecords is, per provider held from the seed, how many of the
+	// seed's records hold an entry under a key the seed declares for it,
+	// whoever serves the key now (confirmHold).
+	heldRecords map[string]int
 }
 
 // renamedKey is one applied D115 declaration: the successor, the provider
@@ -515,7 +519,14 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		return ""
 	}
 
-	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed}
+	res := carryResult{ran: true, seedCounts: map[string]int{}, renamed: renamed, heldRecords: map[string]int{}}
+	// heldKeys is, per provider held from the seed, the keys declared for it.
+	heldKeys := map[string][]string{}
+	for name, prov := range running {
+		if prov.HeldFromSeed {
+			heldKeys[name] = seedMeta.Providers[name].Ecosystems
+		}
+	}
 	wholeN := map[string]int{}
 	// wholeWithdrawn are, per whole-key, the seed advisories that also left
 	// a key their provider still serves with no withdrawal to say why: read
@@ -577,13 +588,22 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		}
 	}
 
+	var supplement []advisory.Advisory
 	err = src.EachAdvisory(func(a advisory.Advisory) error {
+		if strings.HasPrefix(a.ID, secdbSupplementPrefix) {
+			supplement = append(supplement, a)
+		}
 		// The record's keys in first-appearance order, so the entries a merge
 		// appends land in the order the seed held them, not map order.
 		var keys []string
 		for _, aff := range a.Affected {
 			if !slices.Contains(keys, aff.Ecosystem) {
 				keys = append(keys, aff.Ecosystem)
+			}
+		}
+		for name, declared := range heldKeys {
+			if slices.ContainsFunc(keys, func(k string) bool { return slices.Contains(declared, k) }) {
+				res.heldRecords[name]++
 			}
 		}
 		// cur is this run's record under a's ID, read at most once and only
@@ -690,6 +710,9 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 	if err == nil {
 		err = flush()
 	}
+	if err == nil {
+		err = recordSecDBRowsLost(w, supplement, owner, running, stderr)
+	}
 	if err != nil {
 		return res, err
 	}
@@ -760,12 +783,27 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		ecos := append(slices.Clone(prov.Ecosystems), key)
 		slices.Sort(ecos)
 		prov.Ecosystems = ecos
+		// The key's records are the seed's, so what was withdrawn beside
+		// them is too (D184 revised 2026-12-28).
+		for _, w := range seedMeta.Providers[name].WithdrawnArches {
+			if w.Ecosystem == key {
+				prov.WithdrawnArches = append(slices.Clone(prov.WithdrawnArches), w)
+			}
+		}
 		running[name] = prov
 		basis := store.FreezeBasis{Withdrawn: sortedWithdrawals(excluded[key]), Vanished: sortedIDs(wholeWithdrawn[key])}
 		switch {
+		case running[name].HeldFromSeed && frozenForGood(seedMeta.Providers[name], key):
+			// It was not waiting for this feed: its reason stays the one it
+			// was frozen for (setFrozen carries the seed's), and its old date
+			// is not the hold's.
+			if seedMeta.Providers[name].FrozenBasis[key].Reason == "" {
+				basis.Reason, basis.Uncertain = "frozen by an earlier build, which recorded no reason", true
+			}
 		case running[name].HeldFromSeed:
-			basis.Reason = fmt.Sprintf("%s's feed was not found, so the seed's advisories are held; what the upstream withdrew or fixed since is not in them", name)
+			basis.Reason = fmt.Sprintf("%s%s; what the upstream withdrew or fixed since is not in them", name, heldReason)
 			basis.Uncertain = true
+			basis.Held = true
 		case !running[name].WithdrawalsReported:
 			basis.Reason = fmt.Sprintf("the upstream stopped serving the key; %s reports no withdrawals, so a retraction cannot be ruled out", name)
 			basis.Uncertain = true
@@ -886,6 +924,25 @@ func carryForward(seedPath, label string, w *store.Bolt, running map[string]stor
 		fmt.Fprintf(stderr, "%s (past EOL since %s, %s): %s\n", key, entry[key], why, strings.Join(parts, "; "))
 	}
 	return res, nil
+}
+
+// heldReason is in the basis of every key held because its feed was not found.
+const heldReason = "'s feed was not found, so the seed's advisories are held"
+
+// frozenForGood reports whether p, a seed's provider, already held key frozen
+// for a reason other than a missing feed: an upstream that stopped serving
+// the key, or a release past its end of life. Such a key is carried through a
+// hold like any other and is not one of the held keys the alert follows.
+//
+// The reason's text is read beside Held for one kind of seed: a build between
+// 2026-12-28's first hold and the Held field, whose keys were held and say so
+// in the text alone.
+func frozenForGood(p store.Provenance, key string) bool {
+	if _, frozen := p.Frozen[key]; !frozen {
+		return false
+	}
+	b := p.FrozenBasis[key]
+	return !b.Held && !strings.Contains(b.Reason, heldReason)
 }
 
 // eosBulkWithdrawals is the fewest explicit withdrawals under one past-EOL

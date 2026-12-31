@@ -3,6 +3,7 @@
 package pkgmeta
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,7 +26,8 @@ type Package struct {
 	Type      string // purl type: golang | npm | pypi | apk | deb
 	Ecosystem string // OSV ecosystem key, resolved at catalog time
 	// Digests are hashes of the package's own bytes, as this scan computed
-	// them: algorithm (lowercase, no dash: "sha256") to lowercase hex. Set
+	// them (filedigest.Content): algorithm (lowercase, no dash: "sha256") to
+	// lowercase hex. Shared between packages, never written to. Set
 	// only where the scan read the artifact itself -- a jar's packages read
 	// from the jar file -- so a VEX product scoped to one build's hash
 	// applies to that build alone (QA 2026-12-03 L3). Never an SBOM's or a
@@ -91,8 +93,15 @@ type Package struct {
 	// Source is the source package an advisory may be keyed on (D8). Distro
 	// advisories target source packages while installed packages are binary
 	// packages; without this the miss is a false negative, which is silent.
-	Source    *SourcePackage
-	Locations []Location
+	Source *SourcePackage
+	// SourceEpoch is the epoch the document's own entry for an rpm's source
+	// package states ("0" included), "" where none does: SPDX's arch=src
+	// package at the other end of a GENERATES edge. An SRPM file name has
+	// none, and Source.Version of an image's package is the binary's until
+	// rpmdb.ResolveSourceVersions, its one reader, has run, so neither says
+	// whether an epoch was stated.
+	SourceEpoch string `json:"-"`
+	Locations   []Location
 	// Provides is the bare package names this package's apk `p:` (provides)
 	// clause declares (D95) — e.g. a BellSoft Alpaquita "liberica26-lite" apk
 	// package provides "openjdk26-lite", the name BellSoft's own Alpaquita
@@ -146,6 +155,22 @@ type Package struct {
 	// judges nothing for it, rather than picking a side (D25: never by
 	// arrival order). Empty for every ordinary package.
 	Unevaluable string
+	// OtherEpochs is every epoch an SBOM states for an rpm besides the one in
+	// Version. A listing that states two is Unevaluable; the package built
+	// from the same source is judged only if none of them, nor Version's, is
+	// lower than the epoch its source is read at (rpmdb.ResolveSourceVersions).
+	OtherEpochs []string `json:"-"`
+}
+
+// UnionOf is a and what b has besides, sharing neither's array.
+func UnionOf(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, s := range b {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // VEXSource returns the source whose identity and version can be attributed
@@ -284,6 +309,47 @@ func SourceRPMVersion(s string) string {
 	}
 	vr, _ := cutSourceRPMSuffix(s[len(name)+1:])
 	return vr
+}
+
+// NoSourceRPM reports whether a field meant for a source rpm's file name
+// states that there is none: blank, or the "(none)" rpm itself prints for an
+// absent SOURCERPM.
+func NoSourceRPM(s string) bool {
+	s = strings.TrimSpace(s)
+	return s == "" || s == "(none)"
+}
+
+// ParseRPMSource reads what an SBOM states an rpm was built from: a source
+// rpm's file name (srpm is then that name), or the bare name of the source
+// package, which leaves its version out as a deb's upstream=openssl does.
+// Nothing stated (NoSourceRPM) is a source with no name.
+//
+// ok is false for anything else: words that can be no package's name, and a
+// file name of another kind or one cut short, "openssl-1.1.1k-1.el8". Read as
+// a name, no advisory is filed under it, and the package was counted clean.
+func ParseRPMSource(raw string) (src SourcePackage, srpm string, ok bool) {
+	if NoSourceRPM(raw) {
+		return SourcePackage{}, "", true
+	}
+	// SourceRPMName only cuts: what it leaves of " openssl-1.1.1k-1.el8.src.rpm"
+	// or "x/openssl-..." is no name, and the file name is then refused below.
+	if name := SourceRPMName(raw); IsSourceName(name) {
+		return SourcePackage{Name: name, Version: SourceRPMVersion(raw)}, raw, true
+	}
+	if !IsSourceName(raw) || strings.HasSuffix(raw, ".rpm") || endsInVersionRelease(raw) {
+		return SourcePackage{}, "", false
+	}
+	return SourcePackage{Name: raw}, "", true
+}
+
+// endsInVersionRelease reports whether s's last two hyphenated fields both
+// begin with a digit, as a version and a release do and the end of a
+// source's name does not: java-1.8.0-openjdk and compat-libstdc++-33 are
+// names.
+func endsInVersionRelease(s string) bool {
+	f := strings.Split(s, "-")
+	digit := func(s string) bool { return s != "" && s[0] >= '0' && s[0] <= '9' }
+	return len(f) > 2 && digit(f[len(f)-1]) && digit(f[len(f)-2])
 }
 
 // SourceRPMFile is the file name of the source rpm name at version-release

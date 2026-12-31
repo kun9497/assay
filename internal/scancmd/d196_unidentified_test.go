@@ -18,6 +18,7 @@ type unidDoc struct {
 		Path        string `json:"path"`
 		Entry       string `json:"entry"`
 		Reason      string `json:"reason"`
+		Detail      string `json:"detail"`
 		LayerDigest string `json:"layerDigest"`
 	} `json:"unidentifiedArchives"`
 	Unread  []struct{ Path string } `json:"unread"`

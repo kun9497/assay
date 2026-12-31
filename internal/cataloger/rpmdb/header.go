@@ -27,6 +27,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -506,6 +507,14 @@ func isPubkey(h header) bool {
 //     two builds would otherwise lend the new build the old one's epoch;
 //  4. else the binary's own, as before A4.
 //
+// An SPDX document can state the epoch itself, on the arch=src package a
+// GENERATES edge names (pkgmeta.Package.SourceEpoch). That stands in for
+// steps 2 to 4, which are guesses: mod_ssl's own epoch 1 was read as its
+// httpd's although the edge said 0, and 10 of 11 findings went (review of
+// 2026-12-28). A main package that states another one contradicts it, and
+// the borrower is Unevaluable. An edge that states no epoch says nothing
+// here, and the steps run.
+//
 // Azure Linux (CBL-Mariner's keys included) and Photon write no usable
 // epoch in their fixed versions -- Azure always 0:, Photon none -- so for
 // their keys the source version carries none at all: perl's 4 would sort
@@ -513,6 +522,11 @@ func isPubkey(h header) bool {
 // wf_8d3f5559-cf7).
 //
 // A SOURCERPM that does not parse leaves the binary's EVR in place.
+//
+// Only a package that is judged itself is a candidate (lendsEpoch). A main
+// package that is not still states an epoch, and steps 2 to 4 do not read
+// past it (heldBy): where they give an epoch it does not state, or it states
+// a lower one too, the borrower is Unevaluable.
 //
 // Every candidate is drawn from the package's own ecosystem key -- one
 // distro release (QA 2026-12-03 H1). An image's rpmdb is one release, so
@@ -552,7 +566,12 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 	otherOfBuild := map[build]string{}
 	otherOfName := map[named]string{}
 	siblings := make(map[named]map[string]int) // (scope, SOURCERPM) -> epoch -> count
+	unjudged := map[named][]pkgmeta.Package{}
 	for _, p := range pkgs {
+		if !lendsEpoch(p) {
+			unjudged[named{scope(p), p.Name}] = append(unjudged[named{scope(p), p.Name}], p)
+			continue
+		}
 		e := epochPart(p.Version)
 		if first, seen := epochOfName[named{scope(p), p.Name}]; !seen {
 			epochOfName[named{scope(p), p.Name}] = e
@@ -572,7 +591,9 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		if siblings[srpm] == nil {
 			siblings[srpm] = map[string]int{}
 		}
-		siblings[srpm][e]++
+		// Counted as the number it is: 1 and 01 counted apart had lost to
+		// fewer siblings at another epoch.
+		siblings[srpm][plainEpoch(e)]++
 	}
 	for i := range pkgs {
 		p := &pkgs[i]
@@ -606,11 +627,31 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 			if e, ok = epochOfBuild[b]; ok {
 				if other, two := otherOfBuild[b]; two {
 					disputed(e, other)
+				} else if p.SourceEpoch != "" && !sameEpoch(e, p.SourceEpoch) {
+					// A main package listed with no epoch states none
+					// (policy A: what is left out is no statement), so the
+					// edge's stands. Read as epoch 0 it "contradicted" the
+					// edge and the subpackage was not evaluated. A listing
+					// that writes epoch 0 reads the same here and is taken
+					// the same way: the two cannot be told apart at this
+					// point, and a stated 0 against a stated N is the one
+					// contradiction this gives up.
+					if e == "" {
+						e = plainEpoch(p.SourceEpoch)
+					} else {
+						disputed(e, p.SourceEpoch)
+					}
 				}
 			}
 		}
+		settled, sameBuild := ok, false
+		if !ok && p.SourceEpoch != "" {
+			// As evr spells it, and still held to an unjudged main package.
+			e, ok, sameBuild = plainEpoch(p.SourceEpoch), true, true
+		}
 		if !ok {
 			e, ok = mostCommonEpoch(siblings[named{scope(*p), p.Upstream}])
+			sameBuild = ok
 		}
 		if !ok {
 			n := named{scope(*p), p.Source.Name}
@@ -623,11 +664,80 @@ func ResolveSourceVersions(pkgs []pkgmeta.Package) {
 		if !ok {
 			e = own
 		}
+		if !settled && p.Unevaluable == "" {
+			p.Unevaluable = heldBy(unjudged[named{scope(*p), p.Source.Name}], *p, e, sameBuild)
+		}
 		if e != "" {
 			vr = e + ":" + vr
 		}
 		p.Source.Version = vr
 	}
+}
+
+// lendsEpoch reports whether p's own epoch may say what the source it
+// shares with other packages has. A package the scan does not judge, because
+// the document contradicts itself about it or no comparer reads its version,
+// is no evidence about one it does: an openssl listed with epoch=2&epoch=1
+// was not evaluated and still lent openssl-libs its epoch 2, above every
+// fix, 12 findings gone where the same two values the other way round kept
+// them (QA 2026-12-21, item 1). The contradiction need not be about the
+// epoch: which of the two installs described the epoch belongs to is not
+// known either.
+//
+// A subpackage left without its main package's epoch falls to the later
+// steps, held to what that listing states (heldBy).
+func lendsEpoch(p pkgmeta.Package) bool {
+	if p.Unevaluable != "" || p.OSConflict != "" || p.AmbiguousOS {
+		return false
+	}
+	_, err := strconv.ParseUint(epochWord(epochPart(p.Version)), 10, 32)
+	return err == nil
+}
+
+// heldBy is why p, whose source the other packages place at epoch e, is not
+// judged on that: one of listings, the unjudged packages named like its
+// source, disputes it. "" when none does.
+//
+// The step-by-step order above had passed over such a listing as if the
+// document held none. For mod_ssl, epoch 1, beside an httpd at epoch 0 whose
+// purl repeated arch, that left mod_ssl's own epoch, above every httpd fix:
+// 13 findings gone and nothing said (review of 2026-12-28). So e must be an
+// epoch the listing states, and it may state none lower, which would bring
+// fixes back into range: openssl listed at 1 and at 2 leaves openssl-libs
+// judged at 1. One that is no number is no epoch e could be, and epochLess
+// reads it as 0.
+//
+// sameBuild is whether e came from p's own build (step 2). A listing of
+// another build then says nothing, as step 3's epoch would not have been
+// asked for.
+func heldBy(listings []pkgmeta.Package, p pkgmeta.Package, e string, sameBuild bool) string {
+	for _, l := range listings {
+		if sameBuild && l.Upstream != "" && l.Upstream != p.Upstream {
+			continue
+		}
+		stated := append([]string{epochPart(l.Version)}, l.OtherEpochs...)
+		states, lower := false, false
+		for _, s := range stated {
+			states = states || sameEpoch(s, e)
+			lower = lower || epochLess(s, e)
+		}
+		if states && !lower {
+			continue
+		}
+		slices.Sort(stated)
+		for i := range stated {
+			stated[i] = epochWord(stated[i])
+		}
+		return fmt.Sprintf("%s, the source of %s, is listed with epoch %s and is not evaluated, and the rest of the document gives epoch %s (%s): "+
+			"its source version is not known and it was compared with no advisory",
+			p.Source.Name, p.Name, strings.Join(slices.Compact(stated), " and "), epochWord(e), p.Upstream)
+	}
+	return ""
+}
+
+// plainEpoch spells an epoch as evr does: "" for 0, no leading zeros.
+func plainEpoch(e string) string {
+	return strings.TrimLeft(e, "0")
 }
 
 // sameEpoch compares two epochs as the numbers they are: an rpm that

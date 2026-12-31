@@ -42,6 +42,9 @@ import (
 //     branch's fix says nothing about main builds later than the one it was
 //     cut from (seriesRanges: only a fix at that version is the main fix).
 //
+// A sub-release build above its own line's last stated fix belongs to neither
+// answer, and is stored as undetermined (uncertainBuilds).
+//
 // Checked against Photon's own spec changelogs and source tree (branch 5.0,
 // 2026-12-24) for every build the changelogs list: no build this clears is
 // one they call unfixed.
@@ -83,6 +86,10 @@ func readLineFix(evr string) (lineFix, bool) {
 	return f, true
 }
 
+// subRelease is the release shape of Photon 5's sub-release line, "0.0.1":
+// no main build has a release of 0 (none in the feed).
+func (f lineFix) subRelease() bool { return f.branch && f.release == 0 }
+
 func (f lineFix) sameSeries(g lineFix) bool { return f.major == g.major && f.minor == g.minor }
 
 // rangesFor is one range per stated fix of one (CVE, package), lowest first,
@@ -90,7 +97,11 @@ func (f lineFix) sameSeries(g lineFix) bool { return f.major == g.major && f.min
 // above 0, and read whether the lines could be told at all: when one version
 // has no line to read, or the RPM comparer refuses one, every range opens at 0
 // as it did before.
-func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
+//
+// known is every fix the feed states for the package, for whatever CVE: the
+// versions a sub-release build of it is known to have (uncertainBuilds). The
+// ranges that say undetermined come last and carry a fix state.
+func rangesFor(versions, known []string) (ranges []advisory.Range, lines, read bool) {
 	fixes := make([]lineFix, 0, len(versions))
 	for _, v := range versions {
 		f, ok := readLineFix(v)
@@ -101,6 +112,7 @@ func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
 	}
 	sort.SliceStable(fixes, func(i, j int) bool { return rpmCompare(fixes[i].evr, fixes[j].evr) < 0 })
 
+	all := fixes
 	start := "0"
 	for len(fixes) > 0 {
 		n := 1
@@ -138,7 +150,116 @@ func rangesFor(versions []string) (ranges []advisory.Range, lines, read bool) {
 		ranges = append(ranges, rs...)
 		fixes = fixes[n:]
 	}
-	return ranges, lines, true
+	return withUncertain(ranges, uncertainBuilds(all, known)), lines, true
+}
+
+// buildSpan is the builds from lo up to, and without, hi.
+type buildSpan struct{ lo, hi string }
+
+// uncertainBuilds is the builds of one (CVE, package) the feed's fixes do not
+// decide (owner's decision B7, 2026-12-28).
+//
+// The sub-release line's builds carry a release of "0.x", and the feed does
+// not name the line. Once the line has a stated fix (16.15-0.0.1), its later
+// builds (16.16-0.0.1) sort among the main line's and below the main line's
+// own fix (16.16-1). Held to that, they were reported for what their line had
+// fixed, and an upgrade within the line added 26 findings; nothing in the feed
+// says they are clean either. So from the line's last stated fix on, its
+// builds below another line's fix are undetermined (D188).
+//
+// They are named by version, since only the release tells the two lines
+// apart: "V-0" to "V-1" is every sub-release build of V and no main one, for
+// every V the feed states for the package. Where no other line has a fix under
+// the same first number (nodejs 22.23.5-0.0.1 beside 26.13.1-1), every later
+// version up to the next first number is: whichever line such a build is of,
+// the only fix stated beside it is one it is above.
+func uncertainBuilds(fixes []lineFix, known []string) []buildSpan {
+	last := -1
+	for i, f := range fixes {
+		if f.subRelease() {
+			last = i
+		}
+	}
+	if last < 0 || last == len(fixes)-1 {
+		return nil
+	}
+	sub, above := fixes[last], fixes[last+1:]
+	spans := []buildSpan{{sub.evr, sub.upstream + "-1"}}
+	alone := true // no other line's fix above under the same first number
+	for _, f := range above {
+		alone = alone && f.major != sub.major
+	}
+	if alone {
+		// "22.23.5.0" is above every build of 22.23.5 and at or below every
+		// later version of 22.
+		spans = append(spans, buildSpan{sub.upstream + ".0", fmt.Sprint(sub.major + 1)})
+	}
+	var versions []string
+	for _, k := range known {
+		f, ok := readLineFix(k)
+		if !ok || rpmCompare(f.upstream, sub.upstream) <= 0 || alone && f.major == sub.major {
+			continue
+		}
+		if _, err := (version.RPM{}).Compare(k, k); err != nil {
+			continue
+		}
+		versions = append(versions, f.upstream)
+	}
+	sort.SliceStable(versions, func(i, j int) bool { return rpmCompare(versions[i], versions[j]) < 0 })
+	for i, v := range versions {
+		if i == 0 || rpmCompare(versions[i-1], v) != 0 {
+			spans = append(spans, buildSpan{v + "-0", v + "-1"})
+		}
+	}
+	return spans
+}
+
+// withUncertain takes spans, which are in order and apart, out of the ranges
+// that hold them, and adds one undetermined range for each that any did. A
+// range is cut with OSV's limit, so each piece still names its own fix; one
+// that closes at a sub-release fix lies below every span.
+func withUncertain(ranges []advisory.Range, spans []buildSpan) []advisory.Range {
+	if len(spans) == 0 {
+		return ranges
+	}
+	opens := make([]string, len(spans)) // where the undetermined range of a span opens, "" for none
+	var out []advisory.Range
+	for _, r := range ranges {
+		start, fix := r.Events[0].Introduced, r.Events[1].Fixed
+		for i, s := range spans {
+			lo := s.lo
+			if start != "0" && rpmCompare(start, lo) > 0 {
+				lo = start
+			}
+			if rpmCompare(lo, s.hi) >= 0 || rpmCompare(lo, fix) >= 0 {
+				continue
+			}
+			if opens[i] == "" || rpmCompare(lo, opens[i]) < 0 {
+				opens[i] = lo
+			}
+			if lo != start {
+				piece := rangeOf(start, fix)
+				piece.Events = append(piece.Events, advisory.Event{Limit: lo})
+				out = append(out, piece)
+			}
+			start = s.hi
+		}
+		// The version of the main line's own fix ends its span at "V-1",
+		// which an untagged fix "V-1" is: nothing is left to hold.
+		if start == "0" || rpmCompare(start, fix) < 0 {
+			out = append(out, rangeOf(start, fix))
+		}
+	}
+	for i, s := range spans {
+		if opens[i] != "" {
+			out = append(out, advisory.Range{
+				Type:     advisory.RangeEcosystem,
+				Events:   []advisory.Event{{Introduced: opens[i]}, {Limit: s.hi}},
+				FixState: advisory.FixStateUndetermined,
+			})
+		}
+	}
+	return out
 }
 
 // fromZero is one range per stated fix, each opening at 0: what a key is

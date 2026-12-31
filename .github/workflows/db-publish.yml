@@ -191,7 +191,9 @@ jobs:
           # all three requests holds the published Photon keys, frozen, and
           # the build goes on; anything else still fails it, one file missing
           # while another answers included, and the feed is asked again every
-          # night. The step below turns a hold into a warning.
+          # night. The step below turns a hold into a warning, and the alert
+          # job keeps an issue open for as long as the published artifact
+          # holds a key (scripts/held-alert.sh).
           PHOTON_HOLD_MISSING: "1"
           # The runner has ~15.7 GiB. memwatch measured the build at 14.4 and
           # 14.9 GiB peak RSS (2026-11-27, 11-28), with 200 MiB left and 3 GiB
@@ -235,8 +237,9 @@ jobs:
           fi
           grep '^memwatch: peak' /tmp/build.log >>"$GITHUB_STEP_SUMMARY" || true
           # A held provider is a publish that succeeded on older data for
-          # those keys: said on the run page and in its summary, because the
-          # failure issue closes on a successful publish.
+          # those keys: said on the run page and in its summary, with the
+          # advisories each key was found to hold. The issue that stays open
+          # is the alert job's, from what the published artifact says.
           if held=$(grep -m1 "feed not found; holding the seed's" /tmp/build.log); then
             echo "::warning title=provider held from the seed::$held"
             printf '%s\n' "$held" >>"$GITHUB_STEP_SUMMARY"
@@ -246,9 +249,9 @@ jobs:
       # floors, so a database whose matches moved while its counts held --
       # the D90 shape, which the #135 coverage guard in `db push` cannot see
       # -- fails here instead of reaching the tag. -regressions-only skips
-      # the ceilings: a ceiling measures upstream growth, which a human
-      # re-bands on Monday and which must never stop new advisories from
-      # shipping. An assay scan that exits 2 is retried once inside
+      # the disagreement ceilings, which the weekly run judges and which must
+      # never stop new advisories from shipping; the growth ceilings are
+      # information in every mode (D177). An assay scan that exits 2 is retried once inside
       # scandiff (the 2026-10-06 revision, after a mirror.gcr.io
       # BLOB_UNKNOWN transient refused a sound candidate). A target that
       # fails twice, or any breach, still stops the publish with no further
@@ -268,14 +271,22 @@ jobs:
           # databases and 30 image pulls. Printed so the first gated run
           # records the number instead of a human guessing it.
           df -h . | tail -1
-          ./bin/scandiff -regressions-only \
-            -targets .github/scanner-diff-targets.json \
-            -assay ./bin/assay \
-            -grype ./bin/grype \
-            -trivy ./bin/trivy \
-            -capture ./scanner-diff-capture \
-            > ./scanner-diff-capture/report.txt
-          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          {
+            ./bin/scandiff -regressions-only \
+              -targets .github/scanner-diff-targets.json \
+              -assay ./bin/assay \
+              -grype ./bin/grype \
+              -trivy ./bin/trivy \
+              -capture ./scanner-diff-capture \
+              > ./scanner-diff-capture/report.txt
+            echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee ./scanner-diff-capture/messages.txt
+          # A total over its growth ceiling fails no run (D177). It is said
+          # on the run's page, so a jump is seen without reading the log.
+          if growth=$(grep 'not judged: growth, D177' ./scanner-diff-capture/messages.txt); then
+            echo "::warning title=finding totals over their growth ceiling::$(printf '%s\n' "$growth" | wc -l | tr -d ' ') total(s), listed in the job summary; information, not a breach (D177)"
+            { echo '## finding totals over their growth ceiling (information, D177)'; echo '```'; printf '%s\n' "$growth"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       # Uploaded whether the gate held or not, the way the weekly run does:
       # a breach is re-judged locally with
       # `scandiff -targets ... -offline <capture> -regressions-only`.
@@ -396,16 +407,24 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      held: ${{ steps.status.outputs.held }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.26"
       - name: Publish status.json
+        id: status
         env:
+          HELD_OUT: ${{ runner.temp }}/held.txt
           RESULT: ${{ needs.publish.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: sh scripts/publish-status.sh db-publish "$RESULT" "$RUN_URL"
+        run: |
+          sh scripts/publish-status.sh db-publish "$RESULT" "$RUN_URL"
+          # Many lines, so the delimiter form. Not reached when the script
+          # failed: the alert then has no output, which it reads as unknown.
+          { echo "held<<HELD-KEYS-END"; cat "$HELD_OUT"; echo "HELD-KEYS-END"; } >> "$GITHUB_OUTPUT"
 
   # D138: one pinned issue per failing ops workflow, closed by the next
   # success. always(), so it runs when the job it watches failed; a
@@ -436,3 +455,16 @@ jobs:
           RESULT: ${{ (needs.publish.result == 'success' && needs.status.result != 'success') && 'failure' || needs.publish.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: sh scripts/ops-alert.sh db-publish "$RESULT" "$RUN_URL"
+      # D110 revised 2026-12-28. A second issue, which a successful publish
+      # does not close: it follows the artifact on the tag, and stays open,
+      # with a comment at 7, 14 and 30 days of the data's age, while any key
+      # is held from an earlier build. always(): the step above failing on
+      # the GitHub API must not cost this one.
+      - name: Open, update or close the held-data issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HELD: ${{ needs.status.outputs.held }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: sh scripts/held-alert.sh "$RUN_URL"

@@ -104,10 +104,3 @@ func roundDur(d time.Duration) string {
 	}
 	return d.Round(time.Millisecond).String()
 }
-
-// heldProvider is a provider whose feed was not found and whose keys this
-// build carries from the seed (D110 revised 2026-12-28).
-type heldProvider struct {
-	name string
-	err  error
-}

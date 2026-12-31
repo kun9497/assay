@@ -123,6 +123,15 @@ const (
 	// read AnnotationSecDBFiles as file -> package count. A JSON object of
 	// file to count, always written, "{}" for a database without the record.
 	AnnotationSecDBFixBearing = "dev.assay.secdb-fix-bearing"
+	// AnnotationHeld is every ecosystem key whose provider's feed was not
+	// found when this artifact was built, and whose advisories are the
+	// seed's (store.FreezeBasis.Held, D110 revised 2026-12-28), with the
+	// date that data was last current. Not every frozen key: one an upstream
+	// stopped serving is frozen for good, and one held is waiting for its
+	// feed. status.json and the alert that stays open while a key is held
+	// read it. A JSON object of key to RFC 3339 date, always written, "{}"
+	// when nothing is held, so an artifact without it does not say.
+	AnnotationHeld = "dev.assay.held"
 )
 
 // Meta is what a puller can learn before committing to the download.
@@ -194,6 +203,21 @@ type Meta struct {
 	// Empty for a database that recorded none; nil only on an artifact
 	// published before the annotation existed, which compares nothing.
 	SecDBFixBearing map[string]int
+	// SecDBRowsLost is every provider's Provenance.SecDBRowsLost, merged.
+	// Like RatingWithdrawals it describes the candidate only: derived from
+	// the database and never written as an annotation.
+	SecDBRowsLost map[string]SecDBRowsLost
+	// Held is each key held from the seed because its feed was not found,
+	// and the date its data was last current. Empty when none is; nil only on
+	// an artifact published before the annotation existed.
+	Held map[string]time.Time
+}
+
+// SecDBRowsLost is store.SecDBRowsLost, restated because this package does
+// not know the store.
+type SecDBRowsLost struct {
+	Held, Gone, Packages int
+	First                string
 }
 
 // AdvisoryCoverage separates stored record counts from declared coverage.
@@ -309,6 +333,14 @@ func Pack(dbPath string, m Meta) (v1.Image, error) {
 		return nil, err
 	}
 	anns[AnnotationSecDBFixBearing] = string(data)
+	held := map[string]string{}
+	for key, since := range m.Held {
+		held[key] = since.UTC().Format(time.RFC3339)
+	}
+	if data, err = json.Marshal(held); err != nil {
+		return nil, err
+	}
+	anns[AnnotationHeld] = string(data)
 	annotated := mutate.Annotations(img, anns)
 	out, ok := annotated.(v1.Image)
 	if !ok {
@@ -499,6 +531,20 @@ func MetaOf(img v1.Image) (Meta, error) {
 			if n < 0 {
 				return Meta{}, fmt.Errorf("invalid %s annotation: package count %d", AnnotationSecDBFixBearing, n)
 			}
+		}
+	}
+	if raw, ok := mf.Annotations[AnnotationHeld]; ok {
+		var held map[string]string
+		if err := json.Unmarshal([]byte(raw), &held); err != nil || held == nil {
+			return Meta{}, fmt.Errorf("invalid %s annotation", AnnotationHeld)
+		}
+		m.Held = make(map[string]time.Time, len(held))
+		for key, v := range held {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return Meta{}, fmt.Errorf("invalid %s date %q for %s", AnnotationHeld, v, key)
+			}
+			m.Held[key] = t
 		}
 	}
 	if raw, ok := mf.Annotations[AnnotationAdvisories]; ok {

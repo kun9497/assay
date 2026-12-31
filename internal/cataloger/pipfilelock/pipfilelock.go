@@ -55,14 +55,21 @@ type entry struct {
 	Version string `json:"version"`
 }
 
+// Skipped is one entry this parser saw and declined to catalog, with why -
+// the shape pnpmlock and yarnlock return, so dirscan can name it.
+type Skipped struct {
+	Name   string
+	Reason string
+}
+
 // Parse reads the Pipfile.lock at path and returns the packages it resolves.
 // path is what every returned Package's single Location names and what any
 // returned error names, the same as the other per-file catalogers.
-func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
+func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		// os.ReadFile's error already carries the full path.
-		return nil, cyclonedx.Stats{}, err
+		return nil, cyclonedx.Stats{}, nil, err
 	}
 	return ParseBytes(path, data)
 }
@@ -70,18 +77,19 @@ func Parse(path string) ([]pkgmeta.Package, cyclonedx.Stats, error) {
 // ParseBytes is Parse over bytes the caller has already read. A directory
 // scan reads each manifest once and records the hash of the bytes it parsed,
 // rather than parsing one read and hashing another (the D196 follow-up).
-func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, error) {
+func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, []Skipped, error) {
 	var doc lockDoc
 	if err := json.Unmarshal(data, &doc); err != nil {
 		// encoding/json's error carries no file identity, so the real path is
 		// added here - not a hard-coded "Pipfile.lock", which would satisfy a
 		// naive substring check while dropping which file failed.
-		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: %w", path, err)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: %w", path, err)
 	}
 
 	var (
-		pkgs  []pkgmeta.Package
-		stats cyclonedx.Stats
+		pkgs    []pkgmeta.Package
+		stats   cyclonedx.Stats
+		skipped []Skipped
 		// seen dedupes across the two sections. A package listed in both
 		// default and develop is one component, not two, and emitting it
 		// twice would double it in every finding the matcher produces.
@@ -95,7 +103,7 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 	// null categories had been read as one, a clean scan (Codex review of
 	// db37d0c3, N-META-1).
 	if !isObject(doc["default"]) && !isObject(doc["develop"]) {
-		return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: the document has neither a default nor a develop object", path)
+		return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: the document has neither a default nor a develop object", path)
 	}
 
 	// Each category in sorted key order, so the returned slice does not vary
@@ -114,27 +122,32 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 			// as empty, exit 0 (review after db37d0c3), against D103's rule
 			// that a category which is not an object of packages fails the
 			// file.
-			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: category %q is %s, not an object of packages", path, category, strings.TrimSpace(string(raw)))
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: category %q is %s, not an object of packages", path, category, strings.TrimSpace(string(raw)))
 		}
 		var section map[string]entry
 		if err := json.Unmarshal(raw, &section); err != nil {
 			// A top-level key that is not an object of packages. Refused
 			// rather than passed over: what it holds was not read, and the
 			// caller reports the file unread instead of a shorter inventory.
-			return nil, cyclonedx.Stats{}, fmt.Errorf("parse %s: category %q: %w", path, category, err)
+			return nil, cyclonedx.Stats{}, nil, fmt.Errorf("parse %s: category %q: %w", path, category, err)
 		}
 		for _, name := range sortedKeys(section) {
 			e := section[name]
 
 			version, ok := pinnedVersion(e.Version)
-			if !ok || strings.TrimSpace(name) == "" {
-				// A key of blanks alone, or none, names no PyPI project
-				// (review after db37d0c3): counted with the unpinned.
+			if !ok {
 				// Counted and skipped rather than dropped: a VCS-pinned or
 				// path dependency IS a dependency, and one silently discarded
 				// here is indistinguishable from one that never existed.
 				stats.Components++
 				stats.SkippedNoVersion++
+				continue
+			}
+
+			if !pkgmeta.ValidPyPIName(name) {
+				stats.Components++
+				stats.SkippedNoVersion++
+				skipped = append(skipped, Skipped{Name: name, Reason: fmt.Sprintf("the name %q is not a name PyPI accepts, so the package it is cannot be told", name)})
 				continue
 			}
 
@@ -164,7 +177,7 @@ func ParseBytes(path string, data []byte) ([]pkgmeta.Package, cyclonedx.Stats, e
 		}
 	}
 
-	return pkgs, stats, nil
+	return pkgs, stats, skipped, nil
 }
 
 // pinnedVersion turns a Pipfile.lock version string into the bare version it

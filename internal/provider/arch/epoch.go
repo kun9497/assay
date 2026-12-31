@@ -30,10 +30,10 @@ import (
 // Held to the file names of every build the Arch Linux Archive keeps, on
 // 2026-12-24: of 2,123 fixes with no epoch, 5 are given one (go three times,
 // rust, lib32-openssl), all five right. At least two more had one that no
-// earlier group states (samba AVG-2892, gnome-keyring AVG-932); they stay as
-// published. Those of a package some group gives an epoch, in either field,
-// are counted (EpochsLeft); samba's no group states, and it cannot be told
-// from a package that has none.
+// earlier group states (samba AVG-2892, gnome-keyring AVG-932). The archive
+// itself is asked since 2026-12-28 (archivedBuilds), and what it says of a fix
+// comes before this rule. Those of a package some group gives an epoch, in
+// either field, are counted (EpochsLeft).
 type packageEpochs struct {
 	// affected holds, per package, the epochs numbered groups state in
 	// 'affected': the evidence.
@@ -71,15 +71,15 @@ func newPackageEpochs(rows []row) packageEpochs {
 	return out
 }
 
-// restore returns fixed, the version group r says pkg is fixed in, with the
-// epoch earlier groups give it when it states none.
-func (e packageEpochs) restore(r row, pkg, fixed string, st *stats) string {
+// infer is the epoch earlier groups give fixed, the version group r says pkg
+// is fixed in, or 0 when they give none. states reports whether any group
+// gives the package one at all.
+func (e packageEpochs) infer(r row, pkg, fixed string) (epoch int, states bool) {
 	if strings.Contains(fixed, ":") || !e.stated[pkg] {
-		return fixed
+		return 0, false
 	}
 	// 0 for a name without a number: no group is before it.
 	group, _ := groupNumber(r.Name)
-	epoch := 0
 	for _, s := range e.affected[pkg] {
 		if s.group >= group {
 			continue
@@ -90,12 +90,7 @@ func (e packageEpochs) restore(r row, pkg, fixed string, st *stats) string {
 		}
 		epoch = max(epoch, s.epoch)
 	}
-	if epoch == 0 {
-		st.EpochsLeft++
-		return fixed
-	}
-	st.EpochsRestored++
-	return strconv.Itoa(epoch) + ":" + fixed
+	return epoch, true
 }
 
 // cutEpoch splits a version into the epoch it states and the rest. The epoch

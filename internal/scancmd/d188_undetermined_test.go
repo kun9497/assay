@@ -30,7 +30,7 @@ func d188Fixture(t *testing.T, withAffected bool) (db, sbom string) {
 
 func TestRun_D188_UndeterminedDoesNotTripTheBand(t *testing.T) {
 	high, critical := severity.High, severity.Critical
-	const note = "are not counted by it: the distribution has not determined whether the package is affected (fixState undetermined, D188)"
+	const note = "are not counted by it: whether the package is affected has not been determined (fixState undetermined, D188)"
 	for _, tc := range []struct {
 		name         string
 		withAffected bool
@@ -115,7 +115,7 @@ func TestRun_D188_UndeterminedIsShownEverywhere(t *testing.T) {
 		t.Errorf("the finding's row does not carry the cell:\n%q\n%s", row, table)
 	}
 	for _, want := range []string{
-		"the distribution has not determined whether the package is affected; reported, and not counted by --fail-on",
+		"whether the package is affected has not been determined; reported, and not counted by --fail-on",
 		", 1 undetermined",
 	} {
 		if !strings.Contains(table, want) {
@@ -175,7 +175,7 @@ func TestRun_D188_ExplainAndSARIFSummary(t *testing.T) {
 	db, sbom := d188Fixture(t, true)
 	var out, errOut bytes.Buffer
 	Run(context.Background(), db, sbom, Options{Explain: "DEBIAN-CVE-2025-8941"}, &out, &errOut)
-	if !strings.Contains(out.String(), "fixed -  (undetermined: the distribution has not said whether the package is affected)") {
+	if !strings.Contains(out.String(), "fixed -  (undetermined: whether the package is affected has not been determined)") {
 		t.Errorf("--explain does not mark the rating:\n%s", out.String())
 	}
 	out.Reset()
@@ -188,7 +188,7 @@ func TestRun_D188_ExplainAndSARIFSummary(t *testing.T) {
 	if !strings.Contains(out.String(), "2 with no fix available (0 will not be fixed, 1 undetermined)") {
 		t.Errorf("the SARIF run summary lacks the count:\n%.2000s", out.String())
 	}
-	if !strings.Contains(out.String(), "Fix: the distribution has not determined whether the package is affected") {
+	if !strings.Contains(out.String(), "Fix: whether the package is affected has not been determined") {
 		t.Errorf("the SARIF rule help lacks the fix sentence")
 	}
 }

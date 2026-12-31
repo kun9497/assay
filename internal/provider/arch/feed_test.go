@@ -14,7 +14,7 @@ func strPtr(s string) *string { return &s }
 func TestBuildAdvisories_EmptyNameIsDroppedAndCounted(t *testing.T) {
 	out, st := buildAdvisories([]row{
 		{Name: "", Packages: []string{"pkg"}, Status: "Fixed", Fixed: strPtr("1.0-1")},
-	})
+	}, nil, nil)
 	if len(out) != 0 {
 		t.Errorf("out = %+v, want none", out)
 	}
@@ -33,7 +33,7 @@ func TestBuildAdvisories_UnusableFixedIsDroppedAndCounted(t *testing.T) {
 	out, st := buildAdvisories([]row{
 		{Name: "AVG-1", Packages: []string{"pkg"}, Status: "Fixed", Fixed: nil},
 		{Name: "AVG-2", Packages: []string{"pkg"}, Status: "Testing", Fixed: &empty},
-	})
+	}, nil, nil)
 	if len(out) != 0 {
 		t.Errorf("out = %+v, want none", out)
 	}
@@ -51,7 +51,7 @@ func TestBuildAdvisories_UnusableFixedIsDroppedAndCounted(t *testing.T) {
 func TestBuildAdvisories_EmptyPackageNameIsDroppedButSiblingsSurvive(t *testing.T) {
 	out, st := buildAdvisories([]row{
 		{Name: "AVG-3", Packages: []string{"", "realpkg"}, Status: "Fixed", Fixed: strPtr("1.0-1")},
-	})
+	}, nil, nil)
 	if len(out) != 1 {
 		t.Fatalf("out = %+v, want 1 advisory", out)
 	}
@@ -71,7 +71,7 @@ func TestBuildAdvisories_EmptyPackageNameIsDroppedButSiblingsSurvive(t *testing.
 func TestBuildAdvisories_AllPackagesEmptyDropsTheWholeGroup(t *testing.T) {
 	out, st := buildAdvisories([]row{
 		{Name: "AVG-4", Packages: []string{""}, Status: "Fixed", Fixed: strPtr("1.0-1")},
-	})
+	}, nil, nil)
 	if len(out) != 0 {
 		t.Errorf("out = %+v, want none", out)
 	}
@@ -88,7 +88,7 @@ func TestBuildAdvisories_SortedByID(t *testing.T) {
 	out, _ := buildAdvisories([]row{
 		{Name: "AVG-200", Packages: []string{"p"}, Status: "Fixed", Fixed: strPtr("1.0-1")},
 		{Name: "AVG-100", Packages: []string{"p"}, Status: "Fixed", Fixed: strPtr("1.0-1")},
-	})
+	}, nil, nil)
 	if len(out) != 2 || out[0].ID != "AVG-100" || out[1].ID != "AVG-200" {
 		t.Errorf("out = %+v, want [AVG-100, AVG-200] in that order", out)
 	}
@@ -105,7 +105,7 @@ func TestBuildAdvisories_FixedAndTestingCountSeparately(t *testing.T) {
 		{Name: "AVG-1", Packages: []string{"a"}, Status: "Fixed", Fixed: strPtr("1.0-1")},
 		{Name: "AVG-2", Packages: []string{"b"}, Status: "Fixed", Fixed: strPtr("1.5-1")},
 		{Name: "AVG-3", Packages: []string{"c"}, Status: "Testing", Fixed: strPtr("2.0-1")},
-	})
+	}, nil, nil)
 	// Two Fixed, one Testing -- asymmetric so a swap of the two branches is
 	// visible (1+1 would tie under the swap and hide it).
 	if st.FixedRows != 2 {

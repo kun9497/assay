@@ -788,6 +788,9 @@ type stats struct {
 	// themselves and are what D157's check reads.
 	UbuntuProMade    map[string]int
 	UbuntuProRefused map[string]int
+	// Of the entries made, those that name the record's listed builds and
+	// no range, and how many builds they name.
+	UbuntuProListed, UbuntuProBuilds int
 
 	// D188: Debian's tracker. Fix-less Debian ranges seen, those whose tuple
 	// the tracker names as not resolved, and those stamped undetermined.
@@ -824,6 +827,8 @@ type stats struct {
 	// withdrawals is the same drop as ids, keys and withdrawal times, handed
 	// to carry-forward through Provenance.Withdrawals (QA I4).
 	withdrawals []store.Withdrawal
+	// arches is D184's statements per architecture, standing and withdrawn.
+	arches archStatements
 }
 
 // entrySeverity is one affected entry's own ratings, deduplicated in order,
@@ -897,6 +902,7 @@ func (s *stats) countWithdrawn(data []byte, wantEcosystem, id string, at time.Ti
 	if err != nil || !ok {
 		return
 	}
+	s.arches.observe(a, true)
 	if s.Withdrawn == nil {
 		s.Withdrawn = map[string]int{}
 	}

@@ -107,13 +107,10 @@ func TestMatch_FrozenSince_SurvivesTheWinnerSwap(t *testing.T) {
 // the misleading direction (D12).
 func TestFrozenKeys_EarlierDateWinsOnConflict(t *testing.T) {
 	later := d110Since.AddDate(0, 1, 0)
-	got, err := frozenKeys(fakeStore{meta: store.Meta{Providers: map[string]store.Provenance{
+	got := frozenKeys(store.Meta{Providers: map[string]store.Provenance{
 		"a": {Frozen: map[string]time.Time{"Debian:11": later}},
 		"b": {Frozen: map[string]time.Time{"Debian:11": d110Since}},
-	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	}})
 	if !got["Debian:11"].Equal(d110Since) {
 		t.Errorf("frozenKeys[Debian:11] = %v, want the earlier %v", got["Debian:11"], d110Since)
 	}

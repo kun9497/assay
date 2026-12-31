@@ -10,6 +10,9 @@
 # else, one small commit per run; it is created on first use. The writer
 # workflows share the db-artifact-writer concurrency group, so two runs never
 # push it at once.
+#
+# With HELD_OUT set, the keys the published artifact holds from an earlier
+# build are written there too, for scripts/held-alert.sh.
 set -eu
 
 workflow="$1" result="$2" url="$3"
@@ -27,7 +30,7 @@ fi
 prev=""
 [ -f "$work/prev.json" ] && prev="$work/prev.json"
 go run ./cmd/dbstatus -workflow "$workflow" -result "$result" -run-url "$url" \
-	${prev:+-prev "$prev"} -out "$work/tree/status.json"
+	${prev:+-prev "$prev"} ${HELD_OUT:+-held-out "$HELD_OUT"} -out "$work/tree/status.json"
 
 cd "$work/tree"
 git add status.json

@@ -100,6 +100,8 @@ jobs:
         run: python3 scripts/test_release_notes.py
       - name: Ops-alert harness (D138)
         run: sh scripts/ops_alert_test.sh
+      - name: Held-alert harness (D110)
+        run: sh scripts/held_alert_test.sh
       - name: Memwatch harness
         run: sh scripts/memwatch_test.sh
 

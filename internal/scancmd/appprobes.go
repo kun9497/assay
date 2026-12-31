@@ -104,8 +104,9 @@ func isELF(head []byte) bool {
 //
 // owned is the file ownership the OS database already yielded (rpm, apk);
 // osPkgs the OS inventory, for the dpkg and pacman lists this pass reads
-// (D162). Both may be nil: the probes then locate without an owner.
-func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, []report.RuntimeRecord, error) {
+// (D162). Both may be nil: the probes then locate without an owner. hashes are
+// what a Java archive is hashed under beside SHA-256.
+func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fileOwners, osPkgs []pkgmeta.Package, hashes ...string) ([]pkgmeta.Package, cyclonedx.Stats, []report.ApplicationScopeRecord, []report.RuntimeRecord, error) {
 	var (
 		pkgs  []pkgmeta.Package
 		stats cyclonedx.Stats
@@ -136,7 +137,10 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	if owned == nil {
 		owned = newFileOwners(img)
 	}
-	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, owned.digesting(probeDigest))
+	// The image's archives and unpacked applications, in the pass and after
+	// it, share the limit on what is read of their pom.properties.
+	javaScan := jar.NewScan()
+	files, links, err := img.FilesProbedAnywhere(ctx, roots, exact, probeCandidate, probeSniff, wideCandidate, isPnpLoader, owned.digesting(probeDigest(javaScan, hashes)))
 	if err != nil {
 		return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("application probes: %w", err)
 	}
@@ -316,10 +320,22 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 	if len(want) > 0 {
 		// Python metadata over the per-file limit is declined, as the pass
 		// declines it as a regular file, and an unpacked application's
-		// pom.properties is counted, as it is as a regular file; a
-		// package.json over it fails the scan, as it does everywhere.
-		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string) bool {
-			return pythoninstalled.IsMetadataAnywhere(name) || jar.IsUnpackedPom(name)
+		// pom.properties over its own is counted, as it is as a regular
+		// file; a package.json over the per-file limit fails the scan, as it
+		// does everywhere. The files come back all at once, so what is asked
+		// for is held to the budget here and not only when each is read.
+		var pomsAsked int64
+		pomRefused := map[string]string{}
+		got, declined, err := img.HardlinkedFiles(ctx, want, func(name string, size int64) bool {
+			if jar.IsUnpackedPom(name) {
+				if why := javaScan.PomRefused(size, pomsAsked); why != "" {
+					pomRefused[name] = why
+					return true
+				}
+				pomsAsked += size
+				return false
+			}
+			return size > source.MaxFileBytes && pythoninstalled.IsMetadataAnywhere(name)
 		})
 		if err != nil {
 			return nil, cyclonedx.Stats{}, nil, nil, fmt.Errorf("read the hardlinked manifests: %w", err)
@@ -336,7 +352,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			if !ok {
 				if declined[name] {
 					if jar.IsUnpackedPom(name) {
-						jars[name] = jar.UnreadUnpacked(name)
+						jars[name] = jar.UnreadUnpacked(name, pomRefused[name])
 						unpackedPoms = true
 						layerOf[name] = want[name].DiffID
 					}
@@ -373,7 +389,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 			case kind != "":
 				manifests[name] = f.Data
 			case jar.IsUnpackedPom(name):
-				jars[name] = jar.ReadUnpacked(bytes.NewReader(f.Data), name)
+				jars[name] = javaScan.ReadUnpacked(bytes.NewReader(f.Data), name)
 				unpackedPoms = true
 			case pythoninstalled.IsMetadata(name):
 				pyFiles[name] = f.Data
@@ -802,7 +818,7 @@ func catalogApplicationProbes(ctx context.Context, img *source.Image, owned *fil
 		mavenUnidentified += res.Stats.SkippedNoVersion
 		for _, u := range res.Unidentified {
 			mavenUnidentifiedList = append(mavenUnidentifiedList, report.UnidentifiedArchive{
-				Path: p, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, LayerDigest: layerOf[p]})
+				Path: p, Entry: u.Entry, EntryPath: u.EntryPath, Reason: u.Reason, Detail: u.Detail, LayerDigest: layerOf[p]})
 		}
 	}
 	sort.Strings(linkedJars)
@@ -916,7 +932,7 @@ func probeCandidateUnder(name string, h *tar.Header, npmRoots []string) bool {
 // candidate: nothing is followed outside the roots.
 //
 // And the pom.properties of an unpacked Java application
-// (jar.IsUnpackedPom), whatever its size: over the per-file limit it is
+// (jar.IsUnpackedPom), whatever its size: over the limit on one it is
 // counted like an archive's (probeDigest).
 //
 // And a Python distribution's metadata in or beneath a site directory
@@ -1008,16 +1024,23 @@ const jarTag = "assay-jar\x00"
 // 2). Neither is held.
 //
 // The pom.properties of an unpacked application is read here too, though it
-// is small: the archive's reader counts one over the per-file limit as an
-// identity it could not read, and a file the pass holds fails the scan. One
-// whose header states such a size is counted without a byte of it read.
-func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+// is small: the archive's reader counts one over its limit as an identity it
+// could not read, and a file the pass holds fails the scan. One whose header
+// states such a size is counted without a byte of it read. java is the
+// scan's, whose budget for them every reader here draws on.
+func probeDigest(java *jar.Scan, hashes []string) source.Digest {
+	return func(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
+		return probeDigestOf(java, hashes, name, h)
+	}
+}
+
+func probeDigestOf(java *jar.Scan, hashes []string, name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 	if jar.IsUnpackedPom(name) {
 		return func(r io.Reader) ([]byte, bool) {
-			if h.Size > source.MaxFileBytes {
-				return keepJar(jar.UnreadUnpacked(name))
+			if why := java.PomRefused(h.Size, 0); why != "" {
+				return keepJar(jar.UnreadUnpacked(name, why))
 			}
-			return keepJar(jar.ReadUnpacked(r, name))
+			return keepJar(java.ReadUnpacked(r, name))
 		}
 	}
 	if javaArchiveHere(name) {
@@ -1033,7 +1056,7 @@ func probeDigest(name string, h *tar.Header) func(io.Reader) ([]byte, bool) {
 					return b, keep
 				}
 			}
-			return keepJar(jar.ReadStream(br, name))
+			return keepJar(java.ReadStream(br, name, hashes...))
 		}
 	}
 	return goDigest(name, h)

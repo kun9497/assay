@@ -2,6 +2,7 @@ package matcher
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/kun9497/assay/internal/advisory"
@@ -232,6 +233,53 @@ func noteAliases(pairs []string, a advisory.Advisory) []string {
 		pairs = append(pairs[:len(pairs):len(pairs)], strings.ToUpper(n), cve)
 	}
 	return pairs
+}
+
+// noteMember appends a's database and id to pairs, and whether a is a record
+// that names more than one CVE as what it is: the shape two advisories of
+// one database take once an export has closed their aliases over each
+// other.
+func noteMember(pairs []string, a advisory.Advisory) []string {
+	if isRollup(a.ID) {
+		return pairs
+	}
+	closed := ""
+	if bundlesCVEs(a) {
+		closed = "closed"
+	}
+	return append(pairs[:len(pairs):len(pairs)], a.Database, a.ID, closed)
+}
+
+// siblingsOf is every id in noteMember's triples whose database gave the
+// finding two or more distinct records of that closed shape, sorted: those
+// records, and any other record of that database beside them, which is one
+// more advisory of it (a third advisory that is a single CVE was otherwise a
+// name of the whole finding, and naming it waived the other two; review of
+// 2026-12-28). A database with one such record, or with none, speaks once
+// and its ids stay names of the finding.
+func siblingsOf(pairs []string) []string {
+	if len(pairs) < 6 {
+		return nil
+	}
+	byDB, closed := map[string][]string{}, map[string]int{}
+	for i := 0; i+2 < len(pairs); i += 3 {
+		db, id := pairs[i], pairs[i+1]
+		if slices.ContainsFunc(byDB[db], func(x string) bool { return strings.EqualFold(x, id) }) {
+			continue
+		}
+		byDB[db] = append(byDB[db], id)
+		if pairs[i+2] != "" {
+			closed[db]++
+		}
+	}
+	var out []string
+	for db, ids := range byDB {
+		if closed[db] > 1 {
+			out = append(out, ids...)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // aliasMap turns noteAliases' pairs into name -> CVE. A name the pairs give

@@ -34,11 +34,12 @@ import (
 // The result is keyed by the link's own name and carries the link's layer,
 // since that is when the image got a file at that name. A link with no
 // entry in the result did not resolve; the caller says so. decline, when
-// given, names the links whose target is skipped rather than read when it
-// is over the per-file limit, as the pass declines such a regular file at
-// its header; those links are returned in declined, and are neither files
-// nor failures. Any other over-limit target is an error (D112).
-func (img *Image) HardlinkedFiles(ctx context.Context, links map[string]Link, decline func(name string) bool) (files map[string]FileFromLayer, declined map[string]bool, err error) {
+// given, is asked for each link with its target's stated size, before any of
+// the target is read, whether to skip it, as the pass declines a regular file
+// at its header; a target every one of its links declines is not read, and
+// those links are returned in declined, neither files nor failures. A target
+// that is read and is over the per-file limit is an error (D112).
+func (img *Image) HardlinkedFiles(ctx context.Context, links map[string]Link, decline func(name string, size int64) bool) (files map[string]FileFromLayer, declined map[string]bool, err error) {
 	layerIndex := map[string]int{}
 	for i, l := range img.Layers {
 		layerIndex[l.DiffID] = i
@@ -125,10 +126,10 @@ func (img *Image) HardlinkedFiles(ctx context.Context, links map[string]Link, de
 			default:
 				return nil
 			}
-			if h.Size > MaxFileBytes && decline != nil {
+			if decline != nil {
 				all := true
 				for _, req := range byTarget[name] {
-					if !req.settled && req.ceiling >= i && !decline(req.name) {
+					if !req.settled && req.ceiling >= i && !decline(req.name, h.Size) {
 						all = false
 					}
 				}

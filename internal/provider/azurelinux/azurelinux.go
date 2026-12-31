@@ -249,18 +249,19 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 	}, nil
 }
 
-func (p *Provider) get(ctx context.Context, url string) (io.ReadCloser, error) {
+// get makes one request. The status is 0 when no response arrived.
+func (p *Provider) get(ctx context.Context, url string) (io.ReadCloser, int, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("azurelinux: fetch %s: %w", url, err)
+		return nil, 0, fmt.Errorf("azurelinux: fetch %s: %w", url, err)
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("azurelinux: fetch %s: %s", url, resp.Status)
+		return nil, resp.StatusCode, fmt.Errorf("azurelinux: fetch %s: %s", url, resp.Status)
 	}
-	return resp.Body, nil
+	return resp.Body, resp.StatusCode, nil
 }

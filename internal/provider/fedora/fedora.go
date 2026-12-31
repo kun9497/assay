@@ -154,6 +154,10 @@ type Options struct {
 	Releases []Release
 	// BaseURL defaults to DefaultBaseURL. A test seam for the same reason.
 	BaseURL string
+	// KojiURL is the build system each fix's epoch is held against, or ""
+	// to ask none (crossCheck). Not defaulted here, so a Provider built
+	// without it reaches no second host; `db build` passes DefaultKojiURL.
+	KojiURL string
 	// Progress is where the EOL disclosure, per-page lines and the fetch
 	// summary go, or nil for io.Discard.
 	Progress io.Writer
@@ -162,8 +166,11 @@ type Options struct {
 type Provider struct {
 	releases []Release
 	baseURL  string
+	kojiURL  string
 	progress io.Writer
 	client   *http.Client
+	// prior is what the seed's build learned about its fixes' epochs.
+	prior map[string]store.BuildEpoch
 }
 
 func New(opts Options) *Provider {
@@ -182,12 +189,16 @@ func New(opts Options) *Provider {
 	return &Provider{
 		releases: releases,
 		baseURL:  baseURL,
+		kojiURL:  opts.KojiURL,
 		progress: progress,
 		client:   &http.Client{Timeout: pageRequestTimeout},
 	}
 }
 
 func (p *Provider) Name() string { return "Fedora Bodhi Updates" }
+
+// ReadSeed implements provider.SeedReader.
+func (p *Provider) ReadSeed(prior store.Provenance) { p.prior = prior.BuildEpochs }
 
 // Fetch pages Bodhi's updates REST API for every configured release and
 // emits one advisory per FEDORA-* update.
@@ -255,7 +266,12 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		asOf = time.Time{}
 	}
 
-	restoreEpochs(held, &st)
+	answered, learned, split := p.crossCheck(ctx, held, &st)
+	if err := ctx.Err(); err != nil {
+		return store.Provenance{}, err
+	}
+	restoreEpochs(held, answered, &st)
+	split()
 	for _, a := range held {
 		if err := emit(a); err != nil {
 			return store.Provenance{}, err
@@ -275,6 +291,9 @@ func (p *Provider) Fetch(ctx context.Context, emit func(advisory.Advisory) error
 		DataAsOf:   asOf,
 		Records:    total,
 		Ecosystems: ecos,
+	}
+	if len(learned) > 0 {
+		prov.BuildEpochs = learned
 	}
 	if len(keyAsOf) > 0 {
 		prov.KeyAsOf = keyAsOf
@@ -510,6 +529,17 @@ type stats struct {
 	// left at 0 although the package has an epoch elsewhere (restoreEpochs).
 	EpochsRestored     int
 	EpochsContradicted int
+	// The Koji cross-check (crossCheck): the builds asked about and
+	// answered, the fixes given Koji's epoch, those Koji holds without one
+	// although the package has one elsewhere, those whose epoch Bodhi and
+	// Koji state differently, and those of the three taken from the seed
+	// because Koji did not answer.
+	KojiAsked       int
+	KojiAnswered    int
+	EpochsFromKoji  int
+	EpochsFromSeed  int
+	EpochsConfirmed int
+	EpochsUncertain int
 }
 
 func (s stats) String() string {
@@ -519,9 +549,13 @@ func (s stats) String() string {
 			"%d unparseable NVRs, %d non-rpm builds; %d advisories carried no recognized "+
 			"severity word; %d updates carried no extractable CVE; %d row(s) repeated an update "+
 			"already read; %d page fetch(es) retried, %d rescued by retry; %d fix(es) at epoch 0 given the "+
-			"epoch the package's other updates state, %d left at 0 although another update states one",
+			"epoch the package's other updates state, %d left at 0 although another update states one; "+
+			"Koji answered for %d of %d builds: %d fix(es) given the epoch it records, %d confirmed to have "+
+			"none although the package has one elsewhere, %d uncertain because "+
+			"Bodhi states another (%d of these known from the seed)",
 		s.Updates, s.Advisories, s.Packages,
 		s.SkippedNonSecurity, s.SkippedWrongPrefix, s.SkippedNoID, s.SkippedNoPackages,
 		s.SkippedBadNVR, s.SkippedNonRPMBuild, s.UnrecognizedSeverity, s.NoExtractableCVE,
-		s.RepeatedUpdates, s.Retried, s.Rescued, s.EpochsRestored, s.EpochsContradicted)
+		s.RepeatedUpdates, s.Retried, s.Rescued, s.EpochsRestored, s.EpochsContradicted,
+		s.KojiAnswered, s.KojiAsked, s.EpochsFromKoji, s.EpochsConfirmed, s.EpochsUncertain, s.EpochsFromSeed)
 }

@@ -46,7 +46,7 @@ func TestImageProductForms(t *testing.T) {
 		{"two words/here:1", false, imageRef{}},
 	}
 	for _, tt := range tests {
-		lp, ok := buildLiveProduct(productFor(tt.id), func(msg string) { t.Errorf("%s: warned %s", tt.id, msg) })
+		lp, ok := buildLiveProduct(false, productFor(tt.id), func(msg string) { t.Errorf("%s: warned %s", tt.id, msg) })
 		if !ok {
 			t.Errorf("%s: not built", tt.id)
 			continue

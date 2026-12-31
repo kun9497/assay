@@ -305,6 +305,9 @@ func explainOne(w io.Writer, f matcher.Finding) error {
 		// has the range and upgrade lines above, and gains nothing here.
 		lines = append(lines, fmt.Sprintf("fix:      %s: %s", f.FixState().String(), fixSentence(f)))
 	}
+	if proFixUnsaid(f) {
+		lines = append(lines, "scope:    the fix state is that of the release without Ubuntu Pro: "+proFixStatement)
+	}
 	reason := ev.Reason
 	if reason == "" {
 		reason = "matched an enumerated affected version, not a range"
@@ -458,7 +461,7 @@ func ratingLine(r matcher.Rating) string {
 	if r.FixState == advisory.FixStateUndetermined {
 		// D188: the one state that changes what --fail-on does with the
 		// finding, said on the record that states it.
-		line += "  (undetermined: the distribution has not said whether the package is affected)"
+		line += "  (undetermined: whether the package is affected has not been determined)"
 	}
 	if r.FromCVSSv2 {
 		// D156: the band rests on the older metric NVD never replaced.

@@ -134,7 +134,7 @@ assay scan "$IMAGE" --platform linux/amd64 --config none \
 | 다이제스트로 지정한 이미지 | 태그가 나중에 가리키게 될 이미지가 아니라 빌드가 푸시한 이미지를 읽습니다. |
 | `--platform linux/amd64` | 러너의 플랫폼이 아니라 배포할 플랫폼을 스캔합니다. |
 | `--config none` | 체크아웃의 `.assay.yaml`을 무시해 탐지 결과를 면제하지 못하게 합니다. |
-| `--fail-on high` | High·Critical 탐지가 있으면 `1`로 끝납니다(Debian이 아직 판단하지 않은 것, 즉 `undetermined`는 보고하되 세지 않습니다: D188). |
+| `--fail-on high` | High·Critical 탐지가 있으면 `1`로 끝납니다(배포판이 아직 판단하지 않았거나 그 데이터가 이 빌드에 대해 결정하지 못하는 것, 즉 `undetermined`는 보고하되 세지 않습니다: D188). |
 | `--fail-on-incomplete` | 평가하지 못한 것이 있으면 `2`로 끝납니다. |
 | `--output json > assay-report.json` | 보고서를 파일로 남깁니다. |
 
@@ -223,7 +223,10 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
 것(`REGISTRY_AUTH_FILE` 또는 `$XDG_RUNTIME_DIR/containers/auth.json`)입니다. docker 자체 클라이언트가
 거부할 `DOCKER_AUTH_CONFIG`는 경고를 내고 지나칩니다. 환경 변수 자격증명은
 `ASSAY_REGISTRY_AUTH_AUTHORITY`로 다른 레지스트리를 지정하지 않는 한 타깃 자신의 레지스트리에만
-제시되고, 반쪽만 설정되면 exit 2이며, assay는 자격증명 값을 출력하지 않습니다.
+제시되고, 반쪽만 설정되면 exit 2이며, assay는 자격증명 값을 출력하지 않습니다. `assay db update`,
+`db build --seed`, `db push`도 같은 변수와 로그인을 씁니다. 작업이 자기 레지스트리용으로 환경 변수
+자격증명을 설정한다면 `ASSAY_REGISTRY_AUTH_AUTHORITY`도 그 레지스트리로 설정하세요. 그러지 않으면 로그인은
+`--from`이 이름 댄 레지스트리에 제시되며, assay 자신의 데이터베이스 저장소에는 결코 제시되지 않습니다.
 `--platform os/arch[/variant]`로 플랫폼을 고릅니다. 기본값은 Linux와 Assay 실행 파일의 아키텍처를 조합한 값입니다(예: Windows x64에서도
 `linux/amd64`). 스캔한 플랫폼과 다이제스트는 stderr와 JSON `image` 객체에서 확인할 수 있습니다.
 
@@ -231,7 +234,9 @@ GitLab에서는 [GitLab CI 잡](docs/ci/gitlab-ci.yml)을 `.gitlab-ci.yml`에 �
 (그리고 `db update`가 받아 온 배포 아티팩트의 digest), 대상 내용의 해시, 모든 게이트 플래그, 각 ignore
 규칙과 VEX 문서의 해시와 일치한 finding 수를 담으며, 타임스탬프가 없어 같은 입력은 여전히 같은
 바이트를 냅니다. `--provenance <path>`는 실행 시작·종료 시각, exit code, 리포트의 sha256을 담은 별도
-파일도 씁니다. 리포트가 나오기 전에 exit 2로 끝난 스캔에서도 씁니다.
+파일도 씁니다. 리포트가 나오기 전에 exit 2로 끝난 스캔에서도 씁니다. 대상, ignore 파일, VEX 문서, 데이터베이스,
+레지스트리 로그인 파일은 결코 대체하지 않으며, 스캔한 디렉터리 안에서는 이전에 쓴 이 파일만 대체합니다. 거기에 `touch`나 `mktemp`로 만들어 둔
+경로가 아니라 새 경로에 쓰세요.
 
 ## 무엇을 커버하나
 

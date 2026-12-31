@@ -140,7 +140,7 @@ What this adds to the two commands above, each of it optional:
 | An image named by digest | The scan reads the image your build pushed, not whatever a tag points at later. |
 | `--platform linux/amd64` | Scan the platform you deploy, not the runner's. |
 | `--config none` | Ignore a checkout's `.assay.yaml`, so it cannot waive findings. |
-| `--fail-on high` | Exit `1` on a High or Critical finding (one Debian has not judged, `undetermined`, is reported and not counted: D188). |
+| `--fail-on high` | Exit `1` on a High or Critical finding (one the distribution has not judged, or whose data does not decide it for this build, `undetermined`, is reported and not counted: D188). |
 | `--fail-on-incomplete` | Exit `2` when something could not be evaluated. |
 | `--output json > assay-report.json` | Keep the report as a file. |
 
@@ -235,7 +235,11 @@ podman's (`REGISTRY_AUTH_FILE` or `$XDG_RUNTIME_DIR/containers/auth.json`). A
 `DOCKER_AUTH_CONFIG` docker's own client would refuse is passed over with a warning. The
 environment credential is offered only to the target's own registry unless
 `ASSAY_REGISTRY_AUTH_AUTHORITY` names another; a half-set one is exit 2, and assay prints no
-credential value. `--platform os/arch[/variant]` selects the image platform.
+credential value. `assay db update`, `db build --seed` and `db push` use the same variables and
+logins. If a job sets the environment credential for its own registry, set
+`ASSAY_REGISTRY_AUTH_AUTHORITY` to that registry as well: without it the login is offered to
+whatever registry `--from` names, and never to assay's own database repository.
+`--platform os/arch[/variant]` selects the image platform.
 The default is Linux on the Assay binary's architecture (for example, `linux/amd64` on Windows x64).
 The scanned platform and digest appear on stderr and in the JSON `image` object.
 
@@ -244,7 +248,10 @@ assay build, the database (and the published artifact digest `db update` pulled)
 content hash, every gate flag, and each ignore rule and VEX document with its hash and how
 many findings it matched — with no timestamp, so the same inputs still produce the same
 bytes. `--provenance <path>` also writes a sidecar with the run's start and finish time, exit
-code and the report's sha256, even when the scan ends in exit 2 before any report exists.
+code and the report's sha256, even when the scan ends in exit 2 before any report exists. It
+never replaces the target, the ignore file, a VEX document, the database or a registry login
+file, and in a scanned directory it replaces nothing but an earlier sidecar: write to a new
+path, not to one made with `touch` or `mktemp` there.
 
 ## What it covers
 

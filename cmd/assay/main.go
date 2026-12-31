@@ -105,9 +105,10 @@ Commands:
 Scan flags (any order, before or after the target):
   --fail-on <band>      Exit 1 if a finding is at or above <band>
                         (none, low, medium, high, critical). A finding the
-                        distribution has not judged (fix state "undetermined",
-                        from Debian's tracker) is reported and not counted
-                        here; --fail-on-unfixable counts it (D188).
+                        distribution has not judged, or whose data does not
+                        say, for this build (fix state "undetermined") is
+                        reported and not counted here; --fail-on-unfixable
+                        counts it (D188).
   --fail-on-unknown     Exit 1 if a finding's severity could not be rated
   --fail-on-unfixable[=any|wont-fix]
                         Exit 1 if a finding has no fix available from any
@@ -206,7 +207,11 @@ Scan flags (any order, before or after the target):
                         plus start and finish time, the exit code, the error
                         of an exit 2 and the sha256 of the report. Written on
                         every exit, a refusal included; failing to write it
-                        is exit 2 (D120).
+                        is exit 2. It does not replace the target, the ignore
+                        file, a VEX document, the database or a registry
+                        login file, nor any file a scanned directory holds
+                        but an earlier record: that is exit 2, with nothing
+                        written (D120).
   --explain <id>        Print one advisory's full Evidence (its own ID, or
                         any alias/upstream identifier) instead of the report
 
@@ -245,8 +250,9 @@ db build flags:
                   survives until the next full build: fine for a seed at
                   most a day old, wrong for anything older.
 
-Environment (scan of a registry image only — an SBOM, archive, layout, binary or
-directory scan reads none of it):
+Environment (what asks a registry: the scan of a registry image, db update,
+db build --seed and db push — an SBOM, archive, layout, binary or directory scan
+reads none of it):
   ASSAY_REGISTRY_AUTH_USERNAME=<user>
   ASSAY_REGISTRY_AUTH_PASSWORD=<pass>
                         Basic credentials for the registry the target names.
@@ -258,7 +264,8 @@ directory scan reads none of it):
   ASSAY_REGISTRY_AUTH_AUTHORITY=<host>
                         Offer the credential to this registry only. Without it
                         the credential is offered only to the target's own
-                        registry (D118).
+                        registry (D118). assay's own database repository gets it
+                        only when this names that repository's registry.
   DOCKER_AUTH_CONFIG=<json>
                         Read next, in docker's own format and no other:
                         {"auths":{"<registry>":{"auth":"<base64 user:password>"}}}.
@@ -334,6 +341,14 @@ Environment (db build only):
                         rather than hidden.
                         Set this to 0 for a local build that does not scan
                         Fedora.
+  FEDORA_KOJI_ENABLE=0  Do not check each Fedora fix's epoch against Koji
+                        (koji.fedoraproject.org), Fedora's record of its
+                        builds. ON BY DEFAULT (D75): Bodhi states epoch 0 for
+                        some builds that have one, and such a fix is below
+                        every installed build and never reported. About 40
+                        requests. A Koji that does not answer does not fail
+                        the build: the log counts it, and what the seed's
+                        build learned stands in.
   SUSE_ENABLE=0         Skip SUSE's CSAF VEX feed (SLES and openSUSE Leap).
                         ON BY DEFAULT (D77), for the same reason as Red Hat.
                         Its archive is about 445 MB, so a local build that
@@ -376,6 +391,13 @@ Environment (db build only):
                         alias, the same KISA/Photon precedent.
                         Set this to 0 for a local build that does not scan
                         Arch Linux.
+  ARCH_ARCHIVE_ENABLE=0 Do not check the epoch of Arch's fixes against the
+                        Arch Linux Archive (archive.archlinux.org). ON BY
+                        DEFAULT (D97), for what FEDORA_KOJI_ENABLE does: the
+                        tracker leaves the epoch out of some fixes. Asked
+                        only about packages known to have an epoch, or no
+                        longer in the repositories; an archive that does not
+                        answer does not fail the build.
   AZURELINUX_ENABLE=0   Skip Azure Linux's and CBL-Mariner's own OVAL feeds
                         (azurelinux-3.0-oval.xml, cbl-mariner-2.0-oval.xml,
                         Microsoft's own github.com/microsoft/
@@ -630,7 +652,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}, stdout, stderr)
 		case "verify":
 			if len(args) > 2 {
-				fmt.Fprintf(stderr, "error: unexpected argument %q: db verify takes none\n", args[2])
+				fmt.Fprintf(stderr, "error: unexpected argument %q: db verify takes none\n", source.ShownReference(args[2]))
 				return exitError
 			}
 			return dbcmd.Verify(path, stdout, stderr)
@@ -651,7 +673,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return dbcmd.Push(context.Background(), path, ref, force, stdout, stderr)
 		case "ref":
 			if len(args) > 2 {
-				fmt.Fprintf(stderr, "error: unexpected argument %q: db ref takes none\n", args[2])
+				fmt.Fprintf(stderr, "error: unexpected argument %q: db ref takes none\n", source.ShownReference(args[2]))
 				return exitError
 			}
 			// Prints to stdout: it is a result a CI workflow captures to tag
@@ -661,12 +683,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, dbcmd.Ref(dbcmd.DefaultRef))
 			return exitOK
 		default:
-			fmt.Fprintf(stderr, "error: unknown db subcommand %q\n", args[1])
+			fmt.Fprintf(stderr, "error: unknown db subcommand %q\n", source.ShownReference(args[1]))
 			return exitError
 		}
 
 	default:
-		fmt.Fprintf(stderr, "error: unknown command %q\n", args[0])
+		fmt.Fprintf(stderr, "error: unknown command %q\n", source.ShownReference(args[0]))
 		fmt.Fprint(stderr, usage)
 		return exitError
 	}
@@ -1058,7 +1080,14 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 		// eolDisclosure line and its NoExtractableCVE count are exactly the
 		// "silently drops/narrows part of its input" case every other
 		// provider's Progress line exists for.
-		ps = append(ps, newFedoraProvider(fedora.Options{Progress: stderr}))
+		//
+		// FEDORA_KOJI_ENABLE, on by default, holds each fix's epoch against
+		// Koji's record of the same build (D75 revised 2026-12-28).
+		koji := ""
+		if envFlag(stderr, "FEDORA_KOJI_ENABLE", true) {
+			koji = fedora.DefaultKojiURL
+		}
+		ps = append(ps, newFedoraProvider(fedora.Options{Progress: stderr, KojiURL: koji}))
 	}
 	if envFlag(stderr, "SUSE_ENABLE", true) {
 		// Progress goes to stderr for the same reason: this provider discards
@@ -1089,7 +1118,14 @@ func dbUpdateProviders(stderr io.Writer) []provider.Provider {
 		// fixed versions, non-CVE issues[] entries) is exactly the
 		// "silently drops/narrows part of its input" case every other
 		// provider's Progress line exists for.
-		ps = append(ps, newArchProvider(arch.Options{Progress: stderr}))
+		//
+		// ARCH_ARCHIVE_ENABLE, on by default, does what FEDORA_KOJI_ENABLE
+		// does, against the Arch Linux Archive (D97 revised 2026-12-28).
+		archive := ""
+		if envFlag(stderr, "ARCH_ARCHIVE_ENABLE", true) {
+			archive = arch.DefaultArchiveURL
+		}
+		ps = append(ps, newArchProvider(arch.Options{Progress: stderr, ArchiveURL: archive}))
 	}
 	if envFlag(stderr, "AZURELINUX_ENABLE", true) {
 		// Progress goes to stderr for the same reason: skipped-definition and
@@ -1223,7 +1259,7 @@ func resolveUpdateRef(args []string, stderr io.Writer) (ref string, allowUnsigne
 			// D169. Accepted here so it is not refused as unknown; the
 			// dispatch reads it (see case "update").
 		default:
-			fmt.Fprintf(stderr, "error: unknown db update flag %q (want --from <ref>, --allow-unsigned or --allow-older)\n", args[i])
+			fmt.Fprintf(stderr, "error: unknown db update flag %q (want --from <ref>, --allow-unsigned or --allow-older)\n", source.ShownReference(args[i]))
 			return "", false, false
 		}
 	}
@@ -1247,7 +1283,7 @@ func resolveBuildSeed(args []string, stderr io.Writer) (ref string, has, ok bool
 		return "", false, true
 	}
 	if args[2] != "--seed" {
-		fmt.Fprintf(stderr, "error: unknown db build flag %q (want --seed <ref>)\n", args[2])
+		fmt.Fprintf(stderr, "error: unknown db build flag %q (want --seed <ref>)\n", source.ShownReference(args[2]))
 		return "", false, false
 	}
 	if len(args) < 4 {
@@ -1255,7 +1291,7 @@ func resolveBuildSeed(args []string, stderr io.Writer) (ref string, has, ok bool
 		return "", false, false
 	}
 	if len(args) > 4 {
-		fmt.Fprintf(stderr, "error: unexpected argument %q: db build takes --seed <ref> and --ratings-only\n", args[4])
+		fmt.Fprintf(stderr, "error: unexpected argument %q: db build takes --seed <ref> and --ratings-only\n", source.ShownReference(args[4]))
 		return "", false, false
 	}
 	return args[3], true, true
@@ -1282,7 +1318,7 @@ func resolveStatusFormat(args []string, stderr io.Writer) (format string, ok boo
 		case strings.HasPrefix(a, "--output="):
 			v = strings.TrimPrefix(a, "--output=")
 		default:
-			fmt.Fprintf(stderr, "error: unexpected argument %q: db status takes --output table|json\n", a)
+			fmt.Fprintf(stderr, "error: unexpected argument %q: db status takes --output table|json\n", source.ShownReference(a))
 			return "", false
 		}
 		if v != "table" && v != "json" {
@@ -1375,7 +1411,7 @@ func resolvePushRef(args []string, stderr io.Writer) (ref string, force bool, ok
 		return positional[0], force, true
 	default:
 		fmt.Fprintf(stderr, "error: unexpected argument %q: db push takes exactly one reference (already have %q)\n",
-			positional[1], positional[0])
+			source.ShownReference(positional[1]), source.ShownReference(positional[0]))
 		return "", false, false
 	}
 }
@@ -1677,12 +1713,13 @@ func parseScanArgs(args []string) (target string, opts scancmd.Options, err erro
 			return "", scancmd.Options{}, errHelp
 
 		case strings.HasPrefix(a, "-"):
-			return "", scancmd.Options{}, fmt.Errorf("unknown flag %q", a)
+			return "", scancmd.Options{}, fmt.Errorf("unknown flag %q", source.ShownReference(a))
 
 		default:
 			if target != "" {
 				return "", scancmd.Options{}, fmt.Errorf(
-					"unexpected argument %q: scan takes exactly one target (already have %q)", a, target)
+					"unexpected argument %q: scan takes exactly one target (already have %q)",
+					source.ShownReference(a), source.ShownReference(target))
 			}
 			target = a
 		}

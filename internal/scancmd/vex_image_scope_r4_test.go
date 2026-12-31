@@ -79,9 +79,9 @@ func TestRun_VEXAPackageProductWhoseIDNamesAnImageIsHeldToThatImage(t *testing.T
 		{"a word that only starts like an algorithm", "openssl@sha-abc:1", true, true, false},
 		{"a label that starts like a transport", "OCI:product-line", true, true, false},
 		// The stated cost: this is how an image is pinned, whatever was meant,
-		// and a digest is read as registries write one.
+		// and a digest in capitals is the same digest (2026-12-28).
 		{"a name pinned by a sha-256 no image here has", "libssl3@sha256:" + strings.Repeat("ab", 32), false, false, false},
-		{"B's digest written in capitals", repo + "@sha256:" + strings.ToUpper(strings.TrimPrefix(digestB, "sha256:")), false, false, true},
+		{"B's digest written in capitals", repo + "@sha256:" + strings.ToUpper(strings.TrimPrefix(digestB, "sha256:")), false, true, false},
 		{"an image named by a layout directory", "oci-dir:./layout", false, false, false},
 	} {
 		vexPath := writeVEX(t, `{"vulnerability":{"name":"CVE-2031-9002"},"products":[{"@id":"`+tc.id+
@@ -271,13 +271,13 @@ func TestRun_VEXAnImageProductsHashIsHeldToTheImage(t *testing.T) {
 			`{"@id":"PKG:oci/hashed@` + strings.Replace(digestB, ":", "%3A", 1) + `?repository_url=` + repo +
 				`","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
 		{"an image purl in capitals that does not parse, alone, beside A's hash",
-			`{"@id":"PKG:oci/hashed?arch=a&arch=b","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
+			`{"@id":"PKG:oci/hashed?arch=a&arch=b","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, "could not be parsed"},
 		{"an image in a file beside A's hash",
 			`{"@id":"docker-archive:/srv/hashed.tar","hashes":{"sha-256":"` + hexOf(digestA) + `"}` + sub + `}`, false, false, ""},
 		// One of the two used to win by chance.
 		{"two spellings of sha-256 that name A and B",
 			`{"@id":"` + repo + `:a","hashes":{"sha-256":"` + hexOf(digestA) + `","sha256":"` + hexOf(digestB) + `"}},{"@id":"pkg:apk/alpine/libssl3"}`,
-			false, false, "two different sha-256"},
+			false, false, "two different values for its sha256 hash"},
 		// A stated limit: the value is the hex alone.
 		{"a sha-256 written with its prefix",
 			`{"@id":"` + repo + `:a","hashes":{"sha-256":"` + digestA + `"}},{"@id":"pkg:apk/alpine/libssl3"}`, false, false, "64 hex digits"},

@@ -7,7 +7,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
@@ -122,7 +121,7 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	}
 	img, creds, err := load(ctx, ref, want, explicit)
 	if err != nil {
-		return nil, err
+		return nil, withCredentials(err, creds.kc)
 	}
 	// The digest the report states (D120) and image-scoped VEX keys on
 	// (D121) is held to the manifest actually read, before anything below
@@ -139,6 +138,7 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 		if err := checkManifestDigest(raw, h); err != nil {
 			return nil, fmt.Errorf("%s: %w", ref, err)
 		}
+		creds.choice.keepHashes(md, raw)
 	}
 	// Only a registry's layers cost a request per pass (D186); a tarball and
 	// a layout are already files.
@@ -149,14 +149,13 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 	out, err := fromV1(img, sp)
 	if err != nil {
 		if creds.kc != nil {
-			err = asAuthError(err, ref, creds.kc)
+			err = withCredentials(asAuthError(err, ref, creds.kc), creds.kc)
 		}
 		return nil, err
 	}
 	out.Platform = creds.choice
 	if creds.kc != nil {
-		out.Credentials = Credentials{Registry: creds.kc.target, Source: creds.kc.source(),
-			VariablePassedOver: creds.kc.variablePassedOver()}
+		out.Credentials = creds.kc.credentials()
 		// A layer blob is fetched when the cataloger opens the layer, after
 		// this function has returned, and a registry can refuse that request
 		// as well (D118).
@@ -177,7 +176,8 @@ func Open(ctx context.Context, ref, platform string) (*Image, error) {
 // loaded carries what load learned besides the image: the registry path's
 // keychain, so Open can report which source answered — nil for a tarball or a
 // layout, which never build one and so cannot consult one (D14, D118) — and
-// the platform choice (D119), which every path makes.
+// the platform choice (D119), which every path makes. The keychain is there
+// for a pull that failed too.
 type loaded struct {
 	kc     *keychain
 	choice PlatformChoice
@@ -249,9 +249,9 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 		return img, loaded{choice: choice}, nil
 
 	default:
-		r, err := name.ParseReference(ref)
+		r, err := ParseReference(ref)
 		if err != nil {
-			return nil, loaded{}, fmt.Errorf("parse reference %q: %w", ref, err)
+			return nil, loaded{}, fmt.Errorf("parse reference: %w", err)
 		}
 		// Built before any request, so a half-set ASSAY_REGISTRY_AUTH_*
 		// stops the scan without the registry ever being contacted (D118).
@@ -267,9 +267,11 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 		fail := func(err error) (v1.Image, loaded, error) {
 			var pe *platformError
 			if errors.As(err, &pe) {
-				return nil, loaded{}, err
+				// Its note of an entry that could not be read quotes the
+				// library's error.
+				return nil, loaded{kc: kc}, kc.safe(err)
 			}
-			err = withoutTokenAnswer(err)
+			err = kc.safe(err)
 			// Decided by refusal, never by comparing asAuthError's result
 			// with err: an error interface can hold a type == panics on,
 			// and the library's transport.multierrs (a slice, returned when
@@ -277,19 +279,16 @@ func load(ctx context.Context, ref string, want v1.Platform, explicit bool) (v1.
 			// fail) is one -- an unreachable internal registry crashed the
 			// scan instead of failing it.
 			if refusal(err) != nil {
-				return nil, loaded{}, asAuthError(err, ref, kc)
+				return nil, loaded{kc: kc}, asAuthError(err, ref, kc)
 			}
-			return nil, loaded{}, fmt.Errorf("pull %s: %w", ref, err)
+			return nil, loaded{kc: kc}, fmt.Errorf("pull %s: %w", ref, err)
 		}
 		// remote.Get, not remote.Image with WithPlatform: the library's own
 		// selection takes the first arm entry, misses arm64/v8 against a
 		// variant-less arm64, never descends into a nested index and returns
 		// a single image for any platform asked (D119). The descriptor is
 		// resolved here, by the same selector the layout path uses.
-		desc, err := remote.Get(r,
-			remote.WithContext(ctx),
-			remote.WithAuthFromKeychain(kc),
-		)
+		desc, err := remote.Get(r, kc.options(ctx, remote.DefaultTransport)...)
 		if err != nil {
 			return fail(err)
 		}
@@ -419,6 +418,7 @@ type v1Index struct {
 }
 
 func (w v1Index) IndexManifest() (*v1.IndexManifest, error) { return w.idx.IndexManifest() }
+func (w v1Index) RawManifest() ([]byte, error)              { return w.idx.RawManifest() }
 func (w v1Index) Image(h v1.Hash) (v1.Image, error) {
 	return w.idx.Image(h)
 }
@@ -504,7 +504,23 @@ func imageFromIndex(ctx context.Context, idx indexReader, what string, parent v1
 	for _, h := range c.outer {
 		choice.OuterIndexDigests = append(choice.OuterIndexDigests, h.String())
 	}
+	// An index already read, so this is no request; one whose bytes are not
+	// to hand (a test's double) has no hashes, and a statement that states
+	// more than its SHA-256 is not applied.
+	for _, above := range c.above {
+		if r, ok := above.idx.(interface{ RawManifest() ([]byte, error) }); ok {
+			if raw, err := r.RawManifest(); err == nil && checkManifestDigest(raw, above.digest) == nil {
+				choice.keepHashes(above.digest.String(), raw)
+			}
+		}
+	}
 	return img, choice, nil
+}
+
+// walkedIndex is an index the walk read under digest.
+type walkedIndex struct {
+	digest v1.Hash
+	idx    indexReader
 }
 
 // candidate is one image an index offers, its platform normalised.
@@ -518,6 +534,8 @@ type candidate struct {
 	// first: the path from the index that was asked for to this image, and
 	// nothing beside it.
 	outer []v1.Hash
+	// above is those indexes and parent's, each with its reader.
+	above []walkedIndex
 	idx   indexReader
 	// img is set when the image was already read to learn its platform.
 	img v1.Image
@@ -558,7 +576,9 @@ const maxIndexDepth = 4
 const maxIndexDescriptors = 4096
 
 type indexWalk struct {
-	expanded    map[v1.Hash]bool
+	expanded map[v1.Hash]bool
+	// path is the indexes from the top to the one being walked.
+	path        []walkedIndex
 	descriptors int
 	candidates  []candidate
 	skipped     []unreadable
@@ -591,6 +611,15 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 		return fmt.Errorf("%s exceeds the %d-descriptor image index limit", what, maxIndexDescriptors)
 	}
 	w.descriptors += len(m.Manifests)
+	if parent.Hex != "" {
+		// The capacity is cut so a sibling's append copies, and what a
+		// candidate kept of the path stays its own.
+		// Left on the path, a sibling index would add hashes under a digest
+		// this image does not have, which nothing asks for: no verdict moves.
+		at := len(w.path)
+		w.path = append(w.path[:at:at], walkedIndex{parent, idx})
+		defer func() { w.path = w.path[:at] }()
+	}
 	for _, d := range m.Manifests {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -663,7 +692,7 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 			}
 			w.candidates = append(w.candidates, candidate{
 				plat:   normalizePlatform(v1.Platform{OS: cf.OS, Architecture: cf.Architecture, Variant: cf.Variant}),
-				digest: d.Digest, parent: parent, outer: outer, idx: idx, img: img,
+				digest: d.Digest, parent: parent, outer: outer, above: w.path, idx: idx, img: img,
 				root: w.root, refName: w.refName,
 			})
 			continue
@@ -677,7 +706,7 @@ func (w *indexWalk) collectCandidates(ctx context.Context, idx indexReader, what
 		}
 		w.candidates = append(w.candidates, candidate{
 			plat:   normalizePlatform(*p),
-			digest: d.Digest, parent: parent, outer: outer, idx: idx,
+			digest: d.Digest, parent: parent, outer: outer, above: w.path, idx: idx,
 			root: w.root, refName: w.refName,
 		})
 	}

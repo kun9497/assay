@@ -94,6 +94,9 @@ func TestCommittedTargets_NoFloorUnderHalfOfTheLastMeasuredLow(t *testing.T) {
 		"ol9": {383, 383}, "fedora": {276, 221}, "az2023": {225, 211}, "leap156": {450, 0},
 		"bci156": {628, 593}, "alpaquita": {123, 75}, "liberica21": {149, 101}, "photon4": {62, 62},
 		"photon5": {160, 160}, "archlinux": {53, 9}, "hummingbird": {181, 144}, "amazonlinux2": {81, 81},
+		// Re-seeded 2026-12-31 from the three nightly gates since the Ubuntu
+		// Pro-only entries arrived (2026-12-28 to 12-30), D145's addendum.
+		"kavita": {8643, 1006},
 	}
 	targets, err := loadTargets("../../.github/scanner-diff-targets.json")
 	if err != nil {

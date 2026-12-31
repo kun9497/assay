@@ -35,6 +35,9 @@ func fetchBackoffForTest() func() {
 // decode dies with io.ErrUnexpectedEOF.
 const statusTruncate = -1
 
+// statusHTML is a 200 whose body is a page and not the feed.
+const statusHTML = -2
+
 // scriptedServer is photonServer with a per-major script of HTTP statuses:
 // the n-th request for "/cve_data_photon<version>.json" answers script[n]
 // until the script runs out, after which every request serves rows[version]
@@ -60,6 +63,8 @@ func scriptedServer(t *testing.T, rows map[string][]rawRow, script map[string][]
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("Content-Length", "100000")
 					w.Write([]byte(`[{"cve_id": "CVE-`))
+				case statusHTML:
+					w.Write([]byte("<html><body>moved</body></html>"))
 				default:
 					http.Error(w, http.StatusText(status), status)
 				}

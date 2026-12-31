@@ -168,13 +168,17 @@ func productLabel(lp liveProduct) string {
 }
 
 // scopeMiss is a product-scoped subcomponent that named the finding's
-// package but could not be held to its product (K2).
+// package but could not be held to its product (K2), or, with no product, one
+// whose hashes are not all this package's.
 type scopeMiss struct {
 	product string
 	why     string
 }
 
 func (m scopeMiss) message(label, pkgPURL string) string {
+	if m.product == "" {
+		return fmt.Sprintf("vex statement %s names %s, but %s; it is not applied to that package", label, pkgPURL, m.why)
+	}
 	return fmt.Sprintf("vex statement %s names %s as a subcomponent of %s, but %s; it is not applied to that package",
 		label, pkgPURL, m.product, strings.TrimSpace(m.why))
 }

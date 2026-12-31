@@ -32,6 +32,7 @@ stays out"), 두 크기 한도가 패키지 수준 변수인 것은 테스트가
 | 이미지 인덱스 | 플랫폼 탐색 전체에서 **4단계**, **디스크립터 4,096개** | 서로 다른 인덱스마다 목록에 있는 디스크립터 수를 한 번 합산합니다. 목록의 중복 항목도 세며, 디스크립터를 처리할 때마다 타임아웃을 확인합니다 | 둘 중 한도 하나라도 넘으면 exit 2 | D112, D119 |
 | SBOM 관계 간선 | 문서에 적힌 것 외에 **1,048,576개** (`MaxRepeatedRefEdges`, `internal/pkgmeta/components.go`) | 여러 컴포넌트가 참조 하나를 가진 CycloneDX 또는 SPDX 문서. 그런 두 참조 사이의 관계 하나는 모든 쌍을 뜻합니다 | exit 2: `the document's component references are repeated: ... the document was not read` | D124 |
 | 파일당 | **512 MiB** 압축 해제 기준 (`MaxFileBytes`) | 이미지 레이어에서 읽는 모든 파일(`Files`, `FilesUnder`, `FilesNamed`, `FilesMatching`); SBOM 타깃(`internal/scancmd/scancmd.go`의 `decodeSBOM`); jar 아카이브의 디스크 크기와 거기서 풀리는 각 엔트리(`internal/cataloger/jar/jar.go`) | exit 2: `<path> exceeds the 512 MiB per-file limit (D112)` | D112 |
+| `pom.properties` | 하나에 **1 MiB**, 이미지나 디렉터리 스캔 하나가 파싱하는 전체에 **64 MiB** (`MaxPomBytes`, `MaxPomScanBytes`, `internal/cataloger/jar/limits.go`) | 이미지에 홀로 있는 파일과, 어느 깊이든 Java 아카이브 안에 있는 파일 | 그 자체로 exit 2는 아님: `pom-properties-unreadable`로 평가하지 않은 것에 세고, 한도를 `unidentifiedArchives[].detail`에 적음 | D193 |
 | 스캔당 | **2 GiB** (`MaxScanBytes`) | 한 이미지의 모든 레이어 패스에 걸쳐 읽은 파일의 합; 별도로, jar 아카이브 하나가 중첩 아카이브까지 포함해 푸는 바이트의 합 | exit 2: `image reads exceeded the 2 GiB per-scan limit (D112) at <path>`; jar 는 `<archive> exceeds the 2 GiB per-archive decompression budget (D112) at <entry>` | D112 |
 | 레이어 스풀 | 스캔당 **2 GiB** (`MaxSpoolBytes`, `internal/source/spool.go`) | 레지스트리 이미지의 압축된 레이어. 스캔의 패스 사이에 이름 없는 임시 파일에 하나씩 둠(D186). 로컬 타깃(`docker-archive:`, `oci-dir:`, SBOM, 디렉터리)은 쓰지 않음 | 오류 아님: 남은 공간에 들어가지 않는 레이어는 D186 이전의 모든 레이어처럼 패스마다 레지스트리에서 스트리밍함 | D186 |
 | 이미지 config | **16 MiB** (`MaxConfigBytes`) | 레지스트리와 OCI 레이아웃은 blob 요청 전에 선언 크기를 검사합니다. Docker 아카이브는 본문 읽기 전에 config 헤더를 검사합니다. 로컬 레이아웃은 선언 크기를 한 바이트라도 넘으면 읽기를 중단합니다 | 선택한 이미지의 config가 한도를 넘거나 로컬 실제 크기가 다르면 exit 2. 플랫폼 정보가 없는 후보를 읽지 못하면 건너뛸 수 있습니다 | D112, D119 |
@@ -191,7 +192,8 @@ mmap 크기까지 1 GiB 단위로 늘리므로(`bolt_windows.go`, `db.go`의 `mm
 ## 4. 자격 증명
 
 레지스트리 스캔은 하나의 체인으로 자격 증명을 풀며, 먼저 답한 것이 이깁니다
-(`internal/source/credentials.go`, D118):
+(`internal/source/credentials.go`, D118). 2026-12-28부터 `db update`, `db build --seed`, `db push`,
+`cmd/dbstatus`도 같은 체인을 씁니다(`internal/source/registryauth.go`):
 
 1. **`ASSAY_REGISTRY_AUTH_USERNAME` + `ASSAY_REGISTRY_AUTH_PASSWORD`, 또는
    `ASSAY_REGISTRY_AUTH_TOKEN`** — `ASSAY_REGISTRY_AUTH_AUTHORITY`가 다른 레지스트리를
@@ -202,7 +204,7 @@ mmap 크기까지 1 GiB 단위로 늘리므로(`bolt_windows.go`, `db.go`의 `mm
    규칙으로 읽습니다(`dockerAuthConfigCredential`):
    `{"auths":{"<registry>":{"auth":"<base64 of user:password>"}}}`. docker 의 클라이언트가 거부할
    값(`credsStore`나 `credHelpers`가 든 것, `auth`가 없는 항목, 깨진 JSON)은 통째로 지나치고 체인은
-   계속됩니다. 스캔을 멈추지 않습니다. 이미지를 연 뒤 stderr 한 줄이 그렇게 말합니다:
+   계속됩니다. 스캔을 멈추지 않습니다. pull 이 성공하든 실패하든 stderr 한 줄이 그렇게 말합니다:
    `warning: the DOCKER_AUTH_CONFIG variable was passed over, as docker's own client passes it
    over: <reason>`. 401 이나 403 은 자기 메시지 안에서 말합니다. 이미지를 열지 못했을 때는 그 줄
    대신이고, 나중에 레이어가 거부될 때는 그 줄과 함께입니다.
@@ -225,25 +227,26 @@ mmap 크기까지 1 GiB 단위로 늘리므로(`bolt_windows.go`, `db.go`의 `mm
 stderr, 어떤 리포트에서도 **자기가 찾은 자격 증명 값을 인용하지 않습니다.** 손으로 고친 config 의 한 바이트를
 인용할 수 있는 라이브러리의 JSON 오류는 오프셋으로 줄입니다(`dockerConfigError`).
 
-가리지 않는 것(D118, 2026-12-24 개정)은 다음과 같으므로, 잡의 stderr 는 자격 증명을 담을 수 있는
-것으로 다루세요:
+2026-12-28부터는 스캔과 위의 네 명령이 다음도 가립니다(D118 개정). 서명된 리다이렉트를 포함해 `://`로 적힌
+모든 주소의 사용자, 쿼리, 프래그먼트. http나 https 주소가 아닌 리다이렉트는 통째로. 레지스트리의 `errors` 형식이 아닌 거부 응답 본문(상태 코드는 보입니다).
+레지스트리가 준 주소에서 온 응답 가운데 오류 코드를 뺀 모든 것. credential helper 의 stdout, 그리고 stderr 가
+터미널이 아닐 때의 그 stderr. 대상이나 참조에 적어 넣은 로그인이나 쿼리.
 
-- credential helper 가 자기 stderr 에 쓰는 것. 디바이스 로그인이 거기서 입력을 요청하므로 스캔의
-  stderr 에 연결되어 있습니다.
-- 레지스트리나 토큰 서버의 거부 응답 본문, 레지스트리 라이브러리가 출력하는 그대로: JSON 본문의
-  `errors` 목록 각 항목의 code, message, detail 로, 그 밖의 본문은 보내온 그대로. 401 의 진단이 바로
-  이것입니다.
-- 토큰 서버의 응답이 JSON 이기를 멈추는 지점의 글자.
-- 레지스트리나 토큰 서버가 요청을 리다이렉트한 주소. 그 요청이 이어서 실패하면 쿼리까지 통째로
-  출력되고, 서명된 주소는 거기에 서명을 담고 있습니다(`...?X-Amz-Signature=...`). 레지스트리
-  라이브러리는 레이어 요청에서는 이것을 가리지만 매니페스트와 토큰 요청에서는 가리지 않습니다.
-  레지스트리가 그 요청을 위해 발급한, 짧은 시간만 유효한 주소이며 스캔이 제시한 자격 증명은 아닙니다.
-- 입력한 그대로의 대상. 오류에 되돌려 출력되고 리포트에 기록되므로, 거기에 써 넣은 자격
-  증명(`https://user:password@host/image`, 참조가 아닙니다)은 드러납니다.
-- `db update`, `db push`, `cmd/dbstatus`는 이 체인이 아니라 docker 라이브러리만으로 자격 증명을
-  풉니다. 거기서는 docker 가 거부한 `DOCKER_AUTH_CONFIG`에 대한 docker 자신의 불평이 출력되며, 그것은
-  값의 일부를 인용할 수 있습니다. 실패한 credential helper 가 자기 stdout 에 쓴 것도 출력되며, 그것은
-  자격 증명 전체일 수 있습니다.
+가리지 않는 것은 다음과 같으므로, 잡의 stderr 는 자격 증명을 담을 수 있는 것으로 다루세요:
+
+- stderr 가 터미널일 때 credential helper 가 자기 stderr 에 쓰는 것. 디바이스 로그인이 거기서 입력을
+  요청하기 때문입니다. 서비스 아래서는 터미널이 아니므로 아무것도 보이지 않습니다.
+- 레지스트리 자신의 `errors` 목록 각 항목의 code, message, detail. assay 가 보낸 자격 증명은 뺍니다. 네 글자
+  미만의 값은 빼지 않습니다.
+- 주소의 경로.
+- 뒤에 저장소가 없는 `token@registry.example`과, 포트 없는 한 단어 호스트 앞의 `user:password`. 태그와
+  구별할 수 없으므로 적힌 대로 출력합니다. 파일 경로처럼(`./`, `../`, `/`, `C:\`) 시작하는 대상도 안에 무엇이
+  들었든 그렇습니다.
+- 피드를 받지 못한 오류에 든 주소. `db build`는 이것을 net/http 가 쓴 대로 출력합니다.
+
+환경 변수 자격 증명은 `ASSAY_REGISTRY_AUTH_AUTHORITY`가 그 레지스트리를 이름 대지 않는 한 assay 자신의
+데이터베이스 저장소에 제시되지 않습니다. 그래서 스캔할 이미지를 위해 설정한 로그인이 평범한 `db update`에서
+거기로 가지 않습니다.
 
 체인이 하지 않는 것: 테넌트를 격리하지 않습니다. 모든 출처는 프로세스의 환경과 사용자 홈에서
 읽히므로, 한 호스트에서 돌리는 두 고객의 스캔은 잡마다 자기 `DOCKER_CONFIG`,
